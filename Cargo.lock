@@ -434,7 +434,9 @@ dependencies = [
  "cortexkit-avatar-3d-wgpu",
  "cortexkit-avatar-small-robots",
  "crossbeam-queue",
+ "pollster",
  "wgpu",
+ "winit",
 ]
 
 [[package]]
@@ -450,7 +452,6 @@ dependencies = [
  "png",
  "pollster",
  "wgpu",
- "winit",
 ]
 
 [[package]]

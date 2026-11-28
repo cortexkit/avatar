@@ -44,11 +44,21 @@ wgpu = { version = "~30.0", optional = true }
 # Checks that the type and version the stage accepts are the ones the 2D
 # dispatch names. The library itself does not link the 2D generators.
 avatar = { version = "0.1.0", path = "../avatar", package = "cortexkit-avatar" }
-# Derives the plaza's genomes in the numbers example and the GPU tests,
-# the same genomes avatar-3d-wgpu's review_sheets example draws.
+# Derives the plaza's genomes in the examples and the GPU tests, the same
+# genomes avatar-3d-wgpu's review_sheets example draws.
 blake3 = "1.5"
+# Waits for the live example's window adapter and device.
+pollster = "1"
+# Opens the live example's window and reads its keys and mouse. Default
+# features less the Adwaita-styled Wayland title bar, so its font stack is
+# not pulled in; Wayland windows get winit's plain decorations instead.
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 
 # The examples and the GPU tests draw with the wgpu renderer.
+[[example]]
+name = "live"
+required-features = ["gpu"]
+
 [[example]]
 name = "numbers"
 required-features = ["gpu"]
