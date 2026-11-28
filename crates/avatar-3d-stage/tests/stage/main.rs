@@ -2,6 +2,7 @@
 //! GPU; robots are built once per genome with stand-in pixels, and held or
 //! counted by a test builder.
 
+mod camera;
 mod cast;
 mod clock;
 mod edges;
@@ -10,6 +11,7 @@ mod faces;
 mod held;
 mod outcomes;
 mod pause;
+mod plaza;
 mod stats;
 mod support;
 mod threads;

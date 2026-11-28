@@ -9,8 +9,8 @@ use avatar_3d::motion::{ActorState, Pose};
 use avatar_3d::robot::{build_with, BuildOptions, MoodSet, Robot, TextureContent};
 use avatar_3d_stage::fake::{FakeControl, FakeFrame, FakeItem, FakeRenderer};
 use avatar_3d_stage::{
-    BuildMode, BuildRequest, Builder, CreatureSpec, Event, FaceRequest, JobInfo, LayersRequest,
-    RenderStatus, Stage, StageOptions, Target, Work,
+    BuildMode, BuildRequest, Builder, CreatureSpec, Event, FaceRequest, Footprint, JobInfo,
+    LayersRequest, LayoutRequest, Plaza, RenderStatus, Stage, StageOptions, Target, Work,
 };
 use avatar_small_robots::{Mood, GENOME_LEN};
 
@@ -158,12 +158,40 @@ pub struct TextureCall {
     pub finished: bool,
 }
 
+/// One plaza layout of the test builder.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayoutCall {
+    pub job: u64,
+    /// The robots placed, by key and generation, in order.
+    pub robots: Vec<(String, u64)>,
+    pub prints: Vec<Footprint>,
+    pub width_px: u32,
+    pub height_px: u32,
+    /// The placement made, once made.
+    pub placed: Option<Plaza>,
+    /// Whether it waits in the stage's queue, or was taken.
+    pub finished: bool,
+}
+
+impl LayoutCall {
+    /// Where the layout placed the robot of `key` and `generation`.
+    pub fn place(&self, key: &str, generation: u64) -> Option<[f64; 3]> {
+        let i = self
+            .robots
+            .iter()
+            .position(|(k, g)| k == key && *g == generation)?;
+        Some(self.placed.as_ref()?.offsets[i])
+    }
+}
+
 /// What a job waits behind.
 enum Hold {
     /// The hold on one key's builds.
     Build(String),
     /// The hold on every face set and new edge.
     Textures,
+    /// The hold on plaza layouts.
+    Layouts,
 }
 
 /// A builder whose builds of a key, and whose texture work, can be held,
@@ -185,14 +213,24 @@ struct BuilderState {
     calls: Vec<BuildCall>,
     textures_held: bool,
     texture_calls: Vec<TextureCall>,
+    layouts_held: bool,
+    layout_calls: Vec<LayoutCall>,
+    /// Places by key that replace the layout's own, when set.
+    places: Option<HashMap<String, [f64; 3]>>,
+    /// Layout jobs asked for and not ended, and the most there ever were.
+    layouts_in_flight: usize,
+    most_layouts_in_flight: usize,
+    /// Layout jobs asked for so far.
+    layouts_asked: usize,
     /// Jobs asked for that have neither landed nor been dropped.
     pending: usize,
-    /// Builds waiting behind a hold, by key, and texture jobs waiting
-    /// behind the texture hold. A job counts as blocked only while its hold
+    /// Builds waiting behind a hold, by key, and texture and layout jobs
+    /// waiting behind theirs. A job counts as blocked only while its hold
     /// stands: the moment a hold is released its jobs count as running,
     /// before their threads wake.
     blocked_builds: HashMap<String, usize>,
     blocked_textures: usize,
+    blocked_layouts: usize,
 }
 
 impl BuilderState {
@@ -209,7 +247,12 @@ impl BuilderState {
         } else {
             0
         };
-        builds + textures
+        let layouts = if self.layouts_held {
+            self.blocked_layouts
+        } else {
+            0
+        };
+        builds + textures + layouts
     }
 
     /// Marks the call that made `job` finished: its result is in the
@@ -220,13 +263,18 @@ impl BuilderState {
             Work::Layers { moods } => Some(TextureWork::Layers(moods)),
             _ => None,
         };
-        let finished = match texture {
-            None => self
+        let finished = match (job.work, texture) {
+            (Work::Layout, _) => self
+                .layout_calls
+                .iter_mut()
+                .find(|c| c.job == job.generation)
+                .map(|c| &mut c.finished),
+            (_, None) => self
                 .calls
                 .iter_mut()
                 .find(|c| !c.finished && c.key == job.key && c.generation == job.generation)
                 .map(|c| &mut c.finished),
-            Some(work) => self
+            (_, Some(work)) => self
                 .texture_calls
                 .iter_mut()
                 .find(|c| {
@@ -258,11 +306,47 @@ impl Builder for TestBuilder {
             let key = request.key.to_owned();
             self.wait_while(state, Hold::Build(key));
         }
+        // As the stage's own builder does, so no frame works the reach box
+        // out.
+        warm_reach(request.genome);
         textured(
             request.genome,
             MoodSet::NONE.with(request.mood),
             request.texture_px,
         )
+    }
+
+    fn layout(&self, request: &LayoutRequest<'_>) -> Plaza {
+        {
+            let mut state = self.lock();
+            state.layout_calls.push(LayoutCall {
+                job: request.job,
+                robots: request.robots.to_vec(),
+                prints: request.prints.to_vec(),
+                width_px: request.width_px,
+                height_px: request.height_px,
+                placed: None,
+                finished: false,
+            });
+            self.changed.notify_all();
+            self.wait_while(state, Hold::Layouts);
+        }
+        let mut placed = request.lay_out();
+        let mut state = self.lock();
+        if let Some(places) = &state.places {
+            for (i, (key, _)) in request.robots.iter().enumerate() {
+                if let Some(place) = places.get(key) {
+                    placed.offsets[i] = *place;
+                }
+            }
+        }
+        let call = state
+            .layout_calls
+            .iter_mut()
+            .find(|c| c.job == request.job)
+            .expect("logged above");
+        call.placed = Some(placed.clone());
+        placed
     }
 
     fn face_set(&self, request: &FaceRequest<'_>) -> Vec<(usize, Vec<u8>)> {
@@ -293,8 +377,16 @@ impl Builder for TestBuilder {
         )
     }
 
-    fn asked(&self, _job: &JobInfo<'_>) {
-        self.lock().pending += 1;
+    fn asked(&self, job: &JobInfo<'_>) {
+        let mut state = self.lock();
+        state.pending += 1;
+        if job.work == Work::Layout {
+            state.layouts_asked += 1;
+            state.layouts_in_flight += 1;
+            state.most_layouts_in_flight =
+                state.most_layouts_in_flight.max(state.layouts_in_flight);
+        }
+        drop(state);
         self.changed.notify_all();
     }
 
@@ -302,17 +394,48 @@ impl Builder for TestBuilder {
         let mut state = self.lock();
         state.finish(job);
         state.pending -= 1;
+        if job.work == Work::Layout {
+            state.layouts_in_flight -= 1;
+        }
         drop(state);
         self.changed.notify_all();
     }
 
-    fn dropped(&self, _job: &JobInfo<'_>) {
-        self.lock().pending -= 1;
+    fn dropped(&self, job: &JobInfo<'_>) {
+        let mut state = self.lock();
+        state.pending -= 1;
+        if job.work == Work::Layout {
+            state.layouts_in_flight -= 1;
+        }
+        drop(state);
         self.changed.notify_all();
     }
 }
 
 impl TestBuilder {
+    /// Places each listed key at its place in every later layout, instead
+    /// of where the layout puts it; the layout's camera stays.
+    pub fn place(&self, places: &[(&str, [f64; 3])]) {
+        self.lock().places = Some(
+            places
+                .iter()
+                .map(|(key, place)| ((*key).to_owned(), *place))
+                .collect(),
+        );
+    }
+
+    /// The most layout jobs ever asked for and not ended at once.
+    pub fn most_layouts_in_flight(&self) -> usize {
+        self.lock().most_layouts_in_flight
+    }
+
+    /// How many layout jobs the stage has asked for. The stage asks on the
+    /// frame thread, so after a render call this counts the jobs that call
+    /// started.
+    pub fn layouts_asked(&self) -> usize {
+        self.lock().layouts_asked
+    }
+
     fn lock(&self) -> MutexGuard<'_, BuilderState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -322,6 +445,7 @@ impl TestBuilder {
         let held = |s: &BuilderState| match &hold {
             Hold::Build(key) => s.held.contains(key),
             Hold::Textures => s.textures_held,
+            Hold::Layouts => s.layouts_held,
         };
         if !held(&state) {
             return;
@@ -329,6 +453,7 @@ impl TestBuilder {
         match &hold {
             Hold::Build(key) => *state.blocked_builds.entry(key.clone()).or_default() += 1,
             Hold::Textures => state.blocked_textures += 1,
+            Hold::Layouts => state.blocked_layouts += 1,
         }
         self.changed.notify_all();
         while held(&state) {
@@ -345,6 +470,7 @@ impl TestBuilder {
                     .expect("counted when it began to wait") -= 1;
             }
             Hold::Textures => state.blocked_textures -= 1,
+            Hold::Layouts => state.blocked_layouts -= 1,
         }
     }
 
@@ -384,8 +510,47 @@ impl TestBuilder {
         let mut state = self.lock();
         state.held.clear();
         state.textures_held = false;
+        state.layouts_held = false;
         drop(state);
         self.changed.notify_all();
+    }
+
+    /// Holds every plaza layout until [`TestBuilder::release_layouts`].
+    pub fn hold_layouts(&self) {
+        self.lock().layouts_held = true;
+    }
+
+    pub fn release_layouts(&self) {
+        self.lock().layouts_held = false;
+        self.changed.notify_all();
+    }
+
+    /// Every layout call so far.
+    pub fn layout_calls(&self) -> Vec<LayoutCall> {
+        self.lock().layout_calls.clone()
+    }
+
+    /// The layout call of job `job`.
+    pub fn layout_call(&self, job: u64) -> LayoutCall {
+        self.layout_calls()
+            .into_iter()
+            .find(|c| c.job == job)
+            .unwrap_or_else(|| panic!("layout job {job} ran"))
+    }
+
+    /// Waits until the layout calls satisfy `done`.
+    pub fn wait_for_layouts(&self, what: &str, done: impl Fn(&[LayoutCall]) -> bool) {
+        let deadline = Instant::now() + WAIT;
+        let mut state = self.lock();
+        while !done(&state.layout_calls) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "timed out waiting for {what}");
+            state = self
+                .changed
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
     }
 
     /// Holds every face set and new edge until
@@ -596,6 +761,15 @@ impl Harness {
         self.until(&format!("{keys:?} drawn"), |h| {
             h.last()
                 .is_some_and(|f| keys.iter().all(|k| f.item(k).is_some()))
+        });
+    }
+
+    /// Renders until the latest frame draws the latest build asked for
+    /// `key`; in the plaza, that waits for a layout placing it.
+    pub fn until_latest_drawn(&mut self, key: &str) {
+        self.until(&format!("the latest build of {key} drawn"), |h| {
+            let latest = h.builder.calls_for(key).last().map(|c| c.generation);
+            latest.is_some() && h.drawn_generation(key) == latest
         });
     }
 

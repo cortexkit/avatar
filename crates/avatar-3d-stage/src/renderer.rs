@@ -10,6 +10,7 @@ use std::fmt;
 
 use avatar_3d::motion::Pose;
 use avatar_3d::robot::Robot;
+use avatar_3d_wgpu::view::View;
 use avatar_small_robots::Mood;
 
 /// Where a stage's frames go. A stage has one, chosen when it is made.
@@ -119,13 +120,12 @@ pub struct DrawItem<'a, G> {
     /// The face set the actor's pose asks for this frame, which the drawn
     /// mood moves to on a blink once that set is resident.
     pub posed_face: Mood,
-    /// Where its model origin stands, in model units. Every robot stands
-    /// at the origin until the plaza is laid out.
+    /// Where its model origin stands, in model units: its place in the
+    /// installed plaza layout, or the origin when shown alone.
     pub offset: [f64; 3],
 }
 
-/// What one frame draws. The camera joins it with the stage camera and the
-/// plaza layout.
+/// What one frame draws.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Frame<'a, G> {
@@ -139,6 +139,11 @@ pub struct Frame<'a, G> {
     pub target_time: f64,
     /// Stage time, which the poses were taken at.
     pub stage_time: f64,
+    /// The camera, with the frame's aspect: the stage camera, orbited and
+    /// zoomed, framing the robot shown alone, or the plaza layout's camera.
+    /// `None` when there is none yet (a key not built, or no plaza layout
+    /// installed); a frame then draws no robot.
+    pub view: Option<View>,
     /// The robots, each once, in cast order.
     pub items: &'a [DrawItem<'a, G>],
 }

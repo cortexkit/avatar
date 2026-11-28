@@ -430,6 +430,7 @@ dependencies = [
  "arc-swap",
  "cortexkit-avatar",
  "cortexkit-avatar-3d",
+ "cortexkit-avatar-3d-wgpu",
  "cortexkit-avatar-small-robots",
  "crossbeam-queue",
 ]

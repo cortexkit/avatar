@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use avatar_3d::motion::Pose;
 use avatar_3d::robot::{Robot, TextureContent};
+use avatar_3d_wgpu::view::View;
 use avatar_small_robots::Mood;
 
 use crate::faces::SHUT;
@@ -110,6 +111,8 @@ pub struct FakeFrame {
     pub height_px: u32,
     /// Device pixels per point.
     pub scale: f64,
+    /// Its camera.
+    pub view: Option<View>,
     /// The robots drawn, in the stage's order.
     pub items: Vec<FakeItem>,
     /// Whether it was then presented or read back.
@@ -422,6 +425,7 @@ impl Renderer for FakeRenderer {
             width_px: frame.width_px,
             height_px: frame.height_px,
             scale: frame.scale,
+            view: frame.view,
             items,
             finished: false,
         });

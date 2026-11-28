@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use avatar_3d::motion::math::{cos, sin};
 use avatar_3d::motion::{mood_index, Pose};
-use avatar_3d::robot::camera::Camera;
 use avatar_3d::robot::{MoodSet, Robot, TextureContent, TEXTURE_PX_MAX, TEXTURE_PX_MIN, UNIT};
+use avatar_3d_wgpu::view::View;
 use avatar_small_robots::{Mood, MOODS};
 
 use crate::renderer::LayerChange;
@@ -41,8 +41,11 @@ pub const SHRINK_AFTER: f64 = 2.0;
 /// switch.
 pub const SHUT: f64 = 0.5;
 
-/// The texture edge a robot drawn through `camera` with its model origin at
-/// `offset` needs, on a frame `height_px` device pixels high.
+/// The texture edge a robot drawn through `view` with its model origin at
+/// `offset` needs, on a frame `height_px` device pixels high. The stage
+/// aims each robot it draws at it: a robot shown alone through the stage
+/// camera, orbited and zoomed, at the origin; a robot in the plaza through
+/// the plaza's camera, at its place in the plaza layout.
 ///
 /// It is the smallest power of two from 64 to 512 at least as large as the
 /// largest canvas of the robot's texture bindings, projected: the canvas
@@ -52,7 +55,7 @@ pub const SHUT: f64 = 0.5;
 /// the camera needs the largest edge. The first call on a robot works out
 /// its reach box, which takes a while, so the stage asks only for robots
 /// whose builds already worked it out.
-pub fn edge_target(robot: &Robot, camera: &Camera, offset: [f64; 3], height_px: u32) -> u32 {
+pub fn edge_target(robot: &Robot, view: &View, offset: [f64; 3], height_px: u32) -> u32 {
     let reach = robot.reach();
     let depth = (0..8)
         .map(|i| {
@@ -64,9 +67,16 @@ pub fn edge_target(robot: &Robot, camera: &Camera, offset: [f64; 3], height_px: 
                         reach.hi[k]
                     }
             });
-            camera.project(corner)[2]
+            // Behind the camera, or on its plane: no depth.
+            view.project(corner).map_or(f64::NAN, |p| p[2])
         })
-        .fold(f64::INFINITY, f64::min);
+        .fold(f64::INFINITY, |a, b| {
+            if a.is_nan() || b.is_nan() {
+                f64::NAN
+            } else {
+                a.min(b)
+            }
+        });
     let extent = robot
         .textures
         .iter()
@@ -79,7 +89,7 @@ pub fn edge_target(robot: &Robot, camera: &Camera, offset: [f64; 3], height_px: 
     if depth.is_nan() || depth <= 0.0 {
         return TEXTURE_PX_MAX;
     }
-    let half = 0.5 * camera.fov_y_degrees.to_radians();
+    let half = 0.5 * view.fov_y_degrees.to_radians();
     let per_unit = f64::from(height_px) * cos(half) / (2.0 * depth * sin(half));
     edge_for(f64::from(extent) * UNIT * per_unit)
 }

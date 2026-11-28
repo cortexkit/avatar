@@ -13,6 +13,7 @@ use crate::build::{Builder, Builds, RobotBuilder, StageOptions};
 use crate::events::Event;
 use crate::renderer::{Image, RenderError, Renderer, Target};
 use crate::scene::{Command, Core, Lifecycle, SceneCommand, Shared};
+use crate::screen::ScreenAnchor;
 use crate::spec::{self, CreatureSpec};
 use crate::stats::FrameStats;
 
@@ -112,12 +113,14 @@ impl std::error::Error for StageError {}
 ///
 /// `Stage` is `Send + Sync`. Commands ([`Stage::set_creatures`],
 /// [`Stage::set_state`], [`Stage::play`], [`Stage::set_view`],
-/// [`Stage::resize`], [`Stage::set_max_fps`], [`Stage::pause`],
-/// [`Stage::resume`]) and reads ([`Stage::events`], [`Stage::frame_stats`])
-/// may come from any thread at any time, also while a render call runs on
-/// another. They return at once: a command goes into a lock-free queue, a
-/// read loads data a frame published, and none of them waits on a frame,
-/// the GPU, a build or a lock a frame or build thread holds.
+/// [`Stage::orbit`], [`Stage::zoom`], [`Stage::resize`],
+/// [`Stage::set_max_fps`], [`Stage::tap`], [`Stage::pause`],
+/// [`Stage::resume`]) and reads ([`Stage::anchors`], [`Stage::events`],
+/// [`Stage::frame_stats`]) may come from any thread at any time, also
+/// while a render call runs on another. They return at once: a command
+/// goes into a lock-free queue, a read loads data a frame published, and
+/// none of them waits on a frame, the GPU, a build, a layout or a lock a
+/// frame, build or layout thread holds.
 ///
 /// Render calls ([`Stage::render_to_surface`], [`Stage::render_to_image`])
 /// run on one thread at a time, the host's frame thread; a call made while
@@ -163,21 +166,68 @@ impl std::error::Error for StageError {}
 ///    `target_time` advances nothing.
 /// 7. Builds are asked for; landed builds are uploaded; face sets and new
 ///    edges that landed, and sets released, change each robot's layers;
-///    robots whose face is drawable take over; held commands that are due
-///    reach their actors; each drawn robot's mood is chosen; and the frame
-///    is drawn, submitted, then presented or read back.
-/// 8. Only a presented or read-back frame publishes its statistics and the
-///    [`Event::Ready`] of each robot it showed for the first time.
+///    a plaza layout that landed is installed, and the next one started if
+///    due; robots whose face is drawable (and, in the plaza, whose place
+///    is laid out) take over; held commands that are due reach their
+///    actors; each drawn robot's mood is chosen; and the frame is drawn,
+///    submitted, then presented or read back.
+/// 8. Only a presented or read-back frame publishes its statistics, its
+///    anchors and tap outlines, and the [`Event::Ready`] of each robot it
+///    showed for the first time.
 ///
 /// # Creatures
 ///
 /// Each build of a key is a new generation. A robot appears in the first
 /// frame after its build lands with the face set of the key's latest mood
-/// drawable; a changed spec keeps the old robot drawn until the new one
-/// takes over, in the key's latest mood and status loop. A build whose
-/// spec has since changed, or whose key was removed, is discarded unseen.
-/// Robots build on worker threads, or inside the render call that first
-/// needs them ([`crate::BuildMode::Inline`]).
+/// drawable and, in the plaza, a place for its generation in the installed
+/// layout; a changed spec keeps the old robot drawn, at its own place,
+/// until the new one takes over, in the key's latest mood and status loop.
+/// A build whose spec has since changed, or whose key was removed, is
+/// discarded unseen. Robots build on worker threads, or inside the render
+/// call that first needs them ([`crate::BuildMode::Inline`]).
+///
+/// # The plaza
+///
+/// [`StageView::Plaza`], the default view, shows the whole cast, placed by
+/// [`crate::Plaza`] layouts ([`avatar_3d_wgpu::plaza::layout`]) and seen
+/// straight ahead through each layout's camera. A layout job places the
+/// robots eligible for the plaza, in cast order: each key's robot shown,
+/// and a newly built robot whose face set is drawable, each from its
+/// footprint in its neutral rest pose without the idle layer
+/// ([`crate::rest_footprint`]). One job runs at a time, on a thread of its
+/// own or inline, and one starts when the frame's aspect or the eligible
+/// robots differ from the last job's, at most once every
+/// [`crate::LAYOUT_INTERVAL`] seconds of stage time. A finished job whose
+/// aspect is still the frame's replaces the installed layout, even if the
+/// robots changed meanwhile, and places those of its robots that are
+/// still eligible; a job for another aspect is discarded. Either way the
+/// next starts if the input still differs.
+///
+/// A robot is drawn in the plaza, and its [`Event::Ready`] sent, only once
+/// the installed layout places its generation, so robots appear as layouts
+/// land, and a replaced robot keeps its old place until a layout places
+/// the new one: a new footprint never borrows an old place. A removed
+/// robot vanishes at once and leaves its place empty until the next
+/// layout. Robots jump to their new places. A resize that keeps the
+/// aspect keeps the installed layout and its framing.
+///
+/// # The stage camera
+///
+/// [`StageView::Stage`] shows one creature through the stage camera,
+/// which frames the box the robot reaches ([`avatar_3d::robot::Robot::reach`])
+/// with [`avatar_3d::robot::camera::frame_box`] from [`Stage::orbit`]'s yaw
+/// and pitch on the frame's aspect, at [`Stage::zoom`]'s zoom. At the
+/// default orbit and zoom on a square frame it is the robot's own camera
+/// ([`avatar_3d::robot::Robot::camera`]). At every allowed orbit and zoom
+/// the whole box stays within [`avatar_3d::robot::camera::FILL`] of the
+/// frame.
+///
+/// # On screen
+///
+/// Each presented or read-back frame publishes, for reads, each drawn
+/// creature's anchors ([`Stage::anchors`]) and the outlines of its parts
+/// that [`Stage::tap`] hits, in view points through that frame's camera
+/// and size. Both name exactly the creatures the frame drew.
 ///
 /// # Faces
 ///
@@ -217,15 +267,18 @@ impl std::error::Error for StageError {}
 ///   once no frame has drawn or needed it for [`crate::RELEASE_AFTER`]
 ///   seconds of stage time.
 /// - **Texture edge.** All of a robot's layers share one edge, a power of
-///   two from 64 to 512 px ([`crate::edge_target`]). A robot shown alone
-///   ([`StageView::Stage`]) aims at the edge its canvases need on the
-///   frame, worked out on every drawn frame: a larger one is rasterized
-///   at once, a smaller one once the target has stayed at or below half
-///   the edge for [`crate::SHRINK_AFTER`] seconds. The old layers keep
-///   showing, scaled, until the whole new set is uploaded, a robot has at
-///   most one new edge on its way, and one that is no longer wanted when
-///   it lands is dropped. Robots not drawn keep their edge. A robot is
-///   first built at its key's edge, or [`crate::FIRST_EDGE`].
+///   two from 64 to 512 px ([`crate::edge_target`]). Each drawn robot aims
+///   at the edge its canvases need on the frame, worked out on every drawn
+///   frame through the frame's camera at the robot's place: the stage
+///   camera for a robot shown alone, the plaza layout's camera for the
+///   plaza. A larger edge is rasterized at once, a smaller one once the
+///   target has stayed at or below half the edge for
+///   [`crate::SHRINK_AFTER`] seconds. The old layers keep showing, scaled,
+///   until the whole new set is uploaded, a robot has at most one new edge
+///   on its way, and one that is no longer wanted when it lands is
+///   dropped. Robots not drawn keep their edge. A key first listed is
+///   built at the largest edge the latest plaza frame aimed its robots at,
+///   or [`crate::FIRST_EDGE`] before any plaza frame drew a robot.
 ///
 /// # Pause
 ///
@@ -233,12 +286,14 @@ impl std::error::Error for StageError {}
 /// surface (robots, faces, frame and readback targets) as soon as no
 /// render call is running: at once, or at the end of the running one. The
 /// host makes no further call for it. Until [`Stage::resume`], render
-/// calls return [`RenderStatus::Paused`] without drawing, builds that land
-/// are discarded, and commands queue. Each key keeps its spec, mood and
-/// status loop, and the view, size and fps cap stay. After resume the
-/// next frames rebuild what the scene needs: each creature reappears once
-/// rebuilt, in its latest mood with its status loop started at that frame
-/// and no reaction playing.
+/// calls return [`RenderStatus::Paused`] without drawing, builds and
+/// layouts that land are discarded, [`Stage::anchors`] is empty,
+/// [`Stage::tap`] hits nothing, and commands queue. Each key keeps its
+/// spec, mood and status loop, and the view, orbit, zoom, size and fps cap
+/// stay. After resume the next frames rebuild what the scene needs: each
+/// creature reappears once rebuilt (and, in the plaza, laid out), in its
+/// latest mood with its status loop started at that frame and no reaction
+/// playing.
 ///
 /// # Destroy
 ///
@@ -367,9 +422,42 @@ impl<R: Renderer> Stage<R> {
         });
     }
 
-    /// Shows one creature alone, or the whole cast.
+    /// Shows one creature alone, or the whole cast. The stage camera's
+    /// orbit and zoom are kept across views.
     pub fn set_view(&self, view: StageView) {
         self.scene(SceneCommand::SetView(view));
+    }
+
+    /// Turns the stage camera round a creature shown alone
+    /// ([`StageView::Stage`]) to `yaw_deg` degrees round from its front
+    /// (+z) toward +x, the viewer's right, as [`crate::View::orbit`] turns,
+    /// and `pitch_deg` degrees above the floor. Both are absolute; the pitch
+    /// is clamped to [`crate::MIN_PITCH`]..[`crate::MAX_PITCH`]. The default
+    /// is [`avatar_3d::robot::camera::AZIMUTH`] and
+    /// [`avatar_3d::robot::camera::ELEVATION`]. The plaza is always seen
+    /// straight ahead. A non-finite angle is refused and changes nothing.
+    pub fn orbit(&self, yaw_deg: f64, pitch_deg: f64) -> Result<(), InvalidArgument> {
+        if !yaw_deg.is_finite() || !pitch_deg.is_finite() {
+            return Err(InvalidArgument);
+        }
+        self.scene(SceneCommand::Orbit {
+            yaw: yaw_deg,
+            pitch: pitch_deg,
+        });
+        Ok(())
+    }
+
+    /// Sets the stage camera's distance from a creature shown alone, as a
+    /// multiple of the distance that frames it, clamped to
+    /// [`crate::MIN_ZOOM`]..[`crate::MAX_ZOOM`]; 1 is the default.
+    /// Absolute, and for the stage view only. A non-finite zoom is refused
+    /// and changes nothing.
+    pub fn zoom(&self, zoom: f64) -> Result<(), InvalidArgument> {
+        if !zoom.is_finite() {
+            return Err(InvalidArgument);
+        }
+        self.scene(SceneCommand::Zoom(zoom));
+        Ok(())
     }
 
     /// Sets the frame's size in device pixels and the device pixels per
@@ -398,8 +486,10 @@ impl<R: Renderer> Stage<R> {
 
     /// Pauses the stage and frees its GPU resources as soon as no render
     /// call runs: here, unless one is running, which frees them when it
-    /// ends. Never waits.
+    /// ends. Never waits. From this call until [`Stage::resume`],
+    /// [`Stage::anchors`] is empty and [`Stage::tap`] hits nothing.
     pub fn pause(&self) {
+        self.shared.paused.store(true, Ordering::SeqCst);
         self.lifecycle(Lifecycle::Pause);
         self.pause_waiting.store(true, Ordering::SeqCst);
         // Pairs with the fence after a render call lets go of the frame
@@ -412,7 +502,52 @@ impl<R: Renderer> Stage<R> {
     /// Resumes a paused stage. The next frame sets the clock's origin and
     /// the following frames rebuild the creatures.
     pub fn resume(&self) {
+        self.shared.paused.store(false, Ordering::SeqCst);
         self.lifecycle(Lifecycle::Resume);
+    }
+
+    /// Each drawn creature's `headTop`, `face` and `ground` anchors
+    /// ([`crate::ANCHOR_NAMES`]) in the latest presented or read-back
+    /// frame: at that frame's pose and place, projected through its camera,
+    /// in view points (device pixels over the scale, origin top-left, y
+    /// down). The stage view lists only the creature shown. Empty before
+    /// the first frame and while paused.
+    pub fn anchors(&self) -> Vec<ScreenAnchor> {
+        if self.shared.paused.load(Ordering::SeqCst) {
+            return Vec::new();
+        }
+        self.shared.snapshot.load().screen.anchors.clone()
+    }
+
+    /// The key of the creature at `(x, y)` in view points (origin top-left,
+    /// y down) in the latest presented or read-back frame, and a
+    /// [`Reaction::Poke`] queued for it, as [`Stage::play`] queues one.
+    ///
+    /// Each part of a drawn creature is hit within the convex outline, in
+    /// that frame, of the corners of its rest bounding box moved by each
+    /// bone it follows; where outlines overlap, the part nearest the camera
+    /// wins. The ground shadow is never hit. The frame's own size and
+    /// camera are used, so a resize made since does not change the answer.
+    /// `None` on a miss, before the first frame and while paused.
+    pub fn tap(&self, x: f64, y: f64) -> Option<String> {
+        if self.shared.paused.load(Ordering::SeqCst) {
+            return None;
+        }
+        let key = self.shared.snapshot.load().screen.tap(x, y)?.to_owned();
+        self.play(&key, Reaction::Poke);
+        Some(key)
+    }
+
+    /// The keys of the creatures [`Stage::tap`] can hit in the latest
+    /// presented or read-back frame, in draw order: those with a part
+    /// outline on screen. For tests, which check that it names the
+    /// creatures the frame drew.
+    #[doc(hidden)]
+    pub fn hit_keys(&self) -> Vec<String> {
+        if self.shared.paused.load(Ordering::SeqCst) {
+            return Vec::new();
+        }
+        self.shared.snapshot.load().screen.hit_keys()
     }
 
     /// Takes every event waiting. Each event goes to exactly one caller,

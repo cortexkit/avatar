@@ -10,17 +10,20 @@ use std::time::Instant;
 
 use arc_swap::ArcSwap;
 use avatar_3d::motion::{ActorState, Pose, Reaction, StatusLoop};
-use avatar_3d::robot::camera::{frame_box, AZIMUTH, ELEVATION};
 use avatar_3d::robot::Robot;
+use avatar_3d_wgpu::view::View;
 use avatar_small_robots::{Mood, GENOME_LEN};
 use crossbeam_queue::SegQueue;
 
 use crate::build::{Builds, Job, Output, Work};
+use crate::camera::Orbit;
 use crate::clock::{Clock, Tick};
 use crate::events::{CommandKind, Event, EventQueue};
 use crate::faces::{edge_target, Ask, Faces, FIRST_EDGE};
 use crate::held::{FaceCommand, Held};
+use crate::layout::Layouts;
 use crate::renderer::{DrawItem, Failure, Frame, Image, Renderer, Target};
+use crate::screen::{Drawn, HitShape, Projection, Screen};
 use crate::spec::Cast;
 use crate::stats::{FrameStats, Window};
 use crate::{RenderStatus, StageView};
@@ -60,14 +63,22 @@ pub(crate) enum SceneCommand {
         reaction: Reaction,
     },
     SetView(StageView),
+    /// Finite angles in degrees.
+    Orbit {
+        yaw: f64,
+        pitch: f64,
+    },
+    /// A finite zoom.
+    Zoom(f64),
 }
 
 /// What the latest successful frame published, which reads load without a
-/// lock. With the stage camera it also carries the frame's creature
-/// positions on screen and the shapes a tap is tested against.
+/// lock: its statistics, and its creatures' anchors and the outlines a tap
+/// is tested against.
 #[derive(Debug, Default)]
 pub(crate) struct Snapshot {
     pub stats: FrameStats,
+    pub screen: Arc<Screen>,
 }
 
 /// What command and read threads share with the frame thread, none of it
@@ -76,6 +87,10 @@ pub(crate) struct Shared {
     pub commands: SegQueue<Command>,
     pub events: EventQueue,
     pub snapshot: ArcSwap<Snapshot>,
+    /// Set by [`crate::Stage::pause`] and cleared by
+    /// [`crate::Stage::resume`] when called, so reads show no creature
+    /// from the moment the host pauses.
+    pub paused: AtomicBool,
 }
 
 impl Shared {
@@ -84,6 +99,7 @@ impl Shared {
             commands: SegQueue::new(),
             events: EventQueue::new(),
             snapshot: ArcSwap::from_pointee(Snapshot::default()),
+            paused: AtomicBool::new(false),
         }
     }
 }
@@ -113,14 +129,15 @@ struct Creature<G> {
 }
 
 impl<G> Creature<G> {
-    fn new(genome: Arc<[u8; GENOME_LEN]>) -> Self {
+    /// A key first listed, whose first build is rasterized at `edge`.
+    fn new(genome: Arc<[u8; GENOME_LEN]>, edge: u32) -> Self {
         Self {
             genome,
             mood: Mood::Neutral,
             status_loop: None,
             wanted: None,
             cancel: None,
-            edge: FIRST_EDGE,
+            edge,
             held: Held::default(),
             landed: None,
             shown: None,
@@ -153,6 +170,8 @@ struct Body<G> {
     /// The genome it was built from, which its other face sets and new
     /// edges are rasterized from.
     genome: Arc<[u8; GENOME_LEN]>,
+    /// Its parts as a tap sees them.
+    shape: Arc<HitShape>,
     gpu: G,
     faces: Faces,
 }
@@ -211,6 +230,16 @@ pub(crate) struct Core<R: Renderer> {
     height_px: u32,
     scale: f64,
     view: StageView,
+    /// The stage camera's orbit and zoom, kept across views.
+    orbit: Orbit,
+    /// The plaza's layouts.
+    layouts: Layouts,
+    /// The largest edge the robots of the latest plaza frame were aimed
+    /// at, which a key first listed is built at; `None` before any plaza
+    /// frame drew a robot.
+    plaza_edge: Option<u32>,
+    /// What the latest successful frame published for reads.
+    screen: Arc<Screen>,
     paused: bool,
     /// Whether the renderer holds nothing since the last release: set by a
     /// release, cleared when a frame begins.
@@ -246,6 +275,10 @@ impl<R: Renderer> Core<R> {
             height_px,
             scale,
             view: StageView::Plaza,
+            orbit: Orbit::default(),
+            layouts: Layouts::default(),
+            plaza_edge: None,
+            screen: Arc::default(),
             paused: false,
             released: false,
             device_lost: false,
@@ -276,8 +309,9 @@ impl<R: Renderer> Core<R> {
             if !self.released {
                 self.release(shared);
             }
-            // Builds that land while paused are discarded.
+            // Builds and layouts that land while paused are discarded.
             self.builds.discard_landed();
+            while self.builds.next_laid_out().is_some() {}
             return Err(RenderStatus::Paused);
         }
         if self.width_px == 0 || self.height_px == 0 || !self.clock.due(target_time) {
@@ -306,6 +340,7 @@ impl<R: Renderer> Core<R> {
         self.ask_for_landed(t);
         self.land(t)?;
         self.change_layers(t)?;
+        self.lay_out(t);
         self.take_over(t);
         self.serve_held(t);
         for creature in self.creatures.values_mut() {
@@ -316,7 +351,8 @@ impl<R: Renderer> Core<R> {
             }
         }
 
-        let drawn = self.drawn();
+        let (drawn, offsets): (Vec<String>, Vec<[f64; 3]>) = self.drawn().into_iter().unzip();
+        let view = self.frame_view();
         let mut poses = Vec::with_capacity(drawn.len());
         for key in &drawn {
             let shown = self
@@ -332,26 +368,55 @@ impl<R: Renderer> Core<R> {
             let posed_face = pose.face;
             poses.push((as_drawn(robot, pose, shown.body.faces.drawn()), posed_face));
         }
-        self.look_after(&drawn, &poses, t);
+        self.look_after(&drawn, &offsets, &poses, view.as_ref(), t);
 
-        let items: Vec<DrawItem<'_, R::Robot>> = drawn
+        let bodies: Vec<&Body<R::Robot>> = drawn
             .iter()
-            .zip(&poses)
-            .map(|(key, (pose, posed_face))| {
-                let body = &self.creatures[key]
+            .map(|key| {
+                &self.creatures[key]
                     .shown
                     .as_ref()
                     .expect("drawn keys are shown")
-                    .body;
-                DrawItem {
-                    key,
-                    generation: body.generation,
-                    robot: &body.robot,
-                    gpu: &body.gpu,
-                    pose,
-                    posed_face: *posed_face,
-                    offset: [0.0; 3],
-                }
+                    .body
+            })
+            .collect();
+        // Worked out now, published only if the frame is shown.
+        let screen = Arc::new(match view {
+            Some(view) => {
+                let projection = Projection {
+                    view,
+                    width_px: self.width_px,
+                    height_px: self.height_px,
+                    scale: self.scale,
+                };
+                let items: Vec<Drawn<'_>> = drawn
+                    .iter()
+                    .zip(&bodies)
+                    .zip(poses.iter().zip(&offsets))
+                    .map(|((key, body), ((pose, _), offset))| Drawn {
+                        key,
+                        robot: &body.robot,
+                        shape: &body.shape,
+                        pose,
+                        offset: *offset,
+                    })
+                    .collect();
+                Screen::of(&projection, &items)
+            }
+            None => Screen::default(),
+        });
+        let items: Vec<DrawItem<'_, R::Robot>> = drawn
+            .iter()
+            .zip(&bodies)
+            .zip(poses.iter().zip(&offsets))
+            .map(|((key, body), ((pose, posed_face), offset))| DrawItem {
+                key,
+                generation: body.generation,
+                robot: &body.robot,
+                gpu: &body.gpu,
+                pose,
+                posed_face: *posed_face,
+                offset: *offset,
             })
             .collect();
         let frame = Frame {
@@ -360,10 +425,12 @@ impl<R: Renderer> Core<R> {
             scale: self.scale,
             target_time,
             stage_time: t,
+            view,
             items: &items,
         };
         let submitted = self.renderer.submit(&frame);
         drop(items);
+        drop(bodies);
         submitted.map_err(|f| self.failed(f))?;
         let cpu = entry.elapsed().as_secs_f64();
 
@@ -378,6 +445,7 @@ impl<R: Renderer> Core<R> {
                 (Some(image), Some(start.elapsed().as_secs_f64()))
             }
         };
+        self.screen = screen;
         self.succeeded(shared, &drawn, tick, cpu, readback, target_time);
         Ok(image)
     }
@@ -428,12 +496,16 @@ impl<R: Renderer> Core<R> {
     }
 
     /// Frees every GPU resource but the surface. Each creature keeps its
-    /// spec, mood and status loop, and is rebuilt after resume.
+    /// spec, mood and status loop, and is rebuilt after resume. Reads show
+    /// no creature until a frame draws one.
     fn release(&mut self, shared: &Shared) {
         self.drop_robots(true);
         self.builds.discard_landed();
+        self.layouts.release();
+        while self.builds.next_laid_out().is_some() {}
         self.renderer.release();
         self.released = true;
+        self.screen = Arc::default();
         self.publish(shared);
     }
 
@@ -473,6 +545,8 @@ impl<R: Renderer> Core<R> {
                     self.face_command(shared, key, command, t, target_time);
                 }
                 SceneCommand::SetView(view) => self.view = view,
+                SceneCommand::Orbit { yaw, pitch } => self.orbit.turn(yaw, pitch),
+                SceneCommand::Zoom(zoom) => self.orbit.zoom(zoom),
             }
         }
     }
@@ -579,8 +653,12 @@ impl<R: Renderer> Core<R> {
                     }
                 }
                 None => {
+                    // A key first listed is built at the edge the plaza's
+                    // robots were last aimed at, the size it is likely to
+                    // be drawn at.
+                    let edge = self.plaza_edge.unwrap_or(FIRST_EDGE);
                     self.creatures
-                        .insert(row.key.clone(), Creature::new(row.genome));
+                        .insert(row.key.clone(), Creature::new(row.genome, edge));
                 }
             }
             self.order.push(row.key);
@@ -653,6 +731,7 @@ impl<R: Renderer> Core<R> {
                 Ok(gpu) => {
                     let landed = Body {
                         generation: built.generation,
+                        shape: HitShape::of(&robot),
                         robot: Arc::new(robot),
                         genome: Arc::clone(&creature.genome),
                         gpu,
@@ -713,18 +792,20 @@ impl<R: Renderer> Core<R> {
 
     /// Lets each landed robot take over its key once the face set of the
     /// key's latest mood is drawable, with an actor in that mood and the
-    /// key's status loop, so it first draws the latest mood's face.
+    /// key's status loop, so it first draws the latest mood's face. In the
+    /// plaza it also waits for the installed layout to place it, so the
+    /// robot it replaces keeps drawing at its own place until then.
     fn take_over(&mut self, t: f64) {
+        let plaza = self.view == StageView::Plaza;
         for key in &self.order {
             let creature = self
                 .creatures
                 .get_mut(key)
                 .expect("every listed key has a creature");
-            if !creature
-                .landed
-                .as_ref()
-                .is_some_and(|l| l.faces.drawable(creature.mood))
-            {
+            if !creature.landed.as_ref().is_some_and(|l| {
+                l.faces.drawable(creature.mood)
+                    && (!plaza || self.layouts.place(key, l.generation).is_some())
+            }) {
                 continue;
             }
             let mut body = creature.landed.take().expect("checked above");
@@ -768,14 +849,20 @@ impl<R: Renderer> Core<R> {
     /// After the drawn frame at `t` has chosen its faces: keeps resident,
     /// and asks for, each robot's drawn set, its pose's set, the sets its
     /// coming face changes show and those its held commands need; and
-    /// aims each robot's edge at the size it is drawn at. `drawn` are the
-    /// keys drawn and `poses` their poses with the face each pose asks for.
-    fn look_after(&mut self, drawn: &[String], poses: &[(Pose, Mood)], t: f64) {
-        let staged = match &self.view {
-            StageView::Stage { key } => Some(key.as_str()),
-            StageView::Plaza => None,
-        };
-        let (width_px, height_px) = (self.width_px, self.height_px);
+    /// aims the edge of each robot drawn at the size it is drawn at,
+    /// through the frame's `view` at its offset. `drawn` are the keys
+    /// drawn, `offsets` where each stands and `poses` their poses with the
+    /// face each pose asks for.
+    fn look_after(
+        &mut self,
+        drawn: &[String],
+        offsets: &[[f64; 3]],
+        poses: &[(Pose, Mood)],
+        view: Option<&View>,
+        t: f64,
+    ) {
+        let height_px = self.height_px;
+        let mut largest = None;
         for (key, creature) in &mut self.creatures {
             let Some(shown) = &mut creature.shown else {
                 continue;
@@ -800,39 +887,101 @@ impl<R: Renderer> Core<R> {
                     .commands()
                     .filter_map(|c| c.needs(robot, &shown.actor)),
             );
-            let target = match (drawn_at, staged) {
-                (Some(_), Some(staged)) if staged == key => {
-                    let reach = robot.reach();
-                    let aspect = f64::from(width_px) / f64::from(height_px);
-                    let camera = frame_box(reach.lo, reach.hi, AZIMUTH, ELEVATION, aspect, 1.0);
-                    Some(edge_target(robot, &camera, [0.0; 3], height_px))
-                }
-                _ => None,
-            };
+            // A robot not drawn keeps its edge.
+            let target = drawn_at
+                .zip(view)
+                .map(|(i, view)| edge_target(robot, view, offsets[i], height_px));
+            largest = largest.max(target);
             shown.body.faces.aim(target, t);
             let asks = shown.body.faces.asks(&needed, t);
             shown.body.ask(&self.builds, key, asks);
             creature.edge = shown.body.faces.edge();
         }
+        if self.view == StageView::Plaza && largest.is_some() {
+            self.plaza_edge = largest;
+        }
     }
 
-    /// The keys this frame draws: every shown robot in cast order in the
-    /// plaza, or the staged key's alone.
-    fn drawn(&self) -> Vec<String> {
+    /// The keys this frame draws, with where each stands: in the plaza,
+    /// each shown robot the installed layout places, in cast order, at its
+    /// place; otherwise the staged key's robot alone, at the origin.
+    fn drawn(&self) -> Vec<(String, [f64; 3])> {
         match &self.view {
             StageView::Plaza => self
                 .order
                 .iter()
-                .filter(|key| self.creatures[*key].shown.is_some())
-                .cloned()
+                .filter_map(|key| {
+                    let shown = self.creatures[key].shown.as_ref()?;
+                    let place = self.layouts.place(key, shown.body.generation)?;
+                    Some((key.clone(), place))
+                })
                 .collect(),
             StageView::Stage { key } => self
                 .creatures
                 .get(key)
                 .filter(|c| c.shown.is_some())
-                .map(|_| key.clone())
+                .map(|_| (key.clone(), [0.0; 3]))
                 .into_iter()
                 .collect(),
+        }
+    }
+
+    /// The frame's camera: the installed plaza layout's, or the stage
+    /// camera framing the staged robot; `None` before there is one.
+    fn frame_view(&self) -> Option<View> {
+        let aspect = f64::from(self.width_px) / f64::from(self.height_px);
+        match &self.view {
+            StageView::Plaza => self.layouts.view(aspect),
+            StageView::Stage { key } => {
+                let shown = self.creatures.get(key)?.shown.as_ref()?;
+                Some(self.orbit.view(&shown.body.robot, aspect))
+            }
+        }
+    }
+
+    /// The robots eligible for the plaza, in cast order: each key's shown
+    /// robot, and its newly built robot once the face set of the key's
+    /// latest mood is drawable.
+    fn eligible(&self) -> Vec<(String, u64, Arc<Robot>)> {
+        let mut out = Vec::new();
+        for key in &self.order {
+            let creature = &self.creatures[key];
+            let shown = creature.shown.as_ref().map(|s| &s.body);
+            let landed = creature
+                .landed
+                .as_ref()
+                .filter(|l| l.faces.drawable(creature.mood));
+            for body in shown.into_iter().chain(landed) {
+                out.push((key.clone(), body.generation, Arc::clone(&body.robot)));
+            }
+        }
+        out
+    }
+
+    /// Installs the plaza layouts that landed, then starts the next job if
+    /// one is due; laid out inline, it is installed at once.
+    fn lay_out(&mut self, t: f64) {
+        self.land_layouts();
+        let job = self
+            .layouts
+            .next_job(t, self.width_px, self.height_px, self.eligible());
+        if let Some(job) = job {
+            self.builds.request_layout(job);
+            self.land_layouts();
+        }
+    }
+
+    /// Takes every finished layout job: installed when its aspect is the
+    /// frame's, placing those of its robots still eligible.
+    fn land_layouts(&mut self) {
+        let aspect = f64::from(self.width_px) / f64::from(self.height_px);
+        while let Some(done) = self.builds.next_laid_out() {
+            let eligible: Vec<(String, u64)> = self
+                .eligible()
+                .into_iter()
+                .map(|(key, generation, _)| (key, generation))
+                .collect();
+            self.layouts.land(done, aspect, &eligible);
         }
     }
 
@@ -885,6 +1034,7 @@ impl<R: Renderer> Core<R> {
                 late_face_switches: self.late_face_switches,
                 gpu_memory_bytes: self.renderer.memory_bytes(),
             },
+            screen: Arc::clone(&self.screen),
         }));
     }
 }

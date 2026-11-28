@@ -187,23 +187,31 @@ fn other_renderer_errors_pass_through() {
 }
 
 /// A stage with `a` and `b` drawn, a set_state for `a` and a play for an
-/// unknown key queued, and a replacement build for `b` finished but not
-/// landed.
+/// unknown key queued, and a replacement robot for `b` built and laid out
+/// in a layout that has finished but is not installed yet, so the next
+/// frame that takes the layout draws the replacement for the first time.
 fn lost_device_setup() -> (Harness, u64) {
     let mut h = harness(Target::Image, BuildMode::Workers);
     h.stage.set_creatures(&[spec("a", 1), spec("b", 2)]);
     h.until_drawn(&["a", "b"]);
-    h.builder.hold("b");
+    h.builder.hold_layouts();
     h.stage.set_creatures(&[spec("a", 1), spec("b", 3)]);
-    h.frame().unwrap();
-    h.builder
-        .wait_for("b's new build", |calls| calls.len() == 3);
+    h.until("b's new robot in a layout job", |h| {
+        let Some(new) = h.builder.calls().get(2).map(|c| c.generation) else {
+            return false;
+        };
+        h.builder
+            .layout_calls()
+            .iter()
+            .any(|c| c.robots.iter().any(|(k, g)| k == "b" && *g == new))
+    });
     let landing = h.builder.calls()[2].generation;
     h.stage.set_state("a", Mood::Happy, None);
     h.stage.play("zz", Reaction::Poke);
-    h.builder.release("b");
-    h.builder
-        .wait_for("b's new build to land", |calls| calls[2].finished);
+    h.builder.release_layouts();
+    h.builder.wait_for_layouts("b's layout to land", |calls| {
+        calls.last().is_some_and(|c| c.finished)
+    });
     (h, landing)
 }
 
@@ -244,7 +252,11 @@ fn a_device_lost_before_acquisition_commits_nothing_and_rebuilds_everything() {
     assert_eq!(h.frame(), Err(RenderStatus::DeviceLost));
     assert_eq!(h.fake.frame_count(), frames);
     assert_eq!(dropped_plays(&h), 0);
-    assert!(h.fake.uploads().iter().all(|u| u.generation != landing));
+    assert!(h
+        .fake
+        .frames()
+        .iter()
+        .all(|f| f.item("b").is_none_or(|i| i.generation != landing)));
     check_recovery(h, landing, false);
 }
 

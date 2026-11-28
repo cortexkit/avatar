@@ -15,6 +15,10 @@ name = "avatar_3d_stage"
 [dependencies]
 # The robots as plain data, and the actors that pose them.
 avatar-3d = { version = "0.1.0", path = "../avatar-3d", package = "cortexkit-avatar-3d" }
+# What a frame works out on the CPU: the plaza layout, the camera, posed
+# anchors and footprints. Without its default `gpu` feature it links no
+# wgpu or naga.
+avatar-3d-wgpu = { version = "0.1.0", path = "../avatar-3d-wgpu", package = "cortexkit-avatar-3d-wgpu", default-features = false }
 # Moods, and the genome length the one accepted creature type stores.
 avatar-small-robots = { version = "0.1.0", path = "../avatar-small-robots", package = "cortexkit-avatar-small-robots" }
 # The published frame data that reads load without a lock.

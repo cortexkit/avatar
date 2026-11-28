@@ -7,7 +7,10 @@ use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use avatar_3d::robot::{build_with, BuildOptions, MoodSet, Robot};
+use avatar_3d_wgpu::plaza::{Footprint, Plaza};
 use avatar_small_robots::{Mood, GENOME_LEN};
+
+use crate::layout::{rest_footprint, LaidOut, LayoutJob, LayoutRequest};
 
 /// Where robots are built.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -25,7 +28,8 @@ pub enum BuildMode {
 /// How a stage is run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StageOptions {
-    /// Where robots are built.
+    /// Where robots are built, and the plaza laid out: under
+    /// [`BuildMode::Workers`] the plaza has a thread of its own.
     pub build: BuildMode,
     /// How many worker threads build robots under [`BuildMode::Workers`];
     /// at least one is started. By default one less than the machine's
@@ -129,6 +133,13 @@ pub trait Builder: Send + Sync + 'static {
             .collect()
     }
 
+    /// Places the robots of the plaza, as [`LayoutRequest::lay_out`] does.
+    /// A placement must give one place for each robot of the request;
+    /// another is discarded.
+    fn layout(&self, request: &LayoutRequest<'_>) -> Plaza {
+        request.lay_out()
+    }
+
     /// Told on the frame thread when the stage asks for a job, before any
     /// worker can start it. Does nothing by default.
     ///
@@ -196,6 +207,10 @@ pub enum Work {
         /// The moods whose face sets come along.
         moods: MoodSet,
     },
+    /// A plaza layout: [`Builder::layout`]. Its [`JobInfo`] has an empty
+    /// key, the layout job's number for a generation and a `texture_px` of
+    /// 0.
+    Layout,
 }
 
 /// A job the stage asked its [`Builder`] for, as the builder's hooks see
@@ -259,13 +274,20 @@ pub(crate) struct Built {
 }
 
 /// The builds of one stage: the workers, the queue they take jobs from and
-/// the queue finished jobs land in.
+/// the queue finished jobs land in; and the layout thread, with its own
+/// two queues, so a plaza layout never waits behind robots being built.
 pub(crate) struct Builds {
     builder: Arc<dyn Builder>,
     /// Where jobs go; `None` when building inline or once shut down.
     jobs: Option<mpsc::Sender<Job>>,
     finished: mpsc::Sender<Built>,
     landed: mpsc::Receiver<Built>,
+    /// Where layout jobs go; `None` when laying out inline or once shut
+    /// down.
+    layouts: Option<mpsc::Sender<LayoutJob>>,
+    laid_out: mpsc::Sender<LaidOut>,
+    layouts_landed: mpsc::Receiver<LaidOut>,
+    /// The build workers and the layout thread.
     workers: Vec<JoinHandle<()>>,
     /// Set when the stage is destroyed: workers start no further job.
     closing: Arc<AtomicBool>,
@@ -274,12 +296,16 @@ pub(crate) struct Builds {
 impl Builds {
     pub fn new(options: StageOptions, builder: Arc<dyn Builder>) -> Self {
         let (finished, landed) = mpsc::channel();
+        let (laid_out, layouts_landed) = mpsc::channel();
         let closing = Arc::new(AtomicBool::new(false));
         let mut builds = Self {
             builder,
             jobs: None,
             finished,
             landed,
+            layouts: None,
+            laid_out,
+            layouts_landed,
             workers: Vec::new(),
             closing,
         };
@@ -298,6 +324,17 @@ impl Builds {
                 builds.workers.push(worker);
             }
             builds.jobs = Some(jobs);
+
+            let (layouts, queue) = mpsc::channel::<LayoutJob>();
+            let builder = Arc::clone(&builds.builder);
+            let laid_out = builds.laid_out.clone();
+            let closing = Arc::clone(&builds.closing);
+            let worker = thread::Builder::new()
+                .name("avatar-stage-layout".to_owned())
+                .spawn(move || lay_out_all(&*builder, &queue, &laid_out, &closing))
+                .expect("the system starts a layout thread");
+            builds.workers.push(worker);
+            builds.layouts = Some(layouts);
         }
         builds
     }
@@ -334,10 +371,37 @@ impl Builds {
         while self.next_landed().is_some() {}
     }
 
+    /// Starts a layout job: queues it for the layout thread, or runs it now
+    /// when building inline. Either way its result lands in
+    /// [`Builds::next_laid_out`].
+    pub fn request_layout(&self, job: LayoutJob) {
+        self.builder.asked(&layout_info(job.job));
+        match &self.layouts {
+            Some(layouts) => {
+                // As for builds, this fails only once shut down.
+                if let Err(mpsc::SendError(job)) = layouts.send(job) {
+                    self.builder.dropped(&layout_info(job.job));
+                }
+            }
+            None => {
+                let done = lay_out(&*self.builder, job);
+                let (number, placed) = (done.job, done.plaza.is_some());
+                let _ = self.laid_out.send(done);
+                tell(&*self.builder, number, placed);
+            }
+        }
+    }
+
+    /// The next finished layout job, if one has landed.
+    pub fn next_laid_out(&self) -> Option<LaidOut> {
+        self.layouts_landed.try_recv().ok()
+    }
+
     /// Cancels every queued job and waits for the running ones to end.
     pub fn shut_down(&mut self) {
         self.closing.store(true, Ordering::Release);
         self.jobs = None;
+        self.layouts = None;
         for worker in self.workers.drain(..) {
             // A build that panicked was already contained in `run`.
             let _ = worker.join();
@@ -387,14 +451,14 @@ fn work(
 fn run(builder: &dyn Builder, job: &Job) -> Option<Built> {
     let (key, generation, genome, px) = (&job.key, job.generation, &*job.genome, job.texture_px);
     let output = panic::catch_unwind(AssertUnwindSafe(|| match job.task {
-        Work::Build { mood } => Output::Robot(Box::new(builder.build(&BuildRequest {
+        Work::Build { mood } => Some(Output::Robot(Box::new(builder.build(&BuildRequest {
             key,
             generation,
             genome,
             mood,
             texture_px: px,
-        }))),
-        Work::Faces { mood } => Output::Faces {
+        })))),
+        Work::Faces { mood } => Some(Output::Faces {
             mood,
             pixels: builder.face_set(&FaceRequest {
                 key,
@@ -403,8 +467,8 @@ fn run(builder: &dyn Builder, job: &Job) -> Option<Built> {
                 mood,
                 texture_px: px,
             }),
-        },
-        Work::Layers { moods } => Output::Layers {
+        }),
+        Work::Layers { moods } => Some(Output::Layers {
             pixels: builder.layers(&LayersRequest {
                 key,
                 generation,
@@ -412,13 +476,83 @@ fn run(builder: &dyn Builder, job: &Job) -> Option<Built> {
                 moods,
                 texture_px: px,
             }),
-        },
+        }),
+        // Layouts run on their own queue, never as a job.
+        Work::Layout => None,
     }))
-    .ok()?;
+    .ok()??;
     Some(Built {
         key: job.key.clone(),
         generation: job.generation,
         texture_px: job.texture_px,
         output,
     })
+}
+
+/// What the builder's hooks are told of layout job `job`.
+fn layout_info(job: u64) -> JobInfo<'static> {
+    JobInfo {
+        key: "",
+        generation: job,
+        work: Work::Layout,
+        texture_px: 0,
+    }
+}
+
+/// Tells the builder how layout job `job` ended once its result waits in
+/// the stage's queue: landed when it made a placement, dropped when not.
+fn tell(builder: &dyn Builder, job: u64, placed: bool) {
+    if placed {
+        builder.landed(&layout_info(job));
+    } else {
+        builder.dropped(&layout_info(job));
+    }
+}
+
+/// The layout thread's loop: take a job, skip it if closing, lay it out,
+/// and tell the builder how each ended. Only one job is ever waiting or
+/// running, as the stage starts the next once the last has landed.
+fn lay_out_all(
+    builder: &dyn Builder,
+    queue: &mpsc::Receiver<LayoutJob>,
+    laid_out: &mpsc::Sender<LaidOut>,
+    closing: &AtomicBool,
+) {
+    while let Ok(job) = queue.recv() {
+        if closing.load(Ordering::Acquire) {
+            builder.dropped(&layout_info(job.job));
+            continue;
+        }
+        let done = lay_out(builder, job);
+        let (number, placed) = (done.job, done.plaza.is_some());
+        if laid_out.send(done).is_err() {
+            builder.dropped(&layout_info(number));
+            return;
+        }
+        tell(builder, number, placed);
+    }
+}
+
+/// Lays out one job: each robot's footprint, then [`Builder::layout`]. A
+/// layout that panics, or gives another number of places than robots,
+/// yields no placement, and the stage keeps the layout it has.
+fn lay_out(builder: &dyn Builder, job: LayoutJob) -> LaidOut {
+    let placed = panic::catch_unwind(AssertUnwindSafe(|| {
+        let prints: Vec<Footprint> = job.bodies.iter().map(|r| rest_footprint(r)).collect();
+        builder.layout(&LayoutRequest {
+            job: job.job,
+            robots: &job.robots,
+            prints: &prints,
+            width_px: job.width_px,
+            height_px: job.height_px,
+        })
+    }))
+    .ok()
+    .filter(|placed| placed.offsets.len() == job.robots.len());
+    LaidOut {
+        job: job.job,
+        aspect: job.aspect,
+        robots: job.robots,
+        plaza: placed,
+    }
 }

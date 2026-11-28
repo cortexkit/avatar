@@ -153,9 +153,10 @@ fn a_removed_key_vanishes_at_the_next_frame() {
     assert!(h.fake.retired().iter().any(|r| r.generation == a));
     assert_eq!(h.fake.resident().len(), 1);
 
-    // A drawn key whose new row is skipped is removed too.
+    // A drawn key whose new row is skipped is removed too. The key comes
+    // back as a new robot, which the plaza shows once a layout places it.
     h.stage.set_creatures(&[spec("a", 1), spec("b", 2)]);
-    h.frame().unwrap();
+    h.until_drawn(&["a", "b"]);
     assert_eq!(h.last().unwrap().keys(), ["a", "b"]);
     let mut bad = spec("a", 1);
     bad.avatar_type = "creature.unknown".into();
@@ -203,7 +204,8 @@ fn each_key_keeps_its_valid_row_and_reports_the_other_once() {
         h.stage.set_creatures(&batch);
         h.frame().unwrap();
         let time = h.t;
-        h.frame().unwrap();
+        // A new spec's robot shows once a plaza layout places it.
+        h.until_latest_drawn("a");
         let item_generation = h.drawn_generation("a").unwrap();
         let call = h
             .builder
@@ -254,7 +256,8 @@ fn ready_comes_again_after_replacement_and_after_resume() {
         Some(Event::Ready { key, time }) if key == "a" && *time == h.t
     ));
     h.stage.set_creatures(&[spec("a", 2)]);
-    h.frame().unwrap();
+    // The replacement shows once a plaza layout places it.
+    h.until_latest_drawn("a");
     assert_eq!(h.readies("a"), 2);
     h.stage.pause();
     assert_eq!(h.frame(), Err(avatar_3d_stage::RenderStatus::Paused));
