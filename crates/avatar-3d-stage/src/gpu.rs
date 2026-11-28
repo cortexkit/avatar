@@ -1,0 +1,654 @@
+//! The wgpu renderer: the stage's frames drawn by [`avatar_3d_wgpu`] onto a
+//! window's or layer's surface, or read back as images.
+//!
+//! [`WgpuRenderer`] implements [`Renderer`] over
+//! [`avatar_3d_wgpu::Renderer`]: robots are uploaded with their pixels taken
+//! ([`avatar_3d_wgpu::Renderer::upload_consuming`]), their resident layers
+//! change without a GPU wait ([`avatar_3d_wgpu::Renderer::restock`]), and a
+//! frame is drawn offscreen, then copied onto the surface or converted to
+//! the image's alpha and read back.
+
+use std::fmt;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
+
+use avatar_3d::robot::Robot;
+use avatar_3d_wgpu::view::View;
+use avatar_3d_wgpu::{
+    target_bytes, transparent_image_bytes, Alpha, Background, GpuRobot, Item, RenderError as Error,
+    Renderer as Gpu, Scene,
+};
+
+use crate::build::StageOptions;
+use crate::renderer::{
+    Failure, Frame, GpuMemory, Image, LayerChange, RenderError, Renderer, Target,
+};
+use crate::stage::{Stage, StageError};
+
+/// A robot uploaded by [`WgpuRenderer`].
+#[derive(Debug)]
+pub struct WgpuRobot {
+    gpu: GpuRobot,
+}
+
+/// Where a [`WgpuRenderer`]'s frames go.
+enum Output {
+    /// Images read back, in this alpha.
+    Image {
+        alpha: Alpha,
+        /// Whether the device is the host's, which the stage cannot make
+        /// again after a loss.
+        host_device: bool,
+    },
+    /// A window's or layer's surface.
+    Surface(Box<Window>),
+}
+
+/// A surface and what drawing on it needs.
+struct Window {
+    instance: wgpu::Instance,
+    surface: wgpu::Surface<'static>,
+    /// The size the surface is configured at; `None` when it must be
+    /// configured before the next frame.
+    configured: Option<(u32, u32)>,
+    /// The texture acquired for the frame being drawn.
+    frame: Option<wgpu::SurfaceTexture>,
+}
+
+/// The bytes the robots uploaded and not given back hold.
+#[derive(Clone, Copy, Debug, Default)]
+struct Held {
+    /// Their array textures, mip levels included.
+    layers: u64,
+    /// Their resident layers, mip levels included.
+    resident: u64,
+    /// Their vertex, index and per-frame buffers.
+    meshes: u64,
+}
+
+impl Held {
+    fn add(&mut self, gpu: &GpuRobot) {
+        self.layers += gpu.texture_bytes;
+        self.resident += gpu.residency().resident_bytes();
+        self.meshes += gpu.geometry_bytes + gpu.frame_bytes;
+    }
+
+    fn remove(&mut self, gpu: &GpuRobot) {
+        self.layers -= gpu.texture_bytes;
+        self.resident -= gpu.residency().resident_bytes();
+        self.meshes -= gpu.geometry_bytes + gpu.frame_bytes;
+    }
+}
+
+/// When the device is to be lost on purpose, for tests.
+const LOSE_NEVER: u8 = 0;
+const LOSE_BEFORE_BEGIN: u8 = 1;
+const LOSE_AFTER_SUBMIT: u8 = 2;
+
+/// Makes a [`WgpuRenderer`] lose its device on purpose, once, so a test
+/// can see how the stage recovers. Not for use outside tests.
+#[doc(hidden)]
+#[derive(Clone, Debug, Default)]
+pub struct DeviceLoss(Arc<AtomicU8>);
+
+impl DeviceLoss {
+    /// Loses the device when the next frame begins, before it acquires
+    /// anything or commits.
+    pub fn before_begin(&self) {
+        self.0.store(LOSE_BEFORE_BEGIN, Ordering::SeqCst);
+    }
+
+    /// Loses the device once the next drawn frame is submitted, before it
+    /// is presented or read back.
+    pub fn after_submit(&self) {
+        self.0.store(LOSE_AFTER_SUBMIT, Ordering::SeqCst);
+    }
+
+    /// Whether the loss is set for `step`; clears it if so.
+    fn take(&self, step: u8) -> bool {
+        self.0
+            .compare_exchange(step, LOSE_NEVER, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+}
+
+/// The stage's renderer on wgpu.
+///
+/// Frames are drawn in linear light into an sRGB target, so a stored texel
+/// is the sRGB encoding of linear colour times coverage. Under
+/// [`Background::Opaque`] every pixel has alpha 255. Under
+/// [`Background::Transparent`] the frame clears to (0, 0, 0, 0) and robots
+/// and their ground shadows carry their coverage as alpha: an image comes
+/// back in the [`Alpha`] chosen at creation, and a surface is set up to
+/// composite premultiplied alpha, so what lies behind it shows through.
+///
+/// GPU times are not measured: [`Renderer::timestamps`] is false, and the
+/// stage's GPU series stays empty.
+///
+/// # A lost device
+///
+/// A renderer that made its own device notices when that device is lost
+/// and reports [`Failure::DeviceLost`]; the stage then has it make a new
+/// device and rebuilds every creature. On a host's device
+/// ([`WgpuRenderer::offscreen_with_device`]) the host keeps the device's
+/// callbacks, so a loss shows as failed frames, and the host makes a new
+/// device and a new stage.
+pub struct WgpuRenderer {
+    gpu: Gpu,
+    background: Background,
+    /// Whether robots' ground shadows are drawn.
+    shadows: bool,
+    output: Output,
+    held: Held,
+    /// The size of the frame targets the renderer holds, if any.
+    targets: Option<(u32, u32)>,
+    /// Whether it also holds the image a transparent frame is converted
+    /// into before read-back.
+    image_target: bool,
+    loss: DeviceLoss,
+}
+
+impl fmt::Debug for WgpuRenderer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WgpuRenderer")
+            .field("adapter", &self.gpu.adapter().name)
+            .field("background", &self.background)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a constructor reports when [`avatar_3d_wgpu::Renderer`] could not
+/// start.
+fn start_error(error: Error) -> StageError {
+    match error {
+        Error::NoAdapter(_) | Error::NoDevice(_) => StageError::NoGraphicsDevice,
+        other => StageError::Surface(other.to_string()),
+    }
+}
+
+/// What the stage is told of an error from drawing.
+fn failure(gpu: &Gpu, error: Error) -> Failure {
+    if gpu.device_lost() || error == Error::DeviceLost {
+        Failure::DeviceLost
+    } else {
+        Failure::Render(RenderError::new(error.to_string()))
+    }
+}
+
+impl WgpuRenderer {
+    fn with(gpu: Gpu, background: Background, output: Output) -> Self {
+        Self {
+            gpu,
+            background,
+            shadows: true,
+            output,
+            held: Held::default(),
+            targets: None,
+            image_target: false,
+            loss: DeviceLoss::default(),
+        }
+    }
+
+    /// A renderer whose frames are read back as images
+    /// ([`Stage::render_to_image`]) in `alpha`, on a device of its own: the
+    /// system's preferred high-performance adapter, or the one the
+    /// `WGPU_BACKEND` environment variable picks. Fails with
+    /// [`StageError::NoGraphicsDevice`] when there is none.
+    pub fn offscreen(background: Background, alpha: Alpha) -> Result<Self, StageError> {
+        let gpu = Gpu::new().map_err(start_error)?;
+        Ok(Self::with(
+            gpu,
+            background,
+            Output::Image {
+                alpha,
+                host_device: false,
+            },
+        ))
+    }
+
+    /// A renderer whose frames are read back as images in `alpha`, drawing
+    /// with the host's own device and queue. The renderer leaves the
+    /// device's lost and error callbacks to the host; after a loss, make a
+    /// new device and a new stage.
+    pub fn offscreen_with_device(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        background: Background,
+        alpha: Alpha,
+    ) -> Self {
+        Self::with(
+            Gpu::from_device(device, queue),
+            background,
+            Output::Image {
+                alpha,
+                host_device: true,
+            },
+        )
+    }
+
+    /// A renderer presenting on `surface`, made by `instance` from a window
+    /// or layer, with a device of its own that can present to it. The
+    /// renderer configures the surface: an sRGB format where the surface
+    /// offers one, its size at each frame, and premultiplied composite
+    /// alpha under a transparent background (opaque otherwise).
+    pub fn with_surface(
+        instance: wgpu::Instance,
+        surface: wgpu::Surface<'static>,
+        background: Background,
+    ) -> Result<Self, StageError> {
+        let gpu = Gpu::for_surface(&instance, &surface).map_err(start_error)?;
+        let window = Window {
+            instance,
+            surface,
+            configured: None,
+            frame: None,
+        };
+        Ok(Self::with(
+            gpu,
+            background,
+            Output::Surface(Box::new(window)),
+        ))
+    }
+
+    /// A renderer presenting on a surface made from a raw window or layer
+    /// handle, such as a `CAMetalLayer`
+    /// ([`wgpu::SurfaceTargetUnsafe::CoreAnimationLayer`]), with an instance
+    /// of its own; as [`WgpuRenderer::with_surface`] otherwise.
+    ///
+    /// # Safety
+    ///
+    /// The handle must be valid to make a surface on, and stay valid until
+    /// the renderer is dropped, as [`wgpu::Instance::create_surface_unsafe`]
+    /// requires.
+    pub unsafe fn with_surface_unsafe(
+        target: wgpu::SurfaceTargetUnsafe,
+        background: Background,
+    ) -> Result<Self, StageError> {
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        // SAFETY: the caller keeps the handle valid for the renderer's life,
+        // which is the surface's.
+        let surface = unsafe { instance.create_surface_unsafe(target) }
+            .map_err(|e| StageError::Surface(e.to_string()))?;
+        Self::with_surface(instance, surface, background)
+    }
+
+    /// The adapter's name and backend.
+    pub fn adapter(&self) -> &wgpu::AdapterInfo {
+        self.gpu.adapter()
+    }
+
+    /// Draws no ground shadows: frames show the robots alone. For tests
+    /// that compare the robots' own pixels with and without the shadows.
+    #[doc(hidden)]
+    pub fn without_shadows(mut self) -> Self {
+        self.shadows = false;
+        self
+    }
+
+    /// The switch that loses the device on purpose. For tests.
+    #[doc(hidden)]
+    pub fn device_loss(&self) -> DeviceLoss {
+        self.loss.clone()
+    }
+
+    /// Fails with [`Failure::DeviceLost`] once the device is lost.
+    fn alive(&self) -> Result<(), Failure> {
+        if self.gpu.device_lost() {
+            Err(Failure::DeviceLost)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Configures the surface at `width` × `height` unless it already is.
+    fn configure(&mut self, width: u32, height: u32) -> Result<(), Failure> {
+        let Output::Surface(window) = &mut self.output else {
+            return Ok(());
+        };
+        if window.configured == Some((width, height)) {
+            return Ok(());
+        }
+        let mode = match self.background {
+            Background::Transparent => wgpu::CompositeAlphaMode::PreMultiplied,
+            Background::Opaque(_) => wgpu::CompositeAlphaMode::Opaque,
+        };
+        self.gpu
+            .configure(&window.surface, width, height, mode)
+            .map_err(|e| failure(&self.gpu, e))?;
+        window.configured = Some((width, height));
+        Ok(())
+    }
+}
+
+impl Renderer for WgpuRenderer {
+    type Robot = WgpuRobot;
+
+    fn target(&self) -> Target {
+        match self.output {
+            Output::Image { .. } => Target::Image,
+            Output::Surface(_) => Target::Surface,
+        }
+    }
+
+    fn timestamps(&self) -> bool {
+        false
+    }
+
+    fn begin(&mut self, width_px: u32, height_px: u32, _scale: f64) -> Result<(), Failure> {
+        if self.loss.take(LOSE_BEFORE_BEGIN) {
+            self.gpu.lose_device();
+        }
+        self.alive()?;
+        self.configure(width_px, height_px)?;
+        let Output::Surface(window) = &mut self.output else {
+            return Ok(());
+        };
+        let acquired = window.surface.get_current_texture();
+        if self.gpu.device_lost() {
+            return Err(Failure::DeviceLost);
+        }
+        match acquired {
+            wgpu::CurrentSurfaceTexture::Success(frame) => {
+                window.frame = Some(frame);
+                Ok(())
+            }
+            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                // Drawn as it is, and set up again for the next frame.
+                window.configured = None;
+                window.frame = Some(frame);
+                Ok(())
+            }
+            // The frame is skipped and the host's next call tries again.
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                Err(Failure::SurfaceLost)
+            }
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                window.configured = None;
+                self.configure(width_px, height_px)?;
+                Err(Failure::SurfaceLost)
+            }
+            wgpu::CurrentSurfaceTexture::Validation => Err(Failure::Render(RenderError::new(
+                "the surface's texture could not be acquired",
+            ))),
+        }
+    }
+
+    fn upload(
+        &mut self,
+        _key: &str,
+        _generation: u64,
+        robot: &mut Robot,
+    ) -> Result<WgpuRobot, Failure> {
+        self.alive()?;
+        let gpu = self.gpu.upload_consuming(robot);
+        self.alive()?;
+        self.held.add(&gpu);
+        Ok(WgpuRobot { gpu })
+    }
+
+    fn set_layers(&mut self, robot: &mut WgpuRobot, change: LayerChange) -> Result<(), Failure> {
+        self.alive()?;
+        // A binding resident before and after at the same edge keeps its
+        // layer, copied on the GPU; the rest come with pixels.
+        let keep: Vec<usize> = change
+            .resident
+            .iter()
+            .copied()
+            .filter(|b| change.fresh.iter().all(|(f, _)| f != b))
+            .collect();
+        self.held.remove(&robot.gpu);
+        self.gpu
+            .restock(&mut robot.gpu, change.edge, &keep, change.fresh);
+        self.held.add(&robot.gpu);
+        self.alive()
+    }
+
+    fn retire(&mut self, robot: WgpuRobot) {
+        self.held.remove(&robot.gpu);
+        self.gpu.retire(robot.gpu);
+    }
+
+    fn submit(&mut self, frame: &Frame<'_, WgpuRobot>) -> Result<(), Failure> {
+        self.alive()?;
+        let aspect = f64::from(frame.width_px) / f64::from(frame.height_px);
+        // A frame without a camera draws no robot, so any camera will do.
+        let (view, robots) = match frame.view {
+            Some(view) => (view, frame.items),
+            None => (
+                View {
+                    eye: [0.0, 0.0, 1.0],
+                    target: [0.0; 3],
+                    up: [0.0, 1.0, 0.0],
+                    fov_y_degrees: 30.0,
+                    aspect,
+                },
+                &[][..],
+            ),
+        };
+        let items: Vec<Item<'_>> = robots
+            .iter()
+            .map(|item| Item {
+                robot: item.robot,
+                gpu: &item.gpu.gpu,
+                pose: item.pose,
+                offset: item.offset,
+            })
+            .collect();
+        let scene = Scene {
+            view,
+            width: frame.width_px,
+            height: frame.height_px,
+            background: self.background,
+            shadows: self.shadows,
+            items: &items,
+        };
+        self.targets = Some((frame.width_px, frame.height_px));
+        match &mut self.output {
+            Output::Image { alpha, .. } => {
+                if self.background == Background::Transparent {
+                    self.image_target = true;
+                }
+                self.gpu
+                    .submit_as(&scene, *alpha)
+                    .map_err(|e| failure(&self.gpu, e))?;
+            }
+            Output::Surface(window) => {
+                let texture = window.frame.take().ok_or_else(|| {
+                    Failure::Render(RenderError::new("no surface texture was acquired"))
+                })?;
+                // Drawn onto the surface's texture and presented with it:
+                // the frame is shown once the GPU has drawn it.
+                self.gpu.present(&scene, texture);
+            }
+        }
+        if self.loss.take(LOSE_AFTER_SUBMIT) {
+            self.gpu.lose_device();
+        }
+        self.alive()
+    }
+
+    fn present(&mut self) -> Result<(), Failure> {
+        self.alive()
+    }
+
+    fn read_back(&mut self) -> Result<Image, Failure> {
+        let image = self.gpu.read_image().map_err(|e| failure(&self.gpu, e))?;
+        Ok(Image {
+            width: image.width,
+            height: image.height,
+            pixels: image.pixels,
+        })
+    }
+
+    fn take_gpu_times(&mut self) -> Vec<f64> {
+        Vec::new()
+    }
+
+    fn release(&mut self) {
+        self.gpu.release_frames();
+        self.targets = None;
+        self.image_target = false;
+        if let Output::Surface(window) = &mut self.output {
+            window.frame = None;
+        }
+    }
+
+    fn recover(&mut self) -> Result<(), Failure> {
+        let gpu = match &mut self.output {
+            Output::Image {
+                host_device: false, ..
+            } => Gpu::new(),
+            Output::Image {
+                host_device: true, ..
+            } => {
+                return Err(Failure::Render(RenderError::new(
+                    "the host's device was lost; make a new device and a new stage",
+                )))
+            }
+            Output::Surface(window) => {
+                window.frame = None;
+                window.configured = None;
+                Gpu::for_surface(&window.instance, &window.surface)
+            }
+        };
+        // Without a device yet, the stage asks again on its next call.
+        self.gpu = gpu.map_err(|_| Failure::DeviceLost)?;
+        self.held = Held::default();
+        self.targets = None;
+        self.image_target = false;
+        Ok(())
+    }
+
+    fn memory(&self) -> GpuMemory {
+        let targets = self.targets.map_or(0, |(w, h)| {
+            target_bytes(w, h)
+                + if self.image_target {
+                    transparent_image_bytes(w, h)
+                } else {
+                    0
+                }
+        });
+        GpuMemory {
+            layers: self.held.layers + self.gpu.retired_bytes(),
+            resident_layers: self.held.resident,
+            targets,
+            meshes: self.held.meshes,
+        }
+    }
+}
+
+impl Stage<WgpuRenderer> {
+    /// A stage whose frames are read back as images
+    /// ([`Stage::render_to_image`]): sRGB RGBA8, rows top first, tightly
+    /// packed, `width_px` × `height_px`, in `alpha` under a transparent
+    /// background. It draws on a device of its own
+    /// ([`WgpuRenderer::offscreen`]) and builds robots on worker threads;
+    /// [`Stage::new`] with a [`WgpuRenderer`] takes other
+    /// [`StageOptions`]. Fails with [`StageError::InvalidArgument`] for a
+    /// scale that is not finite and above 0, before any device is made, and
+    /// with [`StageError::NoGraphicsDevice`] without a GPU adapter.
+    pub fn offscreen(
+        width_px: u32,
+        height_px: u32,
+        scale: f64,
+        background: Background,
+        alpha: Alpha,
+    ) -> Result<Self, StageError> {
+        check_scale(scale)?;
+        let renderer = WgpuRenderer::offscreen(background, alpha)?;
+        Self::new(
+            renderer,
+            width_px,
+            height_px,
+            scale,
+            StageOptions::default(),
+        )
+    }
+
+    /// A stage as [`Stage::offscreen`] makes, drawing with the host's own
+    /// device and queue ([`WgpuRenderer::offscreen_with_device`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn offscreen_with_device(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        width_px: u32,
+        height_px: u32,
+        scale: f64,
+        background: Background,
+        alpha: Alpha,
+    ) -> Result<Self, StageError> {
+        check_scale(scale)?;
+        let renderer = WgpuRenderer::offscreen_with_device(device, queue, background, alpha);
+        Self::new(
+            renderer,
+            width_px,
+            height_px,
+            scale,
+            StageOptions::default(),
+        )
+    }
+
+    /// A stage presenting on `surface`, which `instance` made from a window
+    /// or layer ([`Stage::render_to_surface`]). The stage configures the
+    /// surface itself, at the size of each [`Stage::resize`] on the next
+    /// render call: the host never sets its format, colour space or size.
+    /// Under a transparent background the surface composites premultiplied
+    /// alpha and what lies behind it shows through; under an opaque one it
+    /// is opaque. Fails as [`Stage::offscreen`] does, and with
+    /// [`StageError::Surface`] when the surface cannot be drawn to.
+    pub fn with_surface(
+        instance: wgpu::Instance,
+        surface: wgpu::Surface<'static>,
+        width_px: u32,
+        height_px: u32,
+        scale: f64,
+        background: Background,
+    ) -> Result<Self, StageError> {
+        check_scale(scale)?;
+        let renderer = WgpuRenderer::with_surface(instance, surface, background)?;
+        Self::new(
+            renderer,
+            width_px,
+            height_px,
+            scale,
+            StageOptions::default(),
+        )
+    }
+
+    /// A stage as [`Stage::with_surface`] makes, on a surface made from a
+    /// raw window or layer handle, such as a `CAMetalLayer`
+    /// ([`WgpuRenderer::with_surface_unsafe`]).
+    ///
+    /// # Safety
+    ///
+    /// The handle must be valid to make a surface on, and stay valid until
+    /// the stage is dropped.
+    pub unsafe fn with_surface_unsafe(
+        target: wgpu::SurfaceTargetUnsafe,
+        width_px: u32,
+        height_px: u32,
+        scale: f64,
+        background: Background,
+    ) -> Result<Self, StageError> {
+        check_scale(scale)?;
+        // SAFETY: the caller keeps the handle valid for the stage's life.
+        let renderer = unsafe { WgpuRenderer::with_surface_unsafe(target, background) }?;
+        Self::new(
+            renderer,
+            width_px,
+            height_px,
+            scale,
+            StageOptions::default(),
+        )
+    }
+}
+
+/// Refuses a scale that is not finite and above 0 before a device is made.
+fn check_scale(scale: f64) -> Result<(), StageError> {
+    if scale.is_finite() && scale > 0.0 {
+        Ok(())
+    } else {
+        Err(StageError::InvalidArgument)
+    }
+}

@@ -11,6 +11,7 @@ use avatar_small_robots::Mood;
 
 use crate::build::{Builder, Builds, RobotBuilder, StageOptions};
 use crate::events::Event;
+use crate::memory::MemoryReport;
 use crate::renderer::{Image, RenderError, Renderer, Target};
 use crate::scene::{Command, Core, Lifecycle, SceneCommand, Shared};
 use crate::screen::ScreenAnchor;
@@ -94,12 +95,20 @@ impl std::error::Error for InvalidArgument {}
 pub enum StageError {
     /// The scale is not finite and above 0.
     InvalidArgument,
+    /// No GPU adapter was found, or none would give a device. The crate
+    /// builds and runs without one; only drawing needs it.
+    NoGraphicsDevice,
+    /// The window's or layer's surface could not be made or set up, or the
+    /// adapter cannot present to it.
+    Surface(String),
 }
 
 impl fmt::Display for StageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidArgument => f.write_str("invalid argument"),
+            Self::NoGraphicsDevice => f.write_str("no graphics device"),
+            Self::Surface(m) => write!(f, "the surface: {m}"),
         }
     }
 }
@@ -367,10 +376,14 @@ impl<R: Renderer> Stage<R> {
             return Err(StageError::InvalidArgument);
         }
         let target = renderer.target();
-        let builds = Builds::new(options, builder);
+        let shared = Shared::new();
+        let builds = Builds::new(options, builder, Arc::clone(&shared.memory));
+        let memory = Arc::clone(&shared.memory);
         Ok(Self {
-            shared: Shared::new(),
-            core: Mutex::new(Core::new(renderer, width_px, height_px, scale, builds)),
+            shared,
+            core: Mutex::new(Core::new(
+                renderer, width_px, height_px, scale, builds, memory,
+            )),
             target,
             rendering: AtomicBool::new(false),
             pause_waiting: AtomicBool::new(false),
@@ -561,6 +574,22 @@ impl<R: Renderer> Stage<R> {
     /// The statistics the latest presented or read-back frame published.
     pub fn frame_stats(&self) -> FrameStats {
         self.shared.snapshot.load().stats
+    }
+
+    /// What the stage holds in memory now, and the most it has held since
+    /// it was made or [`Stage::reset_memory_peaks`] was last called: GPU
+    /// memory by kind, as the renderer counts it, and the texture pixels
+    /// held on the CPU. A diagnostic for measurements, outside the C
+    /// boundary; like the other reads, it never waits.
+    pub fn memory_report(&self) -> MemoryReport {
+        self.shared.memory.report()
+    }
+
+    /// Starts a new window for [`Stage::memory_report`]'s peaks: each peak
+    /// becomes its figure now, so a peak reached before this call is not
+    /// reported after it. Never waits.
+    pub fn reset_memory_peaks(&self) {
+        self.shared.memory.reset_peaks();
     }
 
     /// Draws a frame at `target_time` and presents it on the surface.

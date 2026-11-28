@@ -225,6 +225,9 @@ impl Renderer {
     /// When the setup reports another mode, the window does not show
     /// through, so draw an opaque background.
     ///
+    /// A renderer on a host's device ([`Renderer::from_device`]) has no
+    /// adapter to ask what the surface supports, and fails here.
+    ///
     /// Frames are presented in step with the display's refresh, so
     /// [`Renderer::present`] paces a loop that draws as fast as it can to
     /// the display.
@@ -235,7 +238,12 @@ impl Renderer {
         height: u32,
         alpha_mode: wgpu::CompositeAlphaMode,
     ) -> Result<SurfaceSetup, RenderError> {
-        let caps = surface.get_capabilities(&self.adapter);
+        let adapter = self.adapter.as_ref().ok_or_else(|| {
+            RenderError::Surface(
+                "a renderer on a host's device has no adapter to present with".to_owned(),
+            )
+        })?;
+        let caps = surface.get_capabilities(adapter);
         let format = caps
             .formats
             .iter()

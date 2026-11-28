@@ -248,6 +248,19 @@ impl Faces {
         self.edge
     }
 
+    /// The bytes of the pixels landed and not uploaded yet: face sets at
+    /// the current edge, and the layers of a move to a new edge.
+    pub fn cpu_bytes(&self) -> u64 {
+        fn bytes(pixels: &Pixels) -> u64 {
+            pixels.iter().map(|(_, p)| p.len() as u64).sum()
+        }
+        let landed: u64 = self.landed.iter().map(|(_, p)| bytes(p)).sum();
+        let change = self.change.as_ref().map_or(0, |c| {
+            c.base.as_ref().map_or(0, bytes) + c.extra.iter().map(|(_, p)| bytes(p)).sum::<u64>()
+        });
+        landed + change
+    }
+
     /// The mood the head and stalk eyes show.
     pub fn drawn(&self) -> Mood {
         self.drawn

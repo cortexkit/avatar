@@ -67,8 +67,11 @@ mod camera;
 mod clock;
 mod events;
 mod faces;
+#[cfg(feature = "gpu")]
+mod gpu;
 mod held;
 mod layout;
+mod memory;
 mod renderer;
 mod scene;
 mod screen;
@@ -78,6 +81,8 @@ mod stats;
 
 pub use avatar_3d_wgpu::plaza::{Footprint, Plaza};
 pub use avatar_3d_wgpu::view::View;
+#[cfg(feature = "gpu")]
+pub use avatar_3d_wgpu::{Alpha, Background};
 pub use build::{
     BuildMode, BuildRequest, Builder, FaceRequest, JobInfo, LayersRequest, RobotBuilder,
     StageOptions, Work,
@@ -88,9 +93,18 @@ pub use events::{CommandKind, Event, EVENT_CAPACITY};
 pub use faces::{
     edge_target, FIRST_EDGE, HOLD_AT_MOST, LATE_AFTER, RELEASE_AFTER, SHRINK_AFTER, SHUT,
 };
+#[cfg(feature = "gpu")]
+pub use gpu::{DeviceLoss, WgpuRenderer, WgpuRobot};
 pub use layout::{rest_footprint, LayoutRequest, LAYOUT_INTERVAL};
-pub use renderer::{DrawItem, Failure, Frame, Image, LayerChange, RenderError, Renderer, Target};
+pub use memory::{Gauge, MemoryReport};
+pub use renderer::{
+    DrawItem, Failure, Frame, GpuMemory, Image, LayerChange, RenderError, Renderer, Target,
+};
 pub use screen::{ScreenAnchor, ANCHOR_NAMES};
 pub use spec::{CreatureSpec, SkipReason, SMALL_ROBOTS, SMALL_ROBOTS_VERSION};
 pub use stage::{InvalidArgument, RenderStatus, Stage, StageError, StageView};
 pub use stats::{FrameStats, Series, Times, STATS_WINDOW};
+/// The wgpu the stage draws with, for the instance, surface, device and
+/// queue a host hands it: the 30.0 series, the one copy a build links.
+#[cfg(feature = "gpu")]
+pub use wgpu;

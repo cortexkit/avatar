@@ -428,11 +428,13 @@ name = "cortexkit-avatar-3d-stage"
 version = "0.1.0"
 dependencies = [
  "arc-swap",
+ "blake3",
  "cortexkit-avatar",
  "cortexkit-avatar-3d",
  "cortexkit-avatar-3d-wgpu",
  "cortexkit-avatar-small-robots",
  "crossbeam-queue",
+ "wgpu",
 ]
 
 [[package]]

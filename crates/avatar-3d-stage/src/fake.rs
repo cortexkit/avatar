@@ -15,7 +15,7 @@ use avatar_3d_wgpu::view::View;
 use avatar_small_robots::Mood;
 
 use crate::faces::SHUT;
-use crate::renderer::{Failure, Frame, Image, LayerChange, Renderer, Target};
+use crate::renderer::{Failure, Frame, GpuMemory, Image, LayerChange, Renderer, Target};
 
 /// The bytes the fake counts for each uploaded robot, besides its texture
 /// layers.
@@ -142,6 +142,10 @@ struct Log {
     layer_changes: Vec<FakeLayerChange>,
     /// The frame targets' size, from the first frame after a release.
     targets: Option<(u32, u32)>,
+    /// The bytes of layers replaced or given back since the latest frame
+    /// began, which a GPU could still be reading: the fake frees them when
+    /// the next frame begins.
+    retired_bytes: u64,
     releases: usize,
     recoveries: usize,
     faults: Vec<(Step, Failure)>,
@@ -152,13 +156,23 @@ struct Log {
 }
 
 impl Log {
-    /// [`FAKE_ROBOT_BYTES`] and the layers' bytes per resident robot, and 8
-    /// bytes per pixel of the frame targets.
+    /// What the fake counts: per resident robot [`FAKE_ROBOT_BYTES`] of
+    /// meshes and its layers' bytes, layers replaced or given back since
+    /// the latest frame began, and 8 bytes per pixel of the frame targets.
+    fn memory(&self) -> GpuMemory {
+        let resident_layers = self.layer_bytes();
+        GpuMemory {
+            layers: resident_layers + self.retired_bytes,
+            resident_layers,
+            targets: self
+                .targets
+                .map_or(0, |(w, h)| 8 * u64::from(w) * u64::from(h)),
+            meshes: self.resident.len() as u64 * FAKE_ROBOT_BYTES,
+        }
+    }
+
     fn memory_bytes(&self) -> u64 {
-        let targets = self
-            .targets
-            .map_or(0, |(w, h)| 8 * u64::from(w) * u64::from(h));
-        self.resident.len() as u64 * FAKE_ROBOT_BYTES + self.layer_bytes() + targets
+        self.memory().total()
     }
 
     fn layer_bytes(&self) -> u64 {
@@ -310,6 +324,8 @@ impl Renderer for FakeRenderer {
         let mut log = self.shared.log();
         log.fault(Step::Begin)?;
         log.targets = Some((width_px, height_px));
+        // The frames that could read the layers retired so far are done.
+        log.retired_bytes = 0;
         Ok(())
     }
 
@@ -378,6 +394,9 @@ impl Renderer for FakeRenderer {
             layers: layers.clone(),
             fresh: change.fresh.iter().map(|(i, _)| *i).collect(),
         });
+        // The layers are packed anew, and the old ones wait for the frames
+        // that may still read them.
+        log.retired_bytes += before.bytes();
         log.layers.insert(id, layers);
         Ok(())
     }
@@ -385,7 +404,9 @@ impl Renderer for FakeRenderer {
     fn retire(&mut self, robot: FakeRobot) {
         let mut log = self.shared.log();
         log.resident.retain(|r| *r != robot);
-        log.layers.remove(&(robot.key.clone(), robot.generation));
+        if let Some(layers) = log.layers.remove(&(robot.key.clone(), robot.generation)) {
+            log.retired_bytes += layers.bytes();
+        }
         log.retired.push(robot);
     }
 
@@ -460,6 +481,7 @@ impl Renderer for FakeRenderer {
         log.resident.clear();
         log.layers.clear();
         log.targets = None;
+        log.retired_bytes = 0;
         log.releases += 1;
     }
 
@@ -469,13 +491,14 @@ impl Renderer for FakeRenderer {
         log.resident.clear();
         log.layers.clear();
         log.targets = None;
+        log.retired_bytes = 0;
         log.gpu_pending = None;
         log.recoveries += 1;
         Ok(())
     }
 
-    fn memory_bytes(&self) -> u64 {
-        self.shared.log().memory_bytes()
+    fn memory(&self) -> GpuMemory {
+        self.shared.log().memory()
     }
 }
 
@@ -539,11 +562,16 @@ impl FakeControl {
         self.shared.log().recoveries
     }
 
-    /// The memory the fake counts: [`FAKE_ROBOT_BYTES`] and the layers'
-    /// bytes per resident robot, and 8 bytes per pixel of the frame
-    /// targets.
+    /// The memory the fake counts: per resident robot [`FAKE_ROBOT_BYTES`]
+    /// and its layers' bytes, the layers replaced or given back since the
+    /// latest frame began, and 8 bytes per pixel of the frame targets.
     pub fn memory_bytes(&self) -> u64 {
         self.shared.log().memory_bytes()
+    }
+
+    /// The memory the fake counts, by kind.
+    pub fn memory(&self) -> GpuMemory {
+        self.shared.log().memory()
     }
 
     /// Makes the next call at `step` fail with `failure`, once.

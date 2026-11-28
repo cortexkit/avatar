@@ -7,6 +7,7 @@ pub use surface::SurfaceSetup;
 
 use std::borrow::Cow;
 use std::fmt;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 
@@ -36,6 +37,9 @@ pub enum RenderError {
     Wait(String),
     /// A window's surface cannot be drawn to.
     Surface(String),
+    /// The GPU device was lost ([`Renderer::device_lost`]). Nothing it
+    /// holds can be used again; a new renderer has to be made.
+    DeviceLost,
 }
 
 impl fmt::Display for RenderError {
@@ -46,6 +50,7 @@ impl fmt::Display for RenderError {
             Self::Readback(m) => write!(f, "readback failed: {m}"),
             Self::Wait(m) => write!(f, "waiting for the GPU failed: {m}"),
             Self::Surface(m) => write!(f, "the window's surface: {m}"),
+            Self::DeviceLost => f.write_str("the GPU device was lost"),
         }
     }
 }
@@ -126,8 +131,19 @@ pub struct Scene<'a> {
 
 /// The offscreen renderer: one device, its pipelines, and the frame targets
 /// of the last size drawn.
+///
+/// # A lost device
+///
+/// A renderer that made its own device ([`Renderer::new`],
+/// [`Renderer::for_surface`]) watches it: when the device is lost, wgpu's
+/// errors from then on are recorded instead of panicking,
+/// [`Renderer::device_lost`] turns true, and the calls that report errors
+/// return [`RenderError::DeviceLost`]. A renderer on a host's device
+/// ([`Renderer::from_device`]) leaves the device's callbacks to the host.
 pub struct Renderer {
-    adapter: wgpu::Adapter,
+    /// The adapter the device came from; `None` on a host's device, which
+    /// then cannot configure a surface.
+    adapter: Option<wgpu::Adapter>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     info: wgpu::AdapterInfo,
@@ -146,6 +162,12 @@ pub struct Renderer {
     retired: Mutex<Vec<Retired>>,
     /// The bytes of the textures in `retired`.
     retired_bytes: AtomicU64,
+    /// Set once the device is lost, by wgpu's device-lost callback or
+    /// [`Renderer::lose_device`].
+    lost: Arc<AtomicBool>,
+    /// Set by [`Renderer::submit_as`] until [`Renderer::read_image`] reads
+    /// that frame back.
+    image_waiting: AtomicBool,
 }
 
 /// A robot array texture no later frame samples, which the GPU may still be
@@ -376,7 +398,21 @@ impl Renderer {
             ..Default::default()
         }))
         .map_err(|e| RenderError::NoDevice(e.to_string()))?;
-        Ok(Self::with_device(adapter, device, queue))
+        let lost = Arc::new(AtomicBool::new(false));
+        watch(&device, &lost);
+        Ok(Self::with_device(Some(adapter), device, queue, lost))
+    }
+
+    /// Starts a renderer on a device and queue the host made, so it draws
+    /// with the host's GPU and its frames can stay there. The renderer
+    /// sets no device-lost callback or error handler on the device, so the
+    /// host keeps its own: a renderer made here never reports
+    /// [`Renderer::device_lost`], and the host learns of a loss from its
+    /// own callback. It has no adapter, so it cannot configure a surface
+    /// ([`Renderer::configure`]). Timestamp queries time frames when the
+    /// device was made with [`wgpu::Features::TIMESTAMP_QUERY`].
+    pub fn from_device(device: wgpu::Device, queue: wgpu::Queue) -> Self {
+        Self::with_device(None, device, queue, Arc::new(AtomicBool::new(false)))
     }
 
     /// The adapter's name and backend.
@@ -390,8 +426,29 @@ impl Renderer {
         self.timer.is_some()
     }
 
-    fn with_device(adapter: wgpu::Adapter, device: wgpu::Device, queue: wgpu::Queue) -> Self {
-        let info = adapter.get_info();
+    /// Whether the device is lost: the driver reset or removed it, it ran
+    /// out of memory, or [`Renderer::lose_device`] destroyed it. Nothing
+    /// the renderer holds can be drawn again; make a new renderer and
+    /// upload the robots again.
+    pub fn device_lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
+    }
+
+    /// Destroys the device, as a driver reset would lose it, so a test can
+    /// see how a lost device is reported. Not for use outside tests.
+    #[doc(hidden)]
+    pub fn lose_device(&self) {
+        self.lost.store(true, Ordering::Release);
+        self.device.destroy();
+    }
+
+    fn with_device(
+        adapter: Option<wgpu::Adapter>,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        lost: Arc<AtomicBool>,
+    ) -> Self {
+        let info = device.adapter_info();
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("robots"),
             source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(SHADER)),
@@ -622,6 +679,8 @@ impl Renderer {
             blit: Mutex::new(None),
             retired: Mutex::new(Vec::new()),
             retired_bytes: AtomicU64::new(0),
+            lost,
+            image_waiting: AtomicBool::new(false),
         }
     }
 
@@ -1009,6 +1068,59 @@ impl Renderer {
         self.read_back(targets.as_ref().expect("the frame targets were just made"))
     }
 
+    /// Draws a scene for [`Renderer::read_image`] to read back, with its
+    /// colour in the form `alpha` names, and returns once the frame is
+    /// submitted: [`Renderer::render_as`] in two steps, so the time the
+    /// CPU takes to draw a frame and the time it waits for its pixels can
+    /// be told apart. A frame submitted and not read back is replaced by
+    /// the next.
+    ///
+    /// # Panics
+    ///
+    /// As [`Renderer::render`].
+    pub fn submit_as(&self, scene: &Scene<'_>, alpha: Alpha) -> Result<(), RenderError> {
+        if self.device_lost() {
+            return Err(RenderError::DeviceLost);
+        }
+        drop(self.submit(scene, Purpose::Image(alpha)));
+        self.image_waiting.store(true, Ordering::Release);
+        if self.device_lost() {
+            return Err(RenderError::DeviceLost);
+        }
+        Ok(())
+    }
+
+    /// Waits for the frame [`Renderer::submit_as`] submitted and reads it
+    /// back. Fails when no frame waits to be read, or it already was.
+    pub fn read_image(&self) -> Result<Image, RenderError> {
+        if !self.image_waiting.swap(false, Ordering::AcqRel) {
+            return Err(RenderError::Readback(
+                "no frame waits to be read back".to_owned(),
+            ));
+        }
+        let targets = self.targets.lock().expect("the frame targets lock");
+        let targets = targets
+            .as_ref()
+            .ok_or_else(|| RenderError::Readback("the frame targets were released".to_owned()))?;
+        self.read_back(targets)
+    }
+
+    /// Frees the frame targets, and stops holding the robot textures
+    /// retired so far, without waiting for the GPU: wgpu itself keeps
+    /// what a frame still in flight uses until that frame is done, then
+    /// frees it. [`Renderer::retired_bytes`] is 0 after the call. The next
+    /// frame makes its targets again; a frame submitted with
+    /// [`Renderer::submit_as`] and not read back can no longer be.
+    pub fn release_frames(&self) {
+        *self.targets.lock().expect("the frame targets lock") = None;
+        self.image_waiting.store(false, Ordering::Release);
+        let retired = std::mem::take(&mut *self.retired.lock().expect("the retired textures lock"));
+        for r in retired {
+            drop(r.texture);
+            self.retired_bytes.fetch_sub(r.bytes, Ordering::AcqRel);
+        }
+    }
+
     /// Draws a scene without reading it back, and returns as soon as the
     /// frame is submitted, so the CPU's share of a frame can be timed apart
     /// from the GPU's. [`Submitted::wait`] then waits for the GPU and gives
@@ -1035,10 +1147,25 @@ impl Renderer {
 
     /// Waits until the GPU has finished everything submitted.
     fn wait_idle(&self) -> Result<(), RenderError> {
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map(drop)
-            .map_err(|e| RenderError::Wait(e.to_string()))
+        self.poll_wait(RenderError::Wait)
+    }
+
+    /// Waits until the GPU has finished everything submitted; a failed wait
+    /// is reported with `failed`, or as [`RenderError::DeviceLost`] when
+    /// the device is lost.
+    fn poll_wait(&self, failed: fn(String) -> RenderError) -> Result<(), RenderError> {
+        // wgpu panics when a wait finds the device lost, after its lost
+        // callback has recorded the loss; that panic is reported as the
+        // loss. Any other panic goes on as it would have.
+        let polled = panic::catch_unwind(AssertUnwindSafe(|| {
+            self.device.poll(wgpu::PollType::wait_indefinitely())
+        }));
+        match polled {
+            _ if self.device_lost() => Err(RenderError::DeviceLost),
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(e)) => Err(failed(e.to_string())),
+            Err(panic) => panic::resume_unwind(panic),
+        }
     }
 
     /// Writes a scene's per-frame buffers, records its pass and submits it:
@@ -1354,12 +1481,15 @@ impl Renderer {
             // The receiver waits below, so the send cannot fail.
             let _ = tx.send(r);
         });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| RenderError::Readback(e.to_string()))?;
-        rx.recv()
+        self.poll_wait(RenderError::Readback)?;
+        let mapped = rx
+            .recv()
             .map_err(|e| RenderError::Readback(e.to_string()))?
-            .map_err(|e| RenderError::Readback(e.to_string()))?;
+            .map_err(|e| RenderError::Readback(e.to_string()));
+        if mapped.is_err() && self.device_lost() {
+            return Err(RenderError::DeviceLost);
+        }
+        mapped?;
         let mut pixels = Vec::with_capacity((4 * targets.width * targets.height) as usize);
         {
             let data = slice
@@ -1376,6 +1506,24 @@ impl Renderer {
             pixels,
         })
     }
+}
+
+/// Records in `lost` when `device` is lost, and keeps the errors wgpu
+/// reports for a lost device from panicking.
+fn watch(device: &wgpu::Device, lost: &Arc<AtomicBool>) {
+    let flag = Arc::clone(lost);
+    device.set_device_lost_callback(move |_, _| flag.store(true, Ordering::Release));
+    let flag = Arc::clone(lost);
+    device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+        // Every call on a lost device fails. The loss is recorded, and the
+        // next call that reports errors returns it.
+        if flag.load(Ordering::Acquire) {
+            return;
+        }
+        // Any other error is a bug in the renderer, which wgpu's own
+        // handler would turn into a panic too.
+        panic!("wgpu error: {error}");
+    }));
 }
 
 /// A robot's vertices and indices as the robot pipeline reads them.

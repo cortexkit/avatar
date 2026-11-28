@@ -22,6 +22,7 @@ use crate::events::{CommandKind, Event, EventQueue};
 use crate::faces::{edge_target, Ask, Faces, FIRST_EDGE};
 use crate::held::{FaceCommand, Held};
 use crate::layout::Layouts;
+use crate::memory::Memory;
 use crate::renderer::{DrawItem, Failure, Frame, Image, Renderer, Target};
 use crate::screen::{Drawn, HitShape, Projection, Screen};
 use crate::spec::Cast;
@@ -91,6 +92,8 @@ pub(crate) struct Shared {
     /// [`crate::Stage::resume`] when called, so reads show no creature
     /// from the moment the host pauses.
     pub paused: AtomicBool,
+    /// What the stage holds in memory, for [`crate::Stage::memory_report`].
+    pub memory: Arc<Memory>,
 }
 
 impl Shared {
@@ -100,6 +103,7 @@ impl Shared {
             events: EventQueue::new(),
             snapshot: ArcSwap::from_pointee(Snapshot::default()),
             paused: AtomicBool::new(false),
+            memory: Arc::default(),
         }
     }
 }
@@ -261,13 +265,22 @@ pub(crate) struct Core<R: Renderer> {
     held_face_commands: u64,
     /// Drawn moods switched off a blink since creation.
     late_face_switches: u64,
+    /// Where each change to what the renderer holds is recorded.
+    memory: Arc<Memory>,
     /// Dropped last, so destroying the stage waits for running builds
     /// after everything else is gone.
     builds: Builds,
 }
 
 impl<R: Renderer> Core<R> {
-    pub fn new(renderer: R, width_px: u32, height_px: u32, scale: f64, builds: Builds) -> Self {
+    pub fn new(
+        renderer: R,
+        width_px: u32,
+        height_px: u32,
+        scale: f64,
+        builds: Builds,
+        memory: Arc<Memory>,
+    ) -> Self {
         Self {
             renderer,
             clock: Clock::default(),
@@ -292,6 +305,7 @@ impl<R: Renderer> Core<R> {
             frames_dropped: 0,
             held_face_commands: 0,
             late_face_switches: 0,
+            memory,
             builds,
         }
     }
@@ -321,11 +335,13 @@ impl<R: Renderer> Core<R> {
             self.renderer.recover().map_err(|f| self.failed(f))?;
             self.device_lost = false;
             self.drop_robots(false);
+            self.sample_memory();
         }
         self.renderer
             .begin(self.width_px, self.height_px, self.scale)
             .map_err(|f| self.failed(f))?;
         self.released = false;
+        self.sample_memory();
 
         // The commit point: from here the frame's commands, stage time,
         // actor states and clock reference stand, whatever happens to the
@@ -431,6 +447,7 @@ impl<R: Renderer> Core<R> {
         let submitted = self.renderer.submit(&frame);
         drop(items);
         drop(bodies);
+        self.sample_memory();
         submitted.map_err(|f| self.failed(f))?;
         let cpu = entry.elapsed().as_secs_f64();
 
@@ -506,6 +523,7 @@ impl<R: Renderer> Core<R> {
         self.renderer.release();
         self.released = true;
         self.screen = Arc::default();
+        self.sample_memory();
         self.publish(shared);
     }
 
@@ -740,10 +758,12 @@ impl<R: Renderer> Core<R> {
                     if let Some(old) = creature.landed.replace(landed) {
                         retire(&mut self.renderer, old);
                     }
+                    self.sample_memory();
                 }
                 Err(failure) => {
                     // Asked for again by the next drawn frame.
                     creature.wanted = None;
+                    self.sample_memory();
                     return Err(self.failed(failure));
                 }
             }
@@ -774,7 +794,11 @@ impl<R: Renderer> Core<R> {
                     continue;
                 };
                 let (change, kept) = plan.split();
-                match self.renderer.set_layers(&mut body.gpu, change) {
+                let changed = self.renderer.set_layers(&mut body.gpu, change);
+                // Sampled after each change, as the old layers of one robot
+                // may be freed while the next is changed.
+                self.memory.sample_gpu(self.renderer.memory());
+                match changed {
                     Ok(()) => body.faces.commit(kept, t),
                     Err(f) => {
                         body.faces.refused();
@@ -784,6 +808,7 @@ impl<R: Renderer> Core<R> {
                 }
             }
         }
+        self.sample_memory();
         match failure {
             Some(f) => Err(self.failed(f)),
             None => Ok(()),
@@ -823,6 +848,7 @@ impl<R: Renderer> Core<R> {
                 retire(&mut self.renderer, old.body);
             }
         }
+        self.sample_memory();
     }
 
     /// Gives each key's held commands that are due on the frame at `t` to
@@ -1022,6 +1048,28 @@ impl<R: Renderer> Core<R> {
         }
     }
 
+    /// Records what the renderer holds now, and the texture pixels the
+    /// stage's robots and their landed face sets hold on the CPU.
+    fn sample_memory(&self) {
+        let mut robot_pixels = 0;
+        let mut stage_pixels = 0;
+        for creature in self.creatures.values() {
+            let shown = creature.shown.as_ref().map(|s| &s.body);
+            for body in shown.into_iter().chain(creature.landed.as_ref()) {
+                robot_pixels += body
+                    .robot
+                    .textures
+                    .iter()
+                    .filter_map(|t| t.pixels.as_ref())
+                    .map(|p| p.len() as u64)
+                    .sum::<u64>();
+                stage_pixels += body.faces.cpu_bytes();
+            }
+        }
+        self.memory
+            .sample(self.renderer.memory(), robot_pixels, stage_pixels);
+    }
+
     fn publish(&self, shared: &Shared) {
         shared.snapshot.store(Arc::new(Snapshot {
             stats: FrameStats {
@@ -1092,10 +1140,10 @@ mod tests {
             build: BuildMode::Inline,
             build_threads: 1,
         };
-        let builds = Builds::new(options, Arc::new(StandIn));
-        let (renderer, _) = FakeRenderer::new(Target::Image, false);
-        let mut core = Core::new(renderer, 64, 48, 1.0, builds);
         let shared = Shared::new();
+        let builds = Builds::new(options, Arc::new(StandIn), Arc::clone(&shared.memory));
+        let (renderer, _) = FakeRenderer::new(Target::Image, false);
+        let mut core = Core::new(renderer, 64, 48, 1.0, builds, Arc::clone(&shared.memory));
         let cast = spec::check(&[CreatureSpec::small_robot("a", vec![7; GENOME_LEN])]);
         shared
             .commands

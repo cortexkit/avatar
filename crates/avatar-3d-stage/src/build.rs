@@ -11,6 +11,7 @@ use avatar_3d_wgpu::plaza::{Footprint, Plaza};
 use avatar_small_robots::{Mood, GENOME_LEN};
 
 use crate::layout::{rest_footprint, LaidOut, LayoutJob, LayoutRequest};
+use crate::memory::Memory;
 
 /// Where robots are built.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -273,6 +274,45 @@ pub(crate) struct Built {
     pub output: Output,
 }
 
+impl Built {
+    /// The bytes of texture pixels it carries.
+    fn pixel_bytes(&self) -> u64 {
+        let sum = |pixels: &[(usize, Vec<u8>)]| pixels.iter().map(|(_, p)| p.len() as u64).sum();
+        match &self.output {
+            Output::Robot(robot) => robot
+                .textures
+                .iter()
+                .filter_map(|t| t.pixels.as_ref())
+                .map(|p| p.len() as u64)
+                .sum(),
+            Output::Faces { pixels, .. } | Output::Layers { pixels } => sum(pixels),
+        }
+    }
+}
+
+/// Where finished jobs go, counting the pixels they carry until the frame
+/// thread takes them.
+#[derive(Clone)]
+struct Finished {
+    sender: mpsc::Sender<Built>,
+    memory: Arc<Memory>,
+}
+
+impl Finished {
+    /// Hands `built` to the frame thread; gives it back when the stage is
+    /// gone.
+    fn send(&self, built: Built) -> Result<(), Built> {
+        let bytes = built.pixel_bytes();
+        // Counted before the frame thread can take it, so the count never
+        // goes below zero.
+        self.memory.worker_sent(bytes);
+        self.sender.send(built).map_err(|mpsc::SendError(built)| {
+            self.memory.worker_taken(bytes);
+            built
+        })
+    }
+}
+
 /// The builds of one stage: the workers, the queue they take jobs from and
 /// the queue finished jobs land in; and the layout thread, with its own
 /// two queues, so a plaza layout never waits behind robots being built.
@@ -280,7 +320,7 @@ pub(crate) struct Builds {
     builder: Arc<dyn Builder>,
     /// Where jobs go; `None` when building inline or once shut down.
     jobs: Option<mpsc::Sender<Job>>,
-    finished: mpsc::Sender<Built>,
+    finished: Finished,
     landed: mpsc::Receiver<Built>,
     /// Where layout jobs go; `None` when laying out inline or once shut
     /// down.
@@ -294,8 +334,11 @@ pub(crate) struct Builds {
 }
 
 impl Builds {
-    pub fn new(options: StageOptions, builder: Arc<dyn Builder>) -> Self {
-        let (finished, landed) = mpsc::channel();
+    /// Builds for a stage run with `options`, counting the pixels of
+    /// finished jobs in `memory`.
+    pub fn new(options: StageOptions, builder: Arc<dyn Builder>, memory: Arc<Memory>) -> Self {
+        let (sender, landed) = mpsc::channel();
+        let finished = Finished { sender, memory };
         let (laid_out, layouts_landed) = mpsc::channel();
         let closing = Arc::new(AtomicBool::new(false));
         let mut builds = Self {
@@ -363,7 +406,9 @@ impl Builds {
 
     /// The next finished job, if one has landed.
     pub fn next_landed(&self) -> Option<Built> {
-        self.landed.try_recv().ok()
+        let built = self.landed.try_recv().ok()?;
+        self.finished.memory.worker_taken(built.pixel_bytes());
+        Some(built)
     }
 
     /// Drops every finished job that has landed.
@@ -420,7 +465,7 @@ impl Drop for Builds {
 fn work(
     builder: &dyn Builder,
     queue: &Mutex<mpsc::Receiver<Job>>,
-    finished: &mpsc::Sender<Built>,
+    finished: &Finished,
     closing: &AtomicBool,
 ) {
     loop {

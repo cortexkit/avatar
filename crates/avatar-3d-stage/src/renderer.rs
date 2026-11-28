@@ -218,6 +218,42 @@ pub trait Renderer: Send + 'static {
     /// again as they are rebuilt.
     fn recover(&mut self) -> Result<(), Failure>;
 
-    /// An estimate of the GPU memory the renderer holds, in bytes.
-    fn memory_bytes(&self) -> u64;
+    /// What the renderer holds on the GPU now, in bytes.
+    fn memory(&self) -> GpuMemory;
+
+    /// An estimate of the GPU memory the renderer holds, in bytes: the sum
+    /// of [`Renderer::memory`].
+    fn memory_bytes(&self) -> u64 {
+        self.memory().total()
+    }
+}
+
+/// What a renderer holds on the GPU, in bytes, as [`Renderer::memory`]
+/// estimates it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GpuMemory {
+    /// Robot layer storage: each robot's array texture of resident layers
+    /// with every mip level, from its allocation until it is freed. A
+    /// texture replaced or given back counts until the GPU has finished
+    /// the frames that may read it, so while a robot's layers are packed
+    /// anew the old and new textures both count.
+    pub layers: u64,
+    /// The resident layers alone, every mip level included: `layers` less
+    /// the textures waiting to be freed and the one empty layer a robot
+    /// with no resident texture still takes.
+    pub resident_layers: u64,
+    /// The frame targets: multisampled colour and depth, the resolved
+    /// frame, and the read-back buffer and image.
+    pub targets: u64,
+    /// Each robot's vertex and index buffers and the buffers rewritten
+    /// every frame.
+    pub meshes: u64,
+}
+
+impl GpuMemory {
+    /// Everything counted: layers, targets and meshes. Resident layers are
+    /// part of the layers, so they are not added again.
+    pub fn total(&self) -> u64 {
+        self.layers + self.targets + self.meshes
+    }
 }
