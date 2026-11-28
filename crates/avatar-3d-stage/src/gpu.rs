@@ -252,7 +252,8 @@ impl WgpuRenderer {
 
     /// A renderer presenting on a surface made from a raw window or layer
     /// handle, such as a `CAMetalLayer`
-    /// ([`wgpu::SurfaceTargetUnsafe::CoreAnimationLayer`]), with an instance
+    /// (`wgpu::SurfaceTargetUnsafe::CoreAnimationLayer` on Apple platforms),
+    /// with an instance
     /// of its own; as [`WgpuRenderer::with_surface`] otherwise.
     ///
     /// # Safety
@@ -568,7 +569,6 @@ impl Stage<WgpuRenderer> {
 
     /// A stage as [`Stage::offscreen`] makes, drawing with the host's own
     /// device and queue ([`WgpuRenderer::offscreen_with_device`]).
-    #[allow(clippy::too_many_arguments)]
     pub fn offscreen_with_device(
         device: wgpu::Device,
         queue: wgpu::Queue,

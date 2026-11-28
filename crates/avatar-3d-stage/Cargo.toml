@@ -44,8 +44,8 @@ wgpu = { version = "~30.0", optional = true }
 # Checks that the type and version the stage accepts are the ones the 2D
 # dispatch names. The library itself does not link the 2D generators.
 avatar = { version = "0.1.0", path = "../avatar", package = "cortexkit-avatar" }
-# Derives the plaza's genomes in the numbers example the way the review
-# sheets derive them.
+# Derives the plaza's genomes in the numbers example and the GPU tests,
+# the same genomes avatar-3d-wgpu's review_sheets example draws.
 blake3 = "1.5"
 
 # The examples and the GPU tests draw with the wgpu renderer.

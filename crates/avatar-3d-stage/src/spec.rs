@@ -99,8 +99,9 @@ pub(crate) fn check(specs: &[CreatureSpec]) -> Cast {
             cast.skipped
                 .push((spec.key.clone(), SkipReason::DuplicateKey));
         } else {
-            // One copy straight into the shared allocation: this runs on
-            // the host's thread, which a command never keeps waiting.
+            // Copied once, straight into the shared allocation with no
+            // zeroed buffer first: this runs on the host's thread, inside a
+            // command that has to return at once.
             let genome: Arc<[u8; GENOME_LEN]> = Arc::<[u8]>::from(spec.genome.as_slice())
                 .try_into()
                 .expect("the length was checked");

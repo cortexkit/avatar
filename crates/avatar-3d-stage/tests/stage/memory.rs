@@ -15,9 +15,10 @@ fn frames(h: &mut Harness, n: usize) -> MemoryReport {
     h.stage.memory_report()
 }
 
-/// Renders until no robot's layers have changed for 400 frames, over
-/// three times the wait before a robot moves to a smaller edge, so the
-/// edges the frame aims at have settled.
+/// Renders until no robot's layers have changed for 400 frames (over 6 s
+/// of stage time). A robot drawn smaller than its texture edge waits 2 s
+/// before its layers move to a smaller edge, so by then every robot's edge
+/// has settled at the size the frame draws it.
 fn settle(h: &mut Harness) {
     let mut changes = h.fake.layer_changes().len();
     let mut quiet = 0;

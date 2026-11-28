@@ -79,8 +79,9 @@ fn layer_storage_falls_once_a_set_is_unused_for_ten_seconds_and_not_before() {
 
     // Used again eight seconds after its face went: kept throughout.
     let again = plays[0] + out + 8.0;
-    // Released between 10 and 11 s after it was last drawn: the drawn face
-    // follows the pose's on a blink, or 1 s late.
+    // Released 10 s after it was last drawn, which is up to 1 s after the
+    // pose's face went: the drawn face changes on the next blink, or after
+    // 1 s without one.
     let mut released = None;
     while released.is_none() && t < plays[0] + 40.0 {
         if plays.len() == 1 && t + 0.1 >= again {

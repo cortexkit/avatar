@@ -3,7 +3,8 @@
 //!
 //! The plaza: genomes 0 to 32 of seed 503 in genome order, in a 1600 × 1000
 //! px frame at scale 1, neutral, each playing a reaction every 4 s out of
-//! step with the others, the workload of `review_sheets --numbers`. Frames
+//! step with the others: the workload avatar-3d-wgpu's `review_sheets`
+//! example measures with `--numbers`, drawn here through the stage. Frames
 //! are drawn 1/30 s of stage time apart, as fast as the GPU allows, and
 //! each reaction is sent with [`Stage::play`] on the frame it is due. The
 //! measured run starts once all 33 robots are ready (and so laid out),

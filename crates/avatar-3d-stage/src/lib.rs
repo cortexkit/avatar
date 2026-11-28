@@ -134,7 +134,8 @@ pub use screen::{ScreenAnchor, ANCHOR_NAMES};
 pub use spec::{CreatureSpec, SkipReason, SMALL_ROBOTS, SMALL_ROBOTS_VERSION};
 pub use stage::{InvalidArgument, RenderStatus, Stage, StageError, StageView};
 pub use stats::{FrameStats, Series, Times, STATS_WINDOW};
-/// The wgpu the stage draws with, for the instance, surface, device and
-/// queue a host hands it: the 30.0 series, the one copy a build links.
+/// The `wgpu` crate the stage draws with, re-exported so a host makes the
+/// instance, surface, device and queue it hands the stage with the same
+/// version, rather than linking a second copy of wgpu.
 #[cfg(feature = "gpu")]
 pub use wgpu;
