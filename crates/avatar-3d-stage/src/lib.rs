@@ -64,11 +64,16 @@
 //!   [`Stage::resize`], set by the next render call on the render thread,
 //!   so no frame is drawn at another size. The host never sets the
 //!   layer's pixel format, colour space or drawable size. Shading runs in
-//!   linear light and is encoded to sRGB on write. Over a transparent
-//!   background every frame clears to (0, 0, 0, 0) and draws premultiplied
-//!   colour, and the surface composites premultiplied alpha, so the host's
-//!   own background shows through and the ground shadow blends over it;
-//!   over an opaque background the surface is opaque.
+//!   linear light. Over an opaque background the surface is opaque and
+//!   stores the frame encoded to sRGB on write. Over a transparent
+//!   background every frame clears to (0, 0, 0, 0), the surface
+//!   composites premultiplied alpha, and each pixel is stored as
+//!   premultiplied sRGB: the straight colour encoded to sRGB, then
+//!   multiplied by alpha (`encode(c)·a`), written through a view of the
+//!   surface without its sRGB encoding. These are the bytes a
+//!   premultiplied image of the same frame holds, and what a window
+//!   system reads from a layer that is not opaque, so the host's own
+//!   background shows through and the ground shadow blends over it.
 //! - **Images.** [`Stage::render_to_image`] returns sRGB RGBA8, top row
 //!   first, tightly packed, in the straight or premultiplied alpha chosen
 //!   when the stage was made. [`Stage::frame_stats`] times the read-back

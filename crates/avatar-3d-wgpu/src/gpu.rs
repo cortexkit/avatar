@@ -157,6 +157,10 @@ pub struct Renderer {
     timer: Option<Timer>,
     /// What draws frames onto windows, made for the first one.
     blit: Mutex<Option<surface::Blit>>,
+    /// The formats of the surfaces [`Renderer::configure`] set up to
+    /// composite premultiplied alpha from sRGB-encoded colour, which
+    /// [`Renderer::present`] writes as premultiplied sRGB.
+    premultiplied_surfaces: Mutex<Vec<wgpu::TextureFormat>>,
     /// Robot array textures replaced or given back, kept until the GPU has
     /// finished the frames that could sample them.
     retired: Mutex<Vec<Retired>>,
@@ -677,6 +681,7 @@ impl Renderer {
             targets: Mutex::new(None),
             timer,
             blit: Mutex::new(None),
+            premultiplied_surfaces: Mutex::new(Vec::new()),
             retired: Mutex::new(Vec::new()),
             retired_bytes: AtomicU64::new(0),
             lost,

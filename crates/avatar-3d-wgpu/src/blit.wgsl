@@ -50,6 +50,23 @@ fn fs_encode(in: Blit) -> @location(0) vec4<f32> {
     return vec4<f32>(encode(c.rgb), c.a);
 }
 
+// For a window's surface that composites premultiplied alpha, written
+// through a view that stores what it is given: the straight colour (the
+// linear colour divided by alpha) encoded to sRGB, then multiplied by
+// alpha, which is how a compositor reads premultiplied pixels. Where
+// nothing covers the pixel, 0. Sampled like the other window entry points,
+// so a frame of another size than the surface is stretched; at the same
+// size each sample is one stored pixel.
+@fragment
+fn fs_surface_premultiplied(in: Blit) -> @location(0) vec4<f32> {
+    let p = textureSample(frame, frame_sampler, in.uv);
+    if (p.a <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let c = encode(min(p.rgb / p.a, vec3<f32>(1.0)));
+    return vec4<f32>(c * p.a, p.a);
+}
+
 // The frame's pixel at this one with its colour divided by its alpha in
 // linear light and encoded to sRGB: the straight colour, or 0 where
 // nothing covers the pixel. Read with textureLoad, so each pixel is taken

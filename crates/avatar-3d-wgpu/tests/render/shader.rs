@@ -53,6 +53,7 @@ fn the_blit_wgsl_parses_and_validates_with_naga() {
             ("fs_linear", naga::ShaderStage::Fragment),
             ("fs_premultiplied", naga::ShaderStage::Fragment),
             ("fs_straight", naga::ShaderStage::Fragment),
+            ("fs_surface_premultiplied", naga::ShaderStage::Fragment),
             ("vs_blit", naga::ShaderStage::Vertex),
         ]
     );

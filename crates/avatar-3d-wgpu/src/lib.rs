@@ -62,9 +62,13 @@
 //!
 //! A scene with a [`Background::Transparent`] background clears to
 //! nothing, and its robots and their shadows are drawn as linear colour
-//! premultiplied by coverage. The copy onto a window keeps that alpha, for
-//! a surface configured to composite premultiplied alpha. Read back, the
-//! frame comes as straight or premultiplied sRGB colour ([`Alpha`]).
+//! premultiplied by coverage. Read back, the frame comes as straight or
+//! premultiplied sRGB colour ([`Alpha`]). On a surface configured to
+//! composite premultiplied alpha, each pixel is stored as a window system
+//! reads premultiplied pixels: the straight colour encoded to sRGB, then
+//! multiplied by alpha, `encode(c)·a`, the same bytes as a premultiplied
+//! read-back. They are written through a view of the surface without its
+//! sRGB encoding, while the surface keeps its sRGB format.
 //!
 //! # Without a GPU
 //!

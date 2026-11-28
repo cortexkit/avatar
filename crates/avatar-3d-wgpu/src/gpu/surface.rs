@@ -4,7 +4,9 @@
 //! then drawn onto the target by one triangle that covers it
 //! ([`BLIT_SHADER`]). The robot pipelines keep their one target format
 //! whatever format the window's surface takes, and a frame shown on a
-//! window is not read back.
+//! window is not read back. A surface that composites premultiplied alpha
+//! gets premultiplied sRGB, `encode(c)·a`, the bytes a premultiplied
+//! read-back returns, written through a view without the sRGB encoding.
 
 use super::{Alpha, Purpose, RenderError, Renderer, Scene, IMAGE_FORMAT};
 use crate::BLIT_SHADER;
@@ -34,8 +36,21 @@ pub(super) struct Blit {
 /// write, and a floating-point one holds linear values. Any other format
 /// stores what it is given, so the blit encodes to sRGB itself.
 fn takes_linear(format: wgpu::TextureFormat) -> bool {
+    format.is_srgb() || is_float(format)
+}
+
+/// Whether a target format holds floating-point colour, which a window
+/// system reads as linear light.
+fn is_float(format: wgpu::TextureFormat) -> bool {
     use wgpu::TextureFormat as F;
-    format.is_srgb() || matches!(format, F::Rgba16Float | F::Rgba32Float | F::Rg11b10Ufloat)
+    matches!(format, F::Rgba16Float | F::Rgba32Float | F::Rg11b10Ufloat)
+}
+
+/// Whether a window system reads a target format's pixels as sRGB-encoded
+/// colour: any format but a floating-point one. A premultiplied pixel of
+/// such a format is the sRGB colour times alpha.
+fn stores_encoded(format: wgpu::TextureFormat) -> bool {
+    !is_float(format)
 }
 
 /// The composite alpha mode to configure a surface with: `wanted` when the
@@ -220,13 +235,22 @@ impl Renderer {
     /// it supports that, else the first mode it lists.
     ///
     /// To show frames with a transparent background over what lies behind
-    /// the window, ask for [`wgpu::CompositeAlphaMode::PreMultiplied`]: the
-    /// frames carry linear colour premultiplied by alpha, encoded on write.
-    /// When the setup reports another mode, the window does not show
-    /// through, so draw an opaque background.
+    /// the window, ask for [`wgpu::CompositeAlphaMode::PreMultiplied`].
+    /// When the surface gets it and its format holds 8-bit sRGB or plain
+    /// colour, [`Renderer::present`] stores each pixel as the window
+    /// system reads premultiplied pixels: the straight colour encoded to
+    /// sRGB, then multiplied by alpha (`encode(c)·a`), the bytes
+    /// [`Renderer::render_as`] returns with [`Alpha::Premultiplied`]. It
+    /// writes them through a view without the sRGB encoding, which this
+    /// call adds to an sRGB surface's view formats; the surface's own
+    /// format stays sRGB. A floating-point surface keeps linear colour
+    /// premultiplied by alpha. When the setup reports another mode, the
+    /// window does not show through, so draw an opaque background.
     ///
     /// A renderer on a host's device ([`Renderer::from_device`]) has no
-    /// adapter to ask what the surface supports, and fails here.
+    /// adapter to ask what the surface supports, and fails here. A
+    /// renderer presenting to several surfaces of one format sets them all
+    /// up with the same alpha mode.
     ///
     /// Frames are presented in step with the display's refresh, so
     /// [`Renderer::present`] paces a loop that draws as fast as it can to
@@ -257,6 +281,15 @@ impl Renderer {
                 ))
             })?;
         let alpha_mode = self::alpha_mode(&caps.alpha_modes, alpha_mode);
+        let premultiplied =
+            alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied && stores_encoded(format);
+        // The view the premultiplied sRGB bytes are written through, which
+        // an sRGB surface must list as one it may be viewed as.
+        let view_formats = if premultiplied && format.is_srgb() {
+            vec![format.remove_srgb_suffix()]
+        } else {
+            Vec::new()
+        };
         surface.configure(
             &self.device,
             &wgpu::SurfaceConfiguration {
@@ -268,42 +301,77 @@ impl Renderer {
                 desired_maximum_frame_latency: 2,
                 present_mode: wgpu::PresentMode::AutoVsync,
                 alpha_mode,
-                view_formats: Vec::new(),
+                view_formats,
             },
         );
+        self.remember_surface(format, premultiplied);
         Ok(SurfaceSetup { format, alpha_mode })
+    }
+
+    /// Records whether surfaces of `format` composite premultiplied sRGB
+    /// colour, for [`Renderer::present`].
+    fn remember_surface(&self, format: wgpu::TextureFormat, premultiplied: bool) {
+        let mut surfaces = self
+            .premultiplied_surfaces
+            .lock()
+            .expect("the premultiplied surfaces lock");
+        surfaces.retain(|f| *f != format);
+        if premultiplied {
+            surfaces.push(format);
+        }
     }
 
     /// Draws a scene onto a surface texture and presents it. Draw the
     /// scene at the texture's size: a frame of another size is stretched to
-    /// fill it. Alpha reaches the surface as drawn, so a frame with a
-    /// transparent background shows through where nothing covers it on a
-    /// surface that composites premultiplied alpha.
+    /// fill it. On a surface [`Renderer::configure`] set up to composite
+    /// premultiplied alpha, each pixel is stored as premultiplied sRGB,
+    /// `encode(c)·a`, so a frame with a transparent background shows what
+    /// lies behind the window where nothing covers it; any other surface
+    /// gets the frame as drawn, linear colour premultiplied by alpha and
+    /// encoded on write.
     ///
     /// # Panics
     ///
     /// As [`Renderer::render`].
     pub fn present(&self, scene: &Scene<'_>, frame: wgpu::SurfaceTexture) {
-        self.draw_onto(scene, &frame.texture);
+        let premultiplied = self.premultiplied_surface(frame.texture.format());
+        self.draw_onto(scene, &frame.texture, premultiplied);
         self.queue.present(frame);
     }
 
+    /// Whether [`Renderer::configure`] last set up surfaces of `format` to
+    /// composite premultiplied sRGB colour.
+    fn premultiplied_surface(&self, format: wgpu::TextureFormat) -> bool {
+        self.premultiplied_surfaces
+            .lock()
+            .expect("the premultiplied surfaces lock")
+            .contains(&format)
+    }
+
     /// Draws a scene into the offscreen targets, then onto `target`, which
-    /// must allow rendering to it, and submits both.
-    fn draw_onto(&self, scene: &Scene<'_>, target: &wgpu::Texture) {
+    /// must allow rendering to it, and submits both. With `premultiplied`
+    /// each pixel is written as premultiplied sRGB through a view of
+    /// `target` without the sRGB encoding, which an sRGB target must list
+    /// among its view formats.
+    fn draw_onto(&self, scene: &Scene<'_>, target: &wgpu::Texture, premultiplied: bool) {
         let guard = self.submit(scene, Purpose::Shown);
         let targets = guard.as_ref().expect("the frame targets were just made");
         let mut blit = self.blit.lock().expect("the blit lock");
         let blit = blit.get_or_insert_with(|| Blit::new(&self.device));
         let group = blit.group(&self.device, &targets.resolve_view);
         let format = target.format();
-        let entry = if takes_linear(format) {
-            "fs_linear"
+        let (format, entry) = if premultiplied && stores_encoded(format) {
+            (format.remove_srgb_suffix(), "fs_surface_premultiplied")
+        } else if takes_linear(format) {
+            (format, "fs_linear")
         } else {
-            "fs_encode"
+            (format, "fs_encode")
         };
         let pipeline = blit.pipeline(&self.device, format, entry);
-        let view = target.create_view(&Default::default());
+        let view = target.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(format),
+            ..Default::default()
+        });
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -399,6 +467,18 @@ mod tests {
     /// Draws a scene onto a window-like target of `format` at the scene's
     /// size and reads the target back, in RGBA order.
     fn shown(renderer: &Renderer, scene: &Scene<'_>, format: wgpu::TextureFormat) -> Vec<u8> {
+        shown_on(renderer, scene, format, &[])
+    }
+
+    /// As [`shown`], on a target that may also be viewed as `view_formats`,
+    /// as a surface is, and drawn as [`Renderer::present`] draws onto a
+    /// surface of `format`.
+    fn shown_on(
+        renderer: &Renderer,
+        scene: &Scene<'_>,
+        format: wgpu::TextureFormat,
+        view_formats: &[wgpu::TextureFormat],
+    ) -> Vec<u8> {
         let target = renderer.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("window stand-in"),
             size: wgpu::Extent3d {
@@ -411,9 +491,9 @@ mod tests {
             dimension: wgpu::TextureDimension::D2,
             format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
+            view_formats,
         });
-        renderer.draw_onto(scene, &target);
+        renderer.draw_onto(scene, &target, renderer.premultiplied_surface(format));
         let mut shown = read(renderer, &target);
         if matches!(
             format,
@@ -472,9 +552,10 @@ mod tests {
     }
 
     /// A frame with a transparent background reaches a window-like target
-    /// with its alpha unchanged and its colour still premultiplied, as the
-    /// frame target holds it: within the rounding of one decode and encode
-    /// of the frame's own pixels, in any of the formats.
+    /// that is not set up to composite premultiplied alpha with its alpha
+    /// unchanged and its colour still premultiplied, as the frame target
+    /// holds it: within the rounding of one decode and encode of the
+    /// frame's own pixels, in any of the formats.
     #[test]
     #[ignore = "needs a GPU adapter"]
     fn a_transparent_frame_reaches_a_target_with_its_alpha() {
@@ -512,6 +593,60 @@ mod tests {
                 "the frame has clear, covered and partly covered pixels"
             );
             let worst = worst(&drawn, &shown);
+            assert!(
+                worst.is_some_and(|w| w <= 1),
+                "{format:?}: a channel differs by {worst:?}"
+            );
+        }
+    }
+
+    /// A frame with a transparent background presented to a surface set up
+    /// to composite premultiplied alpha, as a phone's layer is
+    /// (`Bgra8UnormSrgb`, viewable without its sRGB encoding), stores the
+    /// bytes the same frame reads back with [`Alpha::Premultiplied`],
+    /// `encode(c)·a`, within one level; so do the other window formats.
+    #[test]
+    #[ignore = "needs a GPU adapter"]
+    fn a_premultiplied_surface_stores_what_a_premultiplied_read_back_returns() {
+        let renderer = Renderer::new().expect("a GPU adapter and device");
+        let robot = build(&[0x5a; GENOME_LEN]);
+        let gpu = renderer.upload(&robot);
+        let pose = Actor::new(&robot, Mood::Happy).evaluate(0.0);
+        let (width, height) = (160, 120);
+        let items = [Item {
+            robot: &robot,
+            gpu: &gpu,
+            pose: &pose,
+            offset: [0.0; 3],
+        }];
+        let scene = Scene {
+            view: View::from(&robot.camera()).with_aspect(f64::from(width) / f64::from(height)),
+            width,
+            height,
+            background: Background::Transparent,
+            shadows: true,
+            items: &items,
+        };
+        let image = renderer
+            .render_as(&scene, Alpha::Premultiplied)
+            .expect("the frame reads back");
+        let partly = image
+            .pixels
+            .chunks(4)
+            .filter(|p| (1..255).contains(&p[3]))
+            .count();
+        assert!(partly > 100, "the frame has partly covered pixels");
+        for format in WINDOW_FORMATS {
+            // As `configure` sets up a surface that gets premultiplied
+            // alpha.
+            renderer.remember_surface(format, stores_encoded(format));
+            let view_formats = if format.is_srgb() {
+                vec![format.remove_srgb_suffix()]
+            } else {
+                Vec::new()
+            };
+            let shown = shown_on(&renderer, &scene, format, &view_formats);
+            let worst = worst(&image.pixels, &shown);
             assert!(
                 worst.is_some_and(|w| w <= 1),
                 "{format:?}: a channel differs by {worst:?}"

@@ -120,7 +120,9 @@ impl DeviceLoss {
 /// [`Background::Transparent`] the frame clears to (0, 0, 0, 0) and robots
 /// and their ground shadows carry their coverage as alpha: an image comes
 /// back in the [`Alpha`] chosen at creation, and a surface is set up to
-/// composite premultiplied alpha, so what lies behind it shows through.
+/// composite premultiplied alpha and stores premultiplied sRGB,
+/// `encode(c)·a`, the bytes an [`Alpha::Premultiplied`] image of the frame
+/// holds, so what lies behind it shows through.
 ///
 /// GPU times are not measured: [`Renderer::timestamps`] is false, and the
 /// stage's GPU series stays empty.
@@ -229,8 +231,10 @@ impl WgpuRenderer {
     /// A renderer presenting on `surface`, made by `instance` from a window
     /// or layer, with a device of its own that can present to it. The
     /// renderer configures the surface: an sRGB format where the surface
-    /// offers one, its size at each frame, and premultiplied composite
-    /// alpha under a transparent background (opaque otherwise).
+    /// offers one, its size at each frame, and under a transparent
+    /// background premultiplied composite alpha with each pixel stored as
+    /// premultiplied sRGB, `encode(c)·a`, through a view without the sRGB
+    /// encoding (opaque otherwise).
     pub fn with_surface(
         instance: wgpu::Instance,
         surface: wgpu::Surface<'static>,
@@ -594,9 +598,11 @@ impl Stage<WgpuRenderer> {
     /// surface itself, at the size of each [`Stage::resize`] on the next
     /// render call: the host never sets its format, colour space or size.
     /// Under a transparent background the surface composites premultiplied
-    /// alpha and what lies behind it shows through; under an opaque one it
-    /// is opaque. Fails as [`Stage::offscreen`] does, and with
-    /// [`StageError::Surface`] when the surface cannot be drawn to.
+    /// alpha and stores premultiplied sRGB, `encode(c)·a`, the bytes a
+    /// premultiplied image of the frame holds, so what lies behind it shows
+    /// through; under an opaque one it is opaque. Fails as
+    /// [`Stage::offscreen`] does, and with [`StageError::Surface`] when the
+    /// surface cannot be drawn to.
     pub fn with_surface(
         instance: wgpu::Instance,
         surface: wgpu::Surface<'static>,
