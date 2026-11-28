@@ -45,8 +45,9 @@ pub enum RenderStatus {
     /// `target_time` is not finite. Nothing changed and no command was
     /// taken.
     InvalidArgument,
-    /// The surface was lost or out of date and has been reconfigured. If
-    /// the frame had committed, its commands and time stand.
+    /// The surface was lost or out of date and has been reconfigured, or
+    /// gave no texture to draw on this time (a timeout, or a hidden
+    /// window). If the frame had committed, its commands and time stand.
     SurfaceLost,
     /// The GPU device was lost. If the frame had committed, its commands
     /// and time stand. The next call that is not `Busy`, `Paused` or

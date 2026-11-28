@@ -4,9 +4,12 @@
 //! [`Stage`] is the whole interface a host uses. Its scene core decides on
 //! the CPU everything a frame shows: the cast and each key's builds, the
 //! actors and their commands, the clock and fps cap, pause, events and
-//! statistics. It drives the GPU only through the [`Renderer`] trait;
-//! [`fake::FakeRenderer`] implements that trait without a GPU, so every
-//! rule here is tested on any machine.
+//! statistics. It drives the GPU only through the [`Renderer`] trait. With
+//! the default `gpu` feature, `WgpuRenderer` implements it on wgpu, behind
+//! `Stage::offscreen`, `Stage::offscreen_with_device`, `Stage::with_surface`
+//! and `Stage::with_surface_unsafe`; [`fake::FakeRenderer`] implements it
+//! without a GPU, so every rule here is tested on any machine. Without the
+//! `gpu` feature the crate links no wgpu or naga.
 //!
 //! # The host contract
 //!
@@ -55,6 +58,33 @@
 //!   lights from another mood than the face. [`Stage`] documents the rules:
 //!   drawn moods, face commands held until their set is drawable, which
 //!   sets stay resident, and the texture edge a robot is drawn at.
+//! - **Surface and colour.** The stage configures a window's or layer's
+//!   surface itself: an sRGB format where the surface offers one (on a
+//!   `CAMetalLayer`, `bgra8Unorm_srgb`), and the size of the latest
+//!   [`Stage::resize`], set by the next render call on the render thread,
+//!   so no frame is drawn at another size. The host never sets the
+//!   layer's pixel format, colour space or drawable size. Shading runs in
+//!   linear light and is encoded to sRGB on write. Over a transparent
+//!   background every frame clears to (0, 0, 0, 0) and draws premultiplied
+//!   colour, and the surface composites premultiplied alpha, so the host's
+//!   own background shows through and the ground shadow blends over it;
+//!   over an opaque background the surface is opaque.
+//! - **Images.** [`Stage::render_to_image`] returns sRGB RGBA8, top row
+//!   first, tightly packed, in the straight or premultiplied alpha chosen
+//!   when the stage was made. [`Stage::frame_stats`] times the read-back
+//!   apart from the drawing.
+//! - **Devices.** `Stage::offscreen` and the surface constructors make a
+//!   device of their own; `Stage::offscreen_with_device` draws with the
+//!   host's `wgpu::Device` and `wgpu::Queue` and leaves that device's
+//!   callbacks to the host. Every constructor returns
+//!   [`StageError::NoGraphicsDevice`] when no GPU adapter exists, never a
+//!   panic. The stage uses only the `wgpu` crate's own API, of the 30.0
+//!   series, re-exported as `avatar_3d_stage::wgpu`, so a host's patched
+//!   wgpu is the one copy a build links.
+//! - **Memory.** [`Stage::frame_stats`] reports the GPU memory the
+//!   renderer estimates it holds. [`Stage::memory_report`], a Rust-only
+//!   diagnostic, breaks it down with peaks, and counts the texture pixels
+//!   held on the CPU: none once uploaded.
 //!
 //! [`Stage`] documents the order of steps within a render call, the commit
 //! point, the creatures' lifecycle, the plaza and the stage camera, and

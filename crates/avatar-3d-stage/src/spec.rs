@@ -99,10 +99,11 @@ pub(crate) fn check(specs: &[CreatureSpec]) -> Cast {
             cast.skipped
                 .push((spec.key.clone(), SkipReason::DuplicateKey));
         } else {
-            let mut genome = Arc::new([0_u8; GENOME_LEN]);
-            Arc::get_mut(&mut genome)
-                .expect("a new Arc has one owner")
-                .copy_from_slice(&spec.genome);
+            // One copy straight into the shared allocation: this runs on
+            // the host's thread, which a command never keeps waiting.
+            let genome: Arc<[u8; GENOME_LEN]> = Arc::<[u8]>::from(spec.genome.as_slice())
+                .try_into()
+                .expect("the length was checked");
             cast.rows.push(Accepted {
                 key: spec.key.clone(),
                 genome,

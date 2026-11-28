@@ -1,0 +1,55 @@
+//! A lost device on wgpu: the render call that meets it reports it, and the
+//! next call makes a new device and rebuilds every creature.
+
+use avatar_3d_stage::{Alpha, Background, DeviceLoss, Event, RenderStatus};
+use avatar_small_robots::Mood;
+
+use crate::{inline_stage, renderer, robot_spec, status, until_ready, TICK};
+
+/// How a test loses the device.
+type Lose = fn(&DeviceLoss);
+const LOSE_BEFORE_BEGIN: Lose = DeviceLoss::before_begin;
+const LOSE_AFTER_SUBMIT: Lose = DeviceLoss::after_submit;
+
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn a_lost_device_is_reported_and_every_creature_is_rebuilt_on_a_new_one() {
+    let Some(renderer) = renderer(Background::Transparent, Alpha::Straight) else {
+        return;
+    };
+    let loss = renderer.device_loss();
+    let stage = inline_stage(renderer, 160, 120);
+    stage.set_creatures(&[robot_spec("a", 1), robot_spec("b", 2)]);
+    let mut t = 10.0;
+    until_ready(&stage, &["a", "b"], &mut t, TICK);
+
+    for (when, lose) in [
+        ("before the frame begins", LOSE_BEFORE_BEGIN),
+        ("after the frame is submitted", LOSE_AFTER_SUBMIT),
+    ] {
+        lose(&loss);
+        // A command waiting when the device goes survives it.
+        stage.set_state("a", Mood::Happy, None);
+        t += TICK;
+        assert_eq!(
+            status(stage.render_to_image(t)),
+            Err(RenderStatus::DeviceLost),
+            "lost {when}"
+        );
+        assert!(
+            !stage
+                .events()
+                .iter()
+                .any(|e| matches!(e, Event::Ready { .. })),
+            "no robot is ready on a frame that failed, {when}"
+        );
+        let image = until_ready(&stage, &["a", "b"], &mut t, TICK);
+        let drawn = image.pixels.chunks(4).filter(|p| p[3] > 0).count();
+        assert!(
+            drawn > 100,
+            "the robots are drawn again after a loss {when}"
+        );
+        let memory = stage.memory_report();
+        assert!(memory.layers.current > 0 && memory.meshes.current > 0);
+    }
+}

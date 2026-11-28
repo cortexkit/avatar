@@ -25,8 +25,9 @@ pub enum Target {
 /// Why a renderer could not do what it was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
-    /// The surface is lost or out of date. The renderer has reconfigured it
-    /// and the next frame may draw.
+    /// The surface is lost or out of date, and the renderer has
+    /// reconfigured it, or it gave no texture this time (a timeout, or a
+    /// hidden window). The next frame may draw.
     SurfaceLost,
     /// The GPU device is lost. The stage calls [`Renderer::recover`] on its
     /// next render call that gets that far.
