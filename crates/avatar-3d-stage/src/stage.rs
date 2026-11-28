@@ -297,9 +297,9 @@ impl std::error::Error for StageError {}
 ///
 /// # Destroy
 ///
-/// Dropping the stage cancels queued builds and waits only for builds
-/// already running, so it blocks for at most about one build. Drop it
-/// once, after the host's last other call.
+/// Dropping the stage cancels queued builds and waits only for the builds
+/// and the plaza layout already running, so it blocks for at most about
+/// one build or layout. Drop it once, after the host's last other call.
 pub struct Stage<R: Renderer> {
     shared: Shared,
     core: Mutex<Core<R>>,

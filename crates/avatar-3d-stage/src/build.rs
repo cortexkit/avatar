@@ -32,7 +32,7 @@ pub struct StageOptions {
     /// [`BuildMode::Workers`] the plaza has a thread of its own.
     pub build: BuildMode,
     /// How many worker threads build robots under [`BuildMode::Workers`];
-    /// at least one is started. By default one less than the machine's
+    /// at least one is started, besides the plaza's layout thread. By default one less than the machine's
     /// cores, from one to four.
     pub build_threads: usize,
 }

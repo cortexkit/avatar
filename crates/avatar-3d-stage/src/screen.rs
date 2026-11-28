@@ -52,7 +52,7 @@ impl Projection {
 
     /// Where `p` lands in view points, and its depth in front of the
     /// camera; `None` when it is not in front.
-    fn to_points(&self, p: [f64; 3]) -> Option<([f64; 2], f64)> {
+    fn in_points(&self, p: [f64; 3]) -> Option<([f64; 2], f64)> {
         let [x, y, depth] = self.view.project(p)?;
         let [w, h] = self.size();
         Some(([(x + 1.0) * 0.5 * w, (1.0 - y) * 0.5 * h], depth))
@@ -154,7 +154,7 @@ impl Screen {
                 let Some(at) = frame::anchor(d.robot, d.pose, name) else {
                     continue;
                 };
-                let (x, y, visible) = match projection.to_points(placed(at)) {
+                let (x, y, visible) = match projection.in_points(placed(at)) {
                     Some(([x, y], _)) => (x, y, (0.0..=w).contains(&x) && (0.0..=h).contains(&y)),
                     None => (0.0, 0.0, false),
                 };
@@ -181,7 +181,7 @@ impl Screen {
                 for p in moved {
                     // A part reaching behind the camera has no outline; the
                     // stage's cameras keep every robot in front.
-                    let Some((q, depth)) = projection.to_points(placed(p)) else {
+                    let Some((q, depth)) = projection.in_points(placed(p)) else {
                         continue 'parts;
                     };
                     points.push(q);
