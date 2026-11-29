@@ -6,10 +6,12 @@
 //! the layouts of the structs passed across. The rules this crate keeps for
 //! every call:
 //!
-//! - Every exported function runs inside [`boundary`], so a panic returns
-//!   [`PANIC`] (or, for a free function, nothing) instead of unwinding into
-//!   the caller. The boundary needs unwinding panics, so the crate refuses
-//!   to build with `panic = "abort"`.
+//! - Every exported function that returns a status runs inside
+//!   `boundary`, so a panic returns `AVATAR_STAGE_STATUS_PANIC` instead of
+//!   unwinding into the caller. Destroy and the free functions, which
+//!   return nothing, run inside `quietly`, which swallows a panic. Both need
+//!   unwinding panics, so the crate refuses to build with
+//!   `panic = "abort"`.
 //! - Every output pointer given is cleared first, before anything can fail,
 //!   and written again only once the call has succeeded.
 //! - Inputs are copied before the call returns. Returned arrays, strings and
@@ -204,8 +206,12 @@ impl AvatarStageHandle {
 /// The stage behind a handle the caller passed; `None` for NULL.
 ///
 /// # Safety
-/// `stage` must be NULL or a live handle from a create call.
+/// `stage` must be NULL or a live handle from a create call, and stay live
+/// (not destroyed) for `'a`. Each exported call uses the returned stage
+/// only until it returns, and the header requires that destroy is never
+/// called while another call on the stage is running.
 pub(crate) unsafe fn host<'a>(stage: *const AvatarStageHandle) -> Option<&'a dyn Host> {
-    // SAFETY: the caller passes NULL or a live handle.
+    // SAFETY: NULL or a handle that stays live for 'a, by the contract
+    // above.
     unsafe { stage.as_ref() }.map(|handle| &*handle.host)
 }

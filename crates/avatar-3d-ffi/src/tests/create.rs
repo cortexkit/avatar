@@ -211,6 +211,13 @@ mod metal {
             let layer = send(class, c"new") as *mut c_void;
             let held = send(layer, c"retainCount");
             let (status, stage) = create_metal(layer, BACKGROUND_TRANSPARENT);
+            if status == RENDER_ERROR {
+                println!("skipped: no GPU device can draw on the layer here");
+                assert!(stage.is_null());
+                assert_eq!(send(layer, c"retainCount"), held, "released again");
+                send(layer, c"release");
+                return;
+            }
             assert_eq!(status, OK);
             assert!(send(layer, c"retainCount") > held, "retained by the stage");
             let status = avatar_stage_render(stage, 1.0);
