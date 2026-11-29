@@ -24,7 +24,7 @@ public enum StageError: Error, Equatable, Sendable {
     case renderFailed(String)
     /// A bug in the library. The panic did not unwind into the app, and the
     /// stage can still be released (status 7). The message gives the
-    /// panic's.
+    /// panic's own message.
     case panic(String)
     /// The stage is paused; the render call drew nothing (status 8).
     case paused

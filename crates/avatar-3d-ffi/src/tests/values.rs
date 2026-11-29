@@ -141,6 +141,10 @@ fn the_header_declares_exactly_the_exported_functions() {
             "avatar_stage_string_free",
             avatar_stage_string_free as *const (),
         ),
+        (
+            "avatar_stage_last_error",
+            avatar_stage_last_error as *const (),
+        ),
         ("avatar_stage_anchors", avatar_stage_anchors as *const ()),
         (
             "avatar_stage_anchors_free",
