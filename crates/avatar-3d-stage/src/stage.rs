@@ -96,9 +96,13 @@ impl std::error::Error for InvalidArgument {}
 pub enum StageError {
     /// The scale is not finite and above 0.
     InvalidArgument,
-    /// No GPU adapter was found, or none would give a device. The crate
-    /// builds and runs without one; only drawing needs it.
-    NoGraphicsDevice,
+    /// No GPU adapter was found, or none would give a device: wgpu's
+    /// reason, naming the adapter or the device. The crate builds and runs
+    /// without one; only drawing needs it.
+    NoGraphicsDevice(String),
+    /// The device refused the renderer's shaders or pipelines: wgpu's
+    /// reason.
+    Pipeline(String),
     /// The window's or layer's surface could not be made or set up, or the
     /// adapter cannot present to it.
     Surface(String),
@@ -108,7 +112,8 @@ impl fmt::Display for StageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidArgument => f.write_str("invalid argument"),
-            Self::NoGraphicsDevice => f.write_str("no graphics device"),
+            Self::NoGraphicsDevice(m) => write!(f, "no graphics device: {m}"),
+            Self::Pipeline(m) => write!(f, "the GPU pipelines could not be made: {m}"),
             Self::Surface(m) => write!(f, "the surface: {m}"),
         }
     }

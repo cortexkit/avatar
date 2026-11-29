@@ -43,8 +43,8 @@ pub fn robot_spec(key: &str, index: u64) -> CreatureSpec {
 pub fn renderer(background: Background, alpha: Alpha) -> Option<WgpuRenderer> {
     match WgpuRenderer::offscreen(background, alpha) {
         Ok(renderer) => Some(renderer),
-        Err(StageError::NoGraphicsDevice) => {
-            eprintln!("skipped: wgpu finds no GPU adapter, not even a software one");
+        Err(StageError::NoGraphicsDevice(reason)) => {
+            eprintln!("skipped: wgpu finds no GPU adapter, not even a software one: {reason}");
             None
         }
         Err(e) => panic!("the renderer: {e}"),

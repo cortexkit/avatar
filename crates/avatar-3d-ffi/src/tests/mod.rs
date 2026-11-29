@@ -6,6 +6,7 @@
 
 mod commands;
 mod create;
+mod errors;
 mod panics;
 mod reads;
 mod render;

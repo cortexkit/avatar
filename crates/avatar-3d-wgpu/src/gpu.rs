@@ -31,6 +31,9 @@ pub enum RenderError {
     NoAdapter(String),
     /// The adapter refused a device.
     NoDevice(String),
+    /// The device refused the renderer's shaders, pipelines or the other
+    /// objects it makes when it starts.
+    Pipeline(String),
     /// The frame could not be read back.
     Readback(String),
     /// Waiting for the GPU to finish failed.
@@ -47,6 +50,7 @@ impl fmt::Display for RenderError {
         match self {
             Self::NoAdapter(m) => write!(f, "no GPU adapter: {m}"),
             Self::NoDevice(m) => write!(f, "no GPU device: {m}"),
+            Self::Pipeline(m) => write!(f, "the GPU pipelines could not be made: {m}"),
             Self::Readback(m) => write!(f, "readback failed: {m}"),
             Self::Wait(m) => write!(f, "waiting for the GPU failed: {m}"),
             Self::Surface(m) => write!(f, "the window's surface: {m}"),
@@ -399,12 +403,28 @@ impl Renderer {
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("avatar-3d"),
             required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+            required_limits: required_limits(&adapter.limits()),
             ..Default::default()
         }))
         .map_err(|e| RenderError::NoDevice(e.to_string()))?;
         let lost = Arc::new(AtomicBool::new(false));
         watch(&device, &lost);
-        Ok(Self::with_device(Some(adapter), device, queue, lost))
+        // A shader, pipeline or buffer the device refuses would otherwise
+        // reach the error handler `watch` sets, which panics. Captured
+        // here, the refusal is reported as an error that says what failed.
+        // Each scope catches one kind of error; a Metal shader that fails
+        // to compile is an internal error, a descriptor the device does not
+        // support a validation error.
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let renderer = Self::with_device(Some(adapter), device, queue, lost);
+        // Popped in the reverse order of pushing, as error scopes nest.
+        let refused =
+            pollster::block_on(validation.pop()).or_else(|| pollster::block_on(internal.pop()));
+        match refused {
+            Some(error) => Err(RenderError::Pipeline(error.to_string())),
+            None => Ok(renderer),
+        }
     }
 
     /// Starts a renderer on a device and queue the host made, so it draws
@@ -1513,6 +1533,30 @@ impl Renderer {
     }
 }
 
+/// The most values any of the renderer's shaders passes from its vertex
+/// stage to its fragment stage: the robot shader's five locations
+/// (`VertexOut` in `shader.wgsl`).
+const INTER_STAGE_VARIABLES: u32 = 5;
+
+/// The limits the renderer asks the adapter's device for: WebGPU's
+/// defaults, except that the inter-stage shader variables are lowered to
+/// what the adapter offers when it offers fewer, though never below the
+/// [`INTER_STAGE_VARIABLES`] the shaders pass, so an adapter offering
+/// fewer still gets no device, with a reason naming the limit. The default
+/// asks for 16 and the iOS simulator's Metal device offers 15, so asking
+/// for the default there gets no device at all. An adapter that meets the
+/// defaults is asked for exactly them, as before.
+fn required_limits(adapter: &wgpu::Limits) -> wgpu::Limits {
+    let defaults = wgpu::Limits::default();
+    wgpu::Limits {
+        max_inter_stage_shader_variables: defaults
+            .max_inter_stage_shader_variables
+            .min(adapter.max_inter_stage_shader_variables)
+            .max(INTER_STAGE_VARIABLES),
+        ..defaults
+    }
+}
+
 /// Records in `lost` when `device` is lost, and keeps the errors wgpu
 /// reports for a lost device from panicking.
 fn watch(device: &wgpu::Device, lost: &Arc<AtomicBool>) {
@@ -1614,4 +1658,118 @@ fn push_matrix(out: &mut Vec<u8>, m: &[f64; 16]) {
 
 fn bytes_u32(values: &[u32]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The limits Apple's iOS simulator GPU offers, as wgpu 30's Metal
+    /// backend reports them: every WebGPU default or better, but 15
+    /// inter-stage shader variables where the default is 16.
+    fn ios_simulator() -> wgpu::Limits {
+        wgpu::Limits {
+            max_inter_stage_shader_variables: 15,
+            ..wgpu::Limits::default()
+        }
+    }
+
+    /// With no backend to look in there is no adapter, and the error names
+    /// the adapter and gives wgpu's reason. Needs no GPU.
+    #[test]
+    fn a_missing_adapter_is_reported_with_wgpus_reason() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::empty(),
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        match Renderer::on_instance(&instance, None) {
+            Err(error @ RenderError::NoAdapter(_)) => {
+                let text = error.to_string();
+                let reason = text.strip_prefix("no GPU adapter: ");
+                assert!(reason.is_some_and(|r| !r.is_empty()), "{text}");
+            }
+            other => panic!("expected no adapter, got {other:?}"),
+        }
+    }
+
+    /// The renderer's device request fits the iOS simulator, which refused
+    /// a device for the WebGPU default limits.
+    #[test]
+    fn the_requested_limits_fit_the_ios_simulator() {
+        let offered = ios_simulator();
+        let mut over = Vec::new();
+        required_limits(&offered).check_limits_with_fail_fn(&offered, false, |name, _, _| {
+            over.push(name);
+        });
+        assert!(over.is_empty(), "asks for more than offered: {over:?}");
+        assert!(
+            required_limits(&offered).max_inter_stage_shader_variables >= INTER_STAGE_VARIABLES
+        );
+        // An adapter offering fewer than the shaders pass is still asked
+        // for what they pass, so it is refused a device for that limit.
+        let fewer = wgpu::Limits {
+            max_inter_stage_shader_variables: INTER_STAGE_VARIABLES - 1,
+            ..wgpu::Limits::default()
+        };
+        assert_eq!(
+            required_limits(&fewer).max_inter_stage_shader_variables,
+            INTER_STAGE_VARIABLES
+        );
+    }
+
+    /// An adapter that meets the defaults, as on macOS and phones, is asked
+    /// for exactly WebGPU's defaults, however much more it offers.
+    #[test]
+    fn an_adapter_meeting_the_defaults_is_asked_for_the_defaults() {
+        let better = wgpu::Limits {
+            max_inter_stage_shader_variables: 31,
+            max_texture_dimension_2d: 16384,
+            ..wgpu::Limits::default()
+        };
+        assert_eq!(required_limits(&better), wgpu::Limits::default());
+        assert_eq!(
+            required_limits(&wgpu::Limits::default()),
+            wgpu::Limits::default()
+        );
+    }
+
+    /// The shaders pass no more values between stages than
+    /// [`INTER_STAGE_VARIABLES`]: of the vertex outputs of the robot and
+    /// blit shaders, the robot's, the largest, has exactly that many
+    /// locations.
+    #[test]
+    fn the_shaders_pass_at_most_the_counted_inter_stage_variables() {
+        let most = [SHADER, crate::BLIT_SHADER]
+            .into_iter()
+            .flat_map(|source| {
+                let module = naga::front::wgsl::parse_str(source).expect("the shader parses");
+                // A vertex output is the struct holding the clip position.
+                module
+                    .types
+                    .iter()
+                    .filter_map(|(_, ty)| match &ty.inner {
+                        naga::TypeInner::Struct { members, .. }
+                            if members.iter().any(|m| {
+                                matches!(
+                                    m.binding,
+                                    Some(naga::Binding::BuiltIn(naga::BuiltIn::Position { .. }))
+                                )
+                            }) =>
+                        {
+                            Some(
+                                members
+                                    .iter()
+                                    .filter(|m| {
+                                        matches!(m.binding, Some(naga::Binding::Location { .. }))
+                                    })
+                                    .count(),
+                            )
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .max();
+        assert_eq!(most, Some(INTER_STAGE_VARIABLES as usize));
+    }
 }

@@ -53,20 +53,42 @@ fn stores_encoded(format: wgpu::TextureFormat) -> bool {
     !is_float(format)
 }
 
-/// The composite alpha mode to configure a surface with: `wanted` when the
-/// surface supports it, else opaque when it supports that, else the first
-/// mode it lists. `Auto` is never among the listed modes, so asking for it
-/// gets the fallback.
+/// The composite alpha mode to configure a surface of `backend` with:
+/// `wanted` when the surface supports it, else opaque when it supports
+/// that, else the first mode it lists. `Auto` is never among the listed
+/// modes, so asking for it gets the fallback.
+///
+/// Asking for premultiplied alpha on Metal gets `PostMultiplied` instead,
+/// which is all a Metal surface offers besides opaque (wgpu-hal 30,
+/// `metal/adapter.rs`, `surface_capabilities`). There it does nothing but
+/// set the `CAMetalLayer` not opaque (`metal/surface.rs`, `configure`:
+/// `CompositeAlphaMode::PostMultiplied => render_layer.setOpaque(false)`),
+/// and Core Animation composites a layer's contents as premultiplied
+/// colour, so the premultiplied pixels [`Renderer::present`] writes show
+/// correctly. On any other backend `PostMultiplied` may mean straight
+/// colour, so it is never taken for premultiplied pixels there.
 fn alpha_mode(
     supported: &[wgpu::CompositeAlphaMode],
     wanted: wgpu::CompositeAlphaMode,
+    backend: wgpu::Backend,
 ) -> wgpu::CompositeAlphaMode {
     use wgpu::CompositeAlphaMode as M;
-    [wanted, M::Opaque]
+    let metal_premultiplied = (wanted == M::PreMultiplied && backend == wgpu::Backend::Metal)
+        .then_some(M::PostMultiplied);
+    [Some(wanted), metal_premultiplied, Some(M::Opaque)]
         .into_iter()
+        .flatten()
         .find(|m| supported.contains(m))
         .or_else(|| supported.first().copied())
         .unwrap_or(M::Auto)
+}
+
+/// Whether the window system composites a surface of `backend` set up with
+/// `mode` as premultiplied colour: `PreMultiplied` anywhere, and on Metal
+/// also `PostMultiplied`, for the reason [`alpha_mode`] gives.
+fn composites_premultiplied(mode: wgpu::CompositeAlphaMode, backend: wgpu::Backend) -> bool {
+    use wgpu::CompositeAlphaMode as M;
+    mode == M::PreMultiplied || (mode == M::PostMultiplied && backend == wgpu::Backend::Metal)
 }
 
 impl Blit {
@@ -232,20 +254,23 @@ impl Renderer {
     /// format the surface offers, else its first, so shading stays in
     /// linear light with the sRGB encoding on write. The composite alpha
     /// mode is `alpha_mode` when the surface supports it, else opaque when
-    /// it supports that, else the first mode it lists.
+    /// it supports that, else the first mode it lists; except that on
+    /// Metal, whose surfaces never offer premultiplied alpha, asking for it
+    /// gets [`wgpu::CompositeAlphaMode::PostMultiplied`], which there
+    /// composites premultiplied colour (see `alpha_mode`).
     ///
     /// To show frames with a transparent background over what lies behind
     /// the window, ask for [`wgpu::CompositeAlphaMode::PreMultiplied`].
-    /// When the surface gets it and its format holds 8-bit sRGB or plain
-    /// colour, [`Renderer::present`] stores each pixel as the window
-    /// system reads premultiplied pixels: the straight colour encoded to
-    /// sRGB, then multiplied by alpha (`encode(c)·a`), the bytes
+    /// When the surface gets it (or Metal's stand-in) and its format holds
+    /// 8-bit sRGB or plain colour, [`Renderer::present`] stores each pixel
+    /// as the window system reads premultiplied pixels: the straight colour
+    /// encoded to sRGB, then multiplied by alpha (`encode(c)·a`), the bytes
     /// [`Renderer::render_as`] returns with [`Alpha::Premultiplied`]. It
     /// writes them through a view without the sRGB encoding, which this
     /// call adds to an sRGB surface's view formats; the surface's own
     /// format stays sRGB. A floating-point surface keeps linear colour
-    /// premultiplied by alpha. When the setup reports another mode, the
-    /// window does not show through, so draw an opaque background.
+    /// premultiplied by alpha. Under any other mode the window does not
+    /// show through as it should, so draw an opaque background.
     ///
     /// A renderer on a host's device ([`Renderer::from_device`]) has no
     /// adapter to ask what the surface supports, and fails here. A
@@ -280,9 +305,9 @@ impl Renderer {
                     self.info.name
                 ))
             })?;
-        let alpha_mode = self::alpha_mode(&caps.alpha_modes, alpha_mode);
+        let alpha_mode = self::alpha_mode(&caps.alpha_modes, alpha_mode, self.info.backend);
         let premultiplied =
-            alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied && stores_encoded(format);
+            composites_premultiplied(alpha_mode, self.info.backend) && stores_encoded(format);
         // The view the premultiplied sRGB bytes are written through, which
         // an sRGB surface must list as one it may be viewed as.
         let view_formats = if premultiplied && format.is_srgb() {
@@ -658,25 +683,65 @@ mod tests {
     /// it, else opaque, else whatever it supports first.
     #[test]
     fn the_composite_alpha_mode_falls_back_to_opaque_then_the_first_listed() {
+        use wgpu::Backend as B;
         use wgpu::CompositeAlphaMode as M;
+        // On every backend but Metal, which these lists do not depend on.
+        for backend in [B::Vulkan, B::Dx12, B::Gl, B::BrowserWebGpu, B::Noop] {
+            assert_eq!(
+                alpha_mode(&[M::Opaque, M::PreMultiplied], M::PreMultiplied, backend),
+                M::PreMultiplied
+            );
+            assert_eq!(
+                alpha_mode(&[M::Opaque, M::PreMultiplied], M::Opaque, backend),
+                M::Opaque
+            );
+            assert_eq!(
+                alpha_mode(&[M::PostMultiplied, M::Opaque], M::PreMultiplied, backend),
+                M::Opaque,
+                "{backend:?}: straight-colour compositing never takes premultiplied pixels"
+            );
+            assert_eq!(
+                alpha_mode(&[M::Inherit], M::PreMultiplied, backend),
+                M::Inherit
+            );
+            assert_eq!(
+                alpha_mode(&[M::Inherit, M::Opaque], M::Auto, backend),
+                M::Opaque,
+                "Auto is never listed, so it gets the fallback"
+            );
+            assert_eq!(alpha_mode(&[], M::PreMultiplied, backend), M::Auto);
+            assert!(composites_premultiplied(M::PreMultiplied, backend));
+            assert!(!composites_premultiplied(M::PostMultiplied, backend));
+            assert!(!composites_premultiplied(M::Opaque, backend));
+        }
+    }
+
+    /// A Metal surface offers opaque and `PostMultiplied` only (wgpu-hal
+    /// 30). Asking it for premultiplied alpha gets `PostMultiplied`, which
+    /// there leaves the layer not opaque for Core Animation to composite
+    /// premultiplied colour; asking for opaque still gets opaque.
+    #[test]
+    fn a_metal_surface_composites_premultiplied_colour_through_post_multiplied() {
+        use wgpu::Backend as B;
+        use wgpu::CompositeAlphaMode as M;
+        let metal = [M::Opaque, M::PostMultiplied];
         assert_eq!(
-            alpha_mode(&[M::Opaque, M::PreMultiplied], M::PreMultiplied),
+            alpha_mode(&metal, M::PreMultiplied, B::Metal),
+            M::PostMultiplied
+        );
+        assert_eq!(alpha_mode(&metal, M::Opaque, B::Metal), M::Opaque);
+        assert!(composites_premultiplied(M::PostMultiplied, B::Metal));
+        assert!(composites_premultiplied(M::PreMultiplied, B::Metal));
+        assert!(!composites_premultiplied(M::Opaque, B::Metal));
+        // Should a Metal surface ever offer premultiplied alpha itself, that
+        // is taken first.
+        assert_eq!(
+            alpha_mode(
+                &[M::Opaque, M::PostMultiplied, M::PreMultiplied],
+                M::PreMultiplied,
+                B::Metal
+            ),
             M::PreMultiplied
         );
-        assert_eq!(
-            alpha_mode(&[M::Opaque, M::PreMultiplied], M::Opaque),
-            M::Opaque
-        );
-        assert_eq!(
-            alpha_mode(&[M::PostMultiplied, M::Opaque], M::PreMultiplied),
-            M::Opaque
-        );
-        assert_eq!(alpha_mode(&[M::Inherit], M::PreMultiplied), M::Inherit);
-        assert_eq!(
-            alpha_mode(&[M::Inherit, M::Opaque], M::Auto),
-            M::Opaque,
-            "Auto is never listed, so it gets the fallback"
-        );
-        assert_eq!(alpha_mode(&[], M::PreMultiplied), M::Auto);
     }
 }

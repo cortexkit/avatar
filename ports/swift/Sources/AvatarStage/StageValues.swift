@@ -1,21 +1,31 @@
 import AvatarKit
+import Foundation
 
 /// A status other than OK from the stage library (`AvatarStage.h`), thrown
 /// by every `Stage` call that gets one. Statuses 1 to 3 of the header are
 /// never returned: a `setCreatures` row refused for its type, version or
 /// genome length arrives as a `StageEvent.skipped` event instead.
+///
+/// `renderFailed` and `panic` carry the library's own account of the
+/// failure (`avatar_stage_last_error`): the call, the step that failed and,
+/// for a GPU failure, wgpu's text. It is for logs; its wording may change.
+/// `description` and `localizedDescription` include it.
 public enum StageError: Error, Equatable, Sendable {
     /// A mood the stage does not know (status 4).
     case unknownMood
     /// A malformed argument: a string holding a NUL byte, a value that is
     /// not finite, a scale not above 0 (status 5). Nothing changed.
     case invalidArgument
-    /// The renderer failed; from a create call, no GPU device could be made
-    /// or the layer cannot be drawn on (status 6).
-    case renderFailed
+    /// The renderer failed; from a create call, no GPU device could be
+    /// made, the device refused the pipelines, or the layer cannot be drawn
+    /// on (status 6). The message names the step and gives wgpu's reason,
+    /// such as "avatar_stage_create_metal: no graphics device: no GPU
+    /// device: ...".
+    case renderFailed(String)
     /// A bug in the library. The panic did not unwind into the app, and the
-    /// stage can still be released (status 7).
-    case panic
+    /// stage can still be released (status 7). The message gives the
+    /// panic's.
+    case panic(String)
     /// The stage is paused; the render call drew nothing (status 8).
     case paused
     /// No frame is due: the size is 0, or the call came too soon for the
@@ -40,6 +50,29 @@ public enum StageError: Error, Equatable, Sendable {
     case invalidResponse
     /// A status this wrapper does not know.
     case unknownStatus(Int32)
+}
+
+extension StageError: CustomStringConvertible, LocalizedError {
+    /// The case, with the library's message for `renderFailed` and `panic`.
+    public var description: String {
+        switch self {
+        case .unknownMood: return "unknown mood"
+        case .invalidArgument: return "invalid argument"
+        case .renderFailed(let message): return "render failed: \(message)"
+        case .panic(let message): return "panic in the stage library: \(message)"
+        case .paused: return "the stage is paused"
+        case .notDue: return "no frame is due"
+        case .surfaceLost: return "the surface was lost"
+        case .busy: return "another render call is running"
+        case .deviceLost: return "the GPU device was lost"
+        case .wrongTarget: return "the stage renders to the other target"
+        case .invalidResponse: return "the stage library returned an output this wrapper cannot read"
+        case .unknownStatus(let status): return "unknown status \(status)"
+        }
+    }
+
+    /// The same text as `description`, so `localizedDescription` carries it.
+    public var errorDescription: String? { description }
 }
 
 /// A creature the stage shows, as the host stores it: the agent record's

@@ -50,7 +50,7 @@ pub unsafe extern "C" fn avatar_stage_set_creatures(
     specs: *const AvatarCreatureSpec,
     count: usize,
 ) -> i32 {
-    boundary(|| {
+    boundary("avatar_stage_set_creatures", || {
         // SAFETY: NULL or a live handle, by the contract.
         let Some(stage) = (unsafe { host(stage) }) else {
             return INVALID_ARGUMENT;
@@ -91,7 +91,7 @@ pub unsafe extern "C" fn avatar_stage_set_state(
     mood: *const c_char,
     status_loop: *const c_char,
 ) -> i32 {
-    boundary(|| {
+    boundary("avatar_stage_set_state", || {
         // SAFETY: NULL or a live handle, by the contract.
         let Some(stage) = (unsafe { host(stage) }) else {
             return INVALID_ARGUMENT;
@@ -132,7 +132,7 @@ pub unsafe extern "C" fn avatar_stage_play(
     key: *const c_char,
     reaction: *const c_char,
 ) -> i32 {
-    boundary(|| {
+    boundary("avatar_stage_play", || {
         // SAFETY: NULL or a live handle, by the contract.
         let Some(stage) = (unsafe { host(stage) }) else {
             return INVALID_ARGUMENT;
@@ -163,7 +163,7 @@ pub unsafe extern "C" fn avatar_stage_set_view(
     view: u32,
     key: *const c_char,
 ) -> i32 {
-    boundary(|| {
+    boundary("avatar_stage_set_view", || {
         // SAFETY: NULL or a live handle, by the contract.
         let Some(stage) = (unsafe { host(stage) }) else {
             return INVALID_ARGUMENT;
@@ -194,7 +194,7 @@ pub unsafe extern "C" fn avatar_stage_orbit(
     yaw_deg: f64,
     pitch_deg: f64,
 ) -> i32 {
-    boundary(|| {
+    boundary("avatar_stage_orbit", || {
         // SAFETY: NULL or a live handle, by the contract.
         let Some(stage) = (unsafe { host(stage) }) else {
             return INVALID_ARGUMENT;
@@ -212,7 +212,7 @@ pub unsafe extern "C" fn avatar_stage_orbit(
 /// `stage` must be NULL or a live handle.
 #[no_mangle]
 pub unsafe extern "C" fn avatar_stage_zoom(stage: *mut AvatarStageHandle, zoom: f64) -> i32 {
-    boundary(|| {
+    boundary("avatar_stage_zoom", || {
         // SAFETY: NULL or a live handle, by the contract.
         let Some(stage) = (unsafe { host(stage) }) else {
             return INVALID_ARGUMENT;
@@ -236,7 +236,7 @@ pub unsafe extern "C" fn avatar_stage_resize(
     height_px: u32,
     scale: f64,
 ) -> i32 {
-    boundary(|| {
+    boundary("avatar_stage_resize", || {
         // SAFETY: NULL or a live handle, by the contract.
         let Some(stage) = (unsafe { host(stage) }) else {
             return INVALID_ARGUMENT;
@@ -254,7 +254,7 @@ pub unsafe extern "C" fn avatar_stage_resize(
 /// `stage` must be NULL or a live handle.
 #[no_mangle]
 pub unsafe extern "C" fn avatar_stage_set_max_fps(stage: *mut AvatarStageHandle, fps: u32) -> i32 {
-    boundary(|| {
+    boundary("avatar_stage_set_max_fps", || {
         // SAFETY: NULL or a live handle, by the contract.
         let Some(stage) = (unsafe { host(stage) }) else {
             return INVALID_ARGUMENT;
@@ -270,7 +270,7 @@ pub unsafe extern "C" fn avatar_stage_set_max_fps(stage: *mut AvatarStageHandle,
 /// `stage` must be NULL or a live handle.
 #[no_mangle]
 pub unsafe extern "C" fn avatar_stage_pause(stage: *mut AvatarStageHandle) -> i32 {
-    boundary(|| {
+    boundary("avatar_stage_pause", || {
         // SAFETY: NULL or a live handle, by the contract.
         let Some(stage) = (unsafe { host(stage) }) else {
             return INVALID_ARGUMENT;
@@ -286,7 +286,7 @@ pub unsafe extern "C" fn avatar_stage_pause(stage: *mut AvatarStageHandle) -> i3
 /// `stage` must be NULL or a live handle.
 #[no_mangle]
 pub unsafe extern "C" fn avatar_stage_resume(stage: *mut AvatarStageHandle) -> i32 {
-    boundary(|| {
+    boundary("avatar_stage_resume", || {
         // SAFETY: NULL or a live handle, by the contract.
         let Some(stage) = (unsafe { host(stage) }) else {
             return INVALID_ARGUMENT;
@@ -308,7 +308,7 @@ pub unsafe extern "C" fn avatar_stage_tap(
     y: f64,
     out_key: *mut *mut c_char,
 ) -> i32 {
-    boundary(|| {
+    boundary("avatar_stage_tap", || {
         if out_key.is_null() {
             return INVALID_ARGUMENT;
         }
@@ -342,7 +342,7 @@ pub unsafe extern "C" fn avatar_stage_anchors(
     out_anchors: *mut *mut AvatarAnchor,
     out_count: *mut usize,
 ) -> i32 {
-    boundary(|| {
+    boundary("avatar_stage_anchors", || {
         // SAFETY: each output is NULL or writable, by the contract.
         unsafe { clear_array(out_anchors, out_count) };
         if out_anchors.is_null() || out_count.is_null() {
@@ -372,7 +372,7 @@ pub unsafe extern "C" fn avatar_stage_events(
     out_events: *mut *mut AvatarEvent,
     out_count: *mut usize,
 ) -> i32 {
-    boundary(|| {
+    boundary("avatar_stage_events", || {
         // SAFETY: each output is NULL or writable, by the contract.
         unsafe { clear_array(out_events, out_count) };
         if out_events.is_null() || out_count.is_null() {
@@ -402,7 +402,7 @@ pub unsafe extern "C" fn avatar_stage_frame_stats(
     stage: *mut AvatarStageHandle,
     out_stats: *mut AvatarFrameStats,
 ) -> i32 {
-    boundary(|| {
+    boundary("avatar_stage_frame_stats", || {
         if out_stats.is_null() {
             return INVALID_ARGUMENT;
         }
@@ -429,7 +429,7 @@ pub unsafe extern "C" fn avatar_stage_render(
     stage: *mut AvatarStageHandle,
     target_time: f64,
 ) -> i32 {
-    boundary(|| {
+    boundary("avatar_stage_render", || {
         // SAFETY: NULL or a live handle, by the contract.
         let Some(stage) = (unsafe { host(stage) }) else {
             return INVALID_ARGUMENT;
@@ -456,7 +456,7 @@ pub unsafe extern "C" fn avatar_stage_render_image(
     out_width: *mut u32,
     out_height: *mut u32,
 ) -> i32 {
-    boundary(|| {
+    boundary("avatar_stage_render_image", || {
         // SAFETY: each output is NULL or writable, by the contract.
         unsafe {
             clear_array(out_pixels, out_len);

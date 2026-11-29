@@ -198,6 +198,7 @@ static void call_every_function(void) {
                               0, 0, 0, &stage);
     avatar_stage_create_offscreen(1, 1, 1.0, AVATAR_BACKGROUND_TRANSPARENT, 0,
                                   0, 0, AVATAR_ALPHA_STRAIGHT, &stage);
+    avatar_stage_string_free(avatar_stage_last_error());
     avatar_stage_set_creatures(stage, &spec, 1);
     avatar_stage_set_state(stage, "key", "happy", NULL);
     avatar_stage_play(stage, "key", "hello");

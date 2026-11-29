@@ -100,8 +100,9 @@ public final class Stage: @unchecked Sendable {
     /// `heightPx` are the drawable's size in device pixels (0 draws nothing
     /// until resized), and `scale` its device pixels per point. Throws
     /// `invalidArgument` for a scale that is not finite and above 0, and
-    /// `renderFailed` when no GPU device can be made or the layer cannot be
-    /// drawn on. Make it on the render thread, not the main thread.
+    /// `renderFailed`, with the step that failed, when no GPU device can be
+    /// made, the device refuses the pipelines, or the layer cannot be drawn
+    /// on. Make it on the render thread, not the main thread.
     public init(
         metalLayer: CAMetalLayer, widthPx: UInt32, heightPx: UInt32, scale: Double,
         background: StageBackground
@@ -441,8 +442,8 @@ private func checkStageStatus(_ status: Int32) throws {
     case Int32(AVATAR_STAGE_STATUS_OK): return
     case Int32(AVATAR_STAGE_STATUS_UNKNOWN_MOOD): throw StageError.unknownMood
     case Int32(AVATAR_STAGE_STATUS_INVALID_ARGUMENT): throw StageError.invalidArgument
-    case Int32(AVATAR_STAGE_STATUS_RENDER_ERROR): throw StageError.renderFailed
-    case Int32(AVATAR_STAGE_STATUS_PANIC): throw StageError.panic
+    case Int32(AVATAR_STAGE_STATUS_RENDER_ERROR): throw StageError.renderFailed(lastError())
+    case Int32(AVATAR_STAGE_STATUS_PANIC): throw StageError.panic(lastError())
     case Int32(AVATAR_STAGE_STATUS_PAUSED): throw StageError.paused
     case Int32(AVATAR_STAGE_STATUS_NOT_DUE): throw StageError.notDue
     case Int32(AVATAR_STAGE_STATUS_SURFACE_LOST): throw StageError.surfaceLost
@@ -451,5 +452,13 @@ private func checkStageStatus(_ status: Int32) throws {
     case Int32(AVATAR_STAGE_STATUS_WRONG_TARGET): throw StageError.wrongTarget
     default: throw StageError.unknownStatus(status)
     }
+}
+
+/// Why the call just made on this thread failed, from the library; read
+/// at once, before any other call on the thread replaces it.
+private func lastError() -> String {
+    guard let message = avatar_stage_last_error() else { return "no message" }
+    defer { avatar_stage_string_free(message) }
+    return String(cString: message)
 }
 #endif

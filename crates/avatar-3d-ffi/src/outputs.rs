@@ -285,11 +285,12 @@ impl From<&FrameStats> for AvatarFrameStats {
     }
 }
 
-/// Frees a key returned by `avatar_stage_tap`; NULL is a no-op.
+/// Frees a string this library returned: a key from `avatar_stage_tap` or
+/// a message from `avatar_stage_last_error`; NULL is a no-op.
 ///
 /// # Safety
-/// `key` must be NULL, or a key `avatar_stage_tap` returned and not freed
-/// before.
+/// `key` must be NULL, or a string one of those calls returned and not
+/// freed before.
 #[no_mangle]
 pub unsafe extern "C" fn avatar_stage_string_free(key: *mut c_char) {
     quietly(|| {

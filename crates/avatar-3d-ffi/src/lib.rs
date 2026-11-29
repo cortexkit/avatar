@@ -8,9 +8,11 @@
 //!
 //! - Every exported function that returns a status runs inside
 //!   `boundary`, so a panic returns `AVATAR_STAGE_STATUS_PANIC` instead of
-//!   unwinding into the caller. Destroy and the free functions, which
-//!   return nothing, run inside `quietly`, which swallows a panic. Both need
-//!   unwinding panics, so the crate refuses to build with
+//!   unwinding into the caller, and a failure leaves a message naming the
+//!   call and the reason for `avatar_stage_last_error` (see `errors`).
+//!   Destroy and the free functions, which return nothing, run inside
+//!   `quietly`, which swallows a panic and leaves the message alone. Both
+//!   need unwinding panics, so the crate refuses to build with
 //!   `panic = "abort"`.
 //! - Every output pointer given is cleared first, before anything can fail,
 //!   and written again only once the call has succeeded.
@@ -28,6 +30,7 @@ compile_error!(
 
 mod calls;
 mod create;
+mod errors;
 mod outputs;
 mod values;
 
@@ -45,6 +48,7 @@ use avatar_small_robots::Mood;
 
 pub use calls::*;
 pub use create::*;
+pub use errors::avatar_stage_last_error;
 pub use outputs::*;
 
 // The statuses of `include/AvatarStage.h`. 0 to 7 are AvatarCore's.
@@ -68,9 +72,22 @@ pub(crate) const BUSY: i32 = 11;
 pub(crate) const DEVICE_LOST: i32 = 12;
 pub(crate) const WRONG_TARGET: i32 = 13;
 
-/// Runs one exported call, turning a panic into [`PANIC`].
-pub(crate) fn boundary(f: impl FnOnce() -> i32) -> i32 {
-    catch_unwind(AssertUnwindSafe(f)).unwrap_or(PANIC)
+/// Runs the exported call named `call`, turning a panic into [`PANIC`].
+/// It clears the thread's last error as the call starts and, when the call
+/// fails, sets it from the reason the call recorded, the panic's message,
+/// or the status.
+pub(crate) fn boundary(call: &str, f: impl FnOnce() -> i32) -> i32 {
+    errors::clear();
+    let status = catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|payload| {
+        errors::reason(format!("panic: {}", errors::panic_text(&*payload)));
+        PANIC
+    });
+    if status == OK {
+        errors::clear();
+    } else {
+        errors::finish(call, status);
+    }
+    status
 }
 
 /// Runs a free function or destroy, which return nothing, so a panic in
@@ -79,8 +96,10 @@ pub(crate) fn quietly(f: impl FnOnce()) {
     let _ = catch_unwind(AssertUnwindSafe(f));
 }
 
-/// The status a render call's refusal or failure is reported with.
+/// The status a render call's refusal or failure is reported with; records
+/// the reason, with the renderer's own text for a failed frame.
 pub(crate) fn render_status(status: &RenderStatus) -> i32 {
+    errors::reason(status.to_string());
     match status {
         RenderStatus::NotDue => NOT_DUE,
         RenderStatus::Paused => PAUSED,

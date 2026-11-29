@@ -76,7 +76,7 @@ Every call but the free functions and destroy returns an `int32_t` status.
 | 1–3 | `UNKNOWN_TYPE`, `UNKNOWN_VERSION`, `GENOME_LENGTH` | Not returned: a refused `set_creatures` row arrives as a skipped event with this reason. |
 | 4 | `UNKNOWN_MOOD` | `set_state` named a mood the stage does not know. |
 | 5 | `INVALID_ARGUMENT` | A NULL or malformed argument, an unknown reaction or status loop, an enum value outside those defined, or a value that is not finite. Nothing changed. |
-| 6 | `RENDER_ERROR` | The renderer failed; from create, no GPU device could be made or the layer cannot be drawn on. |
+| 6 | `RENDER_ERROR` | The renderer failed; from create, no GPU device could be made, the device refused the pipelines, or the layer cannot be drawn on. |
 | 7 | `PANIC` | A bug in the library; the panic did not unwind into the caller. |
 | 8 | `PAUSED` | The stage is paused; nothing was drawn. |
 | 9 | `NOT_DUE` | The size is 0, or the call came too soon for the fps cap. |
@@ -84,6 +84,16 @@ Every call but the free functions and destroy returns an `int32_t` status.
 | 11 | `BUSY` | Another render call is running. Nothing changed. |
 | 12 | `DEVICE_LOST` | The GPU device was lost; the next render call recovers it and rebuilds every creature. |
 | 13 | `WRONG_TARGET` | `avatar_stage_render` on an offscreen stage, or `avatar_stage_render_image` on a layer's stage. |
+
+After a status other than `OK`, `avatar_stage_last_error()` on the same
+thread returns a message for logs: the call, then the reason. A create call
+names the step that failed (the GPU adapter, the device, the pipelines or
+the layer's surface) with wgpu's own text, or the argument it refused; a
+render call gives the renderer's text for `RENDER_ERROR` and names the
+other statuses; a panic gives its message; anything else names its status. Every call that returns a status clears the message
+as it starts; destroy and the free functions leave it alone. The message is
+freed with `avatar_stage_string_free`; its wording may change, so branch on
+the status.
 
 ## Values
 
@@ -131,6 +141,7 @@ and is freed exactly once by its own function, never by `free()`:
 | Returned by | Freed with |
 | --- | --- |
 | `avatar_stage_tap` (the key; NULL on a miss) | `avatar_stage_string_free` |
+| `avatar_stage_last_error` (the message; NULL after success) | `avatar_stage_string_free` |
 | `avatar_stage_anchors` (the array and its keys) | `avatar_stage_anchors_free`, with the count |
 | `avatar_stage_events` (the array and its keys) | `avatar_stage_events_free`, with the count |
 | `avatar_stage_render_image` (the pixels) | `avatar_stage_image_free`, with the length |

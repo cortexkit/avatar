@@ -141,7 +141,7 @@ fn a_panic_in_any_call_returns_the_panic_status_with_outputs_cleared() {
 
 #[test]
 fn the_boundary_turns_a_panic_into_the_panic_status() {
-    assert_eq!(boundary(|| panic!("boundary probe")), PANIC);
-    assert_eq!(boundary(|| OK), OK);
+    assert_eq!(boundary("probe", || panic!("boundary probe")), PANIC);
+    assert_eq!(boundary("probe", || OK), OK);
     quietly(|| panic!("free probe"));
 }

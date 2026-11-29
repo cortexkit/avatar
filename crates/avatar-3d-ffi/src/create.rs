@@ -5,14 +5,19 @@ use std::ptr;
 use avatar_3d_stage::{Stage, StageError};
 
 use crate::values;
-use crate::{boundary, quietly, AvatarStageHandle, INVALID_ARGUMENT, OK, RENDER_ERROR};
+use crate::{boundary, errors, quietly, AvatarStageHandle, OK, RENDER_ERROR};
 
-/// The status a create call reports for a stage that could not be made.
-fn create_status(error: &StageError) -> i32 {
+/// The status a create call reports for a stage that could not be made;
+/// records the reason: the step that failed, with wgpu's own text.
+pub(crate) fn create_status(error: &StageError) -> i32 {
     match error {
-        StageError::InvalidArgument => INVALID_ARGUMENT,
-        // No GPU adapter or device, or a layer that cannot be drawn on.
-        _ => RENDER_ERROR,
+        StageError::InvalidArgument => errors::invalid("the scale is not finite and above 0"),
+        // No GPU adapter or device, pipelines the device refused, or a
+        // layer that cannot be drawn on.
+        _ => {
+            errors::reason(error.to_string());
+            RENDER_ERROR
+        }
     }
 }
 
@@ -44,17 +49,19 @@ pub unsafe extern "C" fn avatar_stage_create_offscreen(
     alpha: u32,
     out_stage: *mut *mut AvatarStageHandle,
 ) -> i32 {
-    boundary(|| {
+    boundary("avatar_stage_create_offscreen", || {
         if out_stage.is_null() {
-            return INVALID_ARGUMENT;
+            return errors::invalid("out_stage is NULL");
         }
         // SAFETY: writable, by the contract.
         unsafe { *out_stage = ptr::null_mut() };
         let Some(background) = values::background(background, red, green, blue) else {
-            return INVALID_ARGUMENT;
+            return errors::invalid(format_args!(
+                "background {background} is not an AVATAR_BACKGROUND_ value"
+            ));
         };
         let Some(alpha) = values::alpha(alpha) else {
-            return INVALID_ARGUMENT;
+            return errors::invalid(format_args!("alpha {alpha} is not an AVATAR_ALPHA_ value"));
         };
         match Stage::offscreen(width_px, height_px, scale, background, alpha) {
             // SAFETY: writable, checked above.
@@ -94,7 +101,7 @@ mod metal {
 
     use super::{create_status, hand_out};
     use crate::values;
-    use crate::{boundary, AvatarStageHandle, INVALID_ARGUMENT};
+    use crate::{boundary, errors, AvatarStageHandle};
 
     #[link(name = "CoreFoundation", kind = "framework")]
     extern "C" {
@@ -151,17 +158,19 @@ mod metal {
         blue: u8,
         out_stage: *mut *mut AvatarStageHandle,
     ) -> i32 {
-        boundary(|| {
+        boundary("avatar_stage_create_metal", || {
             if out_stage.is_null() {
-                return INVALID_ARGUMENT;
+                return errors::invalid("out_stage is NULL");
             }
             // SAFETY: writable, by the contract.
             unsafe { *out_stage = ptr::null_mut() };
             if layer.is_null() {
-                return INVALID_ARGUMENT;
+                return errors::invalid("layer is NULL");
             }
             let Some(background) = values::background(background, red, green, blue) else {
-                return INVALID_ARGUMENT;
+                return errors::invalid(format_args!(
+                    "background {background} is not an AVATAR_BACKGROUND_ value"
+                ));
             };
             // Retained before the surface is made on it; released again
             // here if no stage is made.

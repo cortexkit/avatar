@@ -160,10 +160,12 @@ impl fmt::Debug for WgpuRenderer {
 }
 
 /// What a constructor reports when [`avatar_3d_wgpu::Renderer`] could not
-/// start.
+/// start, with wgpu's reason.
 fn start_error(error: Error) -> StageError {
     match error {
-        Error::NoAdapter(_) | Error::NoDevice(_) => StageError::NoGraphicsDevice,
+        // The text says whether the adapter or the device was missing.
+        Error::NoAdapter(_) | Error::NoDevice(_) => StageError::NoGraphicsDevice(error.to_string()),
+        Error::Pipeline(m) => StageError::Pipeline(m),
         other => StageError::Surface(other.to_string()),
     }
 }
@@ -656,5 +658,29 @@ fn check_scale(scale: f64) -> Result<(), StageError> {
         Ok(())
     } else {
         Err(StageError::InvalidArgument)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A renderer that could not start reports the step that failed with
+    /// wgpu's reason, which the stage passes on in its error.
+    #[test]
+    fn a_start_error_keeps_the_step_and_wgpus_reason() {
+        let reason = "Limit 'max_inter_stage_shader_variables' value 16 is better than allowed 15";
+        assert_eq!(
+            start_error(Error::NoDevice(reason.to_owned())).to_string(),
+            format!("no graphics device: no GPU device: {reason}")
+        );
+        assert_eq!(
+            start_error(Error::NoAdapter("none found".to_owned())),
+            StageError::NoGraphicsDevice("no GPU adapter: none found".to_owned())
+        );
+        assert_eq!(
+            start_error(Error::Pipeline("refused".to_owned())).to_string(),
+            "the GPU pipelines could not be made: refused"
+        );
     }
 }
