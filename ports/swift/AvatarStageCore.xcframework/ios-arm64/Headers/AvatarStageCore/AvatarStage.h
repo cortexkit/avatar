@@ -118,6 +118,12 @@ extern "C" {
  * A panic inside the library is a bug in it. It never unwinds into the
  * caller: the call returns AVATAR_STAGE_STATUS_PANIC with its outputs
  * cleared, and the stage can still be destroyed.
+ *
+ * ERRORS
+ *
+ * After a call returns a status other than OK, avatar_stage_last_error on
+ * the same thread says why, in words for a log: which step failed and, for
+ * a GPU failure, wgpu's own text.
  */
 
 /* Statuses. 0 to 7 mean what they mean in AvatarCore.h. The comments on
@@ -131,8 +137,9 @@ extern "C" {
 #define AVATAR_STAGE_STATUS_GENOME_LENGTH 3
 #define AVATAR_STAGE_STATUS_UNKNOWN_MOOD 4
 #define AVATAR_STAGE_STATUS_INVALID_ARGUMENT 5
-/* The renderer failed; or, from create, no GPU device could be made or
- * the layer cannot be drawn on. */
+/* The renderer failed; or, from create, no GPU device could be made, the
+ * device refused the pipelines, or the layer cannot be drawn on.
+ * avatar_stage_last_error says which. */
 #define AVATAR_STAGE_STATUS_RENDER_ERROR 6
 #define AVATAR_STAGE_STATUS_PANIC 7
 /* The stage is paused; the render call drew nothing. */
@@ -233,8 +240,10 @@ typedef struct AvatarFrameStats {
     uint64_t cpu_p99_us;
     uint64_t cpu_max_us;
     /* 1 when GPU times are reported: the device has timestamp queries and
-     * at least one result has arrived (results come one frame late).
-     * Otherwise 0, with gpu_count and the GPU times 0. */
+     * at least one result has arrived. Each frame's time is its scene
+     * pass on the GPU, read a few frames later without any call waiting
+     * for the GPU; a frame drawn while earlier results are still on their
+     * way goes untimed. Otherwise 0, with gpu_count and the GPU times 0. */
     uint8_t gpu_valid;
     uint32_t gpu_count;
     uint64_t gpu_p50_us;
@@ -288,9 +297,10 @@ AVATAR_STAGE_LAYOUT(offsetof(AvatarFrameStats, gpu_memory_bytes) == 120,
  * red, green, blue, or AVATAR_BACKGROUND_TRANSPARENT, which ignores them.
  * On success *out_stage receives the stage. Returns INVALID_ARGUMENT for a
  * NULL layer or out_stage, another background value, or a scale that is
- * not finite and above 0; RENDER_ERROR when no GPU device can be made or
- * the layer cannot be drawn on. See THREADS: make it on the render
- * thread, not the main thread. */
+ * not finite and above 0; RENDER_ERROR when no GPU device can be made, the
+ * device refuses the pipelines, or the layer cannot be drawn on, and
+ * avatar_stage_last_error then names the step. See THREADS: make it on the
+ * render thread, not the main thread. */
 #if defined(__APPLE__)
 int32_t avatar_stage_create_metal(void *layer, uint32_t width_px,
                                   uint32_t height_px, double scale,
@@ -316,6 +326,30 @@ int32_t avatar_stage_create_offscreen(uint32_t width_px, uint32_t height_px,
  * other call on the stage has returned; the stage pointer is invalid after
  * it. NULL is a no-op. Outputs already returned stay valid until freed. */
 void avatar_stage_destroy(AvatarStageHandle *stage);
+
+/* Why the last call on the calling thread that returns a status failed: a
+ * message naming the call and the reason, such as
+ * "avatar_stage_create_metal: no graphics device: no GPU adapter: " and
+ * wgpu's text. Returns NULL when that call returned OK, and before any
+ * such call on the thread. The message is for logs and its wording may
+ * change; branch on the status instead.
+ *
+ * - Create names the step that failed, with wgpu's own text: the GPU
+ *   adapter ("no GPU adapter"), the device ("no GPU device"), the
+ *   pipelines ("the GPU pipelines could not be made") or the layer's
+ *   surface ("the surface"); for INVALID_ARGUMENT, the argument refused.
+ * - A render call gives the renderer's own text for RENDER_ERROR and names
+ *   the other statuses.
+ * - PANIC gives the panic's message.
+ * - Any other failure names its status.
+ *
+ * Every call that returns a status clears the message as it starts and
+ * sets it if it fails. Destroy, the free functions and this call leave it
+ * as it is, so freeing a call's outputs before reading it is fine. Each
+ * thread has its own; any thread may call this. The returned string is
+ * NUL-terminated UTF-8, owned by the caller and freed with
+ * avatar_stage_string_free. */
+char *avatar_stage_last_error(void);
 
 /* Replaces the cast with count rows. Rows are checked in order for their
  * type, then version, then genome length; the one accepted creature is
@@ -418,7 +452,8 @@ int32_t avatar_stage_resume(AvatarStageHandle *stage);
 int32_t avatar_stage_tap(AvatarStageHandle *stage, double x, double y,
                          char **out_key);
 
-/* Frees a key returned by avatar_stage_tap. NULL is a no-op. */
+/* Frees a key returned by avatar_stage_tap or a message returned by
+ * avatar_stage_last_error. NULL is a no-op. */
 void avatar_stage_string_free(char *key);
 
 /* Each drawn creature's "headTop", "face" and "ground" anchors in the
