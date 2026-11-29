@@ -36,7 +36,7 @@ use crate::{
 };
 
 /// Frames a second.
-const FPS: u32 = 30;
+pub(crate) const FPS: u32 = 30;
 /// The edge of a stage film's frame: twice a sheet cell's.
 const STAGE_EDGE: u32 = 2 * FRAME;
 /// Seconds of rest that open the stage film.
@@ -77,12 +77,12 @@ const PLAZA_LENGTH: f64 = 25.0;
 const PLAZA_PERIOD: f64 = 7.0;
 
 /// An event of a film, for its TSV.
-struct Cue {
+pub(crate) struct Cue {
     /// Seconds from the film's start.
-    time: f64,
+    pub(crate) time: f64,
     /// Which robot: seed and genome, or a plaza label.
-    robot: String,
-    event: String,
+    pub(crate) robot: String,
+    pub(crate) event: String,
 }
 
 /// One stretch of a film: a stage played from its own time 0.
@@ -95,7 +95,7 @@ struct Shot<'a> {
 }
 
 /// The ffmpeg on `PATH`.
-fn find_ffmpeg() -> Result<PathBuf, String> {
+pub(crate) fn find_ffmpeg() -> Result<PathBuf, String> {
     let name = if cfg!(windows) {
         "ffmpeg.exe"
     } else {
@@ -357,9 +357,25 @@ fn film(
     shots: &[Shot<'_>],
     cues: &[Cue],
 ) -> Result<f64, String> {
+    record(ffmpeg, out, name, cues, |frames| {
+        draw_frames(renderer, frames, name, shots)
+    })
+}
+
+/// Writes `name.mp4` and `name.tsv` in `out` from the frames `draw` writes
+/// into the folder it is given, as `00000.png`, `00001.png`, …, returning
+/// how many; the folder is deleted afterwards. Returns the film's length
+/// in seconds.
+pub(crate) fn record(
+    ffmpeg: &Path,
+    out: &Path,
+    name: &str,
+    cues: &[Cue],
+    draw: impl FnOnce(&Path) -> Result<usize, String>,
+) -> Result<f64, String> {
     let frames = out.join(format!("{name}.frames"));
     fs::create_dir_all(&frames).map_err(|e| format!("create {}: {e}", frames.display()))?;
-    let drawn = draw_frames(renderer, &frames, name, shots);
+    let drawn = draw(&frames);
     let video = out.join(format!("{name}.mp4"));
     let encoded = drawn.and_then(|n| encode(ffmpeg, &frames, &video).map(|()| n));
     // The frames go whether or not the encode worked: they are only a

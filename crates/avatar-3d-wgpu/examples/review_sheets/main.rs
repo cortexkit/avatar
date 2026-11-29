@@ -8,13 +8,17 @@
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- --numbers
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
 //!     --film DIR [--only stage,variety,plaza]
+//! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
+//!     --desk DIR [--only side,three-quarter,film]
 //! ```
 //!
 //! With `--numbers` it draws no sheet and prints the first numbers of the
 //! stage and the plaza instead: frame times, build and upload times and
 //! memory (see the `numbers` module). With `--film` it draws no sheet and
 //! films the robots moving instead, to MP4 videos encoded with the
-//! `ffmpeg` found on `PATH` (see the `film` module).
+//! `ffmpeg` found on `PATH` (see the `film` module). With `--desk` it
+//! draws the robots typing at workstations fitted to them, seen from the
+//! side, in two sheets and a film (see the `desk` module).
 //!
 //! The sheets:
 //!
@@ -39,6 +43,7 @@
 //! posture and the face exactly, never a passing blink or glance.
 //! Single-robot frames are 288 px square.
 
+mod desk;
 mod film;
 mod numbers;
 #[path = "../shared/robots.rs"]
@@ -339,6 +344,7 @@ fn plaza_sheet(renderer: &Renderer) -> (Sheet, Vec<Row>) {
 fn main() -> ExitCode {
     let mut out: Option<PathBuf> = None;
     let mut film: Option<PathBuf> = None;
+    let mut desk: Option<PathBuf> = None;
     let mut only: Option<Vec<String>> = None;
     let mut numbers = false;
     let mut args = std::env::args().skip(1);
@@ -346,6 +352,7 @@ fn main() -> ExitCode {
         match arg.as_str() {
             "--out" => out = args.next().map(PathBuf::from),
             "--film" => film = args.next().map(PathBuf::from),
+            "--desk" => desk = args.next().map(PathBuf::from),
             "--only" => {
                 only = args
                     .next()
@@ -378,9 +385,18 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Some(dir) = desk {
+        return match desk::run(&dir, &wanted) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("review_sheets: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let Some(out) = out else {
         eprintln!(
-            "usage: review_sheets --out DIR [--only random,random-509,moods,reactions,views,plaza]\n       review_sheets --numbers\n       review_sheets --film DIR [--only stage,variety,plaza]"
+            "usage: review_sheets --out DIR [--only random,random-509,moods,reactions,views,plaza]\n       review_sheets --numbers\n       review_sheets --film DIR [--only stage,variety,plaza]\n       review_sheets --desk DIR [--only side,three-quarter,film]"
         );
         return ExitCode::FAILURE;
     };
