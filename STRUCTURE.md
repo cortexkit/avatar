@@ -15,15 +15,19 @@ crates/
   avatar-raster/     render tree to RGBA pixels through resvg, and the fidelity comparison example
   avatar/            the crate Rust hosts depend on: dispatch by type and version, render_image, re-exports of the tree and serializers
   avatar-ffi/        the C boundary built into the Swift package's embedded core
+  avatar-3d/         the small robots in 3D as plain data, with no GPU: meshes, textures, skeleton, camera, motion
+  avatar-3d-wgpu/    draws the 3D robots with wgpu, offscreen or onto a surface; the review_sheets example
+  avatar-3d-stage/   Stage, the 3D runtime a host drives, with its scene core, fake renderer and the live and numbers examples
+  avatar-3d-ffi/     the 3D stage's C boundary, built into the Swift package's AvatarStageCore
   avatar-export/     CLI: stored genome to PNG, SVG or tree JSON; genome manifests
   avatar-vectors/    golden corpus tests and the corpus mint
   clippy.toml        refuses maths-library calls in every crate under crates/
 ports/
-  swift/             AvatarKit sources and tests, AvatarCore.xcframework, AvatarCore.source-hash
+  swift/             AvatarKit and AvatarStage sources, AvatarKit tests, AvatarCore.xcframework and AvatarStageCore.xcframework with their hash files
   ts/                tree decoder and generic SVG serializer, with Bun tests
-vectors/             golden corpus: dna/, phenotype/, svg/, tree/, tree-svg/, wild/, one directory per newer type (wild-plus/ and so on), image/, tree-features/, manifest.json, contact-sheet.html
+vectors/             golden corpus: dna/, phenotype/, svg/, tree/, tree-svg/, wild/, one directory per newer type (wild-plus/ and so on), image/, tree-features/, robots-3d/ (the 3D robots' pins), manifest.json, contact-sheet.html
 playground/          review harness (its own Cargo workspace) and the browser lab
-scripts/             the gate and its checks, the core build, the cross-platform check
+scripts/             the gate and its checks, the builds of both Swift frameworks, the cross-platform check
 docs/                design/ notes (working notes go in the git-ignored .cortexkit/internal-docs/)
 Package.swift        the Swift package, at the root so it can be consumed by git URL
 LICENSE              MIT
@@ -31,7 +35,9 @@ LICENSE              MIT
 
 `avatar-genome` builds on `avatar-phenotype` and `avatar-tables`, and so does `avatar-svg`. Each newer type's generator crate builds on `avatar-svg`, most on `avatar-tables` too, and `avatar-raster` on `avatar-svg` and resvg. `avatar` builds on `avatar-svg`, `avatar-genome` (classic decoding, in dispatch), `avatar-phenotype`, `avatar-raster` and the six generator crates. `avatar-ffi` sits on `avatar`; `avatar-export` sits on `avatar`, and on `avatar-svg` for its classic SVG.
 
-Directory names are the short crate names. The library crates' package names carry a `cortexkit-` prefix (`cortexkit-avatar`, `cortexkit-avatar-svg` and so on), which is the name `cargo -p` and a crates.io dependency use; each library keeps its short Rust name, so code imports `avatar` or `avatar_svg`. `avatar-ffi`, `avatar-export` and `avatar-vectors` keep their names and are never published.
+The 3D crates sit beside the 2D ones, and no 2D crate depends on them. `avatar-3d` builds on `avatar-small-robots` (every part, colour and face of a robot comes from its 2D layout), `avatar-svg` (portable sine and cosine) and `avatar-raster` (drawing the face and marks textures). `avatar-3d-wgpu` builds on `avatar-3d` and `avatar-small-robots`, and on wgpu behind its default `gpu` feature; `avatar-3d-stage` builds on those three, with the same feature; `avatar-3d-ffi` sits on `avatar-3d-stage`.
+
+Directory names are the short crate names. The library crates' package names carry a `cortexkit-` prefix (`cortexkit-avatar`, `cortexkit-avatar-svg` and so on), which is the name `cargo -p` and a crates.io dependency use; each library keeps its short Rust name, so code imports `avatar` or `avatar_svg`. `avatar-ffi`, `avatar-export` and `avatar-vectors` keep their names and are never published. The 3D crates are never published either: `avatar-3d`, `avatar-3d-wgpu` and `avatar-3d-stage` still carry the prefix for `cargo -p` (`cortexkit-avatar-3d-stage`), and `avatar-3d-ffi` keeps its name.
 
 ## `crates/avatar-svg/src`
 
@@ -50,10 +56,15 @@ Directory names are the short crate names. The library crates' package names car
 - `crates/avatar-genome`: `genome.rs`, `decode.rs`, `identity.rs`, `generated/palette.rs` with `bin/mint_palette.rs`. `examples/fleet_coverage.rs` is the classic corpus coverage check the gate runs; the other examples render sample sheets.
 - `crates/avatar-vectors/src`: `lib.rs` holds the classic vector list and every boundary test; `tests/wild.rs` the wild corpus; `tests/image.rs` the golden images in `vectors/image/`, their mint and the cross-platform tolerance; `tree_fixture.rs` an independent strict decoder for the tree files.
 - `crates/avatar-ffi`: `src/lib.rs`, the C header in `include/`, and `README.md` on how the boundary is used.
+- `crates/avatar-3d/src`: `mesh/` makes the solids; `robot/` builds a robot from its genome (`build.rs`, the parts in `solids.rs`, `limbs.rs`, `gear.rs` and the rest, `textures.rs` with the face, stalk-eye and marks textures and their bindings, `skeleton.rs` and `rigging.rs`, `camera.rs` with the reach box and `frame_box`, and `digest.rs`, which hashes a robot for the pins), and `robot.rs` exposes `face_set`; `motion/` poses it (`actor.rs` with `Actor` and `ActorState`, `clip.rs`, `idle.rs`, `floor.rs`, `rig.rs`). `examples/robot_pins/` writes and checks `vectors/robots-3d/`.
+- `crates/avatar-3d-wgpu/src`: `gpu.rs` and `gpu/` hold the wgpu renderer; `shader.wgsl` and `blit.wgsl` the shaders; `frame.rs` what a frame shows, worked out on the CPU; `plaza.rs` the plaza layout; `view.rs` the camera view; `colour.rs` the colours, `layers.rs` which textures are on the GPU and at which layer, and `upload.rs` the texture upload. `examples/review_sheets/` draws the review sheets and, with `--numbers`, the first measurements.
+- `crates/avatar-3d-stage/src`: `stage.rs` holds `Stage`; `scene.rs` the scene core; `renderer.rs` the `Renderer` trait, `gpu.rs` its wgpu implementation and `fake.rs` the GPU-free one; `spec.rs` the cast's rows, `build.rs` the robot builds, `faces.rs` and `held.rs` the face sets and held commands, `layout.rs` the plaza layout jobs, `clock.rs`, `camera.rs`, `screen.rs` (anchors and taps), `events.rs`, `stats.rs` and `memory.rs`. `tests/stage/` runs the scene core's rules on the fake renderer; `tests/gpu/` needs a GPU adapter. `examples/live.rs` is the desktop reference host; `examples/numbers.rs` measures memory through `Stage`.
+- `crates/avatar-3d-ffi`: `src/lib.rs` with `calls.rs`, `create.rs`, `outputs.rs` and `values.rs`, the C header and module map in `include/`, and `README.md`, the app owners' reference to the boundary. Its tests call every function through the C API.
 
 ## Ports
 
 - `ports/swift/Sources/AvatarKit`: `EmbeddedCore.swift` (`renderTreeViaCore`), `RenderTree.swift` (tree types and `decodeRenderTreeJson`), `RenderTreeJSON.swift` (numeric wire types and the strict parser), `RenderTreeCache.swift`, `TreeAffine.swift`, `Mood.swift` (moods and the type names), `Generated/SinQuarter.swift`.
+- `ports/swift/Sources/AvatarStage`: `Stage.swift` (the `Stage` class, one method per C call, with the threading and host rules in its doc comment) and `StageValues.swift` (the values it takes and returns, and `StageError`). It is compiled only where `AvatarStageCore` exists, on iOS and macOS.
 - `ports/swift/Tests/AvatarKitTests`: corpus decode and re-encode, embedded-core reproduction of every tree, cache tests.
 - `ports/ts/src`: `tree.ts` (types and `decodeRenderTreeJson`), `tree-serialize.ts` (`serializeTree`), `tree-format.ts`. Tests in `ports/ts/tests`.
 
@@ -67,7 +78,7 @@ Directory names are the short crate names. The library crates' package names car
 - `check.sh`: the gate. `test-check.py` tests its scheduling and its small leaf checks.
 - `check-home-paths.py`: the gate stage that refuses an absolute home-directory path in a tracked text file.
 - `drift-check.sh`, `const-drift.py`: the browser lab comparisons.
-- `build-xcframework.sh`, `xcframework-source-hash.sh`: build the embedded core and record what it was built from.
+- `build-xcframework.sh`, `xcframework-source-hash.sh`: build the embedded core and record what it was built from. `build-stage-xcframework.sh` builds `AvatarStageCore.xcframework` the same way, and also localizes its symbols, checks its exports, measures its size and links it with AvatarKit. `check-xcframework.sh` and `check-stage-xcframework.sh` are the gate's freshness checks; both use `xcframework-source-hash.sh` and `xcframework-artifact-hashes.sh`, which take the framework's package, build script, library and header as arguments.
 - `wild-cross-platform.sh` with `wild-port/`: the by-hand cross-platform check, run natively on macOS and in Linux arm64 and x86_64 containers. With no argument it mints every type's corpus trees with `mint.rs`, one directory per type, and `compare.py` compares them byte for byte, type by type. `wild-cross-platform.sh image` draws every golden image with the `image-hashes` example, and `compare_images.py` compares each with its golden: identical, or within the cross-platform tolerance, counted apart. `test_compare.py` and `test_compare_images.py` show that both comparisons fail when they should; the gate runs them.
 
 ## Where to add new code
@@ -81,6 +92,8 @@ Directory names are the short crate names. The library crates' package names car
 - **A wild golden vector:** add a row to `vectors/wild/corpus.tsv`, whose three tab-separated columns are the id the genome derives from, the comma-separated moods to pin, and the wild version to render at. Then run `UPDATE_WILD_GOLDEN=1 cargo test -p avatar-vectors tests::mint -- --exact --nocapture --ignored`, which leaves classic untouched. Version 1 trees are named `<id>__<mood>.json`; later versions add the version, as in `<id>__v2__<mood>.json`.
 - After either mint, paste the printed pins back into `crates/avatar-vectors`, and open `vectors/contact-sheet.html` and look at every new cell.
 - **A gate stage:** `scripts/check.sh`, in the lane where it runs, plus its stub entry in `scripts/test-check.py`. Show it failing once before trusting it.
+- **3D code:** what a robot is and how it moves goes in `avatar-3d`, with no GPU; drawing in `avatar-3d-wgpu`; what a host drives in `avatar-3d-stage`; the C boundary in `avatar-3d-ffi`, changed together with its header, its `README.md` and the Swift wrapper in `ports/swift/Sources/AvatarStage`. The robots' meshes, poses and cameras are pinned in `vectors/robots-3d/` (`cargo run -p cortexkit-avatar-3d --example robot_pins -- --check`). After a change to the Rust the stage links, rebuild `AvatarStageCore.xcframework` with `scripts/build-stage-xcframework.sh`, and after a change to a 2D crate both link, rebuild both frameworks.
+- **Extensions link only AvatarKit.** Never make AvatarKit, AvatarCore or `avatar-ffi` depend on a 3D crate, on AvatarStage or on AvatarStageCore: that would put 3D and wgpu into the notification and widget extensions, which link only the `AvatarKit` product. Anything an extension needs stays 2D.
 
 ## Conventions
 

@@ -17,8 +17,9 @@
 # comparison) run on the Linux build server, as one `ck motor run` job that
 # snapshots this working tree, uncommitted edits included, and runs this
 # script there with --linux. This machine runs the browser half of the lab
-# comparison, the TypeScript port, the committed core binary's freshness
-# and, where Swift is installed, the Swift suite. Each mode selects its own
+# comparison, the TypeScript port, the freshness of the two committed
+# binaries (AvatarCore and AvatarStageCore) and, where Swift is installed,
+# the Swift suite. Each mode selects its own
 # set of stages; a stage that runs in more than one mode runs the same
 # command in each.
 #
@@ -65,12 +66,13 @@ case $WHERE in
     STAGES=("mint is current" "${CARGO_STAGES[@]}" "lab probes")
     PREAMBLE=1 ;;
   local)
-    STAGES=("mint is current" "core binary current"
+    STAGES=("mint is current" "core binary current" "stage binary current"
       "${CARGO_STAGES[@]}" "lab matches canonical")
-    PREAMBLE=2 ;;
+    PREAMBLE=3 ;;
   remote)
-    STAGES=("core binary current" "linux gates" "lab matches canonical")
-    PREAMBLE=1 ;;
+    STAGES=("core binary current" "stage binary current" "linux gates"
+      "lab matches canonical")
+    PREAMBLE=2 ;;
 esac
 if [[ $RUST_ONLY -eq 0 && $WHERE != linux ]]; then
   STAGES+=("ts typecheck" "ts conformance")
@@ -150,9 +152,12 @@ if [[ $WHERE != remote ]]; then
   run "mint is current" cargo run --locked -p cortexkit-avatar-tables --bin mint -- --check
 fi
 # Host tests do not exercise the embedded iPhone slices. Verify all shipped
-# slices against their build hashes and require the source stamp to match.
+# slices of both committed binaries against their build hashes and require
+# each source stamp to match: AvatarCore, the 2D core every target links,
+# and AvatarStageCore, the 3D stage only the app links.
 if [[ $WHERE != linux ]]; then
   run "core binary current" bash scripts/check-xcframework.sh
+  run "stage binary current" bash scripts/check-stage-xcframework.sh
 fi
 
 rust_lane() {

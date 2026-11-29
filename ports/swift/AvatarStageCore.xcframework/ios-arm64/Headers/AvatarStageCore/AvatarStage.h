@@ -1,0 +1,488 @@
+#ifndef AVATAR_STAGE_H
+#define AVATAR_STAGE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*
+ * The 3D stage: a scene of small robots keyed by the host's strings (an
+ * agent's id, say), their motion and a clock, drawn with the GPU onto a
+ * CAMetalLayer or read back as images. Only the app links this library;
+ * extensions (notification and widget extensions) link only AvatarKit and
+ * its AvatarCore, which draws avatars in 2D.
+ *
+ * THREADS
+ *
+ * - Create (avatar_stage_create_metal, avatar_stage_create_offscreen) may
+ *   run on any thread. It makes the GPU device and pipelines, which takes
+ *   up to about 100 ms, so call it on the render thread before starting
+ *   the display link, never on the main thread.
+ * - Commands (set_creatures, set_state, play, set_view, orbit, zoom,
+ *   resize, set_max_fps, tap, pause, resume) and reads (anchors, events,
+ *   frame_stats) may be called from any thread at any time, also while a
+ *   render call runs on another thread. They never wait on a frame, the
+ *   GPU, a robot being built or a lock a frame holds; each is meant to
+ *   return in well under 1 ms.
+ * - Render calls (avatar_stage_render, avatar_stage_render_image) run on
+ *   one thread at a time, the host's render thread, driven by its display
+ *   link (on the phone, a CADisplayLink on a dedicated thread's run loop,
+ *   which also handles layer resizes). A render call made while another
+ *   runs returns AVATAR_STAGE_STATUS_BUSY at once instead of waiting.
+ *   Render calls may block: for a drawable, a read-back, a device
+ *   recovery. Make them off the main thread; a call on the main thread is
+ *   not refused, but it is not supported.
+ * - avatar_stage_destroy is called once, from any thread, after the host's
+ *   last other call on the stage has returned. It cancels robot builds
+ *   still queued and waits only for the builds (and the plaza layout)
+ *   already running, so it blocks for at most about one robot build.
+ *
+ * TIME
+ *
+ * A render call's target_time is seconds on the platform's monotonic
+ * media clock: on Apple platforms CADisplayLink.targetTimestamp, on the
+ * CACurrentMediaTime base. It is the stage's only clock: motion and events
+ * take time from it alone, so motion keeps step with presentation. The
+ * first frame after create or resume sets the origin; each later frame
+ * advances the stage by its target_time less the previous drawn frame's,
+ * clamped to 0..max(0.25, 1.5 / max fps) seconds (0..0.25 s uncapped), so
+ * a gap in the host's calls does not jump. A command takes effect at the
+ * target time of the first frame drawn after it, and the events it causes
+ * carry that time.
+ *
+ * POSITIONS
+ *
+ * tap() and anchors() use view points: origin top-left, y down. The scale
+ * given with the size is device pixels per point.
+ *
+ * THE LAYER
+ *
+ * The stage configures the CAMetalLayer itself: pixel format
+ * bgra8Unorm_srgb, sRGB colour space, and the drawable size of the latest
+ * resize, set by the next render call on the render thread, so no frame
+ * is drawn at another size. The host never sets the layer's pixelFormat,
+ * colorspace or drawableSize; it calls avatar_stage_resize whenever its
+ * layout changes, from any thread. Shading runs in linear light and is
+ * encoded to sRGB on write. Over AVATAR_BACKGROUND_TRANSPARENT every frame
+ * clears to (0, 0, 0, 0) and stores premultiplied colour, and the layer is
+ * not opaque, so the host's own background shows through and the ground
+ * shadow blends over it. Over AVATAR_BACKGROUND_OPAQUE the layer is opaque.
+ *
+ * PAUSE
+ *
+ * avatar_stage_pause frees the stage's GPU memory (robots, faces, frame
+ * targets) as soon as no frame is in flight: at once, or at the end of the
+ * render call running on another thread. The host makes no further call
+ * for it. Until avatar_stage_resume, render calls return
+ * AVATAR_STAGE_STATUS_PAUSED at once without drawing, anchors are empty
+ * and tap hits nothing; commands still queue. Resume rebuilds lazily: the
+ * next frames upload what the scene needs, and each creature reappears
+ * once rebuilt, in its latest mood.
+ *
+ * INPUTS AND OUTPUTS
+ *
+ * Strings are NUL-terminated UTF-8. Byte arrays are a pointer and a
+ * length. Every input is copied before the call returns; the stage keeps
+ * no pointer the caller passed, except the CAMetalLayer, which it retains
+ * until avatar_stage_destroy. A NULL input where one is required, or an
+ * enum value outside those defined here, returns
+ * AVATAR_STAGE_STATUS_INVALID_ARGUMENT; an invalid non-NULL pointer is the
+ * caller's error.
+ *
+ * Every output pointer is cleared first (to NULL or 0, or a zeroed struct)
+ * before anything can fail, so after any failure each output given holds
+ * NULL or 0. A NULL output pointer is refused with
+ * AVATAR_STAGE_STATUS_INVALID_ARGUMENT, and the others given are still
+ * cleared. Arrays, strings and pixels returned are allocations of this
+ * library, owned by the caller until freed, exactly once, with the
+ * matching free function, never with free() or another allocator. No
+ * later call changes or frees them. An empty array is returned as NULL
+ * and a count of 0.
+ *
+ * VALUES
+ *
+ * - Moods, as AvatarCore's calls name them: "neutral", "working",
+ *   "happy", "waiting", "blocked", "sad", "sleepy". Any other name returns
+ *   AVATAR_STAGE_STATUS_UNKNOWN_MOOD.
+ * - Status loops: "working", "waiting", "blocked", "sleepy"; NULL for
+ *   none. Any other name returns AVATAR_STAGE_STATUS_INVALID_ARGUMENT.
+ * - Reactions: "hello", "ask", "done", "blocked", "poke". Any other name
+ *   returns AVATAR_STAGE_STATUS_INVALID_ARGUMENT.
+ * - Views, backgrounds and alpha: the uint32_t values defined below.
+ *
+ * PANICS
+ *
+ * A panic inside the library is a bug in it. It never unwinds into the
+ * caller: the call returns AVATAR_STAGE_STATUS_PANIC with its outputs
+ * cleared, and the stage can still be destroyed.
+ */
+
+/* Statuses. 0 to 7 mean what they mean in AvatarCore.h. The comments on
+ * the calls below name them without the AVATAR_STAGE_STATUS_ prefix. */
+#define AVATAR_STAGE_STATUS_OK 0
+/* 1 to 3 are not returned by any call here: a row of set_creatures with an
+ * unknown type or version or a wrong genome length is reported as an
+ * AVATAR_EVENT_SKIPPED event instead, with the matching reason. */
+#define AVATAR_STAGE_STATUS_UNKNOWN_TYPE 1
+#define AVATAR_STAGE_STATUS_UNKNOWN_VERSION 2
+#define AVATAR_STAGE_STATUS_GENOME_LENGTH 3
+#define AVATAR_STAGE_STATUS_UNKNOWN_MOOD 4
+#define AVATAR_STAGE_STATUS_INVALID_ARGUMENT 5
+/* The renderer failed; or, from create, no GPU device could be made or
+ * the layer cannot be drawn on. */
+#define AVATAR_STAGE_STATUS_RENDER_ERROR 6
+#define AVATAR_STAGE_STATUS_PANIC 7
+/* The stage is paused; the render call drew nothing. */
+#define AVATAR_STAGE_STATUS_PAUSED 8
+/* No frame is due: the size is 0, or the call came too soon for the fps
+ * cap. Nothing was drawn or advanced, and no frame counts as dropped. */
+#define AVATAR_STAGE_STATUS_NOT_DUE 9
+/* The layer's surface was lost or out of date and has been set up again,
+ * or gave no drawable this time. Call again at the next frame. */
+#define AVATAR_STAGE_STATUS_SURFACE_LOST 10
+/* Another render call is running. Nothing changed. */
+#define AVATAR_STAGE_STATUS_BUSY 11
+/* The GPU device was lost. The next render call makes a new one and
+ * rebuilds every creature in its latest mood and status loop; queued
+ * commands are kept. */
+#define AVATAR_STAGE_STATUS_DEVICE_LOST 12
+/* avatar_stage_render on an offscreen stage, or avatar_stage_render_image
+ * on a layer's stage. Nothing changed. */
+#define AVATAR_STAGE_STATUS_WRONG_TARGET 13
+
+/* What a stage view shows (avatar_stage_set_view). */
+#define AVATAR_VIEW_STAGE 0u /* one creature alone, through the stage camera */
+#define AVATAR_VIEW_PLAZA 1u /* every creature of the cast; the default */
+
+/* What lies behind the creatures. */
+#define AVATAR_BACKGROUND_OPAQUE 0u      /* the red, green, blue sRGB colour */
+#define AVATAR_BACKGROUND_TRANSPARENT 1u /* nothing: alpha 0 */
+
+/* How an offscreen stage's images carry alpha under a transparent
+ * background; an opaque background gives alpha 255 either way. */
+#define AVATAR_ALPHA_PREMULTIPLIED 0u /* sRGB colour times alpha */
+#define AVATAR_ALPHA_STRAIGHT 1u      /* sRGB colour; RGB 0 where alpha is 0 */
+
+/* AvatarEvent.kind. */
+#define AVATAR_EVENT_READY 1u           /* key's newly built robot first drawn */
+#define AVATAR_EVENT_SKIPPED 2u         /* a set_creatures row was skipped */
+#define AVATAR_EVENT_COMMAND_DROPPED 3u /* a set_state or play was dropped */
+#define AVATAR_EVENT_OVERFLOW 4u        /* events were dropped: queue full */
+
+/* AvatarEvent.reason, for AVATAR_EVENT_SKIPPED. Rows are checked for their
+ * type, then version, then genome length, as AvatarCore checks a stored
+ * avatar. */
+#define AVATAR_SKIP_UNKNOWN_TYPE 1u    /* not "creature.small-robots" */
+#define AVATAR_SKIP_UNKNOWN_VERSION 2u /* not version 1 */
+#define AVATAR_SKIP_GENOME_LENGTH 3u   /* not 16,384 bytes */
+#define AVATAR_SKIP_DUPLICATE_KEY 4u   /* an earlier valid row has the key */
+
+/* AvatarEvent.command, for AVATAR_EVENT_COMMAND_DROPPED. */
+#define AVATAR_COMMAND_SET_STATE 1u
+#define AVATAR_COMMAND_PLAY 2u
+
+/* A stage. Opaque; made by a create call, ended by avatar_stage_destroy. */
+typedef struct AvatarStageHandle AvatarStageHandle;
+
+/* One creature for avatar_stage_set_creatures, as the host stores it. */
+typedef struct AvatarCreatureSpec {
+    const char *key;      /* the host's name for it, such as an agent id */
+    const uint8_t *genome; /* genome_len bytes; NULL only when 0 */
+    size_t genome_len;
+    const char *type;     /* the stored creature type */
+    uint32_t version;     /* the stored version of that type */
+} AvatarCreatureSpec;
+
+/* A named point of a drawn creature, on screen. */
+typedef struct AvatarAnchor {
+    char *key;        /* the creature's key; freed by avatar_stage_anchors_free */
+    const char *name; /* "headTop", "face" or "ground"; static, never freed */
+    float x;          /* view points from the left edge; 0 behind the camera */
+    float y;          /* view points down from the top; 0 behind the camera */
+    uint8_t visible;  /* 1 in front of the camera and inside the view, else 0 */
+} AvatarAnchor;
+
+/* Something the host should know, delivered once by avatar_stage_events.
+ * Fields a kind does not use are NULL or 0. */
+typedef struct AvatarEvent {
+    uint32_t kind;     /* AVATAR_EVENT_* */
+    char *key;         /* the creature's key; NULL for an overflow. Freed by
+                        * avatar_stage_events_free */
+    uint32_t reason;   /* AVATAR_SKIP_*, for a skipped row */
+    uint32_t command;  /* AVATAR_COMMAND_*, for a dropped command */
+    uint32_t dropped;  /* for an overflow: how many events were dropped,
+                        * at most UINT32_MAX */
+    double time;       /* the target_time of the frame the event belongs to:
+                        * the frame that first drew the robot (ready), or
+                        * whose start applied the command (skipped, dropped);
+                        * 0 for an overflow */
+} AvatarEvent;
+
+/* What avatar_stage_frame_stats reports. Each timing series covers the
+ * last 120 frames presented or read back, in microseconds rounded to the
+ * nearest: its sample count, then nearest-rank p50 and p99 (the
+ * ceil(p * n)-th smallest sample) and the largest; all 0 when the count
+ * is 0. The counters run from the stage's creation. */
+typedef struct AvatarFrameStats {
+    /* CPU time of each frame, from the render call's entry to its submit. */
+    uint32_t cpu_count;
+    uint64_t cpu_p50_us;
+    uint64_t cpu_p99_us;
+    uint64_t cpu_max_us;
+    /* 1 when GPU times are reported: the device has timestamp queries and
+     * at least one result has arrived (results come one frame late).
+     * Otherwise 0, with gpu_count and the GPU times 0. */
+    uint8_t gpu_valid;
+    uint32_t gpu_count;
+    uint64_t gpu_p50_us;
+    uint64_t gpu_p99_us;
+    uint64_t gpu_max_us;
+    /* The time each read-back frame waited for its pixels, apart from its
+     * CPU time. Frames presented on a layer add no sample. */
+    uint32_t readback_count;
+    uint64_t readback_p50_us;
+    uint64_t readback_p99_us;
+    uint64_t readback_max_us;
+    /* Frames the host's calls skipped: each frame whose target_time comes
+     * more than 1.5 periods after the previous drawn frame's adds
+     * round(gap / period) - 1. The period is 1 / max fps, or 1/60 s
+     * uncapped. */
+    uint64_t frames_dropped;
+    /* set_state and play calls held until their face set was ready. */
+    uint64_t held_face_commands;
+    /* Faces switched without a blink, a second after they were ready. */
+    uint64_t late_face_switches;
+    /* The GPU memory the stage estimates it holds, in bytes: robots,
+     * faces and frame targets. */
+    uint64_t gpu_memory_bytes;
+} AvatarFrameStats;
+
+/* The layouts above, on the 64-bit targets the library ships for. The Rust
+ * side asserts the same sizes, so a change to either side fails to build. */
+#if UINTPTR_MAX == UINT64_MAX
+#ifdef __cplusplus
+#define AVATAR_STAGE_LAYOUT(test, message) static_assert(test, message)
+#else
+#define AVATAR_STAGE_LAYOUT(test, message) _Static_assert(test, message)
+#endif
+AVATAR_STAGE_LAYOUT(sizeof(AvatarCreatureSpec) == 40, "AvatarCreatureSpec is 40 bytes");
+AVATAR_STAGE_LAYOUT(sizeof(AvatarAnchor) == 32, "AvatarAnchor is 32 bytes");
+AVATAR_STAGE_LAYOUT(sizeof(AvatarEvent) == 40, "AvatarEvent is 40 bytes");
+AVATAR_STAGE_LAYOUT(offsetof(AvatarEvent, time) == 32, "AvatarEvent.time at 32");
+AVATAR_STAGE_LAYOUT(sizeof(AvatarFrameStats) == 128, "AvatarFrameStats is 128 bytes");
+AVATAR_STAGE_LAYOUT(offsetof(AvatarFrameStats, gpu_memory_bytes) == 120,
+                    "AvatarFrameStats.gpu_memory_bytes at 120");
+#undef AVATAR_STAGE_LAYOUT
+#endif
+
+/* Makes a stage drawing on a CAMetalLayer, which is retained until
+ * avatar_stage_destroy and configured by the stage (see THE LAYER).
+ * Available on Apple platforms only. layer is the CAMetalLayer as a
+ * pointer, such as (__bridge void *)layer or Unmanaged.passUnretained(layer)
+ * .toOpaque(). width_px and height_px are the drawable's size in device
+ * pixels (0 draws nothing until resized) and scale its device pixels per
+ * point. background is AVATAR_BACKGROUND_OPAQUE, drawn in the sRGB colour
+ * red, green, blue, or AVATAR_BACKGROUND_TRANSPARENT, which ignores them.
+ * On success *out_stage receives the stage. Returns INVALID_ARGUMENT for a
+ * NULL layer or out_stage, another background value, or a scale that is
+ * not finite and above 0; RENDER_ERROR when no GPU device can be made or
+ * the layer cannot be drawn on. See THREADS: make it on the render
+ * thread, not the main thread. */
+#if defined(__APPLE__)
+int32_t avatar_stage_create_metal(void *layer, uint32_t width_px,
+                                  uint32_t height_px, double scale,
+                                  uint32_t background, uint8_t red,
+                                  uint8_t green, uint8_t blue,
+                                  AvatarStageHandle **out_stage);
+#endif
+
+/* Makes a stage whose frames are read back as images
+ * (avatar_stage_render_image), on a GPU device of its own; for headless
+ * hosts and tests. As avatar_stage_create_metal otherwise; alpha is
+ * AVATAR_ALPHA_PREMULTIPLIED or AVATAR_ALPHA_STRAIGHT, and any other value
+ * returns INVALID_ARGUMENT. */
+int32_t avatar_stage_create_offscreen(uint32_t width_px, uint32_t height_px,
+                                      double scale, uint32_t background,
+                                      uint8_t red, uint8_t green,
+                                      uint8_t blue, uint32_t alpha,
+                                      AvatarStageHandle **out_stage);
+
+/* Ends a stage: cancels queued robot builds, waits only for those already
+ * running (at most about one build), and frees everything the stage holds,
+ * releasing its CAMetalLayer. Call it once, from any thread, after the last
+ * other call on the stage has returned; the stage pointer is invalid after
+ * it. NULL is a no-op. Outputs already returned stay valid until freed. */
+void avatar_stage_destroy(AvatarStageHandle *stage);
+
+/* Replaces the cast with count rows. Rows are checked in order for their
+ * type, then version, then genome length; the one accepted creature is
+ * type "creature.small-robots", version 1, with a 16,384-byte genome. A
+ * row failing a check is skipped with that reason, and a valid row whose
+ * key already has a valid row earlier in the call is skipped as a
+ * duplicate. The new cast is the first valid row of each key, in the order
+ * given; a key with no valid row is removed and vanishes from the next
+ * frame. Each skipped row is reported once as an AVATAR_EVENT_SKIPPED
+ * event and never drawn as a default. A key whose row is unchanged keeps
+ * its robot and motion; a changed row keeps the old robot drawn until the
+ * new one is built. Robots build off the frame thread, and an
+ * AVATAR_EVENT_READY event reports each one first drawn.
+ *
+ * Returns INVALID_ARGUMENT, leaving the cast untouched, for a NULL stage,
+ * NULL specs with a nonzero count, a NULL key or type, a NULL genome with
+ * a nonzero length, or a key or type that is not UTF-8. Otherwise returns
+ * OK, also when rows are skipped. count 0 empties the cast. */
+int32_t avatar_stage_set_creatures(AvatarStageHandle *stage,
+                                   const AvatarCreatureSpec *specs,
+                                   size_t count);
+
+/* Sets a creature's mood and status loop (NULL for none). A mood whose
+ * face is not on the GPU yet is held until it is, for at most half a
+ * second; a face changes only under a blink. For a key in the cast whose
+ * robot is not built yet, the latest call is kept and the robot starts in
+ * it. For a key not in the cast the call is dropped and reported as an
+ * AVATAR_EVENT_COMMAND_DROPPED event. Returns UNKNOWN_MOOD for an unknown
+ * mood; INVALID_ARGUMENT for a NULL stage, key or mood, a key that is not
+ * UTF-8, or an unknown status loop. The mood is checked before the loop. */
+int32_t avatar_stage_set_state(AvatarStageHandle *stage, const char *key,
+                               const char *mood, const char *status_loop);
+
+/* Plays a reaction. One showing a face not on the GPU yet is held as
+ * set_state's mood is. For a key whose robot is not built yet, or not in
+ * the cast, the call is dropped and reported as an
+ * AVATAR_EVENT_COMMAND_DROPPED event. Returns INVALID_ARGUMENT for a NULL
+ * stage, key or reaction, a key that is not UTF-8, or an unknown
+ * reaction. */
+int32_t avatar_stage_play(AvatarStageHandle *stage, const char *key,
+                          const char *reaction);
+
+/* Shows one creature alone (AVATAR_VIEW_STAGE, with its key), or the whole
+ * cast (AVATAR_VIEW_PLAZA, which ignores key). A stage view whose key is
+ * not in the cast, or not built yet, draws the background only and lists
+ * no anchors. Orbit and zoom are kept across views. Returns
+ * INVALID_ARGUMENT for a NULL stage, another view value, or a NULL or
+ * non-UTF-8 key for AVATAR_VIEW_STAGE. */
+int32_t avatar_stage_set_view(AvatarStageHandle *stage, uint32_t view,
+                              const char *key);
+
+/* Turns the stage camera round the creature shown alone: yaw_deg degrees
+ * from its front toward the viewer's right, and pitch_deg degrees above the
+ * floor, clamped to 0..60. Absolute; the default is yaw 11, pitch 12. The
+ * plaza is always seen straight ahead. Returns INVALID_ARGUMENT, changing
+ * nothing, for a NULL stage or an angle that is not finite. */
+int32_t avatar_stage_orbit(AvatarStageHandle *stage, double yaw_deg,
+                           double pitch_deg);
+
+/* Sets the stage camera's distance from the creature shown alone, as a
+ * multiple of the distance that frames its whole reach, clamped to 1..4;
+ * 1 is the default. Absolute, and for the stage view only. Returns
+ * INVALID_ARGUMENT, changing nothing, for a NULL stage or a zoom that is
+ * not finite. */
+int32_t avatar_stage_zoom(AvatarStageHandle *stage, double zoom);
+
+/* Sets the frame's size in device pixels and the device pixels per point.
+ * Call it whenever the host's layout changes, from any thread; the next
+ * render call sets the layer's drawable size (or the image size), so no
+ * frame is drawn at another size. A size of 0 draws nothing
+ * (AVATAR_STAGE_STATUS_NOT_DUE) until resized. Returns INVALID_ARGUMENT,
+ * changing nothing, for a NULL stage or a scale that is not finite and
+ * above 0. */
+int32_t avatar_stage_resize(AvatarStageHandle *stage, uint32_t width_px,
+                            uint32_t height_px, double scale);
+
+/* Caps the frame rate: a render call less than 1 / fps seconds, less 2 ms,
+ * after the previous drawn frame returns AVATAR_STAGE_STATUS_NOT_DUE. 0
+ * means uncapped, the default. Returns INVALID_ARGUMENT for a NULL stage. */
+int32_t avatar_stage_set_max_fps(AvatarStageHandle *stage, uint32_t fps);
+
+/* Pauses the stage and frees its GPU memory as soon as no frame is in
+ * flight (see PAUSE). Never waits. Returns INVALID_ARGUMENT for a NULL
+ * stage. */
+int32_t avatar_stage_pause(AvatarStageHandle *stage);
+
+/* Resumes a paused stage; the next frames rebuild the creatures (see
+ * PAUSE). Returns INVALID_ARGUMENT for a NULL stage. */
+int32_t avatar_stage_resume(AvatarStageHandle *stage);
+
+/* Finds the creature at (x, y) in view points in the latest drawn frame,
+ * using that frame's size and camera, and queues a "poke" reaction for it.
+ * Each part of a drawn creature is hit within the outline of its bounding
+ * box as posed in that frame; where outlines overlap, the part nearest the
+ * camera wins, and the ground shadow is never hit. On a hit, *out_key
+ * receives the creature's key, freed with avatar_stage_string_free; on a
+ * miss, before the first frame and while paused it stays NULL, and the
+ * call returns OK. Returns INVALID_ARGUMENT for a NULL stage or out_key,
+ * or a coordinate that is not finite. */
+int32_t avatar_stage_tap(AvatarStageHandle *stage, double x, double y,
+                         char **out_key);
+
+/* Frees a key returned by avatar_stage_tap. NULL is a no-op. */
+void avatar_stage_string_free(char *key);
+
+/* Each drawn creature's "headTop", "face" and "ground" anchors in the
+ * latest drawn frame, at that frame's pose, projected through its camera,
+ * in view points. There is no test for one robot hiding another's anchor;
+ * the stage view lists only the creature shown. Empty before the first
+ * frame and while paused. *out_anchors receives *out_count anchors, freed
+ * with avatar_stage_anchors_free. Returns INVALID_ARGUMENT for a NULL
+ * stage, out_anchors or out_count. */
+int32_t avatar_stage_anchors(AvatarStageHandle *stage,
+                             AvatarAnchor **out_anchors, size_t *out_count);
+
+/* Frees anchors returned by avatar_stage_anchors, with the count returned
+ * with them, keys included. NULL is a no-op. */
+void avatar_stage_anchors_free(AvatarAnchor *anchors, size_t count);
+
+/* Takes every event waiting, oldest first. Each event goes to exactly one
+ * caller, whichever threads call. At most 256 wait; when more come, the
+ * oldest are dropped, and their number comes first in the next batch as an
+ * AVATAR_EVENT_OVERFLOW event. *out_events receives *out_count events,
+ * freed with avatar_stage_events_free. Returns INVALID_ARGUMENT for a NULL
+ * stage, out_events or out_count. */
+int32_t avatar_stage_events(AvatarStageHandle *stage,
+                            AvatarEvent **out_events, size_t *out_count);
+
+/* Frees events returned by avatar_stage_events, with the count returned
+ * with them, keys included. NULL is a no-op. */
+void avatar_stage_events_free(AvatarEvent *events, size_t count);
+
+/* Fills *out_stats with the statistics the latest drawn frame published.
+ * Wall-clock times are used here and nowhere else. Returns
+ * INVALID_ARGUMENT for a NULL stage or out_stats. */
+int32_t avatar_stage_frame_stats(AvatarStageHandle *stage,
+                                 AvatarFrameStats *out_stats);
+
+/* Draws a frame at target_time and presents it on the layer. Statuses:
+ * OK (presented), PAUSED, NOT_DUE, SURFACE_LOST, DEVICE_LOST and
+ * RENDER_ERROR as defined above; BUSY when another render call runs;
+ * WRONG_TARGET on an offscreen stage; INVALID_ARGUMENT for a NULL stage or
+ * a target_time that is not finite. BUSY, WRONG_TARGET and
+ * INVALID_ARGUMENT change nothing and take no command. Once a frame has
+ * started, its commands and time stand even if presenting it fails, so a
+ * retry at the same target_time advances nothing. See THREADS: one render
+ * thread, not the main thread. */
+int32_t avatar_stage_render(AvatarStageHandle *stage, double target_time);
+
+/* Draws a frame at target_time and reads it back: *out_width x *out_height
+ * pixels of sRGB RGBA8, rows top first, tightly packed, *out_len =
+ * width * height * 4 bytes, in the alpha chosen at creation. The pixels are
+ * freed with avatar_stage_image_free and the length returned with them.
+ * Statuses as avatar_stage_render, with WRONG_TARGET on a layer's stage,
+ * and INVALID_ARGUMENT also for a NULL output; on any status but OK the
+ * outputs are NULL and 0. */
+int32_t avatar_stage_render_image(AvatarStageHandle *stage,
+                                  double target_time, uint8_t **out_pixels,
+                                  size_t *out_len, uint32_t *out_width,
+                                  uint32_t *out_height);
+
+/* Frees pixels returned by avatar_stage_render_image, with exactly the
+ * length returned with them. NULL is a no-op. */
+void avatar_stage_image_free(uint8_t *pixels, size_t len);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

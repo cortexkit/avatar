@@ -22,7 +22,7 @@ import unittest
 GATE = Path(__file__).with_name("check.sh")
 SCRIPTS = GATE.parent
 STAGES = [
-    "mint is current", "core binary current",
+    "mint is current", "core binary current", "stage binary current",
     "fmt", "clippy", "clippy release", "test", "doc tests",
     "corpus coverage", "playground fmt", "playground clippy", "playground tests",
     "wild invariants", "renderer consts", "cortexkit layout", "no home paths tracked",
@@ -34,6 +34,7 @@ STAGES = [
 COMMANDS = [
     ("mint is current", ".", "cargo", "run --locked -p cortexkit-avatar-tables --bin mint -- --check"),
     ("core binary current", ".", "source-hash", ""),
+    ("stage binary current", ".", "source-hash", "avatar-3d-ffi scripts/build-stage-xcframework.sh"),
     ("fmt", ".", "cargo", "fmt --all -- --check"),
     ("clippy", ".", "cargo", "clippy --workspace --all-targets --locked -- -D warnings"),
     ("clippy release", ".", "cargo", "clippy --workspace --release --locked -- -D warnings"),
@@ -81,16 +82,23 @@ if stage == "mint is current":
 elif stage == "core binary current":
     assert (scratch / "mint.done").exists()
     (scratch / "core.done").touch()
+elif stage == "stage binary current":
+    assert (scratch / "mint.done").exists()
+    assert (scratch / "core.done").exists()
+    (scratch / "stage.done").touch()
 else:
     assert (scratch / "mint.done").exists()
     assert (scratch / "core.done").exists()
+    assert (scratch / "stage.done").exists()
 if os.environ.get("PARALLEL_PROBE") and stage in ("fmt", "playground fmt", "swift conformance"):
     (scratch / stage).touch()
     deadline = time.monotonic() + 10
     while not all((scratch / s).exists() for s in ("fmt", "playground fmt", "swift conformance")):
         assert time.monotonic() < deadline, "independent lanes did not overlap"
         time.sleep(0.01)
-if stage != "core binary current":
+# The binary checks compare the source hash's output, so it prints only that.
+binary_check = stage in ("core binary current", "stage binary current")
+if not binary_check:
     print("begin " + stage, flush=True)
     time.sleep(0.01)
     print("end " + stage, file=sys.stderr, flush=True)
@@ -106,7 +114,7 @@ if stage == os.environ.get("WRITE_STAGE"):
             time.sleep(0.01)
     (root / os.environ.get("WRITE_PATH", "stray.txt")).write_text("unexpected build output\n")
 failed = stage in os.environ.get("FAIL_STAGES", "").split(",")
-if stage == "core binary current":
+if binary_check:
     print("stale" if failed and not os.environ.get("MATCHING_FAILED_SOURCE_HASH") else "current")
 if stage == "lab matches canonical" and not os.environ.get("OMIT_AGREEMENT"):
     print("24 seeds: renderers agree")
@@ -133,6 +141,31 @@ def make_framework_fixture(root):
     return framework
 
 
+# The stage framework's files, which its check hashes: the root Info.plist,
+# and in each slice the library and the headers in their module's folder.
+STAGE_FILES = ("Info.plist",) + tuple(
+    slice_name + "/" + file
+    for slice_name in ("ios-arm64", "ios-arm64-simulator", "macos-arm64")
+    for file in ("libavatar_3d_ffi.a", "Headers/AvatarStageCore/AvatarStage.h",
+                 "Headers/AvatarStageCore/module.modulemap"))
+
+
+def make_stage_framework_fixture(root):
+    shutil.copyfile(SCRIPTS / "check-stage-xcframework.sh", root / "scripts/check-stage-xcframework.sh")
+    swift = root / "ports/swift"
+    framework = swift / "AvatarStageCore.xcframework"
+    for file in STAGE_FILES:
+        path = framework / file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(file + "\n")
+    hashes = subprocess.check_output(
+        ["bash", "scripts/xcframework-artifact-hashes.sh", "ports/swift/AvatarStageCore.xcframework",
+         "libavatar_3d_ffi.a", "AvatarStageCore/AvatarStage.h", "--info-plist"], cwd=root)
+    (swift / "AvatarStageCore.artifact-hashes").write_bytes(hashes)
+    (swift / "AvatarStageCore.source-hash").write_text("current\n")
+    return framework
+
+
 class GateTests(unittest.TestCase):
     def setUp(self):
         # Hook-provided Git paths must not redirect the disposable repository
@@ -150,6 +183,7 @@ class GateTests(unittest.TestCase):
         # disposable repository instead of a stub.
         shutil.copyfile(SCRIPTS / "check-cortexkit-layout.sh", self.root / "scripts/check-cortexkit-layout.sh")
         make_framework_fixture(self.root)
+        make_stage_framework_fixture(self.root)
         (self.root / ".gitignore").write_text("/.scratch/\n")
         (self.root / ".scratch/stub.py").write_text(STUB)
         (self.root / ".scratch/commands.json").write_text(json.dumps(COMMANDS))
@@ -170,7 +204,8 @@ class GateTests(unittest.TestCase):
         return subprocess.check_output(["git", *args], cwd=self.root, env=self.env, text=True)
 
     def gate(self, failures=(), write="", rust_only=False, parallel_probe=False, omit_agreement=False,
-             write_path="stray.txt", matching_failed_source_hash=False, missing_framework=False):
+             write_path="stray.txt", matching_failed_source_hash=False, missing_framework=False,
+             missing_stage_framework=False):
         # AVATAR_GATE_LOCAL pins the run-everything-here layout these tests
         # describe; without it, and with the build-server client on PATH, the
         # gate sends its build-server stages to the Linux build server as one
@@ -183,6 +218,8 @@ class GateTests(unittest.TestCase):
                    MATCHING_FAILED_SOURCE_HASH="1" if matching_failed_source_hash else "")
         if missing_framework:
             shutil.rmtree(self.root / "ports/swift/AvatarCore.xcframework")
+        if missing_stage_framework:
+            shutil.rmtree(self.root / "ports/swift/AvatarStageCore.xcframework")
         with subprocess.Popen(["bash", "scripts/check.sh"] + (["--rust-only"] if rust_only else []),
                               cwd=self.root, env=env, text=True, start_new_session=True,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
@@ -202,13 +239,14 @@ class GateTests(unittest.TestCase):
         self.assertCountEqual([stage for stage, phase in events if phase == "end"],
                               [name for name, *_ in COMMANDS if name in expected], output)
         for name, *_ in COMMANDS:
-            if name not in expected or name == "core binary current":
+            if name not in expected or name in ("core binary current", "stage binary current"):
                 continue
             section = output.split("▸ " + name + "\n")[1].split("▸ ")[0]
             self.assertIn("begin " + name, section, output)
             self.assertIn("end " + name, section, output)
         failed = [stage for stage in expected if stage in failures or
                   (missing_framework and stage == "core binary current") or
+                  (missing_stage_framework and stage == "stage binary current") or
                   (omit_agreement and stage == "lab matches canonical")]
         if write:
             failed.append("tracked-file guard")
@@ -266,6 +304,15 @@ class GateTests(unittest.TestCase):
     def test_missing_framework_does_not_skip_lanes(self):
         self.gate(missing_framework=True)
 
+    def test_stale_stage_does_not_skip_lanes(self):
+        self.gate(failures=("stage binary current",))
+
+    def test_failing_stage_source_hash_with_matching_stdout_does_not_skip_lanes(self):
+        self.gate(failures=("stage binary current",), matching_failed_source_hash=True)
+
+    def test_missing_stage_framework_does_not_skip_lanes(self):
+        self.gate(missing_stage_framework=True)
+
     def test_existing_dirty_tree_does_not_trip_guard(self):
         (self.root / "ports/swift/AvatarCore.source-hash").write_text("current\n\n")
         (self.root / "preexisting.txt").write_text("already here\n")
@@ -321,6 +368,51 @@ class LeafCheckTests(unittest.TestCase):
                 original = helper.read_text()
                 helper.write_text(f"{output}\nexit 23\n")
                 self.assertEqual(self.core_check().returncode, 23)
+                helper.write_text(original)
+
+    def stage_fixture(self):
+        make_framework_fixture(self.root)
+        framework = make_stage_framework_fixture(self.root)
+        (self.root / "scripts/xcframework-source-hash.sh").write_text("echo current\n")
+        return framework
+
+    def stage_check(self):
+        return subprocess.run(["bash", "scripts/check-stage-xcframework.sh"], cwd=self.root,
+                              capture_output=True, text=True, timeout=10)
+
+    def test_stage_check_requires_framework_and_hashes_every_file(self):
+        framework = self.stage_fixture()
+        self.assertEqual(self.stage_check().returncode, 0)
+        for file in STAGE_FILES:
+            path = framework / file
+            original = path.read_bytes()
+            path.write_bytes(original + b"stale")
+            result = self.stage_check()
+            self.assertNotEqual(result.returncode, 0, file)
+            self.assertIn("AvatarStageCore.xcframework is stale", result.stderr)
+            path.write_bytes(original)
+        self.assertEqual(self.stage_check().returncode, 0)
+        # A header moved back to the top of Headers, where Xcode would copy
+        # it over AvatarCore's, is refused as missing.
+        moved = framework / "ios-arm64/Headers/module.modulemap"
+        (framework / "ios-arm64/Headers/AvatarStageCore/module.modulemap").rename(moved)
+        result = self.stage_check()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is missing ios-arm64/Headers/AvatarStageCore/module.modulemap", result.stderr)
+        shutil.rmtree(framework)
+        self.assertNotEqual(self.stage_check().returncode, 0)
+        # The core framework's own check is unaffected by the stage's.
+        self.assertEqual(self.core_check().returncode, 0)
+
+    def test_stage_check_rejects_failure_even_with_matching_hash_stdout(self):
+        self.stage_fixture()
+        for name, output in (("source-hash", "echo current"),
+                             ("artifact-hashes", "cat ports/swift/AvatarStageCore.artifact-hashes")):
+            with self.subTest(name=name):
+                helper = self.root / f"scripts/xcframework-{name}.sh"
+                original = helper.read_text()
+                helper.write_text(f"{output}\nexit 23\n")
+                self.assertEqual(self.stage_check().returncode, 23)
                 helper.write_text(original)
 
     def test_drift_rejects_browser_failure_with_complete_probe(self):
