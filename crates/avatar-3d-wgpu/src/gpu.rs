@@ -2,6 +2,7 @@
 //! offscreen frames read back as RGBA8 or drawn onto a window ([`surface`]).
 
 mod surface;
+mod times;
 
 pub use surface::SurfaceSetup;
 
@@ -159,6 +160,9 @@ pub struct Renderer {
     frame_group: wgpu::BindGroup,
     targets: Mutex<Option<Targets>>,
     timer: Option<Timer>,
+    /// The GPU times of frames presented or read back, read without
+    /// waiting; `None` without timestamp queries.
+    frame_times: Option<Mutex<times::FrameTimes>>,
     /// What draws frames onto windows, made for the first one.
     blit: Mutex<Option<surface::Blit>>,
     /// The formats of the surfaces [`Renderer::configure`] set up to
@@ -289,9 +293,10 @@ const IMAGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 enum Purpose {
     /// An image to read back, its colour with this alpha.
     Image(Alpha),
-    /// A frame timed on the GPU, not read back.
+    /// A frame drawn with [`Renderer::draw`], timed for
+    /// [`Submitted::wait`] and not read back.
     Timed,
-    /// A frame drawn onto a window, neither read back nor timed.
+    /// A frame drawn onto a window, not read back.
     Shown,
 }
 
@@ -444,10 +449,33 @@ impl Renderer {
         &self.info
     }
 
-    /// Whether frames drawn with [`Renderer::draw`] are timed on the GPU:
-    /// the device has timestamp queries.
+    /// Whether frames are timed on the GPU: the device has timestamp
+    /// queries. Frames drawn with [`Renderer::draw`] give their time to
+    /// [`Submitted::wait`]; frames presented ([`Renderer::present`]) or
+    /// read back ([`Renderer::submit_as`], [`Renderer::render_as`]) give
+    /// theirs to [`Renderer::take_frame_times`], except a frame drawn
+    /// while earlier frames' results are all still on their way.
     pub fn timestamps(&self) -> bool {
         self.timer.is_some()
+    }
+
+    /// The GPU times, in seconds, of the scene passes of frames presented
+    /// or read back, as far as their results have come back since the last
+    /// call, oldest first. Never waits for the GPU: a frame's time arrives
+    /// a few frames after it was drawn, and a frame drawn while the
+    /// earlier frames' results are all still on their way is not timed.
+    /// Empty without timestamp queries ([`Renderer::timestamps`]) and once
+    /// the device is lost. At most the latest 240 times are kept.
+    pub fn take_frame_times(&self) -> Vec<f64> {
+        let Some(times) = &self.frame_times else {
+            return Vec::new();
+        };
+        if self.device_lost() {
+            return Vec::new();
+        }
+        let mut times = times.lock().expect("the frame times lock");
+        times.collect(&self.device, &self.queue);
+        times.take()
     }
 
     /// Whether the device is lost: the driver reset or removed it, it ran
@@ -687,6 +715,9 @@ impl Renderer {
                 }),
                 period: f64::from(queue.get_timestamp_period()),
             });
+        let frame_times = timer
+            .is_some()
+            .then(|| Mutex::new(times::FrameTimes::new(&device, &queue)));
         Self {
             adapter,
             device,
@@ -700,6 +731,7 @@ impl Renderer {
             frame_group,
             targets: Mutex::new(None),
             timer,
+            frame_times,
             blit: Mutex::new(None),
             premultiplied_surfaces: Mutex::new(Vec::new()),
             retired: Mutex::new(Vec::new()),
@@ -1195,9 +1227,9 @@ impl Renderer {
 
     /// Writes a scene's per-frame buffers, records its pass and submits it:
     /// for an image with the copy to the readback buffer (after the alpha
-    /// pass, under a transparent background), for a timed frame with the
-    /// timestamps when the device has them. Returns the frame targets,
-    /// still locked, for the readback.
+    /// pass, under a transparent background), and with timestamps when the
+    /// device has them, for [`Submitted::wait`] or the frame times. Returns
+    /// the frame targets, still locked, for the readback.
     fn submit(&self, scene: &Scene<'_>, purpose: Purpose) -> MutexGuard<'_, Option<Targets>> {
         for (i, a) in scene.items.iter().enumerate() {
             assert!(
@@ -1249,9 +1281,23 @@ impl Renderer {
             *guard = Some(self.targets(scene.width, scene.height));
         }
         let targets = guard.as_mut().expect("the frame targets were just made");
-        let timer = match purpose {
-            Purpose::Timed => self.timer.as_ref(),
-            Purpose::Image(_) | Purpose::Shown => None,
+        // A frame drawn with `draw` writes the timestamps `Submitted::wait`
+        // reads; any other frame takes a slot of the frame times, if one is
+        // free, after moving the slots on.
+        let mut frame_times = match purpose {
+            Purpose::Timed => None,
+            Purpose::Image(_) | Purpose::Shown => self
+                .frame_times
+                .as_ref()
+                .map(|t| t.lock().expect("the frame times lock")),
+        };
+        let slot = frame_times.as_mut().and_then(|times| {
+            times.collect(&self.device, &self.queue);
+            times.start()
+        });
+        let queries = match purpose {
+            Purpose::Timed => self.timer.as_ref().map(|t| t.queries.clone()),
+            Purpose::Image(_) | Purpose::Shown => slot.as_ref().map(|(_, q)| q.clone()),
         };
 
         let mut encoder = self
@@ -1286,8 +1332,8 @@ impl Renderer {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: timer.map(|t| wgpu::RenderPassTimestampWrites {
-                    query_set: &t.queries,
+                timestamp_writes: queries.as_ref().map(|q| wgpu::RenderPassTimestampWrites {
+                    query_set: q,
                     beginning_of_pass_write_index: Some(0),
                     end_of_pass_write_index: Some(1),
                 }),
@@ -1345,6 +1391,10 @@ impl Renderer {
             );
         }
         self.queue.submit([encoder.finish()]);
+        if let (Some(times), Some((index, _))) = (frame_times.as_mut(), slot) {
+            times.drawn(index, &self.queue);
+        }
+        drop(frame_times);
         self.free_retired();
         guard
     }

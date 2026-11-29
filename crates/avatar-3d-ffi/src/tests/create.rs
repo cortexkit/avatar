@@ -127,7 +127,17 @@ fn an_offscreen_stage_draws_a_robot_through_the_c_api() {
     let mut stats = AvatarFrameStats::default();
     assert_eq!(unsafe { avatar_stage_frame_stats(stage, &mut stats) }, OK);
     assert!(stats.cpu_count > 0 && stats.readback_count > 0, "{stats:?}");
-    assert_eq!(stats.gpu_valid, 0, "the wgpu renderer has no GPU times");
+    // GPU times come from timestamp queries, where the device has them, a
+    // few frames after each frame.
+    let timestamps = unsafe { host(stage) }
+        .expect("a live stage")
+        .frame_stats()
+        .gpu_timestamps;
+    if timestamps {
+        assert!(stats.gpu_valid == 1 && stats.gpu_count > 0, "{stats:?}");
+    } else {
+        assert_eq!(stats.gpu_valid, 0, "{stats:?}");
+    }
     assert!(stats.gpu_memory_bytes > 0, "{stats:?}");
 
     let mut anchors = ptr::dangling_mut();
@@ -147,6 +157,7 @@ mod metal {
     use std::ffi::{c_char, c_void};
     use std::ptr;
 
+    use crate::tests::support::Row;
     use crate::values::*;
     use crate::*;
 
@@ -239,6 +250,60 @@ mod metal {
             assert!(pixels.is_null());
             avatar_stage_destroy(stage);
             assert_eq!(send(layer, c"retainCount"), held, "released by destroy");
+            send(layer, c"release");
+        }
+    }
+
+    /// Frames presented on a layer report their GPU times, a few frames
+    /// later, when the device has timestamp queries, and none when it has
+    /// not, as on the iOS simulator.
+    #[test]
+    #[ignore = "needs a GPU adapter"]
+    fn a_metal_stage_reports_gpu_times_when_the_device_has_timestamps() {
+        unsafe {
+            let class = objc_getClass(c"CAMetalLayer".as_ptr());
+            let layer = send(class, c"new") as *mut c_void;
+            let (status, stage) = create_metal(layer, BACKGROUND_TRANSPARENT);
+            if status == RENDER_ERROR {
+                println!("skipped: no GPU device can draw on the layer here");
+                send(layer, c"release");
+                return;
+            }
+            assert_eq!(status, OK);
+            let row = Row::robot("a", 1);
+            let spec = row.spec();
+            assert_eq!(avatar_stage_set_creatures(stage, &spec, 1), OK);
+            // A layer outside a window may give no drawable at times; frames
+            // go on until 60 are presented, a few milliseconds apart.
+            let mut presented = 0;
+            for frame in 0..600 {
+                let status = avatar_stage_render(stage, 1.0 + f64::from(frame) / 60.0);
+                assert!([OK, SURFACE_LOST].contains(&status), "{status}");
+                presented += usize::from(status == OK);
+                if presented == 60 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(4));
+            }
+            let mut stats = AvatarFrameStats::default();
+            assert_eq!(avatar_stage_frame_stats(stage, &mut stats), OK);
+            let timestamps = host(stage)
+                .expect("a live stage")
+                .frame_stats()
+                .gpu_timestamps;
+            println!("{presented} frames presented; timestamp queries: {timestamps}; {stats:?}");
+            if presented == 0 {
+                println!("skipped: the layer gave no drawable here");
+            } else if timestamps {
+                assert_eq!(stats.gpu_valid, 1, "{stats:?}");
+                assert!(
+                    stats.gpu_count >= 30 && stats.gpu_max_us > 0,
+                    "most presented frames are timed: {stats:?}"
+                );
+            } else {
+                assert_eq!((stats.gpu_valid, stats.gpu_count), (0, 0), "{stats:?}");
+            }
+            avatar_stage_destroy(stage);
             send(layer, c"release");
         }
     }

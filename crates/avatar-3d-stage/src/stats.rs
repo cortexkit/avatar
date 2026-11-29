@@ -39,9 +39,10 @@ pub struct FrameStats {
     /// CPU time of each frame, from the render call's entry to its submit.
     pub cpu: Series,
     /// GPU time of each frame from timestamp queries, whose results arrive
-    /// one frame late. It has no samples, and so no times, when the device
-    /// has no timestamp queries ([`FrameStats::gpu_timestamps`]) or before
-    /// the first result.
+    /// a frame or more late: a renderer never waits on the GPU for them,
+    /// and may leave a frame untimed rather than wait. It has no samples,
+    /// and so no times, when the device has no timestamp queries
+    /// ([`FrameStats::gpu_timestamps`]) or before the first result.
     pub gpu: Series,
     /// Whether the device has timestamp queries, so GPU times can come.
     pub gpu_timestamps: bool,

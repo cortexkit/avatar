@@ -240,8 +240,10 @@ typedef struct AvatarFrameStats {
     uint64_t cpu_p99_us;
     uint64_t cpu_max_us;
     /* 1 when GPU times are reported: the device has timestamp queries and
-     * at least one result has arrived (results come one frame late).
-     * Otherwise 0, with gpu_count and the GPU times 0. */
+     * at least one result has arrived. Each frame's time is its scene
+     * pass on the GPU, read a few frames later without any call waiting
+     * for the GPU; a frame drawn while earlier results are still on their
+     * way goes untimed. Otherwise 0, with gpu_count and the GPU times 0. */
     uint8_t gpu_valid;
     uint32_t gpu_count;
     uint64_t gpu_p50_us;

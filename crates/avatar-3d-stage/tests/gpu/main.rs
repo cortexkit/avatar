@@ -8,6 +8,7 @@ mod latency;
 mod layers;
 mod loss;
 mod shadow;
+mod times;
 
 use avatar_3d_stage::{
     Alpha, Background, BuildMode, CreatureSpec, Event, Image, RenderStatus, Stage, StageError,

@@ -124,8 +124,13 @@ impl DeviceLoss {
 /// `encode(c)·a`, the bytes an [`Alpha::Premultiplied`] image of the frame
 /// holds, so what lies behind it shows through.
 ///
-/// GPU times are not measured: [`Renderer::timestamps`] is false, and the
-/// stage's GPU series stays empty.
+/// GPU times are measured when the device has timestamp queries
+/// ([`Renderer::timestamps`]): frames presented or read back time their
+/// scene pass, and each time reaches the stage's GPU series a few frames
+/// later, read without waiting for the GPU
+/// ([`avatar_3d_wgpu::Renderer::take_frame_times`]); a frame drawn while
+/// earlier results are all still on their way goes untimed. Without them
+/// the series stays empty.
 ///
 /// # A lost device
 ///
@@ -339,7 +344,7 @@ impl Renderer for WgpuRenderer {
     }
 
     fn timestamps(&self) -> bool {
-        false
+        self.gpu.timestamps()
     }
 
     fn begin(&mut self, width_px: u32, height_px: u32, _scale: f64) -> Result<(), Failure> {
@@ -489,7 +494,7 @@ impl Renderer for WgpuRenderer {
     }
 
     fn take_gpu_times(&mut self) -> Vec<f64> {
-        Vec::new()
+        self.gpu.take_frame_times()
     }
 
     fn release(&mut self) {

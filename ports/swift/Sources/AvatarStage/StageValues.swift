@@ -201,8 +201,11 @@ public struct StageTiming: Equatable, Sendable {
 public struct StageFrameStats: Equatable, Sendable {
     /// CPU time of each frame, from the render call's entry to its submit.
     public let cpu: StageTiming
-    /// GPU time of each frame, from timestamp queries, one frame late. `nil`
-    /// when the device has no timestamp queries or no result has arrived.
+    /// GPU times of frames' scene passes, from timestamp queries, read a
+    /// few frames late without any call waiting for the GPU; a frame drawn
+    /// while earlier results are still on their way goes untimed. `nil`
+    /// when the device has no timestamp queries (as on the iOS simulator)
+    /// or no result has arrived.
     public let gpu: StageTiming?
     /// The time each read-back frame waited for its pixels, apart from its
     /// CPU time. Frames presented on a layer add no sample.
