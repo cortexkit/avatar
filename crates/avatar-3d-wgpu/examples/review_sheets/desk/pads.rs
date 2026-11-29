@@ -284,9 +284,13 @@ impl Search<'_> {
             && self.station_boxes().iter().all(|s| !s.overlaps(b))
     }
 
-    /// Whether a rod of radius `r` from `a` to `b` keeps clear of the trunk
-    /// and, but for its last tenth (which meets the station), of the desk
-    /// and the monitor.
+    /// Whether a rod of radius `r` from `a` to `b` keeps clear, tested at
+    /// 17 points along its centre line. Each point stays outside the
+    /// trunk's boxes grown by the rod's radius and a small gap. Each point
+    /// but those on the last tenth of the rod, where it meets the station,
+    /// also stays outside the desk's and the monitor's boxes; there only
+    /// the centre line is tested, so the rod's skin may graze the station
+    /// as it slants in to meet the desk's edge.
     fn rod_clear(&self, a: V3, b: V3, r: f64) -> bool {
         let gap = 0.01 * self.size.height + r;
         let trunk: Vec<Aabb> = self.trunk.iter().map(|t| t.grown(gap)).collect();

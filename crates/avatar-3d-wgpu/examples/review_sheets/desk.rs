@@ -177,8 +177,9 @@ fn framing(lo: [f64; 3], hi: [f64; 3], yaw: f64, pitch: f64) -> View {
     view
 }
 
-/// The sheet still's time: [`STILL`], or ten taps later if the robot
-/// blinks then, so the still shows the face.
+/// The sheet still's time: [`STILL`], moved on by 3.6 s (ten of one
+/// hand's taps, so the hands stay in the same phase) at a time, up to four
+/// times, while the robot blinks then, so the still shows the face.
 fn still(typist: &Typist<'_>, actor: &Actor<'_>) -> (f64, Pose) {
     let mut t = STILL;
     let mut pose = typist.pose(actor, t);
@@ -352,10 +353,11 @@ fn describe(w: &Worker<'_>) -> String {
     };
     let hands = fit.reaches.iter().filter(|r| **r).count();
     let input = match fit.input {
-        Input::Keyboard => "the desk's keyboard".to_owned(),
+        Input::Keyboard => format!("the {at}'s keyboard"),
         Input::Pads if fit.pads == 1 && hands > 1 => "one tray".to_owned(),
+        Input::Pads if fit.pads == 1 => "one pad".to_owned(),
         Input::Pads => format!("{} pads", fit.pads),
-        Input::Radio => "the desk's keyboard, by radio".to_owned(),
+        Input::Radio => format!("the {at}'s keyboard, by radio"),
     };
     format!(
         "{} gear at a {at}, {hands} of {} hands on keys, typing on {input}",

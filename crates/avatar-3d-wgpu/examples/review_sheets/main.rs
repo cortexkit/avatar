@@ -17,8 +17,9 @@
 //! memory (see the `numbers` module). With `--film` it draws no sheet and
 //! films the robots moving instead, to MP4 videos encoded with the
 //! `ffmpeg` found on `PATH` (see the `film` module). With `--desk` it
-//! draws the robots typing at workstations fitted to them, seen from the
-//! side, in two sheets and a film (see the `desk` module).
+//! draws the robots typing at workstations fitted to them in two sheets,
+//! one seen from the side and one from a three-quarter view, and a film
+//! (see the `desk` module).
 //!
 //! The sheets:
 //!

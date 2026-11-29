@@ -256,10 +256,11 @@ impl Rig {
 
     /// Where the arm's hand centre rests on a keyboard whose home row lies
     /// at `x` across and `z` deep, or `None` when the arm cannot reach it:
-    /// the elbow bent so the shoulder-to-hand line is [`BEND`] of the arm
-    /// (a rigid arm straight), and the hand no higher than its height in
-    /// the pose unless reaching needs it, and never within [`LOWEST_SLOPE`]
-    /// of the arm's length of shoulder height.
+    /// the elbow bent so the shoulder-to-hand line is [`BEND`] of the arm,
+    /// and the hand at the height the pose holds it, raised only where
+    /// reaching needs it, but never within [`LOWEST_SLOPE`] of the arm's
+    /// length of shoulder height. An arm without an elbow is straight, so
+    /// its reach alone sets the hand's height.
     pub fn home(&self, robot: &Robot, pose: &Pose, arm: &Arm, x: f64, z: f64) -> Option<V3> {
         let s = self.shoulder(pose, arm);
         let len = self.length(robot, pose, arm);
@@ -613,7 +614,7 @@ impl<'a> Typist<'a> {
         rig.look(&mut pose, w * nod, 0.0);
         rig.level(&mut pose, w);
         let (pitch, yaw) = self.script.glance(t);
-        rig.look(&mut pose, pitch, yaw);
+        rig.look(&mut pose, w * pitch, w * yaw);
         if !typing {
             self.twitch(&mut pose, t, w);
         }
