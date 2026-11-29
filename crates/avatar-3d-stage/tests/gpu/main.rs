@@ -7,6 +7,7 @@ mod alpha;
 mod latency;
 mod layers;
 mod loss;
+mod memory;
 mod shadow;
 mod times;
 

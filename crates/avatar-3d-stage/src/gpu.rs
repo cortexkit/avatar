@@ -15,7 +15,7 @@ use std::sync::Arc;
 use avatar_3d::robot::Robot;
 use avatar_3d_wgpu::view::View;
 use avatar_3d_wgpu::{
-    target_bytes, transparent_image_bytes, Alpha, Background, GpuRobot, Item, RenderError as Error,
+    transparent_image_bytes, Alpha, Background, GpuRobot, Item, RenderError as Error,
     Renderer as Gpu, Scene,
 };
 
@@ -131,6 +131,12 @@ impl DeviceLoss {
 /// ([`avatar_3d_wgpu::Renderer::take_frame_times`]); a frame drawn while
 /// earlier results are all still on their way goes untimed. Without them
 /// the series stays empty.
+///
+/// Where the adapter reports that transient attachments save memory, as
+/// Apple's GPUs do, the multisampled colour and depth targets are transient
+/// ([`avatar_3d_wgpu::Renderer::transient_targets`]): they live in tile
+/// memory while a frame is drawn, and [`Renderer::memory`] counts them as
+/// nothing. Elsewhere they are ordinary textures, counted in full.
 ///
 /// # A lost device
 ///
@@ -533,8 +539,10 @@ impl Renderer for WgpuRenderer {
     }
 
     fn memory(&self) -> GpuMemory {
+        // The multisampled colour and depth count as nothing where they are
+        // transient, which takes them out of memory.
         let targets = self.targets.map_or(0, |(w, h)| {
-            target_bytes(w, h)
+            self.gpu.frame_target_bytes(w, h)
                 + if self.image_target {
                     transparent_image_bytes(w, h)
                 } else {

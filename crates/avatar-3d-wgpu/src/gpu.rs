@@ -152,6 +152,9 @@ pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     info: wgpu::AdapterInfo,
+    /// Whether the multisampled colour and depth targets are made
+    /// transient ([`makes_transient_targets`]).
+    transient: bool,
     robot_layout: wgpu::BindGroupLayout,
     robot_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
@@ -360,17 +363,56 @@ impl Submitted<'_> {
 }
 
 /// The bytes of the frame targets [`Renderer`] keeps for a frame of this
-/// size: the multisampled colour and depth, the resolved colour, and the
-/// readback buffer with its rows padded for the copy. Reading back a frame
-/// with a transparent background adds [`transparent_image_bytes`].
+/// size when every target takes memory of its own: the multisampled colour
+/// and depth, the resolved colour, and the readback buffer with its rows
+/// padded for the copy. Reading back a frame with a transparent background
+/// adds [`transparent_image_bytes`].
+///
+/// That is the count on an adapter where transient attachments save no
+/// memory. Where they do, the multisampled colour and depth are transient
+/// ([`Renderer::transient_targets`]) and take none, and
+/// [`Renderer::frame_target_bytes`] counts only the rest.
 pub fn target_bytes(width: u32, height: u32) -> u64 {
+    targets_in_memory(width, height, false)
+}
+
+/// The bytes of the frame targets for a frame of this size, counting the
+/// multisampled colour and depth as none when they are `transient`.
+fn targets_in_memory(width: u32, height: u32, transient: bool) -> u64 {
     let pixels = u64::from(width) * u64::from(height);
     let samples = u64::from(SAMPLE_COUNT);
     let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let padded_row = u64::from((4 * width).div_ceil(align) * align);
     // Rgba8UnormSrgb colour and Depth32Float depth both take four bytes a
     // sample.
-    4 * pixels * samples + 4 * pixels * samples + 4 * pixels + padded_row * u64::from(height)
+    let multisampled = if transient {
+        0
+    } else {
+        4 * pixels * samples + 4 * pixels * samples
+    };
+    multisampled + 4 * pixels + padded_row * u64::from(height)
+}
+
+/// Whether the renderer makes its multisampled colour and depth targets
+/// transient on the adapter `info` describes: only where the adapter says
+/// that transient attachments save memory, as Apple's GPUs do by keeping
+/// such a texture in tile memory for the length of the pass. Where they
+/// save nothing, or the adapter cannot say, as on the web, the targets are
+/// made as ordinary textures.
+fn makes_transient_targets(info: &wgpu::AdapterInfo) -> bool {
+    info.transient_saves_memory == Some(true)
+}
+
+/// The usage of the multisampled colour and depth targets. A transient
+/// texture's contents last only for the pass that writes them, so the
+/// scene pass clears both when it begins and discards both when it ends,
+/// keeping the colour only through its resolve; no other pass uses them.
+fn multisampled_usage(transient: bool) -> wgpu::TextureUsages {
+    if transient {
+        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TRANSIENT_ATTACHMENT
+    } else {
+        wgpu::TextureUsages::RENDER_ATTACHMENT
+    }
 }
 
 /// The bytes [`Renderer`] adds to a frame's targets ([`target_bytes`]) once
@@ -449,6 +491,26 @@ impl Renderer {
         &self.info
     }
 
+    /// Whether the multisampled colour and depth targets are transient:
+    /// kept in the GPU's tile memory while the scene pass draws and
+    /// resolves, with no memory of their own. They are where the adapter
+    /// reports that transient attachments save memory
+    /// ([`wgpu::AdapterInfo::transient_saves_memory`]), as Apple's GPUs do;
+    /// elsewhere they are ordinary textures. What is drawn is the same
+    /// either way.
+    pub fn transient_targets(&self) -> bool {
+        self.transient
+    }
+
+    /// The bytes of the frame targets this renderer keeps for a frame of
+    /// this size: [`target_bytes`], less the multisampled colour and depth
+    /// when they are transient ([`Renderer::transient_targets`]), as they
+    /// then take no memory. Reading back a frame with a transparent
+    /// background adds [`transparent_image_bytes`].
+    pub fn frame_target_bytes(&self, width: u32, height: u32) -> u64 {
+        targets_in_memory(width, height, self.transient)
+    }
+
     /// Whether frames are timed on the GPU: the device has timestamp
     /// queries. Frames drawn with [`Renderer::draw`] give their time to
     /// [`Submitted::wait`]; frames presented ([`Renderer::present`]) or
@@ -501,6 +563,7 @@ impl Renderer {
         lost: Arc<AtomicBool>,
     ) -> Self {
         let info = device.adapter_info();
+        let transient = makes_transient_targets(&info);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("robots"),
             source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(SHADER)),
@@ -723,6 +786,7 @@ impl Renderer {
             device,
             queue,
             info,
+            transient,
             robot_layout,
             robot_pipeline,
             shadow_pipeline,
@@ -1313,6 +1377,9 @@ impl Renderer {
                 }
                 Background::Transparent => wgpu::Color::TRANSPARENT,
             };
+            // Both multisampled targets are cleared on load and discarded
+            // on store, the colour kept only through its resolve, as
+            // transient targets must be ([`multisampled_usage`]).
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("scene"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1495,7 +1562,10 @@ impl Renderer {
             })
         };
         let attach = wgpu::TextureUsages::RENDER_ATTACHMENT;
-        let colour = texture("colour", TARGET_FORMAT, SAMPLE_COUNT, attach);
+        // Written and then resolved or discarded within the scene pass, so
+        // transient where that saves memory.
+        let multisampled = multisampled_usage(self.transient);
+        let colour = texture("colour", TARGET_FORMAT, SAMPLE_COUNT, multisampled);
         // The resolved frame is copied out for readback, or sampled to
         // draw it onto a window.
         let resolve = texture(
@@ -1504,7 +1574,7 @@ impl Renderer {
             1,
             attach | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
         );
-        let depth = texture("depth", DEPTH_FORMAT, SAMPLE_COUNT, attach);
+        let depth = texture("depth", DEPTH_FORMAT, SAMPLE_COUNT, multisampled);
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let padded_row = (4 * width).div_ceil(align) * align;
         let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -1721,6 +1791,54 @@ mod tests {
         wgpu::Limits {
             max_inter_stage_shader_variables: 15,
             ..wgpu::Limits::default()
+        }
+    }
+
+    /// An adapter that reports `saves` for whether transient attachments
+    /// save memory.
+    fn adapter_reporting(saves: Option<bool>) -> wgpu::AdapterInfo {
+        let mut info =
+            wgpu::AdapterInfo::new(wgpu::DeviceType::IntegratedGpu, wgpu::Backend::Metal);
+        info.transient_saves_memory = saves;
+        info
+    }
+
+    /// The multisampled colour and depth targets are transient, and count
+    /// as no memory, only on an adapter that says transient attachments
+    /// save memory. On one that says they save nothing, or cannot say, they
+    /// are made and counted as ordinary textures. Needs no GPU.
+    #[test]
+    fn the_multisampled_targets_are_transient_only_where_that_saves_memory() {
+        use wgpu::TextureUsages as U;
+        let (width, height) = (1000, 1000);
+        // 4 samples of 4-byte colour and of 4-byte depth a pixel.
+        let multisampled = 2 * 4 * 4 * 1_000_000;
+
+        let transient = makes_transient_targets(&adapter_reporting(Some(true)));
+        assert!(transient);
+        assert_eq!(
+            multisampled_usage(transient),
+            U::RENDER_ATTACHMENT | U::TRANSIENT_ATTACHMENT
+        );
+        // The resolved colour, 4 bytes a pixel, and the readback buffer,
+        // its 4000-byte rows padded to 4096 for the copy.
+        assert_eq!(
+            targets_in_memory(width, height, transient),
+            4 * 1_000_000 + 4096 * 1000
+        );
+        assert_eq!(
+            targets_in_memory(width, height, transient),
+            target_bytes(width, height) - multisampled
+        );
+
+        for saves in [Some(false), None] {
+            let transient = makes_transient_targets(&adapter_reporting(saves));
+            assert!(!transient, "an adapter reporting {saves:?}");
+            assert_eq!(multisampled_usage(transient), U::RENDER_ATTACHMENT);
+            assert_eq!(
+                targets_in_memory(width, height, transient),
+                target_bytes(width, height)
+            );
         }
     }
 

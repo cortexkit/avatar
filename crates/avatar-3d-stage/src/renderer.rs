@@ -244,7 +244,11 @@ pub struct GpuMemory {
     /// with no resident texture still takes.
     pub resident_layers: u64,
     /// The frame targets: multisampled colour and depth, the resolved
-    /// frame, and the read-back buffer and image.
+    /// frame, and the read-back buffer and image. A target the GPU keeps
+    /// only in tile memory while it draws, with no memory of its own, counts
+    /// as nothing: the wgpu renderer's multisampled colour and depth are
+    /// such targets where the adapter reports that transient attachments
+    /// save memory, as Apple's GPUs do.
     pub targets: u64,
     /// Each robot's vertex and index buffers and the buffers rewritten
     /// every frame.

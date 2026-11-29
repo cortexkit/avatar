@@ -33,7 +33,10 @@ pub struct MemoryReport {
     pub layers: Gauge,
     /// The resident layers alone ([`GpuMemory::resident_layers`]).
     pub resident_layers: Gauge,
-    /// The frame and read-back targets ([`GpuMemory::targets`]).
+    /// The frame and read-back targets ([`GpuMemory::targets`]). Targets
+    /// held only in the GPU's tile memory, as the multisampled colour and
+    /// depth are on an adapter where transient attachments save memory,
+    /// count as nothing.
     pub targets: Gauge,
     /// The robots' vertex, index and per-frame buffers
     /// ([`GpuMemory::meshes`]).
