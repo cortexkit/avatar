@@ -1,0 +1,21 @@
+[package]
+name = "avatar-3d-ffi"
+version = "0.1.0"
+edition.workspace = true
+# Built only into the Swift package's AvatarStageCore static library, never
+# published to crates.io.
+publish = false
+license.workspace = true
+repository.workspace = true
+description = "C boundary over the 3D stage, built into the Swift package's AvatarStageCore library."
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+# Reaction and status loop names.
+avatar-3d = { path = "../avatar-3d", package = "cortexkit-avatar-3d" }
+# The stage the boundary drives, with its default wgpu renderer.
+avatar-3d-stage = { path = "../avatar-3d-stage", package = "cortexkit-avatar-3d-stage" }
+# Moods, and the colour of an opaque background.
+avatar-small-robots = { path = "../avatar-small-robots", package = "cortexkit-avatar-small-robots" }

@@ -1,0 +1,211 @@
+//! The C boundary over the 3D stage ([`avatar_3d_stage::Stage`]), built
+//! into the Swift package's `AvatarStageCore` static library.
+//!
+//! `include/AvatarStage.h` is the contract the app builds against: every
+//! call with its threading, statuses, value encodings and ownership, and
+//! the layouts of the structs passed across. The rules this crate keeps for
+//! every call:
+//!
+//! - Every exported function runs inside [`boundary`], so a panic returns
+//!   [`PANIC`] (or, for a free function, nothing) instead of unwinding into
+//!   the caller. The boundary needs unwinding panics, so the crate refuses
+//!   to build with `panic = "abort"`.
+//! - Every output pointer given is cleared first, before anything can fail,
+//!   and written again only once the call has succeeded.
+//! - Inputs are copied before the call returns. Returned arrays, strings and
+//!   pixels are boxed allocations of this library, handed out with
+//!   `Box::into_raw` and taken back by the matching free function.
+//! - Commands and reads go straight to the stage, which never makes them
+//!   wait; render calls go to the stage's render calls, which refuse a
+//!   second caller with `Busy`.
+
+#[cfg(panic = "abort")]
+compile_error!(
+    "the C boundary turns panics into AVATAR_STAGE_STATUS_PANIC, which needs panic = \"unwind\""
+);
+
+mod calls;
+mod create;
+mod outputs;
+mod values;
+
+#[cfg(test)]
+mod tests;
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+use avatar_3d::motion::{Reaction, StatusLoop};
+use avatar_3d_stage::{
+    CreatureSpec, Event, FrameStats, Image, InvalidArgument, RenderStatus, Renderer, ScreenAnchor,
+    Stage, StageView,
+};
+use avatar_small_robots::Mood;
+
+pub use calls::*;
+pub use create::*;
+pub use outputs::*;
+
+// The statuses of `include/AvatarStage.h`. 0 to 7 are AvatarCore's.
+pub(crate) const OK: i32 = 0;
+// 1 to 3 are reported as skip reasons in events rather than as statuses,
+// so only the tests name them.
+#[cfg(test)]
+pub(crate) const UNKNOWN_TYPE: i32 = 1;
+#[cfg(test)]
+pub(crate) const UNKNOWN_VERSION: i32 = 2;
+#[cfg(test)]
+pub(crate) const GENOME_LENGTH: i32 = 3;
+pub(crate) const UNKNOWN_MOOD: i32 = 4;
+pub(crate) const INVALID_ARGUMENT: i32 = 5;
+pub(crate) const RENDER_ERROR: i32 = 6;
+pub(crate) const PANIC: i32 = 7;
+pub(crate) const PAUSED: i32 = 8;
+pub(crate) const NOT_DUE: i32 = 9;
+pub(crate) const SURFACE_LOST: i32 = 10;
+pub(crate) const BUSY: i32 = 11;
+pub(crate) const DEVICE_LOST: i32 = 12;
+pub(crate) const WRONG_TARGET: i32 = 13;
+
+/// Runs one exported call, turning a panic into [`PANIC`].
+pub(crate) fn boundary(f: impl FnOnce() -> i32) -> i32 {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(PANIC)
+}
+
+/// Runs a free function or destroy, which return nothing, so a panic in
+/// one never unwinds into the caller.
+pub(crate) fn quietly(f: impl FnOnce()) {
+    let _ = catch_unwind(AssertUnwindSafe(f));
+}
+
+/// The status a render call's refusal or failure is reported with.
+pub(crate) fn render_status(status: &RenderStatus) -> i32 {
+    match status {
+        RenderStatus::NotDue => NOT_DUE,
+        RenderStatus::Paused => PAUSED,
+        RenderStatus::Busy => BUSY,
+        RenderStatus::InvalidArgument => INVALID_ARGUMENT,
+        RenderStatus::SurfaceLost => SURFACE_LOST,
+        RenderStatus::DeviceLost => DEVICE_LOST,
+        RenderStatus::WrongTarget => WRONG_TARGET,
+        RenderStatus::Render(_) => RENDER_ERROR,
+    }
+}
+
+/// The calls the boundary makes on a stage, whatever renderer draws it, so
+/// one handle type holds the wgpu stage a host makes and the stages the
+/// tests make over the stage's fake renderer. Each method is the
+/// [`Stage`] method of the same name.
+pub(crate) trait Host: Send + Sync {
+    fn set_creatures(&self, specs: &[CreatureSpec]);
+    fn set_state(&self, key: &str, mood: Mood, status_loop: Option<StatusLoop>);
+    fn play(&self, key: &str, reaction: Reaction);
+    fn set_view(&self, view: StageView);
+    fn orbit(&self, yaw_deg: f64, pitch_deg: f64) -> Result<(), InvalidArgument>;
+    fn zoom(&self, zoom: f64) -> Result<(), InvalidArgument>;
+    fn resize(&self, width_px: u32, height_px: u32, scale: f64) -> Result<(), InvalidArgument>;
+    fn set_max_fps(&self, fps: u32);
+    fn pause(&self);
+    fn resume(&self);
+    fn tap(&self, x: f64, y: f64) -> Option<String>;
+    fn anchors(&self) -> Vec<ScreenAnchor>;
+    fn events(&self) -> Vec<Event>;
+    fn frame_stats(&self) -> FrameStats;
+    fn render_to_surface(&self, target_time: f64) -> Result<(), RenderStatus>;
+    fn render_to_image(&self, target_time: f64) -> Result<Image, RenderStatus>;
+}
+
+impl<R: Renderer> Host for Stage<R> {
+    fn set_creatures(&self, specs: &[CreatureSpec]) {
+        Stage::set_creatures(self, specs);
+    }
+
+    fn set_state(&self, key: &str, mood: Mood, status_loop: Option<StatusLoop>) {
+        Stage::set_state(self, key, mood, status_loop);
+    }
+
+    fn play(&self, key: &str, reaction: Reaction) {
+        Stage::play(self, key, reaction);
+    }
+
+    fn set_view(&self, view: StageView) {
+        Stage::set_view(self, view);
+    }
+
+    fn orbit(&self, yaw_deg: f64, pitch_deg: f64) -> Result<(), InvalidArgument> {
+        Stage::orbit(self, yaw_deg, pitch_deg)
+    }
+
+    fn zoom(&self, zoom: f64) -> Result<(), InvalidArgument> {
+        Stage::zoom(self, zoom)
+    }
+
+    fn resize(&self, width_px: u32, height_px: u32, scale: f64) -> Result<(), InvalidArgument> {
+        Stage::resize(self, width_px, height_px, scale)
+    }
+
+    fn set_max_fps(&self, fps: u32) {
+        Stage::set_max_fps(self, fps);
+    }
+
+    fn pause(&self) {
+        Stage::pause(self);
+    }
+
+    fn resume(&self) {
+        Stage::resume(self);
+    }
+
+    fn tap(&self, x: f64, y: f64) -> Option<String> {
+        Stage::tap(self, x, y)
+    }
+
+    fn anchors(&self) -> Vec<ScreenAnchor> {
+        Stage::anchors(self)
+    }
+
+    fn events(&self) -> Vec<Event> {
+        Stage::events(self)
+    }
+
+    fn frame_stats(&self) -> FrameStats {
+        Stage::frame_stats(self)
+    }
+
+    fn render_to_surface(&self, target_time: f64) -> Result<(), RenderStatus> {
+        Stage::render_to_surface(self, target_time)
+    }
+
+    fn render_to_image(&self, target_time: f64) -> Result<Image, RenderStatus> {
+        Stage::render_to_image(self, target_time)
+    }
+}
+
+/// A stage as C holds it: `AvatarStageHandle *` in the header, made by a
+/// create call and ended by `avatar_stage_destroy`.
+pub struct AvatarStageHandle {
+    // Fields drop in order: the stage, with the surface it made on the
+    // layer, goes before the layer is released.
+    host: Box<dyn Host>,
+    #[cfg(target_vendor = "apple")]
+    _layer: Option<create::RetainedLayer>,
+}
+
+impl AvatarStageHandle {
+    /// A handle on `host`, holding no layer.
+    pub(crate) fn new(host: Box<dyn Host>) -> Self {
+        Self {
+            host,
+            #[cfg(target_vendor = "apple")]
+            _layer: None,
+        }
+    }
+}
+
+/// The stage behind a handle the caller passed; `None` for NULL.
+///
+/// # Safety
+/// `stage` must be NULL or a live handle from a create call.
+pub(crate) unsafe fn host<'a>(stage: *const AvatarStageHandle) -> Option<&'a dyn Host> {
+    // SAFETY: the caller passes NULL or a live handle.
+    unsafe { stage.as_ref() }.map(|handle| &*handle.host)
+}

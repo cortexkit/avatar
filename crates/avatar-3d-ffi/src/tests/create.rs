@@ -1,0 +1,238 @@
+//! Making and ending stages through the C API. Making one needs a GPU
+//! adapter, so only the refusals run on every machine; the rest are
+//! ignored and run where an adapter exists.
+
+use std::ptr;
+
+use super::support::*;
+use crate::outputs::*;
+use crate::values::*;
+use crate::*;
+
+/// Calls `avatar_stage_create_offscreen` with its output set to a value a
+/// cleared output never holds, and returns the status and output.
+fn create_offscreen(
+    width_px: u32,
+    height_px: u32,
+    scale: f64,
+    background: u32,
+    alpha: u32,
+) -> (i32, *mut AvatarStageHandle) {
+    let mut stage = ptr::dangling_mut();
+    let status = unsafe {
+        avatar_stage_create_offscreen(
+            width_px, height_px, scale, background, 10, 20, 30, alpha, &mut stage,
+        )
+    };
+    (status, stage)
+}
+
+#[test]
+fn create_offscreen_refuses_bad_arguments_before_making_a_device() {
+    for (label, scale, background, alpha) in [
+        ("background 2", 1.0, 2, ALPHA_STRAIGHT),
+        ("alpha 2", 1.0, BACKGROUND_TRANSPARENT, 2),
+        ("scale 0", 0.0, BACKGROUND_TRANSPARENT, ALPHA_STRAIGHT),
+        ("scale -1", -1.0, BACKGROUND_OPAQUE, ALPHA_PREMULTIPLIED),
+        (
+            "scale NaN",
+            f64::NAN,
+            BACKGROUND_OPAQUE,
+            ALPHA_PREMULTIPLIED,
+        ),
+        (
+            "scale infinite",
+            f64::INFINITY,
+            BACKGROUND_OPAQUE,
+            ALPHA_STRAIGHT,
+        ),
+    ] {
+        let (status, stage) = create_offscreen(64, 64, scale, background, alpha);
+        assert_eq!(status, INVALID_ARGUMENT, "{label}");
+        assert!(stage.is_null(), "{label}");
+    }
+    let status =
+        unsafe { avatar_stage_create_offscreen(64, 64, 1.0, 0, 0, 0, 0, 0, ptr::null_mut()) };
+    assert_eq!(status, INVALID_ARGUMENT);
+    // Destroying NULL does nothing.
+    unsafe { avatar_stage_destroy(ptr::null_mut()) };
+}
+
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn an_offscreen_stage_draws_a_robot_through_the_c_api() {
+    let (status, stage) = create_offscreen(160, 120, 2.0, BACKGROUND_TRANSPARENT, ALPHA_STRAIGHT);
+    if status == RENDER_ERROR {
+        println!("skipped: no GPU adapter");
+        assert!(stage.is_null());
+        return;
+    }
+    assert_eq!(status, OK);
+    assert!(!stage.is_null());
+    let row = Row::robot("a", 1);
+    let spec = row.spec();
+    let key = c("a");
+    unsafe {
+        assert_eq!(avatar_stage_set_creatures(stage, &spec, 1), OK);
+        assert_eq!(avatar_stage_set_view(stage, VIEW_STAGE, key.as_ptr()), OK);
+        assert_eq!(avatar_stage_render(stage, 0.0), WRONG_TARGET);
+    }
+
+    // The C stage builds on worker threads, so the robot is ready after
+    // some wall time; frames go on until it is, for at most 30 s.
+    let start = std::time::Instant::now();
+    let mut t = 0.0;
+    let mut ready_at = None;
+    while ready_at.is_none() {
+        assert!(
+            start.elapsed().as_secs() < 30,
+            "the robot is ready within 30 s"
+        );
+        t += TICK;
+        let image = render_image(stage, t);
+        assert_eq!(image.status, OK);
+        let mut events = ptr::dangling_mut();
+        let mut count = usize::MAX;
+        assert_eq!(
+            unsafe { avatar_stage_events(stage, &mut events, &mut count) },
+            OK
+        );
+        if count > 0 {
+            let list = unsafe { std::slice::from_raw_parts(events, count) };
+            ready_at = list.iter().find(|e| e.kind == EVENT_READY).map(|e| e.time);
+            unsafe { avatar_stage_events_free(events, count) };
+        }
+    }
+    assert_eq!(ready_at, Some(t), "stamped with the frame that showed it");
+
+    // The frame that showed it has the stage's size, and the robot covers
+    // some of it over the transparent background.
+    t += TICK;
+    let image = render_image(stage, t);
+    assert_eq!(image.status, OK);
+    assert_eq!((image.width, image.height), (160, 120));
+    let pixels = image.pixels.expect("pixels");
+    assert_eq!(pixels.len(), 160 * 120 * 4);
+    let covered = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[3] > 0)
+        .count();
+    assert!(
+        covered > 0 && covered < 160 * 120,
+        "{covered} pixels covered"
+    );
+
+    let mut stats = AvatarFrameStats::default();
+    assert_eq!(unsafe { avatar_stage_frame_stats(stage, &mut stats) }, OK);
+    assert!(stats.cpu_count > 0 && stats.readback_count > 0, "{stats:?}");
+    assert_eq!(stats.gpu_valid, 0, "the wgpu renderer has no GPU times");
+    assert!(stats.gpu_memory_bytes > 0, "{stats:?}");
+
+    let mut anchors = ptr::dangling_mut();
+    let mut count = usize::MAX;
+    assert_eq!(
+        unsafe { avatar_stage_anchors(stage, &mut anchors, &mut count) },
+        OK
+    );
+    assert_eq!(count, 3);
+    unsafe { avatar_stage_anchors_free(anchors, count) };
+
+    unsafe { avatar_stage_destroy(stage) };
+}
+
+#[cfg(target_vendor = "apple")]
+mod metal {
+    use std::ffi::{c_char, c_void};
+    use std::ptr;
+
+    use crate::values::*;
+    use crate::*;
+
+    fn create_metal(layer: *mut c_void, background: u32) -> (i32, *mut AvatarStageHandle) {
+        let mut stage = ptr::dangling_mut();
+        let status = unsafe {
+            avatar_stage_create_metal(layer, 64, 64, 2.0, background, 1, 2, 3, &mut stage)
+        };
+        (status, stage)
+    }
+
+    #[test]
+    fn create_metal_refuses_bad_arguments_before_touching_the_layer() {
+        let (status, stage) = create_metal(ptr::null_mut(), BACKGROUND_OPAQUE);
+        assert_eq!(status, INVALID_ARGUMENT);
+        assert!(stage.is_null());
+        // A pointer that is not a layer is never touched when the call is
+        // refused first.
+        let (status, stage) = create_metal(ptr::dangling_mut(), 2);
+        assert_eq!(status, INVALID_ARGUMENT);
+        assert!(stage.is_null());
+        let status = unsafe {
+            avatar_stage_create_metal(
+                ptr::dangling_mut(),
+                64,
+                64,
+                1.0,
+                BACKGROUND_OPAQUE,
+                0,
+                0,
+                0,
+                ptr::null_mut(),
+            )
+        };
+        assert_eq!(status, INVALID_ARGUMENT);
+    }
+
+    #[link(name = "QuartzCore", kind = "framework")]
+    extern "C" {}
+
+    #[link(name = "objc")]
+    extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+    }
+
+    /// Sends a message that takes no arguments and returns an object or an
+    /// integer.
+    unsafe fn send(receiver: *mut c_void, selector: &std::ffi::CStr) -> usize {
+        let send: unsafe extern "C" fn(*mut c_void, *mut c_void) -> usize =
+            unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
+        unsafe { send(receiver, sel_registerName(selector.as_ptr())) }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU adapter"]
+    fn a_metal_stage_retains_its_layer_until_destroy() {
+        unsafe {
+            let class = objc_getClass(c"CAMetalLayer".as_ptr());
+            assert!(!class.is_null());
+            let layer = send(class, c"new") as *mut c_void;
+            let held = send(layer, c"retainCount");
+            let (status, stage) = create_metal(layer, BACKGROUND_TRANSPARENT);
+            assert_eq!(status, OK);
+            assert!(send(layer, c"retainCount") > held, "retained by the stage");
+            let status = avatar_stage_render(stage, 1.0);
+            assert!(
+                [OK, SURFACE_LOST].contains(&status),
+                "a layer outside a window draws or has no drawable: {status}"
+            );
+            let mut pixels = ptr::dangling_mut();
+            let (mut len, mut width, mut height) = (usize::MAX, u32::MAX, u32::MAX);
+            let status = avatar_stage_render_image(
+                stage,
+                2.0,
+                &mut pixels,
+                &mut len,
+                &mut width,
+                &mut height,
+            );
+            assert_eq!(status, WRONG_TARGET);
+            assert!(pixels.is_null());
+            avatar_stage_destroy(stage);
+            assert_eq!(send(layer, c"retainCount"), held, "released by destroy");
+            send(layer, c"release");
+        }
+    }
+}

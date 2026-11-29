@@ -1,0 +1,162 @@
+# AvatarStageCore: the 3D stage's C boundary
+
+`avatar-3d-ffi` is a static-library C boundary over the 3D stage
+(`avatar-3d-stage`): a scene of small robots keyed by the host's strings,
+their motion and a clock, drawn with wgpu on a `CAMetalLayer` or read back
+as images. It is built into the Swift package's `AvatarStageCore` binary
+target, which the `AvatarStage` Swift wrapper links.
+
+**Only the app links it.** The notification and widget extensions link only
+`AvatarKit` and its `AvatarCore`, which draws avatars in 2D; nothing they
+link depends on this library, so 3D and wgpu never reach an extension.
+
+`include/AvatarStage.h` is the contract the app builds against. Its comments
+document every call; this page summarizes the rules they follow.
+
+## Threads
+
+- **Create** (`avatar_stage_create_metal`, `avatar_stage_create_offscreen`)
+  may run on any thread. It makes the GPU device and pipelines, which takes
+  up to about 100 ms: on the phone, call it on the render thread before
+  starting the display link, never on the main thread.
+- **Commands** (`set_creatures`, `set_state`, `play`, `set_view`, `orbit`,
+  `zoom`, `resize`, `set_max_fps`, `tap`, `pause`, `resume`) and **reads**
+  (`anchors`, `events`, `frame_stats`) may be called from any thread at any
+  time, also while a render call runs on another thread. They never wait on
+  a frame, the GPU, a robot being built or a lock a frame holds, and are
+  meant to return in well under 1 ms.
+- **Render calls** (`avatar_stage_render`, `avatar_stage_render_image`) run
+  on one thread at a time: the host's render thread, driven by its display
+  link (on the phone, a `CADisplayLink` on a dedicated thread's run loop,
+  which also handles layer resizes). A call made while another runs returns
+  `AVATAR_STAGE_STATUS_BUSY` at once rather than waiting. Render calls may
+  block, for a drawable, a read-back or a device recovery, so they must not
+  run on the main thread. A main-thread call is not refused, but it is not
+  supported.
+- **Destroy** (`avatar_stage_destroy`) is called once, from any thread,
+  after the host's last other call on the stage has returned. It cancels the
+  robot builds still queued and waits only for the builds (and the plaza
+  layout) already running, so it blocks for at most about one robot build.
+  The Swift wrapper's `deinit` calls it, with the same bound.
+
+## Time, positions and the layer
+
+- `target_time` is seconds on the platform's monotonic media clock: on Apple
+  platforms `CADisplayLink.targetTimestamp`, on the `CACurrentMediaTime`
+  base. It is the stage's only clock. A command takes effect at the target
+  time of the first frame drawn after it, and events carry that time.
+- `tap` and `anchors` use view points: origin top-left, y down. The `scale`
+  given with the size converts points to device pixels.
+- The stage configures the `CAMetalLayer`: `bgra8Unorm_srgb`, sRGB colour
+  space, and the drawable size of the latest `avatar_stage_resize`, applied
+  by the next render call on the render thread. The host never sets the
+  layer's `pixelFormat`, `colorspace` or `drawableSize`; it calls
+  `avatar_stage_resize` from any thread whenever its layout changes. Over a
+  transparent background every frame clears to (0, 0, 0, 0) and stores
+  premultiplied colour, and the layer is not opaque, so the host's
+  background shows through and the ground shadow blends over it.
+- `avatar_stage_pause` frees the GPU memory (robots, faces, frame targets)
+  as soon as no frame is in flight, with no further call. Render calls then
+  return `AVATAR_STAGE_STATUS_PAUSED` until `avatar_stage_resume`, which
+  rebuilds lazily: creatures reappear as they are rebuilt.
+
+## Statuses
+
+Every call but the free functions and destroy returns an `int32_t` status.
+0 to 7 mean what they mean in `AvatarCore.h`:
+
+| Code | Name (`AVATAR_STAGE_STATUS_…`) | Meaning |
+| ---: | --- | --- |
+| 0 | `OK` | Done. |
+| 1–3 | `UNKNOWN_TYPE`, `UNKNOWN_VERSION`, `GENOME_LENGTH` | Not returned: a refused `set_creatures` row arrives as a skipped event with this reason. |
+| 4 | `UNKNOWN_MOOD` | `set_state` named a mood the stage does not know. |
+| 5 | `INVALID_ARGUMENT` | A NULL or malformed argument, an unknown reaction or status loop, an enum value outside those defined, or a value that is not finite. Nothing changed. |
+| 6 | `RENDER_ERROR` | The renderer failed; from create, no GPU device could be made or the layer cannot be drawn on. |
+| 7 | `PANIC` | A bug in the library; the panic did not unwind into the caller. |
+| 8 | `PAUSED` | The stage is paused; nothing was drawn. |
+| 9 | `NOT_DUE` | The size is 0, or the call came too soon for the fps cap. |
+| 10 | `SURFACE_LOST` | The layer's surface was lost or gave no drawable; call again next frame. |
+| 11 | `BUSY` | Another render call is running. Nothing changed. |
+| 12 | `DEVICE_LOST` | The GPU device was lost; the next render call recovers it and rebuilds every creature. |
+| 13 | `WRONG_TARGET` | `avatar_stage_render` on an offscreen stage, or `avatar_stage_render_image` on a layer's stage. |
+
+## Values
+
+- Moods are named as `AvatarCore`'s calls name them: `"neutral"`,
+  `"working"`, `"happy"`, `"waiting"`, `"blocked"`, `"sad"`, `"sleepy"`. An
+  unknown mood returns `UNKNOWN_MOOD`.
+- Status loops: `"working"`, `"waiting"`, `"blocked"`, `"sleepy"`, or NULL
+  for none. Reactions: `"hello"`, `"ask"`, `"done"`, `"blocked"`, `"poke"`.
+  An unknown loop or reaction returns `INVALID_ARGUMENT`.
+- Views, backgrounds and alpha are `uint32_t` values: `AVATAR_VIEW_STAGE`
+  (one creature, with its key) and `AVATAR_VIEW_PLAZA`;
+  `AVATAR_BACKGROUND_OPAQUE` (with a red, green, blue sRGB colour) and
+  `AVATAR_BACKGROUND_TRANSPARENT`; `AVATAR_ALPHA_PREMULTIPLIED` and
+  `AVATAR_ALPHA_STRAIGHT`.
+- `avatar_stage_set_creatures` takes an array of `AvatarCreatureSpec`
+  (`key`, `genome` and `genome_len`, `type`, `version`). A malformed call (a
+  NULL array with a nonzero count, a NULL key or type, a NULL genome with a
+  nonzero length, a key or type that is not UTF-8) returns
+  `INVALID_ARGUMENT` and leaves the cast untouched. Otherwise it returns
+  `OK`, and each row refused for its type, version, genome length or a
+  duplicate key arrives once as an `AVATAR_EVENT_SKIPPED` event.
+- Events (`AvatarEvent`) are ready, skipped, command dropped or overflow,
+  each with the `target_time` of the frame it belongs to. Fields a kind does
+  not use are NULL or 0.
+- `AvatarFrameStats` reports the CPU, GPU and read-back times of the last
+  120 drawn frames (count, p50, p99 and largest, in microseconds rounded to
+  the nearest; 0 when the count is 0), `gpu_valid` (0 without timestamp
+  queries or before the first GPU time, with GPU times 0), the frames
+  dropped, held face commands and late face switches since creation, and
+  the stage's GPU memory estimate in bytes. The header and the crate both
+  assert the structs' sizes, so the two cannot drift apart.
+
+## Ownership
+
+Strings are NUL-terminated UTF-8 and byte arrays are a pointer and a length.
+Every input is copied before the call returns, and the stage keeps no
+caller pointer except the `CAMetalLayer`, which it retains until destroy.
+
+Outputs are never caller buffers. Every output pointer is cleared first
+(NULL, 0 or a zeroed struct) and written only on success, so after any
+failure each output given holds NULL or 0; a NULL output pointer is refused
+with `INVALID_ARGUMENT`. Returned memory belongs to the library's allocator
+and is freed exactly once by its own function, never by `free()`:
+
+| Returned by | Freed with |
+| --- | --- |
+| `avatar_stage_tap` (the key; NULL on a miss) | `avatar_stage_string_free` |
+| `avatar_stage_anchors` (the array and its keys) | `avatar_stage_anchors_free`, with the count |
+| `avatar_stage_events` (the array and its keys) | `avatar_stage_events_free`, with the count |
+| `avatar_stage_render_image` (the pixels) | `avatar_stage_image_free`, with the length |
+
+Anchor names (`"headTop"`, `"face"`, `"ground"`) are static strings and are
+never freed. Each free function accepts NULL.
+
+## Platforms
+
+`avatar_stage_create_metal` exists on Apple platforms only. Everything else
+builds and runs on macOS, Windows and Linux, where `avatar_stage_create_offscreen`
+draws on whatever GPU adapter wgpu finds.
+
+## Verification
+
+The crate's tests call every exported function through the C API on stages
+over the stage crate's fake renderer, which needs no GPU, and check the
+header's values, statuses and declarations against the Rust side:
+
+```sh
+cargo test -p avatar-3d-ffi
+```
+
+Tests that make a real stage need a GPU adapter and are ignored by default;
+run them where one exists with `-- --ignored`. The panic tests also run in
+the release profile the framework build ships, with unwinding panics:
+
+```sh
+CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+CARGO_PROFILE_RELEASE_PANIC=unwind cargo test --release -p avatar-3d-ffi panic
+```
+
+The crate refuses to build with `panic = "abort"`, which would turn every
+contained panic into an abort.
