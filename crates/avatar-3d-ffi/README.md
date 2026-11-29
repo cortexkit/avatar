@@ -13,6 +13,11 @@ link depends on this library, so 3D and wgpu never reach an extension.
 `include/AvatarStage.h` is the contract the app builds against. Its comments
 document every call; this page summarizes the rules they follow.
 
+In the built `AvatarStageCore.xcframework`, the header and its module map sit
+in `Headers/AvatarStageCore/`, one folder below where `AvatarCore` puts its
+own. Xcode refuses an app that links two static xcframeworks which both keep
+a module map at the top of `Headers/`, so the nesting lets the app link both.
+
 ## Threads
 
 - **Create** (`avatar_stage_create_metal`, `avatar_stage_create_offscreen`)
