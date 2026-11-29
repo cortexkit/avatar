@@ -31,7 +31,11 @@ Two decisions carry the design:
 | Rasterizer | `crates/avatar-raster` | Turns a tree, through its SVG, into RGBA pixels (`rasterize_tree`, `rasterize_svg`), optionally dropping the ground shadow. |
 | Dispatch | `crates/avatar` | The one crate a Rust host depends on. `dispatch.rs` routes a stored row's type and version to the generator that draws it, and holds the type constants and `render_image`; the crate root re-exports the tree types, image types and serializers. |
 | C boundary | `crates/avatar-ffi` | `avatar_render_tree_json`, returning canonical tree JSON, and `avatar_render_image`, returning RGBA pixels, each with a distinct status per failure; panics are contained. |
-| Swift | `ports/swift`, `Package.swift` | AvatarKit: calls the embedded core, decodes the tree, owns a cache, composes transforms. Ships the committed `AvatarCore.xcframework`. |
+| 3D robots | `crates/avatar-3d` | The small robots in 3D as plain data, with no GPU: meshes built from the 2D type's layout, textures and their bindings (`robot::face_set` draws any mood's faces at any size), the skeleton, the reach box and the stage camera (`robot::camera::frame_box`), and motion (`Actor`, `ActorState`, `face_moments`). |
+| 3D renderer | `crates/avatar-3d-wgpu` | Draws those robots with wgpu, offscreen or onto a surface: the shading in WGSL, the ground shadow, the plaza layout and the view. Without its default `gpu` feature it builds only the CPU side of a frame. |
+| 3D stage | `crates/avatar-3d-stage` | `Stage`, the runtime a host drives: a scene of robots keyed by the host's strings, their actors, a clock, commands and reads from any thread, and render calls from one. A scene core decides each frame and draws through a `Renderer` trait, implemented on wgpu behind the default `gpu` feature and by a GPU-free fake for tests. |
+| 3D C boundary | `crates/avatar-3d-ffi` | The `avatar_stage_*` calls over `Stage`, declared in `include/AvatarStage.h`, with statuses that extend the 2D boundary's; panics are contained. |
+| Swift | `ports/swift`, `Package.swift` | AvatarKit: calls the embedded core, decodes the tree, owns a cache, composes transforms. AvatarStage: wraps the 3D stage's C boundary. Ships the committed `AvatarCore.xcframework` and `AvatarStageCore.xcframework`. |
 | TypeScript | `ports/ts` | A fail-closed tree decoder and the generic SVG serializer. No generator. |
 | Export | `crates/avatar-export` | CLI: renders a stored genome to PNG, SVG or tree JSON, and mints genome manifests. |
 | Corpus | `crates/avatar-vectors`, `vectors/` | Golden vectors and the tests that pin every boundary. |
@@ -40,7 +44,7 @@ Two decisions carry the design:
 
 `STRUCTURE.md` has the directory map and where to add new code.
 
-The library crates have prefixed package names, the names they are published under: `cortexkit-avatar-tables`, `cortexkit-avatar-phenotype`, `cortexkit-avatar-genome`, `cortexkit-avatar-svg`, `cortexkit-avatar-raster`, `cortexkit-avatar`, and `cortexkit-avatar-<stem>` for each newer type. Each keeps its short library name: code imports `avatar_tables`, `avatar_phenotype`, `avatar_genome`, `avatar_svg`, `avatar_raster`, `avatar` and `avatar_<stem>` (with `_` for `-`, as in `avatar_wild_plus`). Cargo commands that select a package use the prefixed name (`cargo test -p cortexkit-avatar-svg`). `avatar-ffi`, `avatar-export` and `avatar-vectors` are never published.
+The library crates have prefixed package names, the names they are published under: `cortexkit-avatar-tables`, `cortexkit-avatar-phenotype`, `cortexkit-avatar-genome`, `cortexkit-avatar-svg`, `cortexkit-avatar-raster`, `cortexkit-avatar`, and `cortexkit-avatar-<stem>` for each newer type. Each keeps its short library name: code imports `avatar_tables`, `avatar_phenotype`, `avatar_genome`, `avatar_svg`, `avatar_raster`, `avatar` and `avatar_<stem>` (with `_` for `-`, as in `avatar_wild_plus`). Cargo commands that select a package use the prefixed name (`cargo test -p cortexkit-avatar-svg`). `avatar-ffi`, `avatar-export` and `avatar-vectors` are never published. The 3D crates follow the same naming (`cortexkit-avatar-3d`, `cortexkit-avatar-3d-wgpu`, `cortexkit-avatar-3d-stage`, imported as `avatar_3d` and so on) and are not published either; `avatar-3d-ffi` keeps its name.
 
 ## Rendering a stored avatar
 
@@ -58,6 +62,34 @@ How each consumer gets there:
 - **Images:** `avatar-export --genome-file <path> --type <type> --version <n> --out <file>`. The `--out` extension picks the format: `.png` or none, `.svg`, or `.json`; any other extension is refused. Live agents always render their stored genome. `--mint-genomes` writes a manifest of id-derived genomes for a type. A wild genome does not fit on a Windows command line, so portable callers use `--genome-file` (`-` reads standard input) rather than `--genome <hex>`.
 
 No consumer may normalise a creature's visual weight (cropping to alpha bounds, scale nudges, minimum sizes): how much ink a creature has is part of who it is.
+
+## The 3D stage
+
+Small robots (`creature.small-robots`, version 1) can also be drawn in 3D and in motion, on a stage that the iPhone app and the desktop app host. The work is layered so that each part can be replaced without the others:
+
+- `avatar-3d` builds a robot from its stored genome as plain data and poses it at any time. Nothing in it touches a GPU, and everything a renderer needs is reachable from it alone, so a native renderer could take over the drawing without the crates below.
+- `avatar-3d-wgpu` draws robots with wgpu, kept to the 30.0 series the desktop apps link.
+- `avatar-3d-stage` is the runtime a host drives. `Stage::with_surface` draws on a window or a `CAMetalLayer`, and `Stage::offscreen` reads frames back as images. Rust hosts, such as the desktop app, depend on it directly; its `live` example runs it in a window, offscreen or headless.
+- `avatar-3d-ffi` is its C boundary for the phone, and `AvatarStage` the Swift wrapper over it.
+
+The stage draws one creature type: `creature.small-robots` at version 1 with a 16,384-byte genome. It checks each row's type, then version, then genome length, as the 2D dispatch does, and skips and reports any other row; it never draws a default.
+
+Every host follows the same rules. The header (`crates/avatar-3d-ffi/include/AvatarStage.h`), the crate's `README.md` and the Swift wrapper's doc comments state them call by call:
+
+- Making a stage creates the GPU device, which takes up to about 100 ms: on the phone, on the render thread before the display link starts, never on the main thread.
+- Commands and reads may come from any thread at any time, and never wait on a frame, the GPU or a lock a frame holds.
+- Render calls run on one thread at a time, off the main thread; a second render call made while one runs is refused as busy. A render call's target time (on Apple platforms, the display link's `targetTimestamp`) is the stage's only clock.
+- The stage configures the layer itself: its pixel format, colour space and drawable size. The host only reports its size and scale.
+- Pausing frees the stage's GPU memory without a further call; resuming rebuilds it lazily.
+- Destroying a stage waits only for the robot builds already running, so it blocks for at most about one build.
+
+A robot's meshes and poses use the same exact arithmetic as the 2D generators, and are pinned in `vectors/robots-3d/` (the `robot_pins` example of `avatar-3d` checks them). Frames drawn on a GPU are not byte-identical across devices.
+
+### Two libraries in one app
+
+On Apple platforms the app links two committed static libraries: `AvatarCore`, the 2D core, through the `AvatarKit` product, and `AvatarStageCore`, the 3D stage, through the `AvatarStage` product, whose wrapper takes `Mood` and the image alpha forms from AvatarKit. Each is a Rust static library with its own copy of the Rust standard library under the same symbol names, so the stage's build makes every global symbol except its `avatar_stage_*` functions local, and the two link into one executable. The stage's headers sit in a `Headers/AvatarStageCore/` folder rather than at the top of `Headers/` as AvatarCore's do: Xcode copies the headers of every static-library framework into one folder of the app's build, where two top-level `module.modulemap` files fail the build.
+
+**Extensions link only AvatarKit.** Notification and widget extensions link the `AvatarKit` product alone. Nothing AvatarKit depends on reaches `AvatarStage` or `AvatarStageCore`, so 3D, wgpu and the stage's size never enter an extension. Keep it that way: 3D code belongs in the 3D crates and in AvatarStage, and AvatarKit, AvatarCore and `avatar-ffi` never depend on them.
 
 ## Determinism
 
@@ -90,7 +122,7 @@ The browser lab (`playground/web/index.html`) is a JavaScript twin of the wild g
 
 `scripts/check.sh` is the repository's only gate. CI runs only when started by hand, and the untracked `.git/hooks/pre-push` runs the gate on every push except branch deletions.
 
-- By default every cargo stage, the Python checks and the Rust half of the lab comparison run as one job on a Linux build server (`check.sh --linux`), sent there by the build-server client `ck` (a maintainers' tool that is not published) within a 600-second limit that covers queueing and retries. The workstation runs the embedded core's freshness check, the browser half of the lab comparison (with `chrome-headless-shell`), TypeScript, and the Swift suite where Swift is installed.
+- By default every cargo stage, the Python checks and the Rust half of the lab comparison run as one job on a Linux build server (`check.sh --linux`), sent there by the build-server client `ck` (a maintainers' tool that is not published) within a 600-second limit that covers queueing and retries. The workstation runs the freshness checks of both committed binaries, the browser half of the lab comparison (with `chrome-headless-shell`), TypeScript, and the Swift suite where Swift is installed.
 - Without `ck` the gate refuses. `AVATAR_GATE_LOCAL=1` runs every stage on the workstation, and is how to run the gate without that build server; it is never chosen automatically.
 - Build-server jobs cannot write git-tracked files, so no gate stage writes one. Mints that rewrite tracked files run in a worktree.
 
@@ -98,12 +130,15 @@ The browser lab (`playground/web/index.html`) is a JavaScript twin of the wild g
 
 `ports/swift/AvatarCore.xcframework` is committed (static libraries for ios-arm64, ios-arm64-simulator and macos-arm64), so the app needs no Rust toolchain. Each static library is about 4.1 MB, up from 2.1 MB before the six newer types' generators were linked in. `scripts/build-xcframework.sh` builds it on macOS with Xcode. `ports/swift/AvatarCore.source-hash` records a hash of every source the binary is built from (`scripts/xcframework-source-hash.sh`). The gate refuses when the hash no longer matches, because every test builds from source and would pass on a stale binary. Rebuild it whenever the Rust it embeds changes; rebuilds of the same source are byte-identical.
 
+`ports/swift/AvatarStageCore.xcframework`, the 3D stage, is committed the same way, for the same three platforms, and built by `scripts/build-stage-xcframework.sh`. Each static library is about 7 MB; linked into an arm64 app, dead-stripped and stripped, the stage adds about 5.2 MB, and the script fails above 10,000,000 bytes. The script also checks that each library exports exactly the header's functions, reports an estimate of wgpu's and naga's shares of the size, and links a Swift executable that uses AvatarKit and AvatarStage together. `ports/swift/AvatarStageCore.source-hash` and `AvatarStageCore.artifact-hashes` are its stamps, which the gate checks as it checks AvatarCore's. Rebuild it whenever the Rust it embeds changes. Both frameworks link the 2D crates the robots are drawn from (`avatar-small-robots`, `avatar-svg`, `avatar-raster` and theirs), so a change to one of those means rebuilding both.
+
 ## Error handling
 
 Everything fails closed. No path falls back to a default or newest creature.
 
 - `DispatchError`: `UnsupportedType`, `UnsupportedVersion` (both: draw nothing, quietly), `GenomeLength` (a malformed row: report it), and `Render(RenderError)`, where `RenderError` is `UnsupportedGrowth` or `UnsupportedCanvas` for classic render inputs outside their pinned values. Only `render_image` returns the other two, and only for a row it accepted: `ImageSize { requested }` for a size outside 1 to 2,048 pixels, and `Raster(RasterError)` when the rasterizer cannot draw the tree.
 - The C boundary returns 0 for success, then one status per case: unknown type, unknown version, genome length, unknown mood, invalid argument, render error, panic. `avatar_render_image` returns invalid argument for a null argument, a flag other than 0 or 1, or a size outside 1 to 2,048, and render error for a rasterizer failure; after any failure its outputs hold null and 0. Swift maps each status to its own `CoreRenderError` case, and an unrecognised status to `unknownStatus`.
+- The 3D C boundary keeps those meanings for statuses 0 to 7 and adds paused, not due, surface lost, busy, device lost and wrong target (8 to 13). A `set_creatures` row it cannot draw is skipped and reported as an event, not refused with a status. AvatarStage throws each status as its own `StageError` case.
 - `GenomeError` covers malformed hex (`InvalidHexLength`, `InvalidHexDigit`).
 - The Swift and TypeScript tree decoders throw on an unknown tag or role, a missing field, a fraction where an integer belongs, or a `mask_ref` that breaks the mask table's rules (out of range, pointing to its own or a later entry, or leaving an entry unreferenced). Both decoders also refuse unknown fields. A silently defaulted primitive would draw a wrong creature that looks right.
 

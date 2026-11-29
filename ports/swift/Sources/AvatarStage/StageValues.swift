@@ -1,0 +1,201 @@
+import AvatarKit
+
+/// A status other than OK from the stage library (`AvatarStage.h`), thrown
+/// by every `Stage` call that gets one. Statuses 1 to 3 of the header are
+/// never returned: a `setCreatures` row refused for its type, version or
+/// genome length arrives as a `StageEvent.skipped` event instead.
+public enum StageError: Error, Equatable, Sendable {
+    /// A mood the stage does not know (status 4).
+    case unknownMood
+    /// A malformed argument: a string holding a NUL byte, a value that is
+    /// not finite, a scale not above 0 (status 5). Nothing changed.
+    case invalidArgument
+    /// The renderer failed; from a create call, no GPU device could be made
+    /// or the layer cannot be drawn on (status 6).
+    case renderFailed
+    /// A bug in the library. The panic did not unwind into the app, and the
+    /// stage can still be released (status 7).
+    case panic
+    /// The stage is paused; the render call drew nothing (status 8).
+    case paused
+    /// No frame is due: the size is 0, or the call came too soon for the
+    /// frame rate cap. Nothing was drawn or advanced (status 9).
+    case notDue
+    /// The layer's surface was lost, out of date or gave no drawable, and
+    /// has been set up again. Render again at the next frame (status 10).
+    case surfaceLost
+    /// Another render call is running. Nothing changed (status 11).
+    case busy
+    /// The GPU device was lost. The next render call makes a new one and
+    /// rebuilds every creature in its latest mood and status loop (status
+    /// 12).
+    case deviceLost
+    /// `render` on an offscreen stage, or `renderImage` on a layer's stage
+    /// (status 13). Nothing changed.
+    case wrongTarget
+    /// The library returned success with an output it cannot have meant,
+    /// such as an image whose length is not width × height × 4, or a value
+    /// this wrapper does not know. The library and this wrapper ship
+    /// together, so this means a mismatched pair.
+    case invalidResponse
+    /// A status this wrapper does not know.
+    case unknownStatus(Int32)
+}
+
+/// A creature the stage shows, as the host stores it: the agent record's
+/// genome, type and version, under the host's own key (such as the agent's
+/// id). The one type drawn in 3D is `creature.small-robots` at version 1,
+/// with a 16,384-byte genome; any other row is skipped and reported.
+public struct CreatureSpec: Equatable, Sendable {
+    public var key: String
+    public var genome: [UInt8]
+    public var type: String
+    public var version: UInt32
+
+    public init(key: String, genome: [UInt8], type: String, version: UInt32) {
+        self.key = key
+        self.genome = genome
+        self.type = type
+        self.version = version
+    }
+}
+
+/// A status loop a creature plays while it holds a status.
+public enum StatusLoop: String, CaseIterable, Equatable, Sendable {
+    case working
+    case waiting
+    case blocked
+    case sleepy
+}
+
+/// A one-off reaction a creature plays.
+public enum Reaction: String, CaseIterable, Equatable, Sendable {
+    case hello
+    case ask
+    case done
+    case blocked
+    case poke
+}
+
+/// What lies behind the creatures.
+public enum StageBackground: Equatable, Sendable {
+    /// An opaque sRGB colour; images have alpha 255 everywhere.
+    case opaque(red: UInt8, green: UInt8, blue: UInt8)
+    /// Nothing: every frame clears to (0, 0, 0, 0), so the host's own
+    /// background shows through and the ground shadow blends over it.
+    case transparent
+}
+
+/// What the stage shows.
+public enum StageView: Equatable, Sendable {
+    /// One creature alone, through the stage camera that `orbit` and `zoom`
+    /// move. A key not in the cast, or not built yet, shows the background
+    /// only and lists no anchors.
+    case stage(key: String)
+    /// Every creature of the cast, laid out side by side and seen straight
+    /// ahead. The default.
+    case plaza
+}
+
+/// A named point of a drawn creature, in view points: origin top-left,
+/// y down.
+public struct StageAnchor: Equatable, Sendable {
+    /// The creature's key.
+    public let key: String
+    /// `"headTop"`, `"face"` or `"ground"`.
+    public let name: String
+    /// View points from the left edge; 0 behind the camera.
+    public let x: Float
+    /// View points down from the top; 0 behind the camera.
+    public let y: Float
+    /// In front of the camera and inside the view. There is no test for one
+    /// creature hiding another's anchor.
+    public let visible: Bool
+}
+
+/// Why a `setCreatures` row was skipped. Rows are checked for their type,
+/// then version, then genome length, as AvatarKit checks a stored avatar.
+public enum SkipReason: Equatable, Sendable {
+    /// Not `creature.small-robots`.
+    case unknownType
+    /// Not version 1.
+    case unknownVersion
+    /// Not 16,384 bytes.
+    case genomeLength
+    /// An earlier valid row in the same call has the key.
+    case duplicateKey
+}
+
+/// A call the stage dropped.
+public enum DroppedCommand: Equatable, Sendable {
+    /// `setState` for a key not in the cast.
+    case setState
+    /// `play` for a key not in the cast or whose robot is not built yet.
+    case play
+}
+
+/// Something the host should know, delivered once by `Stage.events()`.
+/// `time` is the target time of the frame the event belongs to.
+public enum StageEvent: Equatable, Sendable {
+    /// The key's newly built robot was drawn for the first time: on first
+    /// build, after its row changed, after `resume` and after a lost device.
+    case ready(key: String, time: Double)
+    /// A `setCreatures` row was skipped and is not drawn.
+    case skipped(key: String, reason: SkipReason, time: Double)
+    /// A `setState` or `play` was dropped.
+    case commandDropped(key: String, command: DroppedCommand, time: Double)
+    /// More than 256 events waited, and this many of the oldest were
+    /// dropped. It comes first in the batch after the drop.
+    case overflow(dropped: UInt32)
+}
+
+/// One timing series of `StageFrameStats`, in microseconds rounded to the
+/// nearest, over the last 120 frames presented or read back.
+public struct StageTiming: Equatable, Sendable {
+    /// How many frames the series holds.
+    public let count: UInt32
+    /// The nearest-rank median: the ⌈0.5 × count⌉-th smallest sample.
+    public let p50Us: UInt64
+    /// The ⌈0.99 × count⌉-th smallest sample.
+    public let p99Us: UInt64
+    /// The largest sample.
+    public let maxUs: UInt64
+}
+
+/// What `Stage.frameStats()` reports, as the latest drawn frame published
+/// it. Wall-clock time is used here and nowhere else: motion and events take
+/// their time from `render`'s target time alone.
+public struct StageFrameStats: Equatable, Sendable {
+    /// CPU time of each frame, from the render call's entry to its submit.
+    public let cpu: StageTiming
+    /// GPU time of each frame, from timestamp queries, one frame late. `nil`
+    /// when the device has no timestamp queries or no result has arrived.
+    public let gpu: StageTiming?
+    /// The time each read-back frame waited for its pixels, apart from its
+    /// CPU time. Frames presented on a layer add no sample.
+    public let readback: StageTiming
+    /// Frames the host's calls skipped since creation: each frame whose
+    /// target time comes more than 1.5 periods after the previous drawn
+    /// frame's adds round(gap / period) − 1. The period is 1 / max fps, or
+    /// 1/60 s uncapped.
+    public let framesDropped: UInt64
+    /// `setState` and `play` calls held until their face was ready.
+    public let heldFaceCommands: UInt64
+    /// Faces switched without a blink, a second after they were ready.
+    public let lateFaceSwitches: UInt64
+    /// The GPU memory the stage estimates it holds, in bytes: robots, faces
+    /// and frame targets.
+    public let gpuMemoryBytes: UInt64
+}
+
+/// A frame read back from an offscreen stage.
+public struct StageImage: Equatable, Sendable {
+    public let widthPx: UInt32
+    public let heightPx: UInt32
+    /// The alpha form chosen when the stage was made. Over an opaque
+    /// background every pixel has alpha 255.
+    public let alpha: AvatarImage.Alpha
+    /// Exactly `widthPx × heightPx × 4` bytes of sRGB RGBA8: R, G, B, A for
+    /// each pixel, rows top first, each row left to right, with no padding.
+    public let pixels: [UInt8]
+}

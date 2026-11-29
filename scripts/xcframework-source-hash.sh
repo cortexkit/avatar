@@ -3,6 +3,11 @@
 # AvatarCore.xcframework, so a stale binary can be detected without
 # rebuilding it.
 #
+# Usage: xcframework-source-hash.sh [PACKAGE BUILD_SCRIPT]
+# With no arguments it hashes AvatarCore's inputs: the avatar-ffi package
+# and scripts/build-xcframework.sh. AvatarStageCore.xcframework passes its
+# own, avatar-3d-ffi and scripts/build-stage-xcframework.sh.
+#
 # Why this exists: the binary is committed, and a phone runs whatever it
 # contains. Change the Rust source and forget to rebuild, and every Rust
 # and Swift test still passes, because they build the source rather than
@@ -18,10 +23,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# The crates the core links are avatar-ffi and every workspace crate it
+package=${1:-avatar-ffi}
+build_script=${2:-scripts/build-xcframework.sh}
+[[ -f $build_script ]] || { echo "No build script $build_script" >&2; exit 1; }
+
+# The crates a framework links are its package and every workspace crate it
 # reaches through path dependencies of normal or build kind, read from the
-# workspace manifests rather than listed here, so a crate added to the core
-# is hashed without editing this script. Dev-dependencies never reach the
+# workspace manifests rather than listed here, so a crate added to a
+# framework is hashed without editing this script. Dev-dependencies never reach the
 # binary, and a crate outside the closure, such as avatar-export, cannot
 # change it. --no-deps reads only the workspace manifests, so it needs no
 # registry index or network. The crates are printed relative to the
@@ -30,15 +39,16 @@ cd "$(dirname "$0")/.."
 linked_crates=$(cargo metadata --no-deps --locked --offline --format-version 1 | python3 -c '
 import json, os, sys
 
+root_package = sys.argv[1]
 metadata = json.load(sys.stdin)
 root = os.path.realpath(metadata["workspace_root"])
 packages = {
     os.path.realpath(os.path.dirname(package["manifest_path"])): package
     for package in metadata["packages"]
 }
-pending = [path for path, package in packages.items() if package["name"] == "avatar-ffi"]
+pending = [path for path, package in packages.items() if package["name"] == root_package]
 if len(pending) != 1:
-    sys.exit("avatar-ffi is not a workspace member")
+    sys.exit("%s is not a workspace member" % root_package)
 linked = set()
 while pending:
     path = pending.pop()
@@ -57,7 +67,7 @@ for name in sorted(os.path.relpath(path, root) for path in linked):
     if name == ".." or name.startswith("../") or "\n" in name:
         sys.exit("unexpected crate directory: %r" % name)
     print(name)
-')
+' "$package")
 [[ -n $linked_crates ]] || { echo "No linked crates found" >&2; exit 1; }
 
 {
@@ -68,7 +78,7 @@ for name in sorted(os.path.relpath(path, root) for path in linked):
     digest=$(shasum -a 256 < "$file" | cut -d' ' -f1) || exit 1
     printf '%s  %s\n' "$digest" "$file"
   done
-  for file in Cargo.toml Cargo.lock scripts/build-xcframework.sh; do
+  for file in Cargo.toml Cargo.lock "$build_script"; do
     digest=$(shasum -a 256 < "$file" | cut -d' ' -f1) || exit 1
     printf '%s  %s\n' "$digest" "$file"
   done

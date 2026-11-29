@@ -1,0 +1,4 @@
+module AvatarStageCore {
+    header "AvatarStage.h"
+    export *
+}

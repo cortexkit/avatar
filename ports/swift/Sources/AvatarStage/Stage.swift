@@ -1,0 +1,455 @@
+#if canImport(AvatarStageCore)
+import AvatarKit
+import AvatarStageCore
+#if canImport(QuartzCore)
+import QuartzCore
+#endif
+
+/// The 3D stage: a scene of small robots keyed by the host's strings (an
+/// agent's id, say), their motion and a clock, drawn with the GPU onto a
+/// `CAMetalLayer` or read back as images.
+///
+/// Only the app links this library (the `AvatarStage` product). Extensions,
+/// such as notification and widget extensions, link only `AvatarKit`, which
+/// draws avatars in 2D and never depends on this one.
+///
+/// Each call wraps one function of the C header `AvatarStage.h`, whose
+/// comments and `crates/avatar-3d-ffi/README.md` give the full contract.
+/// Every call that gets a status other than OK throws it as a `StageError`;
+/// nothing a call refuses changes the stage.
+///
+/// ## Threads
+///
+/// - Making a stage may run on any thread. It makes the GPU device and
+///   pipelines, which takes up to about 100 ms, so on the phone make it on
+///   the render thread before starting the display link, never on the main
+///   thread.
+/// - Commands (`setCreatures`, `setState`, `play`, `setView`, `orbit`,
+///   `zoom`, `resize`, `setMaxFps`, `tap`, `pause`, `resume`) and reads
+///   (`anchors`, `events`, `frameStats`) may be called from any thread at
+///   any time, also while a render call runs on another thread. They never
+///   wait on a frame, the GPU, a robot being built or a lock a frame holds;
+///   each is meant to return in well under 1 ms.
+/// - Render calls (`render`, `renderImage`) run on one thread at a time:
+///   the host's render thread, driven by its display link (on the phone, a
+///   `CADisplayLink` on a dedicated thread's run loop, which also handles
+///   layer resizes). A render call made while another runs throws
+///   `StageError.busy` at once instead of waiting. Render calls may block,
+///   for a drawable, a read-back or a device recovery, so make them off the
+///   main thread; a call on the main thread is not refused, but it is not
+///   supported.
+/// - Releasing the last reference ends the stage: `deinit` calls
+///   `avatar_stage_destroy`, which cancels the robot builds still queued and
+///   waits only for the builds (and the plaza layout) already running, so it
+///   blocks for at most about one robot build. It may run on any thread;
+///   release the last reference off the main thread if that wait matters.
+///   A call in progress holds its own reference, so the stage is never
+///   destroyed under one.
+///
+/// ## Time
+///
+/// A render call's `targetTime` is seconds on the platform's monotonic
+/// media clock: `CADisplayLink.targetTimestamp`, on the `CACurrentMediaTime`
+/// base. It is the stage's only clock: motion and events take their time
+/// from it alone, so motion keeps step with presentation. The first frame
+/// after the stage is made or resumed sets the origin; each later frame
+/// advances the stage by its target time less the previous drawn frame's,
+/// clamped to 0...max(0.25, 1.5 / max fps) seconds (0...0.25 s uncapped),
+/// so a gap in the host's calls does not jump. A command takes effect at the
+/// target time of the first frame drawn after it, and the events it causes
+/// carry that time.
+///
+/// ## Positions
+///
+/// `tap` and `anchors` use view points: origin top-left, y down. The
+/// `scale` given with the size is device pixels per point.
+///
+/// ## The layer
+///
+/// The stage configures the `CAMetalLayer` itself: pixel format
+/// `bgra8Unorm_srgb`, sRGB colour space, and the drawable size of the
+/// latest `resize`, set by the next render call on the render thread, so no
+/// frame is drawn at another size. The host never sets the layer's
+/// `pixelFormat`, `colorspace` or `drawableSize`; it calls `resize` whenever
+/// its layout changes, from any thread. Shading runs in linear light and is
+/// encoded to sRGB on write. Over `.transparent` every frame clears to
+/// (0, 0, 0, 0) and stores premultiplied colour, and the layer is not
+/// opaque, so the host's own background shows through and the ground shadow
+/// blends over it. Over `.opaque` the layer is opaque.
+///
+/// ## Pause
+///
+/// `pause()` frees the stage's GPU memory (robots, faces, frame targets) as
+/// soon as no frame is in flight: at once, or at the end of the render call
+/// running on another thread. The host makes no further call for it. Until
+/// `resume()`, render calls throw `StageError.paused` at once without
+/// drawing, `anchors()` is empty and `tap` hits nothing; commands still
+/// queue. `resume()` rebuilds lazily: the next frames upload what the scene
+/// needs, and each creature reappears once rebuilt, in its latest mood.
+public final class Stage: @unchecked Sendable {
+    // @unchecked: the stage is a handle to the library, which takes
+    // commands and reads from any thread and refuses a second concurrent
+    // render call with a status; this class adds no state of its own beyond
+    // two constants.
+    private let handle: OpaquePointer
+    private let imageAlpha: AvatarImage.Alpha
+
+    #if canImport(QuartzCore)
+    /// Makes a stage drawing on `metalLayer`, which the stage retains until
+    /// it ends and configures itself (see The layer). `widthPx` and
+    /// `heightPx` are the drawable's size in device pixels (0 draws nothing
+    /// until resized), and `scale` its device pixels per point. Throws
+    /// `invalidArgument` for a scale that is not finite and above 0, and
+    /// `renderFailed` when no GPU device can be made or the layer cannot be
+    /// drawn on. Make it on the render thread, not the main thread.
+    public init(
+        metalLayer: CAMetalLayer, widthPx: UInt32, heightPx: UInt32, scale: Double,
+        background: StageBackground
+    ) throws {
+        let (kind, red, green, blue) = Self.cBackground(background)
+        var stage: OpaquePointer?
+        try checkStageStatus(
+            avatar_stage_create_metal(
+                Unmanaged.passUnretained(metalLayer).toOpaque(), widthPx, heightPx, scale, kind,
+                red, green, blue, &stage))
+        guard let stage else { throw StageError.invalidResponse }
+        handle = stage
+        imageAlpha = .premultiplied
+    }
+    #endif
+
+    /// Makes a stage whose frames are read back as images (`renderImage`),
+    /// on a GPU device of its own; for headless hosts and tests. `alpha` is
+    /// the form the images take over a transparent background: premultiplied
+    /// sRGB colour, or straight sRGB colour with RGB 0 where alpha is 0.
+    /// Otherwise as `init(metalLayer:...)`.
+    public init(
+        offscreenWidthPx widthPx: UInt32, heightPx: UInt32, scale: Double,
+        background: StageBackground, alpha: AvatarImage.Alpha
+    ) throws {
+        let (kind, red, green, blue) = Self.cBackground(background)
+        let cAlpha: UInt32
+        switch alpha {
+        case .premultiplied: cAlpha = UInt32(AVATAR_ALPHA_PREMULTIPLIED)
+        case .straight: cAlpha = UInt32(AVATAR_ALPHA_STRAIGHT)
+        }
+        var stage: OpaquePointer?
+        try checkStageStatus(
+            avatar_stage_create_offscreen(
+                widthPx, heightPx, scale, kind, red, green, blue, cAlpha, &stage))
+        guard let stage else { throw StageError.invalidResponse }
+        handle = stage
+        imageAlpha = alpha
+    }
+
+    /// Ends the stage with `avatar_stage_destroy`: blocks for at most about
+    /// one robot build (see Threads).
+    deinit {
+        avatar_stage_destroy(handle)
+    }
+
+    /// Replaces the cast. Rows are checked in order for their type, then
+    /// version, then genome length; the one accepted creature is
+    /// `creature.small-robots`, version 1, with a 16,384-byte genome. A row
+    /// failing a check, or a valid row whose key an earlier valid row
+    /// already has, is skipped, reported once as `StageEvent.skipped` and
+    /// never drawn as a default. The new cast is the first valid row of each
+    /// key, in the order given; a key with no valid row is removed and
+    /// vanishes from the next frame. A key whose row is unchanged keeps its
+    /// robot and motion; a changed row keeps the old robot drawn until the
+    /// new one is built. Robots build off the frame thread, and
+    /// `StageEvent.ready` reports each one first drawn. An empty array
+    /// empties the cast. Throws `invalidArgument`, leaving the cast
+    /// untouched, when a key or type holds a NUL byte.
+    public func setCreatures(_ creatures: [CreatureSpec]) throws {
+        // The rows point at copies that live until the call returns; the
+        // library copies them in turn before it returns.
+        var copies: [UnsafeMutableRawPointer] = []
+        defer { copies.forEach { $0.deallocate() } }
+        func copy(_ string: String) throws -> UnsafePointer<CChar> {
+            try refuseNul(string)
+            let utf8 = string.utf8CString
+            let buffer = UnsafeMutablePointer<CChar>.allocate(capacity: utf8.count)
+            copies.append(UnsafeMutableRawPointer(buffer))
+            utf8.withUnsafeBufferPointer { buffer.initialize(from: $0.baseAddress!, count: $0.count) }
+            return UnsafePointer(buffer)
+        }
+        func copy(_ bytes: [UInt8]) -> UnsafePointer<UInt8>? {
+            guard !bytes.isEmpty else { return nil }
+            let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bytes.count)
+            copies.append(UnsafeMutableRawPointer(buffer))
+            bytes.withUnsafeBufferPointer { buffer.initialize(from: $0.baseAddress!, count: $0.count) }
+            return UnsafePointer(buffer)
+        }
+        let rows = try creatures.map { creature in
+            AvatarCreatureSpec(
+                key: try copy(creature.key), genome: copy(creature.genome),
+                genome_len: creature.genome.count, type: try copy(creature.type),
+                version: creature.version)
+        }
+        try checkStageStatus(
+            rows.withUnsafeBufferPointer { avatar_stage_set_creatures(handle, $0.baseAddress, $0.count) })
+    }
+
+    /// Sets a creature's mood and status loop (`nil` for none). A mood whose
+    /// face is not on the GPU yet is held until it is, for at most half a
+    /// second, and a face changes only under a blink. For a key in the cast
+    /// whose robot is not built yet, the latest call is kept and the robot
+    /// starts in it. For a key not in the cast the call is dropped and
+    /// reported as `StageEvent.commandDropped`. Throws `invalidArgument` for
+    /// a key holding a NUL byte.
+    public func setState(key: String, mood: Mood, statusLoop: StatusLoop?) throws {
+        try refuseNul(key)
+        let status: Int32
+        if let statusLoop {
+            status = avatar_stage_set_state(handle, key, mood.rawValue, statusLoop.rawValue)
+        } else {
+            status = avatar_stage_set_state(handle, key, mood.rawValue, nil)
+        }
+        try checkStageStatus(status)
+    }
+
+    /// Plays a reaction. One showing a face not on the GPU yet is held as
+    /// `setState`'s mood is. For a key whose robot is not built yet, or not
+    /// in the cast, the call is dropped and reported as
+    /// `StageEvent.commandDropped`. Throws `invalidArgument` for a key
+    /// holding a NUL byte.
+    public func play(key: String, reaction: Reaction) throws {
+        try refuseNul(key)
+        try checkStageStatus(avatar_stage_play(handle, key, reaction.rawValue))
+    }
+
+    /// Shows one creature alone or the whole cast (see `StageView`). Orbit
+    /// and zoom are kept across views. Throws `invalidArgument` for a key
+    /// holding a NUL byte.
+    public func setView(_ view: StageView) throws {
+        switch view {
+        case .plaza:
+            try checkStageStatus(avatar_stage_set_view(handle, UInt32(AVATAR_VIEW_PLAZA), nil))
+        case .stage(let key):
+            try refuseNul(key)
+            try checkStageStatus(avatar_stage_set_view(handle, UInt32(AVATAR_VIEW_STAGE), key))
+        }
+    }
+
+    /// Turns the stage camera round the creature shown alone: `yawDeg`
+    /// degrees from its front toward the viewer's right, and `pitchDeg`
+    /// degrees above the floor, clamped to 0...60. Absolute; the default is
+    /// yaw 11, pitch 12. The plaza is always seen straight ahead. Throws
+    /// `invalidArgument`, changing nothing, for an angle that is not finite.
+    public func orbit(yawDeg: Double, pitchDeg: Double) throws {
+        try checkStageStatus(avatar_stage_orbit(handle, yawDeg, pitchDeg))
+    }
+
+    /// Sets the stage camera's distance from the creature shown alone, as a
+    /// multiple of the distance that frames its whole reach, clamped to
+    /// 1...4; 1 is the default. Absolute, and for the stage view only.
+    /// Throws `invalidArgument`, changing nothing, for a zoom that is not
+    /// finite.
+    public func zoom(_ zoom: Double) throws {
+        try checkStageStatus(avatar_stage_zoom(handle, zoom))
+    }
+
+    /// Sets the frame's size in device pixels and the device pixels per
+    /// point. Call it whenever the host's layout changes, from any thread;
+    /// the next render call sets the layer's drawable size (or the image
+    /// size), so no frame is drawn at another size. A size of 0 draws
+    /// nothing (`StageError.notDue`) until resized. Throws
+    /// `invalidArgument`, changing nothing, for a scale that is not finite
+    /// and above 0.
+    public func resize(widthPx: UInt32, heightPx: UInt32, scale: Double) throws {
+        try checkStageStatus(avatar_stage_resize(handle, widthPx, heightPx, scale))
+    }
+
+    /// Caps the frame rate: a render call less than 1 / `fps` seconds, less
+    /// 2 ms, after the previous drawn frame throws `StageError.notDue`. 0
+    /// means uncapped, the default.
+    public func setMaxFps(_ fps: UInt32) throws {
+        try checkStageStatus(avatar_stage_set_max_fps(handle, fps))
+    }
+
+    /// Pauses the stage and frees its GPU memory as soon as no frame is in
+    /// flight (see Pause). Never waits.
+    public func pause() throws {
+        try checkStageStatus(avatar_stage_pause(handle))
+    }
+
+    /// Resumes a paused stage; the next frames rebuild the creatures (see
+    /// Pause).
+    public func resume() throws {
+        try checkStageStatus(avatar_stage_resume(handle))
+    }
+
+    /// The key of the creature at (`x`, `y`) in view points in the latest
+    /// drawn frame, using that frame's size and camera, which also queues a
+    /// "poke" reaction for it. Each part of a drawn creature is hit within
+    /// the outline of its bounding box as posed in that frame; where outlines
+    /// overlap, the part nearest the camera wins, and the ground shadow is
+    /// never hit. `nil` on a miss, before the first frame and while paused.
+    /// Throws `invalidArgument` for a coordinate that is not finite.
+    public func tap(x: Double, y: Double) throws -> String? {
+        var key: UnsafeMutablePointer<CChar>?
+        defer { avatar_stage_string_free(key) }
+        try checkStageStatus(avatar_stage_tap(handle, x, y, &key))
+        return key.map { String(cString: $0) }
+    }
+
+    /// Each drawn creature's `"headTop"`, `"face"` and `"ground"` anchors in
+    /// the latest drawn frame, at that frame's pose, projected through its
+    /// camera, in view points. The stage view lists only the creature shown.
+    /// Empty before the first frame and while paused.
+    public func anchors() throws -> [StageAnchor] {
+        var anchors: UnsafeMutablePointer<AvatarAnchor>?
+        var count = 0
+        defer { avatar_stage_anchors_free(anchors, count) }
+        try checkStageStatus(avatar_stage_anchors(handle, &anchors, &count))
+        guard count == 0 || anchors != nil else { throw StageError.invalidResponse }
+        return try UnsafeBufferPointer(start: anchors, count: count).map { anchor in
+            guard let key = anchor.key, let name = anchor.name else {
+                throw StageError.invalidResponse
+            }
+            return StageAnchor(
+                key: String(cString: key), name: String(cString: name), x: anchor.x, y: anchor.y,
+                visible: anchor.visible != 0)
+        }
+    }
+
+    /// Takes every event waiting, oldest first. Each event goes to exactly
+    /// one caller, whichever threads call. At most 256 wait; when more come,
+    /// the oldest are dropped, and their number comes first in the next
+    /// batch as `StageEvent.overflow`.
+    public func events() throws -> [StageEvent] {
+        var events: UnsafeMutablePointer<AvatarEvent>?
+        var count = 0
+        defer { avatar_stage_events_free(events, count) }
+        try checkStageStatus(avatar_stage_events(handle, &events, &count))
+        guard count == 0 || events != nil else { throw StageError.invalidResponse }
+        return try UnsafeBufferPointer(start: events, count: count).map(Self.event)
+    }
+
+    /// The statistics the latest drawn frame published (see
+    /// `StageFrameStats`).
+    public func frameStats() throws -> StageFrameStats {
+        var stats = AvatarFrameStats()
+        try checkStageStatus(avatar_stage_frame_stats(handle, &stats))
+        return StageFrameStats(
+            cpu: StageTiming(
+                count: stats.cpu_count, p50Us: stats.cpu_p50_us, p99Us: stats.cpu_p99_us,
+                maxUs: stats.cpu_max_us),
+            gpu: stats.gpu_valid == 0
+                ? nil
+                : StageTiming(
+                    count: stats.gpu_count, p50Us: stats.gpu_p50_us, p99Us: stats.gpu_p99_us,
+                    maxUs: stats.gpu_max_us),
+            readback: StageTiming(
+                count: stats.readback_count, p50Us: stats.readback_p50_us,
+                p99Us: stats.readback_p99_us, maxUs: stats.readback_max_us),
+            framesDropped: stats.frames_dropped, heldFaceCommands: stats.held_face_commands,
+            lateFaceSwitches: stats.late_face_switches, gpuMemoryBytes: stats.gpu_memory_bytes)
+    }
+
+    /// Draws a frame at `targetTime` and presents it on the layer. Throws
+    /// `paused`, `notDue`, `surfaceLost`, `deviceLost` or `renderFailed` as
+    /// `StageError` describes them; `busy` when another render call runs;
+    /// `wrongTarget` on an offscreen stage; `invalidArgument` for a target
+    /// time that is not finite. `busy`, `wrongTarget` and `invalidArgument`
+    /// change nothing and take no command. Once a frame has started, its
+    /// commands and time stand even if presenting it fails, so a retry at
+    /// the same target time advances nothing. One render thread, not the
+    /// main thread (see Threads).
+    public func render(targetTime: Double) throws {
+        try checkStageStatus(avatar_stage_render(handle, targetTime))
+    }
+
+    /// Draws a frame at `targetTime` and reads it back as sRGB RGBA8, rows
+    /// top first, in the alpha form chosen when the stage was made. Throws
+    /// as `render`, with `wrongTarget` on a layer's stage. The pixels are
+    /// copied into the returned image and the library's buffer is freed
+    /// before this returns.
+    public func renderImage(targetTime: Double) throws -> StageImage {
+        var pixels: UnsafeMutablePointer<UInt8>?
+        var length = 0
+        var width: UInt32 = 0
+        var height: UInt32 = 0
+        // Free with exactly the length the library returned, also when the
+        // result is refused below. It leaves NULL and 0 on failure.
+        defer { avatar_stage_image_free(pixels, length) }
+        try checkStageStatus(
+            avatar_stage_render_image(handle, targetTime, &pixels, &length, &width, &height))
+        // The arithmetic reports overflow rather than trapping, so a library
+        // claiming success for an impossible size fails closed.
+        let (area, areaOverflow) = Int(width).multipliedReportingOverflow(by: Int(height))
+        let (expected, lengthOverflow) = area.multipliedReportingOverflow(by: 4)
+        guard let pixels, !areaOverflow, !lengthOverflow, length == expected else {
+            throw StageError.invalidResponse
+        }
+        return StageImage(
+            widthPx: width, heightPx: height, alpha: imageAlpha,
+            pixels: Array(UnsafeBufferPointer(start: pixels, count: length)))
+    }
+
+    private static func cBackground(_ background: StageBackground) -> (UInt32, UInt8, UInt8, UInt8) {
+        switch background {
+        case .opaque(let red, let green, let blue):
+            return (UInt32(AVATAR_BACKGROUND_OPAQUE), red, green, blue)
+        case .transparent:
+            return (UInt32(AVATAR_BACKGROUND_TRANSPARENT), 0, 0, 0)
+        }
+    }
+
+    private static func event(_ event: AvatarEvent) throws -> StageEvent {
+        if event.kind == UInt32(AVATAR_EVENT_OVERFLOW) {
+            return .overflow(dropped: event.dropped)
+        }
+        guard let cKey = event.key else { throw StageError.invalidResponse }
+        let key = String(cString: cKey)
+        switch event.kind {
+        case UInt32(AVATAR_EVENT_READY):
+            return .ready(key: key, time: event.time)
+        case UInt32(AVATAR_EVENT_SKIPPED):
+            let reason: SkipReason
+            switch event.reason {
+            case UInt32(AVATAR_SKIP_UNKNOWN_TYPE): reason = .unknownType
+            case UInt32(AVATAR_SKIP_UNKNOWN_VERSION): reason = .unknownVersion
+            case UInt32(AVATAR_SKIP_GENOME_LENGTH): reason = .genomeLength
+            case UInt32(AVATAR_SKIP_DUPLICATE_KEY): reason = .duplicateKey
+            default: throw StageError.invalidResponse
+            }
+            return .skipped(key: key, reason: reason, time: event.time)
+        case UInt32(AVATAR_EVENT_COMMAND_DROPPED):
+            let command: DroppedCommand
+            switch event.command {
+            case UInt32(AVATAR_COMMAND_SET_STATE): command = .setState
+            case UInt32(AVATAR_COMMAND_PLAY): command = .play
+            default: throw StageError.invalidResponse
+            }
+            return .commandDropped(key: key, command: command, time: event.time)
+        default:
+            throw StageError.invalidResponse
+        }
+    }
+}
+
+/// C strings end at the first NUL, so a string holding one would reach the
+/// library cut short, possibly as another valid key. Refuse it instead.
+private func refuseNul(_ string: String) throws {
+    guard !string.utf8.contains(0) else { throw StageError.invalidArgument }
+}
+
+private func checkStageStatus(_ status: Int32) throws {
+    switch status {
+    case Int32(AVATAR_STAGE_STATUS_OK): return
+    case Int32(AVATAR_STAGE_STATUS_UNKNOWN_MOOD): throw StageError.unknownMood
+    case Int32(AVATAR_STAGE_STATUS_INVALID_ARGUMENT): throw StageError.invalidArgument
+    case Int32(AVATAR_STAGE_STATUS_RENDER_ERROR): throw StageError.renderFailed
+    case Int32(AVATAR_STAGE_STATUS_PANIC): throw StageError.panic
+    case Int32(AVATAR_STAGE_STATUS_PAUSED): throw StageError.paused
+    case Int32(AVATAR_STAGE_STATUS_NOT_DUE): throw StageError.notDue
+    case Int32(AVATAR_STAGE_STATUS_SURFACE_LOST): throw StageError.surfaceLost
+    case Int32(AVATAR_STAGE_STATUS_BUSY): throw StageError.busy
+    case Int32(AVATAR_STAGE_STATUS_DEVICE_LOST): throw StageError.deviceLost
+    case Int32(AVATAR_STAGE_STATUS_WRONG_TARGET): throw StageError.wrongTarget
+    default: throw StageError.unknownStatus(status)
+    }
+}
+#endif
