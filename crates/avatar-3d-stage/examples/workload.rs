@@ -1,22 +1,29 @@
-//! The phone's measured workloads on a desktop window, for profiling what
-//! the stage costs per frame and the memory its process holds.
+//! The phone's measured workloads, without a window, for profiling what the
+//! stage costs per frame and the memory its process holds.
 //!
 //! ```text
 //! cargo run --release -p cortexkit-avatar-3d-stage --example workload -- stage
 //! cargo run --release -p cortexkit-avatar-3d-stage --example workload -- plaza --seconds 60
+//! cargo run --release -p cortexkit-avatar-3d-stage --example workload -- stage --offscreen
 //! cargo run --release -p cortexkit-avatar-3d-stage --example workload -- stage --snapshots DIR
 //! cargo run --release -p cortexkit-avatar-3d-stage --example workload -- images DIR
 //! ```
 //!
-//! Both window workloads draw a frame of 1000 × 1000 device pixels at scale
-//! 3 on the window's surface, over an opaque background, from one render
-//! thread, as a phone host drives the stage from its display link:
+//! It opens no window and shows nothing on screen. Both workloads draw a
+//! frame of 1000 × 1000 device pixels at scale 3, over an opaque
+//! background, from one render thread, as a phone host drives the stage
+//! from its display link:
 //!
-//! - `stage`: genome 14 of seed 501 shown alone, uncapped, so presentation
-//!   paces the frames at the display's refresh rate;
-//! - `plaza`: genomes 0 to 11 of seed 503 in the plaza, capped at 30 fps,
-//!   with a render call at each tick of a 120 Hz clock standing in for the
-//!   display link, most of which the cap turns away.
+//! - `stage`: genome 14 of seed 501 shown alone, uncapped;
+//! - `plaza`: genomes 0 to 11 of seed 503 in the plaza, capped at 30 fps.
+//!
+//! Render calls come at each tick of a 120 Hz clock standing in for the
+//! display link; the plaza's cap turns most of them away. On macOS the
+//! frames are presented, as on a phone, to a `CAMetalLayer` the example
+//! makes and never puts in a window or view ([`Stage::with_surface_unsafe`]),
+//! so acquiring and presenting drawables are measured with the rest. With
+//! `--offscreen`, or on another system, each frame is read back instead
+//! ([`Stage::render_to_image`]).
 //!
 //! The genomes are the ones the `live` example shows. Every robot stays
 //! neutral, with no status loop and no reaction: the robots idle, blink and
@@ -24,48 +31,41 @@
 //! [`EMPTY_SECONDS`], lists the robots, waits for every one to be ready,
 //! lets [`WARM_UP`] pass, then measures `--seconds` (30 by default) and
 //! exits. Over the measured span it prints the frames drawn, the process's
-//! CPU time (all threads, from `ps`) per second and per frame, and what
+//! CPU time (all threads) and the render thread's per frame, and what
 //! [`Stage::frame_stats`] and [`Stage::memory_report`] say.
 //!
-//! With `--snapshots DIR` it also saves `footprint` and `vmmap --summary`
-//! of its own process (macOS tools) into `DIR` at each step: `start`
-//! before the window, `window` once the window and its surface exist,
-//! `stage` once the stage exists and before its first frame, `frames`
-//! after the empty frames, `ready` once every robot has been drawn, and
-//! `steady` after the measured span.
+//! With `--snapshots DIR` it also saves `footprint` and `vmmap -summary` of
+//! its own process (macOS tools) into `DIR` at each step: `start` before
+//! anything, `before` once the layer (if any) exists, `device` once the
+//! renderer has made its device, queue and pipelines, `stage` once the
+//! stage exists and before its first frame, `frames` after the empty
+//! frames, `ready` once every robot has been drawn, and `steady` after the
+//! measured span.
 //!
-//! `images DIR` opens no window. It draws both workloads offscreen, with
-//! builds inline and a clock of its own, so every run gives the same
-//! frames: [`IMAGE_FRAMES`] frames 1/30 s apart from each workload's first
-//! frame with every robot ready, each read back and hashed, with the
-//! anchors it published; then what a tap hits on a grid over the last
-//! frame. It writes the hashes to `DIR/hashes.txt` and every 30th frame's
-//! RGBA bytes beside them, so two builds' frames can be compared byte for
-//! byte.
+//! `images DIR` draws both workloads offscreen, with builds inline and a
+//! clock of its own, so every run gives the same frames: [`IMAGE_FRAMES`]
+//! frames 1/30 s apart from each workload's first frame with every robot
+//! ready, each read back and hashed, with the anchors it published; then
+//! what a tap hits on a grid over the last frame. It writes the hashes to
+//! `DIR/hashes.txt` and every 30th frame's RGBA bytes beside them, so two
+//! builds' frames can be compared byte for byte.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
-use std::thread::{self, JoinHandle};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use avatar_3d_stage::{
-    wgpu, Background, BuildMode, CreatureSpec, Event, MemoryReport, RenderStatus, Series, Stage,
-    StageOptions, StageView, WgpuRenderer,
+    Alpha, Background, BuildMode, CreatureSpec, Event, FrameStats, MemoryReport, RenderStatus,
+    Series, Stage, StageOptions, StageView, Target, WgpuRenderer,
 };
-use avatar_3d_stage::{Alpha, FrameStats};
 use avatar_small_robots::{Rgb, GENOME_LEN};
-use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalSize;
-use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::window::{Window, WindowId, WindowLevel};
 
 /// How to run it.
 const USAGE: &str = "\
-usage: workload stage|plaza [--seconds N] [--snapshots DIR]
+usage: workload stage|plaza [--seconds N] [--snapshots DIR] [--offscreen]
        workload images DIR";
 
 /// The frame, in device pixels, and the device pixels per point.
@@ -78,7 +78,7 @@ const PLAZA_SEED: u64 = 503;
 const PLAZA_ROBOTS: u64 = 12;
 /// The plaza's frame rate cap.
 const PLAZA_FPS: u32 = 30;
-/// The display link the plaza's render calls stand in for, in Hz.
+/// The display link the render calls stand in for, in Hz.
 const LINK_HZ: f64 = 120.0;
 /// The key of the robot shown alone.
 const STAGE_KEY: &str = "stage";
@@ -116,7 +116,7 @@ fn genome(seed: u64, index: u64) -> Vec<u8> {
     genome
 }
 
-/// A window workload.
+/// A measured workload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Workload {
     /// One robot shown alone, uncapped.
@@ -165,10 +165,11 @@ impl Workload {
 
 /// What the command line asks for.
 enum Mode {
-    Window {
+    Measure {
         workload: Workload,
         seconds: f64,
         snapshots: Option<PathBuf>,
+        offscreen: bool,
     },
     Images(PathBuf),
 }
@@ -189,6 +190,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Mode, String> {
     };
     let mut seconds = SECONDS;
     let mut snapshots = None;
+    let mut offscreen = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--seconds" => {
@@ -204,13 +206,15 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Mode, String> {
                     args.next().ok_or("--snapshots needs a directory")?,
                 ));
             }
+            "--offscreen" => offscreen = true,
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    Ok(Mode::Window {
+    Ok(Mode::Measure {
         workload,
         seconds,
         snapshots,
+        offscreen,
     })
 }
 
@@ -268,6 +272,55 @@ mod cpu_time {
     }
 }
 
+/// A `CAMetalLayer` that no window or view shows, made through the
+/// Objective-C runtime: the kind of surface a phone host hands the stage,
+/// here presented to without ever reaching the screen.
+#[cfg(target_os = "macos")]
+mod layer {
+    use std::ffi::{c_char, c_void, CStr};
+
+    #[link(name = "QuartzCore", kind = "framework")]
+    extern "C" {}
+
+    #[link(name = "objc")]
+    extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+    }
+
+    /// Sends `receiver` the message `selector`, which takes no arguments
+    /// and returns an object.
+    ///
+    /// # Safety
+    ///
+    /// `receiver` must be an object or class that answers `selector` so.
+    unsafe fn send(receiver: *mut c_void, selector: &CStr) -> *mut c_void {
+        type Send0 = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+        // SAFETY: `objc_msgSend` is called with the signature of the method
+        // it reaches, which the caller vouches for.
+        unsafe {
+            let send = std::mem::transmute::<unsafe extern "C" fn(), Send0>(objc_msgSend);
+            send(receiver, sel_registerName(selector.as_ptr()))
+        }
+    }
+
+    /// A new layer, which the process keeps until it ends; `None` when it
+    /// could not be made.
+    pub fn new() -> Option<*mut c_void> {
+        // SAFETY: `+alloc` and `-init` take no arguments and return an
+        // object, the class first, then its new instance.
+        unsafe {
+            let class = objc_getClass(c"CAMetalLayer".as_ptr());
+            if class.is_null() {
+                return None;
+            }
+            let layer = send(send(class, c"alloc"), c"init");
+            (!layer.is_null()).then_some(layer)
+        }
+    }
+}
+
 /// Where `--snapshots` saves its files, numbered in the order taken.
 struct Snapshots {
     dir: PathBuf,
@@ -283,7 +336,7 @@ impl Snapshots {
         })
     }
 
-    /// Saves `footprint` and `vmmap --summary` of this process as step
+    /// Saves `footprint` and `vmmap -summary` of this process as step
     /// `name`.
     fn take(&self, name: &str) {
         let n = self.taken.fetch_add(1, Ordering::Relaxed);
@@ -329,6 +382,7 @@ fn mb(bytes: u64) -> String {
 fn print_stage(stats: &FrameStats, memory: &MemoryReport) {
     println!("  frame_stats cpu (entry to submit): {}", ms(&stats.cpu));
     println!("  frame_stats gpu (scene pass): {}", ms(&stats.gpu));
+    println!("  frame_stats readback: {}", ms(&stats.readback));
     println!(
         "  frame_stats gpu_memory_bytes: {}; frames dropped {}",
         mb(stats.gpu_memory_bytes),
@@ -348,14 +402,8 @@ fn print_stage(stats: &FrameStats, memory: &MemoryReport) {
 struct Run {
     workload: Workload,
     seconds: f64,
-    snapshots: Option<Arc<Snapshots>>,
-    /// Set when the window closes, to end the run early.
-    stop: Arc<AtomicBool>,
+    snapshots: Option<Snapshots>,
 }
-
-/// Wakes the window's thread: the run is over.
-#[derive(Debug)]
-struct Done;
 
 /// Render calls by outcome, with the render thread's CPU time and the
 /// wall-clock time spent in them.
@@ -390,7 +438,6 @@ impl Calls {
 /// link calls a phone host, with the tick's time as `target_time`.
 struct Link<'a> {
     stage: &'a Stage<WgpuRenderer>,
-    stop: &'a AtomicBool,
     clock: Instant,
     tick: u64,
     calls: Calls,
@@ -400,9 +447,6 @@ impl Link<'_> {
     /// Sleeps until the next tick and makes its render call; whether it
     /// drew a frame.
     fn call(&mut self) -> Result<bool, String> {
-        if self.stop.load(Ordering::Relaxed) {
-            return Err("the window was closed".to_owned());
-        }
         self.tick += 1;
         let at = self.tick as f64 / LINK_HZ;
         let wait = at - self.clock.elapsed().as_secs_f64();
@@ -414,7 +458,10 @@ impl Link<'_> {
         }
         let cpu = cpu_time::thread();
         let wall = Instant::now();
-        let result = self.stage.render_to_surface(at);
+        let result = match self.stage.target() {
+            Target::Surface => self.stage.render_to_surface(at),
+            Target::Image => self.stage.render_to_image(at).map(|_| ()),
+        };
         let wall = wall.elapsed().as_secs_f64();
         let cpu = cpu.zip(cpu_time::thread()).map_or(0.0, |(a, b)| b - a);
         if result.is_ok() {
@@ -461,7 +508,6 @@ fn drive(stage: &Stage<WgpuRenderer>, run: &Run) -> Result<(), String> {
     stage.set_max_fps(run.workload.max_fps());
     let mut link = Link {
         stage,
-        stop: &run.stop,
         clock: Instant::now(),
         tick: 0,
         calls: Calls::default(),
@@ -514,10 +560,11 @@ fn drive(stage: &Stage<WgpuRenderer>, run: &Run) -> Result<(), String> {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "[{}] {FRAME_PX} x {FRAME_PX} px at scale {SCALE}, {} robots, cap {} fps; measured {elapsed:.1} s",
+        "[{}] {FRAME_PX} x {FRAME_PX} px at scale {SCALE}, {} robots, cap {} fps, {:?} target; measured {elapsed:.1} s",
         run.workload.name(),
         specs.len(),
         run.workload.max_fps(),
+        stage.target(),
     );
     let _ = writeln!(
         out,
@@ -552,175 +599,72 @@ fn drive(stage: &Stage<WgpuRenderer>, run: &Run) -> Result<(), String> {
     Ok(())
 }
 
-/// The window, the stage drawing on it, and the render thread.
-struct Running {
-    _window: Arc<Window>,
-    stage: Arc<Stage<WgpuRenderer>>,
-    stop: Arc<AtomicBool>,
-    render: Option<JoinHandle<Result<(), String>>>,
+/// The renderer a measured run draws with: presenting to `layer`, a
+/// `CAMetalLayer` no window shows, when there is one; otherwise reading
+/// frames back.
+fn renderer(layer: Option<*mut std::ffi::c_void>) -> Result<WgpuRenderer, String> {
+    #[cfg(target_os = "macos")]
+    if let Some(layer) = layer {
+        let target = avatar_3d_stage::wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer);
+        // SAFETY: the layer is never released, so it outlives the
+        // renderer.
+        return unsafe {
+            WgpuRenderer::with_surface_unsafe(target, Background::Opaque(BACKGROUND))
+        }
+        .map_err(|e| e.to_string());
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = layer;
+    WgpuRenderer::offscreen(Background::Opaque(BACKGROUND), Alpha::Straight)
+        .map_err(|e| e.to_string())
 }
 
-/// The window's thread.
-struct App {
+/// Measures `workload` for `seconds`.
+fn measure(
     workload: Workload,
     seconds: f64,
-    snapshots: Option<Arc<Snapshots>>,
-    proxy: EventLoopProxy<Done>,
-    running: Option<Running>,
-    failed: bool,
-}
-
-impl App {
-    fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<Running, String> {
-        // Kept above other windows: a window the display does not show gets
-        // no drawables at the display's pace, and its frames time out.
-        let attributes = Window::default_attributes()
-            .with_title(format!(
-                "avatar 3D stage workload: {}",
-                self.workload.name()
-            ))
-            .with_inner_size(PhysicalSize::new(FRAME_PX, FRAME_PX))
-            .with_resizable(false)
-            .with_window_level(WindowLevel::AlwaysOnTop);
-        let window = Arc::new(
-            event_loop
-                .create_window(attributes)
-                .map_err(|e| format!("open the window: {e}"))?,
-        );
-        let size = window.inner_size();
-        if (size.width, size.height) != (FRAME_PX, FRAME_PX) {
-            println!(
-                "workload: the window is {} x {} px, not {FRAME_PX} x {FRAME_PX}",
-                size.width, size.height
-            );
+    snapshots: Option<Snapshots>,
+    offscreen: bool,
+) -> Result<(), String> {
+    let snapshot = |name: &str| {
+        if let Some(s) = &snapshots {
+            s.take(name);
         }
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(
-                Box::new(event_loop.owned_display_handle()),
-            ));
-        let surface = instance
-            .create_surface(Arc::clone(&window))
-            .map_err(|e| format!("the window's surface: {e}"))?;
-        if let Some(s) = &self.snapshots {
-            s.take("window");
-        }
-        let renderer =
-            WgpuRenderer::with_surface(instance, surface, Background::Opaque(BACKGROUND))
-                .map_err(|e| e.to_string())?;
-        let adapter = renderer.adapter();
-        println!("workload: {} on {:?}", adapter.name, adapter.backend);
-        let stage = Stage::new(
-            renderer,
-            size.width,
-            size.height,
-            SCALE,
-            StageOptions::default(),
-        )
+    };
+    snapshot("start");
+    #[cfg(target_os = "macos")]
+    let layer = match offscreen {
+        true => None,
+        false => Some(layer::new().ok_or("no CAMetalLayer could be made")?),
+    };
+    #[cfg(not(target_os = "macos"))]
+    let layer = {
+        let _ = offscreen;
+        None
+    };
+    snapshot("before");
+    let renderer = renderer(layer)?;
+    let adapter = renderer.adapter();
+    println!("workload: {} on {:?}", adapter.name, adapter.backend);
+    snapshot("device");
+    let stage = Stage::new(renderer, FRAME_PX, FRAME_PX, SCALE, StageOptions::default())
         .map_err(|e| e.to_string())?;
-        if let Some(s) = &self.snapshots {
-            s.take("stage");
-        }
-        let stage = Arc::new(stage);
-        let stop = Arc::new(AtomicBool::new(false));
-        let run = Run {
-            workload: self.workload,
-            seconds: self.seconds,
-            snapshots: self.snapshots.clone(),
-            stop: Arc::clone(&stop),
-        };
-        let proxy = self.proxy.clone();
-        let render = {
-            let stage = Arc::clone(&stage);
-            thread::Builder::new()
-                .name("workload render".to_owned())
-                .spawn(move || {
-                    let result = drive(&stage, &run);
-                    // Fails only once the event loop has ended.
-                    let _ = proxy.send_event(Done);
-                    result
-                })
-                .map_err(|e| format!("start the render thread: {e}"))?
-        };
-        Ok(Running {
-            _window: window,
-            stage,
-            stop,
-            render: Some(render),
-        })
-    }
-
-    /// Waits for the render thread, then drops the stage on this thread.
-    fn finish(&mut self) {
-        let Some(mut running) = self.running.take() else {
-            return;
-        };
-        if let Some(render) = running.render.take() {
-            match render.join() {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => {
-                    eprintln!("workload: {e}");
-                    self.failed = true;
-                }
-                Err(_) => {
-                    eprintln!("workload: the render thread panicked");
-                    self.failed = true;
-                }
-            }
-        }
-    }
-}
-
-impl ApplicationHandler<Done> for App {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.running.is_some() {
-            return;
-        }
-        match self.start(event_loop) {
-            Ok(running) => self.running = Some(running),
-            Err(e) => {
-                eprintln!("workload: {e}");
-                self.failed = true;
-                event_loop.exit();
-            }
-        }
-    }
-
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, _: Done) {
-        event_loop.exit();
-    }
-
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        match event {
-            // Ends the run early.
-            WindowEvent::CloseRequested => {
-                if let Some(running) = &self.running {
-                    running.stop.store(true, Ordering::Relaxed);
-                }
-                event_loop.exit();
-            }
-            WindowEvent::Resized(size) => {
-                if let Some(running) = &self.running {
-                    // The scale is the phone's, whatever the display's.
-                    if running
-                        .stage
-                        .resize(size.width, size.height, SCALE)
-                        .is_err()
-                    {
-                        eprintln!("workload: the resize was refused");
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        event_loop.set_control_flow(ControlFlow::Wait);
-    }
-
-    fn exiting(&mut self, _: &ActiveEventLoop) {
-        self.finish();
-    }
+    snapshot("stage");
+    let run = Run {
+        workload,
+        seconds,
+        snapshots,
+    };
+    // One render thread makes every render call, as a host's display link
+    // does; the stage is dropped here after it ends.
+    thread::scope(|scope| {
+        thread::Builder::new()
+            .name("workload render".to_owned())
+            .spawn_scoped(scope, || drive(&stage, &run))
+            .map_err(|e| format!("start the render thread: {e}"))?
+            .join()
+            .map_err(|_| "the render thread panicked".to_owned())?
+    })
 }
 
 /// Draws both workloads offscreen with builds inline and a clock of its
@@ -806,10 +750,8 @@ fn images(dir: &Path) -> Result<(), String> {
             let points = f64::from(FRAME_PX) / SCALE;
             for row in 0..60 {
                 for column in 0..60 {
-                    let (x, y) = (
-                        points * f64::from(column) / 60.0,
-                        points * f64::from(row) / 60.0,
-                    );
+                    let x = points * f64::from(column) / 60.0;
+                    let y = points * f64::from(row) / 60.0;
                     let hit = stage.tap(x, y).unwrap_or_default();
                     taps.update(hit.as_bytes());
                     taps.update(b"|");
@@ -839,55 +781,24 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let (workload, seconds, snapshots) = match mode {
-        Mode::Images(dir) => {
-            return match images(&dir) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => {
-                    eprintln!("workload: {e}");
-                    ExitCode::from(1)
-                }
-            }
-        }
-        Mode::Window {
+    let result = match mode {
+        Mode::Images(dir) => images(&dir),
+        Mode::Measure {
             workload,
             seconds,
             snapshots,
-        } => (workload, seconds, snapshots),
+            offscreen,
+        } => snapshots
+            .as_deref()
+            .map(Snapshots::new)
+            .transpose()
+            .and_then(|snapshots| measure(workload, seconds, snapshots, offscreen)),
     };
-    let snapshots = match snapshots.as_deref().map(Snapshots::new).transpose() {
-        Ok(s) => s.map(Arc::new),
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("workload: {e}");
-            return ExitCode::from(2);
+            ExitCode::from(1)
         }
-    };
-    if let Some(s) = &snapshots {
-        s.take("start");
-    }
-    let event_loop = match EventLoop::<Done>::with_user_event().build() {
-        Ok(event_loop) => event_loop,
-        Err(e) => {
-            eprintln!("workload: {e}");
-            return ExitCode::from(1);
-        }
-    };
-    let mut app = App {
-        workload,
-        seconds,
-        snapshots,
-        proxy: event_loop.create_proxy(),
-        running: None,
-        failed: false,
-    };
-    if let Err(e) = event_loop.run_app(&mut app) {
-        eprintln!("workload: {e}");
-        return ExitCode::from(1);
-    }
-    app.finish();
-    if app.failed {
-        ExitCode::from(1)
-    } else {
-        ExitCode::SUCCESS
     }
 }
