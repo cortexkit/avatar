@@ -23,10 +23,10 @@ extern "C" {
  *   the display link, never on the main thread.
  * - Commands (set_creatures, set_state, play, set_view, orbit, zoom,
  *   resize, set_max_fps, tap, pause, resume) and reads (anchors, events,
- *   frame_stats) may be called from any thread at any time, also while a
- *   render call runs on another thread. They never wait on a frame, the
- *   GPU, a robot being built or a lock a frame holds; each is meant to
- *   return in well under 1 ms.
+ *   frame_stats, memory_report) may be called from any thread at any time,
+ *   also while a render call runs on another thread. They never wait on a
+ *   frame, the GPU, a robot being built or a lock a frame holds; each is
+ *   meant to return in well under 1 ms.
  * - Render calls (avatar_stage_render, avatar_stage_render_image) run on
  *   one thread at a time, the host's render thread, driven by its display
  *   link (on the phone, a CADisplayLink on a dedicated thread's run loop,
@@ -234,7 +234,9 @@ typedef struct AvatarEvent {
  * ceil(p * n)-th smallest sample) and the largest; all 0 when the count
  * is 0. The counters run from the stage's creation. */
 typedef struct AvatarFrameStats {
-    /* CPU time of each frame, from the render call's entry to its submit. */
+    /* CPU time of each frame: wall-clock time from the render call's entry
+     * to its submit, less the time it waited for the layer's drawable
+     * (acquire_*, below). */
     uint32_t cpu_count;
     uint64_t cpu_p50_us;
     uint64_t cpu_p99_us;
@@ -267,7 +269,65 @@ typedef struct AvatarFrameStats {
     /* The GPU memory the stage estimates it holds, in bytes: robots,
      * faces and frame targets. */
     uint64_t gpu_memory_bytes;
+    /* The time each frame presented on a layer waited for the layer's next
+     * drawable, apart from its CPU time: when every drawable is still on
+     * its way to or on the display, the render call waits here for one to
+     * come back. Frames read back add no sample. */
+    uint32_t acquire_count;
+    uint64_t acquire_p50_us;
+    uint64_t acquire_p99_us;
+    uint64_t acquire_max_us;
 } AvatarFrameStats;
+
+/* What avatar_stage_memory_report reports: the memory the stage holds,
+ * in bytes, each figure as its value now (_bytes) and the most it has been
+ * since the stage was made (_peak_bytes). The GPU figures are the
+ * renderer's own estimate, sampled each time a render call or a pause
+ * changes what the renderer holds (robots uploaded, their layers changed,
+ * robots given back, a frame submitted, everything released); a peak is
+ * the highest of those samples. Layers, targets and meshes together make
+ * the estimate AvatarFrameStats.gpu_memory_bytes reports. The CPU figures
+ * count texture pixels held on the CPU, which the stage gives up once
+ * they are uploaded. */
+typedef struct AvatarMemoryReport {
+    /* Robot layer storage on the GPU: every robot's array texture with
+     * its mip levels, from allocation until it is freed, so a robot's old
+     * and new textures both count while its layers are packed anew. */
+    uint64_t layers_bytes;
+    uint64_t layers_peak_bytes;
+    /* Of that storage, the layers holding robots' textures now: without
+     * the textures replaced and not freed yet, or the one transparent
+     * layer a robot with no texture still takes. */
+    uint64_t resident_layers_bytes;
+    uint64_t resident_layers_peak_bytes;
+    /* The frame targets, and on an offscreen stage the read-back targets:
+     * the buffer each frame is read back through and, over a transparent
+     * background, the image it is converted into. A layer's stage reads
+     * nothing back and has neither. A target held only in the GPU's tile
+     * memory, as the multisampled colour and depth are on Apple's GPUs,
+     * counts as nothing. */
+    uint64_t targets_bytes;
+    uint64_t targets_peak_bytes;
+    /* The robots' vertex, index and per-frame buffers. */
+    uint64_t meshes_bytes;
+    uint64_t meshes_peak_bytes;
+    /* Every texture pixel held on the CPU: the three figures below
+     * together. */
+    uint64_t cpu_pixels_bytes;
+    uint64_t cpu_pixels_peak_bytes;
+    /* Pixels the robots keep in their textures: 0, as the stage uploads
+     * them by taking them. */
+    uint64_t cpu_robot_pixels_bytes;
+    uint64_t cpu_robot_pixels_peak_bytes;
+    /* Pixels of textures made on the CPU since the robot was built (the
+     * faces of another mood, or every texture redrawn at a new size) that
+     * wait for the start of the next drawn frame to be uploaded. */
+    uint64_t cpu_stage_pixels_bytes;
+    uint64_t cpu_stage_pixels_peak_bytes;
+    /* Pixels in finished builds the render thread has not taken yet. */
+    uint64_t cpu_worker_pixels_bytes;
+    uint64_t cpu_worker_pixels_peak_bytes;
+} AvatarMemoryReport;
 
 /* The layouts above, on the 64-bit targets the library ships for. The Rust
  * side asserts the same sizes, so a change to either side fails to build. */
@@ -281,9 +341,16 @@ AVATAR_STAGE_LAYOUT(sizeof(AvatarCreatureSpec) == 40, "AvatarCreatureSpec is 40 
 AVATAR_STAGE_LAYOUT(sizeof(AvatarAnchor) == 32, "AvatarAnchor is 32 bytes");
 AVATAR_STAGE_LAYOUT(sizeof(AvatarEvent) == 40, "AvatarEvent is 40 bytes");
 AVATAR_STAGE_LAYOUT(offsetof(AvatarEvent, time) == 32, "AvatarEvent.time at 32");
-AVATAR_STAGE_LAYOUT(sizeof(AvatarFrameStats) == 128, "AvatarFrameStats is 128 bytes");
+AVATAR_STAGE_LAYOUT(sizeof(AvatarFrameStats) == 160, "AvatarFrameStats is 160 bytes");
 AVATAR_STAGE_LAYOUT(offsetof(AvatarFrameStats, gpu_memory_bytes) == 120,
                     "AvatarFrameStats.gpu_memory_bytes at 120");
+AVATAR_STAGE_LAYOUT(offsetof(AvatarFrameStats, acquire_count) == 128,
+                    "AvatarFrameStats.acquire_count at 128");
+AVATAR_STAGE_LAYOUT(offsetof(AvatarFrameStats, acquire_max_us) == 152,
+                    "AvatarFrameStats.acquire_max_us at 152");
+AVATAR_STAGE_LAYOUT(sizeof(AvatarMemoryReport) == 128, "AvatarMemoryReport is 128 bytes");
+AVATAR_STAGE_LAYOUT(offsetof(AvatarMemoryReport, cpu_worker_pixels_peak_bytes) == 120,
+                    "AvatarMemoryReport.cpu_worker_pixels_peak_bytes at 120");
 #undef AVATAR_STAGE_LAYOUT
 #endif
 
@@ -488,6 +555,12 @@ void avatar_stage_events_free(AvatarEvent *events, size_t count);
  * INVALID_ARGUMENT for a NULL stage or out_stats. */
 int32_t avatar_stage_frame_stats(AvatarStageHandle *stage,
                                  AvatarFrameStats *out_stats);
+
+/* Fills *out_report with the memory the stage holds now and at its peaks
+ * (see AvatarMemoryReport). Returns INVALID_ARGUMENT for a NULL stage or
+ * out_report. */
+int32_t avatar_stage_memory_report(AvatarStageHandle *stage,
+                                   AvatarMemoryReport *out_report);
 
 /* Draws a frame at target_time and presents it on the layer. Statuses:
  * OK (presented), PAUSED, NOT_DUE, SURFACE_LOST, DEVICE_LOST and

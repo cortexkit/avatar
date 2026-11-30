@@ -190,6 +190,7 @@ static void call_every_function(void) {
     AvatarAnchor *anchors = NULL;
     AvatarEvent *events = NULL;
     AvatarFrameStats stats;
+    AvatarMemoryReport report;
     char *key = NULL;
     uint8_t *pixels = NULL;
     size_t count = 0, len = 0;
@@ -216,6 +217,7 @@ static void call_every_function(void) {
     avatar_stage_events(stage, &events, &count);
     avatar_stage_events_free(events, count);
     avatar_stage_frame_stats(stage, &stats);
+    avatar_stage_memory_report(stage, &report);
     avatar_stage_render(stage, 0.0);
     avatar_stage_render_image(stage, 0.0, &pixels, &len, &width, &height);
     avatar_stage_image_free(pixels, len);
