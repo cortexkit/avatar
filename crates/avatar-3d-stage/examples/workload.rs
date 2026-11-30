@@ -95,6 +95,9 @@ const EMPTY_SECONDS: f64 = 2.0;
 const WARM_UP: Duration = Duration::from_secs(3);
 /// The measured span unless `--seconds` says otherwise.
 const SECONDS: f64 = 30.0;
+/// The longest `--seconds` taken: a day, well inside what a `Duration`
+/// holds, so a large value is refused rather than overflowing.
+const MAX_SECONDS: f64 = 86_400.0;
 /// How long the robots may take to be ready.
 const READY_WITHIN: Duration = Duration::from_secs(60);
 /// Frames each workload draws in `images`, and every how many one is saved.
@@ -198,8 +201,10 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Mode, String> {
                 seconds = n
                     .parse()
                     .ok()
-                    .filter(|s: &f64| s.is_finite() && *s > 0.0)
-                    .ok_or_else(|| format!("--seconds {n}: not a number of seconds"))?;
+                    .filter(|s: &f64| s.is_finite() && *s > 0.0 && *s <= MAX_SECONDS)
+                    .ok_or_else(|| {
+                        format!("--seconds {n}: not a number of seconds from 0 to {MAX_SECONDS}")
+                    })?;
             }
             "--snapshots" => {
                 snapshots = Some(PathBuf::from(
@@ -455,13 +460,16 @@ impl Link<'_> {
     /// drew a frame.
     fn call(&mut self) -> Result<bool, String> {
         self.tick += 1;
+        let now = self.clock.elapsed().as_secs_f64();
+        if self.tick as f64 / LINK_HZ <= now {
+            // Behind: skip to the first tick still to come, as a display link
+            // does, so no call is made for a time already past.
+            self.tick = (now * LINK_HZ).floor() as u64 + 1;
+        }
         let at = self.tick as f64 / LINK_HZ;
         let wait = at - self.clock.elapsed().as_secs_f64();
         if wait > 0.0 {
             thread::sleep(Duration::from_secs_f64(wait));
-        } else {
-            // Behind: the next tick is the first one still to come.
-            self.tick = (self.clock.elapsed().as_secs_f64() * LINK_HZ) as u64;
         }
         let cpu = cpu_time::thread();
         let wall = Instant::now();
