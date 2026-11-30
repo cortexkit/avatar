@@ -285,7 +285,9 @@ typedef struct AvatarMemoryReport {
      * and new textures both count while its layers are packed anew. */
     uint64_t layers_bytes;
     uint64_t layers_peak_bytes;
-    /* The resident layers alone. */
+    /* Of that storage, the layers holding robots' textures now: without
+     * the textures replaced and not freed yet, or the one transparent
+     * layer a robot with no texture still takes. */
     uint64_t resident_layers_bytes;
     uint64_t resident_layers_peak_bytes;
     /* The frame and read-back targets. A target held only in the GPU's
@@ -304,7 +306,8 @@ typedef struct AvatarMemoryReport {
      * them by taking them. */
     uint64_t cpu_robot_pixels_bytes;
     uint64_t cpu_robot_pixels_peak_bytes;
-    /* Pixels of face sets and new texture edges that have been made and
+    /* Pixels of textures made on the CPU since the robot was built (the
+     * faces of another mood, or every texture redrawn at a new size) that
      * wait for the start of the next drawn frame to be uploaded. */
     uint64_t cpu_stage_pixels_bytes;
     uint64_t cpu_stage_pixels_peak_bytes;

@@ -244,7 +244,9 @@ public struct StageMemoryReport: Equatable, Sendable {
     /// mip levels, from allocation until it is freed, so a robot's old and
     /// new textures both count while its layers are packed anew.
     public let layers: StageMemoryFigure
-    /// The resident layers alone.
+    /// Of that storage, the layers holding robots' textures now: without the
+    /// textures replaced and not freed yet, or the one transparent layer a
+    /// robot with no texture still takes.
     public let residentLayers: StageMemoryFigure
     /// The frame and read-back targets. A target held only in the GPU's
     /// tile memory, as the multisampled colour and depth are on Apple's
@@ -258,7 +260,8 @@ public struct StageMemoryReport: Equatable, Sendable {
     /// Pixels the robots keep in their textures: 0, as the stage uploads
     /// them by taking them.
     public let cpuRobotPixels: StageMemoryFigure
-    /// Pixels of face sets and new texture edges that have been made and
+    /// Pixels of textures made on the CPU since the robot was built (the
+    /// faces of another mood, or every texture redrawn at a new size) that
     /// wait for the start of the next drawn frame to be uploaded.
     public let cpuStagePixels: StageMemoryFigure
     /// Pixels in finished builds the render thread has not taken yet.

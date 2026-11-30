@@ -101,10 +101,10 @@ const READY_WITHIN: Duration = Duration::from_secs(60);
 const IMAGE_FRAMES: u32 = 150;
 const SAVE_EVERY: u32 = 30;
 
-/// Genome `index` of the sheet drawn with `seed`, as the review sheets
-/// derive their robots': the BLAKE3 extendable output of the text `avatar
-/// random_sheet genome`, keyed by the seed and the index as little-endian
-/// u64 values followed by 16 zero bytes.
+/// Genome `index` of the sheet drawn with `seed`, as avatar-3d-wgpu's
+/// `review_sheets` example derives its robots': the BLAKE3 extendable
+/// output of the text `avatar random_sheet genome`, keyed by the seed and
+/// the index as little-endian u64 values followed by 16 zero bytes.
 fn genome(seed: u64, index: u64) -> Vec<u8> {
     let mut key = [0_u8; 32];
     key[..8].copy_from_slice(&seed.to_le_bytes());
