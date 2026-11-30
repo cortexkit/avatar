@@ -140,6 +140,38 @@ fn an_offscreen_stage_draws_a_robot_through_the_c_api() {
     }
     assert!(stats.gpu_memory_bytes > 0, "{stats:?}");
 
+    // The memory report's GPU figures are the stage's own, with the robot's
+    // layers and the frame targets held. Only render calls change them,
+    // and none runs between the two reads; the CPU figures may change as
+    // the build workers finish face sets.
+    let mut report = AvatarMemoryReport::default();
+    assert_eq!(
+        unsafe { avatar_stage_memory_report(stage, &mut report) },
+        OK
+    );
+    let own = AvatarMemoryReport::from(
+        &unsafe { host(stage) }
+            .expect("a live stage")
+            .memory_report(),
+    );
+    let gpu = |r: &AvatarMemoryReport| {
+        [
+            r.layers_bytes,
+            r.layers_peak_bytes,
+            r.resident_layers_bytes,
+            r.resident_layers_peak_bytes,
+            r.targets_bytes,
+            r.targets_peak_bytes,
+            r.meshes_bytes,
+            r.meshes_peak_bytes,
+        ]
+    };
+    assert_eq!(gpu(&report), gpu(&own));
+    assert!(
+        report.layers_bytes > 0 && report.targets_bytes > 0,
+        "{report:?}"
+    );
+
     let mut anchors = ptr::dangling_mut();
     let mut count = usize::MAX;
     assert_eq!(

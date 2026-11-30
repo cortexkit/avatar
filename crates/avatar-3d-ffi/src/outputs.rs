@@ -5,7 +5,9 @@ use std::ffi::{c_char, CStr, CString};
 use std::ptr;
 
 use avatar_3d_stage::ANCHOR_NAMES;
-use avatar_3d_stage::{CommandKind, Event, FrameStats, ScreenAnchor, Series, SkipReason};
+use avatar_3d_stage::{
+    CommandKind, Event, FrameStats, MemoryReport, ScreenAnchor, Series, SkipReason,
+};
 
 use crate::quietly;
 
@@ -105,6 +107,29 @@ pub struct AvatarFrameStats {
     pub gpu_memory_bytes: u64,
 }
 
+/// What `avatar_stage_memory_report` fills: each figure of
+/// [`MemoryReport`] in bytes, its value now then its peak.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AvatarMemoryReport {
+    pub layers_bytes: u64,
+    pub layers_peak_bytes: u64,
+    pub resident_layers_bytes: u64,
+    pub resident_layers_peak_bytes: u64,
+    pub targets_bytes: u64,
+    pub targets_peak_bytes: u64,
+    pub meshes_bytes: u64,
+    pub meshes_peak_bytes: u64,
+    pub cpu_pixels_bytes: u64,
+    pub cpu_pixels_peak_bytes: u64,
+    pub cpu_robot_pixels_bytes: u64,
+    pub cpu_robot_pixels_peak_bytes: u64,
+    pub cpu_stage_pixels_bytes: u64,
+    pub cpu_stage_pixels_peak_bytes: u64,
+    pub cpu_worker_pixels_bytes: u64,
+    pub cpu_worker_pixels_peak_bytes: u64,
+}
+
 // The sizes and offsets `include/AvatarStage.h` asserts for the same
 // structs, so a layout changed on one side only fails to build.
 #[cfg(target_pointer_width = "64")]
@@ -116,6 +141,8 @@ const _: () = {
     assert!(offset_of!(AvatarEvent, time) == 32);
     assert!(size_of::<AvatarFrameStats>() == 128);
     assert!(offset_of!(AvatarFrameStats, gpu_memory_bytes) == 120);
+    assert!(size_of::<AvatarMemoryReport>() == 128);
+    assert!(offset_of!(AvatarMemoryReport, cpu_worker_pixels_peak_bytes) == 120);
 };
 
 /// The stage's anchor names as static C strings, in [`ANCHOR_NAMES`]'
@@ -281,6 +308,29 @@ impl From<&FrameStats> for AvatarFrameStats {
             held_face_commands: stats.held_face_commands,
             late_face_switches: stats.late_face_switches,
             gpu_memory_bytes: stats.gpu_memory_bytes,
+        }
+    }
+}
+
+impl From<&MemoryReport> for AvatarMemoryReport {
+    fn from(report: &MemoryReport) -> Self {
+        Self {
+            layers_bytes: report.layers.current,
+            layers_peak_bytes: report.layers.peak,
+            resident_layers_bytes: report.resident_layers.current,
+            resident_layers_peak_bytes: report.resident_layers.peak,
+            targets_bytes: report.targets.current,
+            targets_peak_bytes: report.targets.peak,
+            meshes_bytes: report.meshes.current,
+            meshes_peak_bytes: report.meshes.peak,
+            cpu_pixels_bytes: report.cpu_pixels.current,
+            cpu_pixels_peak_bytes: report.cpu_pixels.peak,
+            cpu_robot_pixels_bytes: report.cpu_robot_pixels.current,
+            cpu_robot_pixels_peak_bytes: report.cpu_robot_pixels.peak,
+            cpu_stage_pixels_bytes: report.cpu_stage_pixels.current,
+            cpu_stage_pixels_peak_bytes: report.cpu_stage_pixels.peak,
+            cpu_worker_pixels_bytes: report.cpu_worker_pixels.current,
+            cpu_worker_pixels_peak_bytes: report.cpu_worker_pixels.peak,
         }
     }
 }

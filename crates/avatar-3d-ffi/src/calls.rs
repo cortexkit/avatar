@@ -7,7 +7,7 @@ use avatar_3d_stage::{CreatureSpec, StageView};
 
 use crate::outputs::{
     anchor_array, event_array, pixel_array, AvatarAnchor, AvatarCreatureSpec, AvatarEvent,
-    AvatarFrameStats,
+    AvatarFrameStats, AvatarMemoryReport,
 };
 use crate::values::{self, utf8, VIEW_PLAZA, VIEW_STAGE};
 use crate::{boundary, host, render_status, AvatarStageHandle, INVALID_ARGUMENT, OK, UNKNOWN_MOOD};
@@ -416,6 +416,34 @@ pub unsafe extern "C" fn avatar_stage_frame_stats(
         let stats = AvatarFrameStats::from(&stage.frame_stats());
         // SAFETY: as above.
         unsafe { out_stats.write(stats) };
+        OK
+    })
+}
+
+/// Fills the memory the stage holds now and at its peaks; see
+/// `avatar_stage_memory_report` in the header.
+///
+/// # Safety
+/// `stage` must be NULL or a live handle; `out_report` NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn avatar_stage_memory_report(
+    stage: *mut AvatarStageHandle,
+    out_report: *mut AvatarMemoryReport,
+) -> i32 {
+    boundary("avatar_stage_memory_report", || {
+        if out_report.is_null() {
+            return INVALID_ARGUMENT;
+        }
+        // SAFETY: a writable struct, by the contract; `write` reads nothing
+        // the caller left there.
+        unsafe { out_report.write(AvatarMemoryReport::default()) };
+        // SAFETY: NULL or a live handle, by the contract.
+        let Some(stage) = (unsafe { host(stage) }) else {
+            return INVALID_ARGUMENT;
+        };
+        let report = AvatarMemoryReport::from(&stage.memory_report());
+        // SAFETY: as above.
+        unsafe { out_report.write(report) };
         OK
     })
 }

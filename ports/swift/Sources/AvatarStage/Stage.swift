@@ -26,10 +26,10 @@ import QuartzCore
 ///   thread.
 /// - Commands (`setCreatures`, `setState`, `play`, `setView`, `orbit`,
 ///   `zoom`, `resize`, `setMaxFps`, `tap`, `pause`, `resume`) and reads
-///   (`anchors`, `events`, `frameStats`) may be called from any thread at
-///   any time, also while a render call runs on another thread. They never
-///   wait on a frame, the GPU, a robot being built or a lock a frame holds;
-///   each is meant to return in well under 1 ms.
+///   (`anchors`, `events`, `frameStats`, `memoryReport`) may be called from
+///   any thread at any time, also while a render call runs on another
+///   thread. They never wait on a frame, the GPU, a robot being built or a
+///   lock a frame holds; each is meant to return in well under 1 ms.
 /// - Render calls (`render`, `renderImage`) run on one thread at a time:
 ///   the host's render thread, driven by its display link (on the phone, a
 ///   `CADisplayLink` on a dedicated thread's run loop, which also handles
@@ -347,6 +347,33 @@ public final class Stage: @unchecked Sendable {
                 p99Us: stats.readback_p99_us, maxUs: stats.readback_max_us),
             framesDropped: stats.frames_dropped, heldFaceCommands: stats.held_face_commands,
             lateFaceSwitches: stats.late_face_switches, gpuMemoryBytes: stats.gpu_memory_bytes)
+    }
+
+    /// The memory the stage holds now and the most it has held since it was
+    /// made (see `StageMemoryReport`).
+    public func memoryReport() throws -> StageMemoryReport {
+        var report = AvatarMemoryReport()
+        try checkStageStatus(avatar_stage_memory_report(handle, &report))
+        return StageMemoryReport(
+            layers: StageMemoryFigure(
+                bytes: report.layers_bytes, peakBytes: report.layers_peak_bytes),
+            residentLayers: StageMemoryFigure(
+                bytes: report.resident_layers_bytes, peakBytes: report.resident_layers_peak_bytes),
+            targets: StageMemoryFigure(
+                bytes: report.targets_bytes, peakBytes: report.targets_peak_bytes),
+            meshes: StageMemoryFigure(
+                bytes: report.meshes_bytes, peakBytes: report.meshes_peak_bytes),
+            cpuPixels: StageMemoryFigure(
+                bytes: report.cpu_pixels_bytes, peakBytes: report.cpu_pixels_peak_bytes),
+            cpuRobotPixels: StageMemoryFigure(
+                bytes: report.cpu_robot_pixels_bytes,
+                peakBytes: report.cpu_robot_pixels_peak_bytes),
+            cpuStagePixels: StageMemoryFigure(
+                bytes: report.cpu_stage_pixels_bytes,
+                peakBytes: report.cpu_stage_pixels_peak_bytes),
+            cpuWorkerPixels: StageMemoryFigure(
+                bytes: report.cpu_worker_pixels_bytes,
+                peakBytes: report.cpu_worker_pixels_peak_bytes))
     }
 
     /// Draws a frame at `targetTime` and presents it on the layer. Throws

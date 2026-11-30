@@ -41,8 +41,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use avatar_3d::motion::{Reaction, StatusLoop};
 use avatar_3d_stage::{
-    CreatureSpec, Event, FrameStats, Image, InvalidArgument, RenderStatus, Renderer, ScreenAnchor,
-    Stage, StageView,
+    CreatureSpec, Event, FrameStats, Image, InvalidArgument, MemoryReport, RenderStatus, Renderer,
+    ScreenAnchor, Stage, StageView,
 };
 use avatar_small_robots::Mood;
 
@@ -131,6 +131,7 @@ pub(crate) trait Host: Send + Sync {
     fn anchors(&self) -> Vec<ScreenAnchor>;
     fn events(&self) -> Vec<Event>;
     fn frame_stats(&self) -> FrameStats;
+    fn memory_report(&self) -> MemoryReport;
     fn render_to_surface(&self, target_time: f64) -> Result<(), RenderStatus>;
     fn render_to_image(&self, target_time: f64) -> Result<Image, RenderStatus>;
 }
@@ -190,6 +191,10 @@ impl<R: Renderer> Host for Stage<R> {
 
     fn frame_stats(&self) -> FrameStats {
         Stage::frame_stats(self)
+    }
+
+    fn memory_report(&self) -> MemoryReport {
+        Stage::memory_report(self)
     }
 
     fn render_to_surface(&self, target_time: f64) -> Result<(), RenderStatus> {

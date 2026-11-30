@@ -279,3 +279,101 @@ fn stats_round_to_the_nearest_microsecond_and_copy_every_counter() {
         (0, 0, 0)
     );
 }
+
+#[test]
+fn the_memory_report_gives_the_stages_own_figures_now_and_at_their_peaks() {
+    let mut f = Fixture::new(Target::Image);
+    assert_eq!(f.set_creatures(&[Row::robot("a", 1)]), OK);
+    f.until_ready(&["a"]);
+    // Nothing is drawn or built between the two reads, so both see the
+    // same figures.
+    // SAFETY: the fixture's handle is live until it drops.
+    let own = unsafe { host(f.stage) }
+        .expect("a live handle")
+        .memory_report();
+    let mut report = AvatarMemoryReport {
+        layers_bytes: u64::MAX,
+        ..AvatarMemoryReport::default()
+    };
+    assert_eq!(
+        unsafe { avatar_stage_memory_report(f.stage, &mut report) },
+        OK
+    );
+    let figures = [
+        (
+            "layers",
+            report.layers_bytes,
+            report.layers_peak_bytes,
+            own.layers,
+        ),
+        (
+            "resident layers",
+            report.resident_layers_bytes,
+            report.resident_layers_peak_bytes,
+            own.resident_layers,
+        ),
+        (
+            "targets",
+            report.targets_bytes,
+            report.targets_peak_bytes,
+            own.targets,
+        ),
+        (
+            "meshes",
+            report.meshes_bytes,
+            report.meshes_peak_bytes,
+            own.meshes,
+        ),
+        (
+            "CPU pixels",
+            report.cpu_pixels_bytes,
+            report.cpu_pixels_peak_bytes,
+            own.cpu_pixels,
+        ),
+        (
+            "robot pixels",
+            report.cpu_robot_pixels_bytes,
+            report.cpu_robot_pixels_peak_bytes,
+            own.cpu_robot_pixels,
+        ),
+        (
+            "stage pixels",
+            report.cpu_stage_pixels_bytes,
+            report.cpu_stage_pixels_peak_bytes,
+            own.cpu_stage_pixels,
+        ),
+        (
+            "worker pixels",
+            report.cpu_worker_pixels_bytes,
+            report.cpu_worker_pixels_peak_bytes,
+            own.cpu_worker_pixels,
+        ),
+    ];
+    for (name, now, peak, gauge) in figures {
+        assert_eq!((now, peak), (gauge.current, gauge.peak), "{name}");
+    }
+    // The robot's layers, its meshes and the frame targets are held, so the
+    // figures compared are not all zero; the fake renderer's figures differ
+    // from one another, so a figure copied into the wrong field shows.
+    assert!(
+        report.layers_bytes > 0 && report.meshes_bytes > 0 && report.targets_bytes > 0,
+        "{report:?}"
+    );
+    assert_ne!(report.layers_bytes, report.targets_bytes);
+    assert_ne!(report.layers_bytes, report.meshes_bytes);
+
+    // A NULL stage is refused with the output cleared; so is no output.
+    let mut cleared = AvatarMemoryReport {
+        targets_peak_bytes: 9,
+        ..AvatarMemoryReport::default()
+    };
+    assert_eq!(
+        unsafe { avatar_stage_memory_report(ptr::null_mut(), &mut cleared) },
+        INVALID_ARGUMENT
+    );
+    assert_eq!(cleared, AvatarMemoryReport::default());
+    assert_eq!(
+        unsafe { avatar_stage_memory_report(f.stage, ptr::null_mut()) },
+        INVALID_ARGUMENT
+    );
+}

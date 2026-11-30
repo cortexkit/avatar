@@ -11,7 +11,8 @@ use std::ptr;
 
 use avatar_3d::motion::{Reaction, StatusLoop};
 use avatar_3d_stage::{
-    CreatureSpec, Event, FrameStats, Image, InvalidArgument, RenderStatus, ScreenAnchor, StageView,
+    CreatureSpec, Event, FrameStats, Image, InvalidArgument, MemoryReport, RenderStatus,
+    ScreenAnchor, StageView,
 };
 use avatar_small_robots::Mood;
 
@@ -65,6 +66,9 @@ impl Host for Panicking {
     }
     fn frame_stats(&self) -> FrameStats {
         panic!("frame_stats probe");
+    }
+    fn memory_report(&self) -> MemoryReport {
+        panic!("memory_report probe");
     }
     fn render_to_surface(&self, _: f64) -> Result<(), RenderStatus> {
         panic!("render_to_surface probe");
@@ -129,6 +133,14 @@ fn a_panic_in_any_call_returns_the_panic_status_with_outputs_cleared() {
         };
         assert_eq!(avatar_stage_frame_stats(stage, &mut stats), PANIC);
         assert_eq!(stats, AvatarFrameStats::default());
+
+        let mut report = AvatarMemoryReport {
+            layers_bytes: 9,
+            cpu_worker_pixels_peak_bytes: 9,
+            ..AvatarMemoryReport::default()
+        };
+        assert_eq!(avatar_stage_memory_report(stage, &mut report), PANIC);
+        assert_eq!(report, AvatarMemoryReport::default());
     }
     let image = render_image(stage, 1.0);
     assert_eq!(image.status, PANIC);

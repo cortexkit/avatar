@@ -224,6 +224,47 @@ public struct StageFrameStats: Equatable, Sendable {
     public let gpuMemoryBytes: UInt64
 }
 
+/// One figure of `StageMemoryReport`, in bytes.
+public struct StageMemoryFigure: Equatable, Sendable {
+    /// The figure now.
+    public let bytes: UInt64
+    /// The most it has been since the stage was made.
+    public let peakBytes: UInt64
+}
+
+/// What `Stage.memoryReport()` reports: the memory the stage holds, each
+/// figure now and at its peak since the stage was made. The GPU figures are
+/// the renderer's own estimate, sampled each time a render call or a pause
+/// changes what the renderer holds; a peak is the highest of those samples.
+/// `layers`, `targets` and `meshes` together make the estimate
+/// `StageFrameStats.gpuMemoryBytes` reports. The CPU figures count texture
+/// pixels held on the CPU, which the stage gives up once they are uploaded.
+public struct StageMemoryReport: Equatable, Sendable {
+    /// Robot layer storage on the GPU: every robot's array texture with its
+    /// mip levels, from allocation until it is freed, so a robot's old and
+    /// new textures both count while its layers are packed anew.
+    public let layers: StageMemoryFigure
+    /// The resident layers alone.
+    public let residentLayers: StageMemoryFigure
+    /// The frame and read-back targets. A target held only in the GPU's
+    /// tile memory, as the multisampled colour and depth are on Apple's
+    /// GPUs, counts as nothing.
+    public let targets: StageMemoryFigure
+    /// The robots' vertex, index and per-frame buffers.
+    public let meshes: StageMemoryFigure
+    /// Every texture pixel held on the CPU: the three figures below
+    /// together.
+    public let cpuPixels: StageMemoryFigure
+    /// Pixels the robots keep in their textures: 0, as the stage uploads
+    /// them by taking them.
+    public let cpuRobotPixels: StageMemoryFigure
+    /// Pixels of face sets and new texture edges that have been made and
+    /// wait for the start of the next drawn frame to be uploaded.
+    public let cpuStagePixels: StageMemoryFigure
+    /// Pixels in finished builds the render thread has not taken yet.
+    public let cpuWorkerPixels: StageMemoryFigure
+}
+
 /// A frame read back from an offscreen stage.
 public struct StageImage: Equatable, Sendable {
     public let widthPx: UInt32

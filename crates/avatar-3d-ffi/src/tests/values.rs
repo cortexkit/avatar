@@ -159,6 +159,10 @@ fn the_header_declares_exactly_the_exported_functions() {
             "avatar_stage_frame_stats",
             avatar_stage_frame_stats as *const (),
         ),
+        (
+            "avatar_stage_memory_report",
+            avatar_stage_memory_report as *const (),
+        ),
         ("avatar_stage_render", avatar_stage_render as *const ()),
         (
             "avatar_stage_render_image",
