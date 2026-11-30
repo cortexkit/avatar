@@ -248,7 +248,7 @@ mod cpu_time {
         };
         // SAFETY: `time` is a timespec the call may write.
         let status = unsafe { clock_gettime(clock, &mut time) };
-        (status == 0).then(|| time.tv_sec as f64 + time.tv_nsec as f64 * 1e-9)
+        (status == 0).then_some(time.tv_sec as f64 + time.tv_nsec as f64 * 1e-9)
     }
 
     pub fn process() -> Option<f64> {
