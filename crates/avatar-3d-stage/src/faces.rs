@@ -57,6 +57,7 @@ pub const SHUT: f64 = 0.5;
 /// whose builds already worked it out.
 pub fn edge_target(robot: &Robot, view: &View, offset: [f64; 3], height_px: u32) -> u32 {
     let reach = robot.reach();
+    let projector = view.projector();
     let depth = (0..8)
         .map(|i| {
             let corner: [f64; 3] = std::array::from_fn(|k| {
@@ -68,7 +69,7 @@ pub fn edge_target(robot: &Robot, view: &View, offset: [f64; 3], height_px: u32)
                     }
             });
             // Behind the camera, or on its plane: no depth.
-            view.project(corner).map_or(f64::NAN, |p| p[2])
+            projector.project(corner).map_or(f64::NAN, |p| p[2])
         })
         .fold(f64::INFINITY, |a, b| {
             if a.is_nan() || b.is_nan() {

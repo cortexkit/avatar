@@ -4,11 +4,14 @@
 //! Each such frame, when the device has timestamp queries, writes a
 //! timestamp at its scene pass's start and end into one of a few slots.
 //! Later frames move each slot on as the GPU gets to it: once the GPU has
-//! finished the frame, its timestamps are resolved and copied into a
-//! buffer that is mapped asynchronously; once that buffer is mapped, the
-//! time is read and the slot is free again. Nothing blocks: a slot whose
-//! step has not come yet waits for a later frame, and a frame drawn while
-//! every slot is busy is not timed.
+//! finished the frame, a later frame's own command buffer resolves its
+//! timestamps and copies them into a buffer that is then mapped
+//! asynchronously; once that buffer is mapped, the time is read and the
+//! slot is free again. Nothing blocks and nothing is submitted or polled
+//! for the times alone: wgpu reports the GPU's progress to the callbacks
+//! below whenever a frame is submitted. A slot whose step has not come yet
+//! waits for a later frame, and a frame drawn while every slot is busy is
+//! not timed.
 //!
 //! The timestamps are resolved only after the GPU has finished the frame,
 //! as [`super::Submitted::wait`] does: on Metal, a resolve recorded after
@@ -105,13 +108,8 @@ impl FrameTimes {
         }
     }
 
-    /// Moves every slot on as far as the GPU allows, without waiting:
-    /// reads the times that are mapped, then has the timestamps of every
-    /// finished frame resolved and mapped.
-    pub(super) fn collect(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        // Runs the callbacks of whatever the GPU has finished since the
-        // last submission, and returns at once.
-        let _ = device.poll(wgpu::PollType::Poll);
+    /// Reads the times whose buffers are mapped, freeing their slots.
+    pub(super) fn read(&mut self) {
         for slot in &mut self.slots {
             if slot.state != State::Mapping {
                 continue;
@@ -133,25 +131,37 @@ impl FrameTimes {
             }
             slot.state = State::Free;
         }
+    }
+
+    /// Records into `encoder`, the command buffer of the frame about to be
+    /// submitted, the resolve and copy of every slot whose frame the GPU
+    /// has finished; returns those slots, for [`FrameTimes::submitted`].
+    pub(super) fn resolve(&mut self, encoder: &mut wgpu::CommandEncoder) -> Vec<usize> {
         let finished: Vec<usize> = (0..self.slots.len())
             .filter(|&i| {
                 let slot = &self.slots[i];
                 slot.state == State::Drawn && slot.signal.load(Ordering::Acquire) == DONE
             })
             .collect();
-        if finished.is_empty() {
-            return;
-        }
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("frame times"),
-        });
         for &i in &finished {
             let slot = &self.slots[i];
             encoder.resolve_query_set(&slot.queries, 0..2, &slot.resolve, 0);
             encoder.copy_buffer_to_buffer(&slot.resolve, 0, &slot.readback, 0, TIMESTAMP_BYTES);
         }
-        queue.submit([encoder.finish()]);
-        for i in finished {
+        finished
+    }
+
+    /// Records that the frame whose command buffer [`FrameTimes::resolve`]
+    /// recorded into has been submitted: the `resolved` slots' buffers are
+    /// mapped once it is done, and the frame's own slot `drawn`, if it took
+    /// one, waits for the GPU to finish it.
+    pub(super) fn submitted(
+        &mut self,
+        resolved: Vec<usize>,
+        drawn: Option<usize>,
+        queue: &wgpu::Queue,
+    ) {
+        for i in resolved {
             let slot = &mut self.slots[i];
             let signal = Arc::new(AtomicU8::new(PENDING));
             let flag = Arc::clone(&signal);
@@ -165,6 +175,9 @@ impl FrameTimes {
                 });
             slot.signal = signal;
             slot.state = State::Mapping;
+        }
+        if let Some(index) = drawn {
+            self.drawn(index, queue);
         }
     }
 
@@ -180,7 +193,7 @@ impl FrameTimes {
 
     /// Records that the frame given slot `index` has been submitted, so
     /// its timestamps are resolved once the GPU has finished it.
-    pub(super) fn drawn(&mut self, index: usize, queue: &wgpu::Queue) {
+    fn drawn(&mut self, index: usize, queue: &wgpu::Queue) {
         let signal = Arc::new(AtomicU8::new(PENDING));
         let flag = Arc::clone(&signal);
         // wgpu runs this once everything submitted so far, the frame

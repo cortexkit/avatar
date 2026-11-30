@@ -162,6 +162,8 @@ pub struct Renderer {
     frame_buffer: wgpu::Buffer,
     frame_group: wgpu::BindGroup,
     targets: Mutex<Option<Targets>>,
+    /// The buffers a frame's per-frame data passes through.
+    per_frame: Mutex<PerFrame>,
     timer: Option<Timer>,
     /// The GPU times of frames presented or read back, read without
     /// waiting; `None` without timestamp queries.
@@ -240,6 +242,9 @@ pub struct GpuRobot {
     group: wgpu::BindGroup,
     bones: usize,
     material_count: usize,
+    /// The robot's rest bounds ([`frame::rest_bounds`]), which place its
+    /// ground shadow in every frame.
+    rest_bounds: [[f64; 3]; 2],
     /// Bytes of the array texture holding the resident textures, mip
     /// levels included.
     pub texture_bytes: u64,
@@ -268,6 +273,10 @@ struct Targets {
     depth: wgpu::TextureView,
     readback: wgpu::Buffer,
     padded_row: u32,
+    /// Binds the resolved frame for the passes that read it: the copy onto
+    /// a window and the alpha pass before a read-back. Made for the first
+    /// frame that needs it, and kept with the targets.
+    resolved_group: Option<wgpu::BindGroup>,
     /// Where a frame with a transparent background is converted to the
     /// alpha it is read back with, made for the first such frame at this
     /// size.
@@ -278,6 +287,52 @@ struct Targets {
 struct ImageTarget {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
+}
+
+impl Targets {
+    /// Makes [`Targets::resolved_group`] with `blit`'s layout unless it is
+    /// made already.
+    fn make_resolved_group(&mut self, device: &wgpu::Device, blit: &surface::Blit) {
+        if self.resolved_group.is_none() {
+            self.resolved_group = Some(blit.group(device, &self.resolve_view));
+        }
+    }
+}
+
+/// The buffers a frame's per-frame data passes through on its way to the
+/// GPU, each made larger when a frame needs more and kept from then on.
+#[derive(Default)]
+struct PerFrame {
+    /// Every byte a frame rewrites, in one queue write: the camera, each
+    /// robot's placement, skin matrices and material colours, and the
+    /// ground-shadow instances. The frame's own command buffer then copies
+    /// each into place before the scene pass. wgpu makes a staging buffer
+    /// for each queue write, so one write a frame costs far less than one
+    /// for each buffer.
+    upload: Option<wgpu::Buffer>,
+    /// The frame's ground-shadow instances.
+    shadows: Option<wgpu::Buffer>,
+}
+
+/// Makes `buffer` hold at least `size` bytes: a new, larger buffer when it
+/// is smaller. Sizes go up in powers of two, so a scene that grows makes
+/// few buffers.
+fn grow(
+    device: &wgpu::Device,
+    buffer: &mut Option<wgpu::Buffer>,
+    label: &'static str,
+    usage: wgpu::BufferUsages,
+    size: u64,
+) {
+    if buffer.as_ref().is_some_and(|b| b.size() >= size) {
+        return;
+    }
+    *buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: size.max(4096).next_power_of_two(),
+        usage,
+        mapped_at_creation: false,
+    }));
 }
 
 /// One vertex as the robot pipeline reads it.
@@ -536,7 +591,7 @@ impl Renderer {
             return Vec::new();
         }
         let mut times = times.lock().expect("the frame times lock");
-        times.collect(&self.device, &self.queue);
+        times.read();
         times.take()
     }
 
@@ -794,6 +849,7 @@ impl Renderer {
             frame_buffer,
             frame_group,
             targets: Mutex::new(None),
+            per_frame: Mutex::new(PerFrame::default()),
             timer,
             frame_times,
             blit: Mutex::new(None),
@@ -1051,6 +1107,7 @@ impl Renderer {
             group,
             bones: robot.bones.len(),
             material_count: robot.materials.len(),
+            rest_bounds: frame::rest_bounds(robot),
             texture_bytes: residency.texture_bytes(),
             texture,
             residency,
@@ -1295,47 +1352,57 @@ impl Renderer {
     /// device has them, for [`Submitted::wait`] or the frame times. Returns
     /// the frame targets, still locked, for the readback.
     fn submit(&self, scene: &Scene<'_>, purpose: Purpose) -> MutexGuard<'_, Option<Targets>> {
+        self.submit_then(scene, purpose, |_, _| {})
+    }
+
+    /// [`Renderer::submit`], with `then` recording more passes into the
+    /// frame's command encoder after the scene pass and any copy out, so
+    /// that the whole frame goes to the GPU in one command buffer.
+    fn submit_then(
+        &self,
+        scene: &Scene<'_>,
+        purpose: Purpose,
+        then: impl FnOnce(&mut wgpu::CommandEncoder, &mut Targets),
+    ) -> MutexGuard<'_, Option<Targets>> {
         for (i, a) in scene.items.iter().enumerate() {
             assert!(
                 scene.items[..i].iter().all(|b| !std::ptr::eq(a.gpu, b.gpu)),
                 "an uploaded robot appears once per scene"
             );
         }
+        // Every byte the frame rewrites goes into one upload, and the
+        // frame's command buffer copies each buffer's share into place
+        // before the scene pass ([`PerFrame::upload`]).
         let (near, far) = scene.view.clip_range();
-        let mut frame_data = Vec::with_capacity(128);
-        push_matrix(&mut frame_data, &scene.view.view_matrix());
-        push_matrix(&mut frame_data, &scene.view.projection_matrix(near, far));
-        self.queue.write_buffer(&self.frame_buffer, 0, &frame_data);
-        let mut shadows = Vec::with_capacity(scene.items.len() * SHADOW_BYTES as usize);
+        let mut upload = Vec::with_capacity(4096);
+        push_matrix(&mut upload, &scene.view.view_matrix());
+        push_matrix(&mut upload, &scene.view.projection_matrix(near, far));
+        let mut copies: Vec<(u64, &wgpu::Buffer, u64)> =
+            vec![(0, &self.frame_buffer, upload.len() as u64)];
         for item in scene.items {
-            self.write_item(item);
-            if !scene.shadows {
-                continue;
-            }
-            let Shadow {
-                centre,
-                radii,
-                opacity,
-            } = frame::shadow(item.robot, item.pose);
-            for v in [
-                centre[0] + item.offset[0],
-                centre[1] + item.offset[1],
-                centre[2] + item.offset[2],
-                radii[0],
-                radii[1],
-                opacity,
-            ] {
-                shadows.extend_from_slice(&(v as f32).to_le_bytes());
+            item_data(item, &mut upload, &mut copies);
+        }
+        let shadows_at = upload.len() as u64;
+        if scene.shadows {
+            for item in scene.items {
+                let Shadow {
+                    centre,
+                    radii,
+                    opacity,
+                } = frame::shadow_within(item.robot, item.pose, &item.gpu.rest_bounds);
+                for v in [
+                    centre[0] + item.offset[0],
+                    centre[1] + item.offset[1],
+                    centre[2] + item.offset[2],
+                    radii[0],
+                    radii[1],
+                    opacity,
+                ] {
+                    upload.extend_from_slice(&(v as f32).to_le_bytes());
+                }
             }
         }
-        let shadow_buffer = (!shadows.is_empty()).then(|| {
-            self.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("shadows"),
-                    contents: &shadows,
-                    usage: wgpu::BufferUsages::VERTEX,
-                })
-        });
+        let shadow_bytes = upload.len() as u64 - shadows_at;
 
         let mut guard = self.targets.lock().expect("the frame targets lock");
         if guard
@@ -1345,9 +1412,38 @@ impl Renderer {
             *guard = Some(self.targets(scene.width, scene.height));
         }
         let targets = guard.as_mut().expect("the frame targets were just made");
+        let mut per_frame = self.per_frame.lock().expect("the per-frame buffers lock");
+        let copy = wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST;
+        grow(
+            &self.device,
+            &mut per_frame.upload,
+            "per-frame upload",
+            copy,
+            upload.len() as u64,
+        );
+        if shadow_bytes > 0 {
+            let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
+            grow(
+                &self.device,
+                &mut per_frame.shadows,
+                "shadows",
+                usage,
+                shadow_bytes,
+            );
+        }
+        let upload_buffer = per_frame.upload.as_ref().expect("grown above");
+        let shadow_buffer = per_frame.shadows.as_ref().filter(|_| shadow_bytes > 0);
+        self.queue.write_buffer(upload_buffer, 0, &upload);
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("frame"),
+            });
         // A frame drawn with `draw` writes the timestamps `Submitted::wait`
-        // reads; any other frame takes a slot of the frame times, if one is
-        // free, after moving the slots on.
+        // reads; any other frame reads the frame times that have come back,
+        // has those of finished frames resolved in its own command buffer,
+        // then takes a free slot, if any, for its own.
         let mut frame_times = match purpose {
             Purpose::Timed => None,
             Purpose::Image(_) | Purpose::Shown => self
@@ -1355,20 +1451,22 @@ impl Renderer {
                 .as_ref()
                 .map(|t| t.lock().expect("the frame times lock")),
         };
-        let slot = frame_times.as_mut().and_then(|times| {
-            times.collect(&self.device, &self.queue);
-            times.start()
+        let resolved = frame_times.as_mut().map(|times| {
+            times.read();
+            times.resolve(&mut encoder)
         });
+        let slot = frame_times.as_ref().and_then(|times| times.start());
         let queries = match purpose {
             Purpose::Timed => self.timer.as_ref().map(|t| t.queries.clone()),
             Purpose::Image(_) | Purpose::Shown => slot.as_ref().map(|(_, q)| q.clone()),
         };
 
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("frame"),
-            });
+        for &(offset, buffer, size) in &copies {
+            encoder.copy_buffer_to_buffer(upload_buffer, offset, buffer, 0, size);
+        }
+        if let Some(buffer) = shadow_buffer {
+            encoder.copy_buffer_to_buffer(upload_buffer, shadows_at, buffer, 0, shadow_bytes);
+        }
         {
             let clear = match scene.background {
                 Background::Opaque(colour) => {
@@ -1414,10 +1512,10 @@ impl Renderer {
                 pass.set_index_buffer(item.gpu.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..item.gpu.index_count, 0, 0..1);
             }
-            if let Some(buffer) = &shadow_buffer {
+            if let Some(buffer) = shadow_buffer {
                 pass.set_pipeline(&self.shadow_pipeline);
                 pass.set_bind_group(0, &self.frame_group, &[]);
-                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.set_vertex_buffer(0, buffer.slice(..shadow_bytes));
                 pass.draw(0..6, 0..scene.items.len() as u32);
             }
         }
@@ -1428,10 +1526,15 @@ impl Renderer {
             let source = match scene.background {
                 Background::Opaque(_) => &targets.resolve,
                 Background::Transparent => {
-                    let image = targets
-                        .image
-                        .get_or_insert_with(|| self.image_target(scene.width, scene.height));
-                    self.alpha_pass(&mut encoder, &targets.resolve_view, &image.view, alpha);
+                    if targets.image.is_none() {
+                        targets.image = Some(self.image_target(scene.width, scene.height));
+                    }
+                    let mut blit = self.blit.lock().expect("the blit lock");
+                    let blit = blit.get_or_insert_with(|| surface::Blit::new(&self.device));
+                    targets.make_resolved_group(&self.device, blit);
+                    let group = targets.resolved_group.as_ref().expect("made above");
+                    let image = targets.image.as_ref().expect("made above");
+                    self.alpha_pass(&mut encoder, blit, group, &image.view, alpha);
                     &image.texture
                 }
             };
@@ -1457,90 +1560,15 @@ impl Renderer {
                 },
             );
         }
+        then(&mut encoder, targets);
         self.queue.submit([encoder.finish()]);
-        if let (Some(times), Some((index, _))) = (frame_times.as_mut(), slot) {
-            times.drawn(index, &self.queue);
+        if let (Some(times), Some(resolved)) = (frame_times.as_mut(), resolved) {
+            times.submitted(resolved, slot.map(|(index, _)| index), &self.queue);
         }
         drop(frame_times);
+        drop(per_frame);
         self.free_retired();
         guard
-    }
-
-    /// Writes one item's per-frame buffers: placement and face textures,
-    /// skin matrices and material colours.
-    fn write_item(&self, item: &Item<'_>) {
-        let robot = item.robot;
-        let pose = item.pose;
-        assert_eq!(
-            item.gpu.bones,
-            robot.bones.len(),
-            "the uploaded robot's bones"
-        );
-        assert_eq!(pose.bones.len(), robot.bones.len(), "the pose's bones");
-        assert_eq!(
-            item.gpu.material_count,
-            robot.materials.len(),
-            "the uploaded robot's materials"
-        );
-        assert_eq!(
-            item.gpu.residency.bindings(),
-            robot.textures.len(),
-            "the uploaded robot's textures"
-        );
-        let mut uniform = Vec::with_capacity(80);
-        let mut model = [0.0; 16];
-        for k in [0, 5, 10, 15] {
-            model[k] = 1.0;
-        }
-        model[12..15].copy_from_slice(&item.offset);
-        push_matrix(&mut uniform, &model);
-        let faces = frame::faces(robot, pose);
-        let slot = |t: Option<usize>| t.map_or(-1, |i| i as i32);
-        for v in [
-            -1,
-            slot(faces.head),
-            slot(faces.stalks[0]),
-            slot(faces.stalks[1]),
-        ] {
-            uniform.extend_from_slice(&v.to_le_bytes());
-        }
-        self.queue.write_buffer(&item.gpu.uniform, 0, &uniform);
-
-        let mut joints = Vec::with_capacity(128 * robot.bones.len());
-        for skin in frame::skin_matrices(robot, pose) {
-            push_matrix(&mut joints, &skin);
-            push_matrix(&mut joints, &frame::normal_matrix(&skin));
-        }
-        if !joints.is_empty() {
-            self.queue.write_buffer(&item.gpu.joints, 0, &joints);
-        }
-
-        let mut materials = Vec::with_capacity(48 * robot.materials.len());
-        for (i, m) in robot.materials.iter().enumerate() {
-            let c = frame::colour(robot, i, pose);
-            let base = linear(c);
-            let dark = dark_ratio(c, m.finish.dark);
-            let f = m.finish;
-            for v in [
-                base[0],
-                base[1],
-                base[2],
-                frame::emission(robot, i, pose),
-                dark[0],
-                dark[1],
-                dark[2],
-                0.0,
-                f.specular,
-                f.shininess,
-                f.edge,
-                f.metal,
-            ] {
-                materials.extend_from_slice(&(v as f32).to_le_bytes());
-            }
-        }
-        if !materials.is_empty() {
-            self.queue.write_buffer(&item.gpu.materials, 0, &materials);
-        }
     }
 
     fn targets(&self, width: u32, height: u32) -> Targets {
@@ -1592,6 +1620,7 @@ impl Renderer {
             depth: depth.create_view(&Default::default()),
             readback,
             padded_row,
+            resolved_group: None,
             image: None,
         }
     }
@@ -1774,6 +1803,99 @@ fn push_matrix(out: &mut Vec<u8>, m: &[f64; 16]) {
     for v in m {
         out.extend_from_slice(&(*v as f32).to_le_bytes());
     }
+}
+
+/// Appends one item's per-frame data to a frame's `upload` (placement and
+/// face textures, skin matrices, material colours), and to `copies` where
+/// each share goes: its offset in the upload, the robot's buffer and its
+/// length.
+///
+/// # Panics
+///
+/// When the item's robot and uploaded robot disagree on their bones,
+/// materials or textures, or the pose on the bones.
+fn item_data<'a>(
+    item: &Item<'a>,
+    upload: &mut Vec<u8>,
+    copies: &mut Vec<(u64, &'a wgpu::Buffer, u64)>,
+) {
+    let robot = item.robot;
+    let pose = item.pose;
+    assert_eq!(
+        item.gpu.bones,
+        robot.bones.len(),
+        "the uploaded robot's bones"
+    );
+    assert_eq!(pose.bones.len(), robot.bones.len(), "the pose's bones");
+    assert_eq!(
+        item.gpu.material_count,
+        robot.materials.len(),
+        "the uploaded robot's materials"
+    );
+    assert_eq!(
+        item.gpu.residency.bindings(),
+        robot.textures.len(),
+        "the uploaded robot's textures"
+    );
+    // Records the bytes appended since `start` as a copy into `buffer`,
+    // unless there are none.
+    let mut copy_into = |upload: &Vec<u8>, start: usize, buffer: &'a wgpu::Buffer| {
+        let size = (upload.len() - start) as u64;
+        if size > 0 {
+            copies.push((start as u64, buffer, size));
+        }
+    };
+
+    let start = upload.len();
+    let mut model = [0.0; 16];
+    for k in [0, 5, 10, 15] {
+        model[k] = 1.0;
+    }
+    model[12..15].copy_from_slice(&item.offset);
+    push_matrix(upload, &model);
+    let faces = frame::faces(robot, pose);
+    let slot = |t: Option<usize>| t.map_or(-1, |i| i as i32);
+    for v in [
+        -1,
+        slot(faces.head),
+        slot(faces.stalks[0]),
+        slot(faces.stalks[1]),
+    ] {
+        upload.extend_from_slice(&v.to_le_bytes());
+    }
+    copy_into(upload, start, &item.gpu.uniform);
+
+    let start = upload.len();
+    for skin in frame::skin_matrices(robot, pose) {
+        push_matrix(upload, &skin);
+        push_matrix(upload, &frame::normal_matrix(&skin));
+    }
+    copy_into(upload, start, &item.gpu.joints);
+
+    let start = upload.len();
+    for (i, m) in robot.materials.iter().enumerate() {
+        let c = frame::colour(robot, i, pose);
+        let base = linear(c);
+        let dark = dark_ratio(c, m.finish.dark);
+        let f = m.finish;
+        for v in [
+            base[0],
+            base[1],
+            base[2],
+            frame::emission(robot, i, pose),
+            dark[0],
+            dark[1],
+            dark[2],
+            0.0,
+            f.specular,
+            f.shininess,
+            f.edge,
+            f.metal,
+        ] {
+            upload.extend_from_slice(&(v as f32).to_le_bytes());
+        }
+    }
+    copy_into(upload, start, &item.gpu.materials);
 }
 
 fn bytes_u32(values: &[u32]) -> Vec<u8> {

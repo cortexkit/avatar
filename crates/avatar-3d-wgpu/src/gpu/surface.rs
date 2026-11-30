@@ -92,7 +92,7 @@ fn composites_premultiplied(mode: wgpu::CompositeAlphaMode, backend: wgpu::Backe
 }
 
 impl Blit {
-    fn new(device: &wgpu::Device) -> Self {
+    pub(super) fn new(device: &wgpu::Device) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("blit"),
             source: wgpu::ShaderSource::Wgsl(BLIT_SHADER.into()),
@@ -193,7 +193,11 @@ impl Blit {
     }
 
     /// Binds a resolved frame for the blit's entry points to read.
-    fn group(&self, device: &wgpu::Device, frame: &wgpu::TextureView) -> wgpu::BindGroup {
+    pub(super) fn group(
+        &self,
+        device: &wgpu::Device,
+        frame: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("blit"),
             layout: &self.layout,
@@ -374,16 +378,11 @@ impl Renderer {
     }
 
     /// Draws a scene into the offscreen targets, then onto `target`, which
-    /// must allow rendering to it, and submits both. With `premultiplied`
-    /// each pixel is written as premultiplied sRGB through a view of
-    /// `target` without the sRGB encoding, which an sRGB target must list
-    /// among its view formats.
+    /// must allow rendering to it, in one command buffer, and submits it.
+    /// With `premultiplied` each pixel is written as premultiplied sRGB
+    /// through a view of `target` without the sRGB encoding, which an sRGB
+    /// target must list among its view formats.
     fn draw_onto(&self, scene: &Scene<'_>, target: &wgpu::Texture, premultiplied: bool) {
-        let guard = self.submit(scene, Purpose::Shown);
-        let targets = guard.as_ref().expect("the frame targets were just made");
-        let mut blit = self.blit.lock().expect("the blit lock");
-        let blit = blit.get_or_insert_with(|| Blit::new(&self.device));
-        let group = blit.group(&self.device, &targets.resolve_view);
         let format = target.format();
         let (format, entry) = if premultiplied && stores_encoded(format) {
             (format.remove_srgb_suffix(), "fs_surface_premultiplied")
@@ -392,39 +391,39 @@ impl Renderer {
         } else {
             (format, "fs_encode")
         };
-        let pipeline = blit.pipeline(&self.device, format, entry);
         let view = target.create_view(&wgpu::TextureViewDescriptor {
             format: Some(format),
             ..Default::default()
         });
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("blit"),
-            });
-        cover(&mut encoder, pipeline, &group, &view);
-        self.queue.submit([encoder.finish()]);
+        let guard = self.submit_then(scene, Purpose::Shown, |encoder, targets| {
+            let mut blit = self.blit.lock().expect("the blit lock");
+            let blit = blit.get_or_insert_with(|| Blit::new(&self.device));
+            targets.make_resolved_group(&self.device, blit);
+            let group = targets.resolved_group.as_ref().expect("made above");
+            let pipeline = blit.pipeline(&self.device, format, entry);
+            cover(encoder, pipeline, group, &view);
+        });
+        drop(guard);
     }
 
     /// Records the pass that converts a resolved frame drawn over a
     /// transparent background into `image`, a plain RGBA8 target, with its
-    /// colour straight or premultiplied as `alpha` says.
+    /// colour straight or premultiplied as `alpha` says. `frame` binds the
+    /// resolved frame ([`Blit::group`]).
     pub(super) fn alpha_pass(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        frame: &wgpu::TextureView,
+        blit: &mut Blit,
+        frame: &wgpu::BindGroup,
         image: &wgpu::TextureView,
         alpha: Alpha,
     ) {
-        let mut blit = self.blit.lock().expect("the blit lock");
-        let blit = blit.get_or_insert_with(|| Blit::new(&self.device));
-        let group = blit.group(&self.device, frame);
         let entry = match alpha {
             Alpha::Premultiplied => "fs_premultiplied",
             Alpha::Straight => "fs_straight",
         };
         let pipeline = blit.pipeline(&self.device, IMAGE_FORMAT, entry);
-        cover(encoder, pipeline, &group, image);
+        cover(encoder, pipeline, frame, image);
     }
 }
 

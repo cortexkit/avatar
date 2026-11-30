@@ -97,20 +97,22 @@ impl View {
 
     /// A point's normalised device x and y (−1 to 1 across the frame, +y
     /// up) and its distance in front of the camera, or `None` when it is
-    /// not in front.
+    /// not in front. To project many points through one camera, make its
+    /// [`View::projector`] once.
     pub fn project(&self, p: [f64; 3]) -> Option<[f64; 3]> {
-        let [r, u, f] = self.basis();
-        let v = sub(p, self.eye);
-        let depth = dot(v, f);
-        if depth <= 0.0 {
-            return None;
+        self.projector().project(p)
+    }
+
+    /// What [`View::project`] works out from the camera alone, worked out
+    /// once, so each point projected through it costs only its own
+    /// arithmetic.
+    pub fn projector(&self) -> Projector {
+        Projector {
+            eye: self.eye,
+            basis: self.basis(),
+            tan_half_fov: tan_degrees(0.5 * self.fov_y_degrees),
+            aspect: self.aspect,
         }
-        let k = tan_degrees(0.5 * self.fov_y_degrees);
-        Some([
-            dot(v, r) / (depth * k * self.aspect),
-            dot(v, u) / (depth * k),
-            depth,
-        ])
     }
 
     /// Where a point lands in a `width` × `height` frame, in pixels from
@@ -141,6 +143,37 @@ impl View {
     }
 }
 
+/// A [`View`]'s projection with its basis and field of view worked out,
+/// from [`View::projector`]. It projects a point exactly as
+/// [`View::project`] does, to the bit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Projector {
+    eye: [f64; 3],
+    /// The camera's right, up and forward directions ([`View::basis`]).
+    basis: [[f64; 3]; 3],
+    /// The tangent of half the vertical field of view.
+    tan_half_fov: f64,
+    aspect: f64,
+}
+
+impl Projector {
+    /// As [`View::project`].
+    pub fn project(&self, p: [f64; 3]) -> Option<[f64; 3]> {
+        let [r, u, f] = self.basis;
+        let v = sub(p, self.eye);
+        let depth = dot(v, f);
+        if depth <= 0.0 {
+            return None;
+        }
+        let k = self.tan_half_fov;
+        Some([
+            dot(v, r) / (depth * k * self.aspect),
+            dot(v, u) / (depth * k),
+            depth,
+        ])
+    }
+}
+
 /// A camera at `azimuth` and `elevation` degrees (as [`View::orbit`]) that
 /// looks at the middle of a box and stands back until every corner of the
 /// box lies within `fill` of the frame's half width and half height.
@@ -168,10 +201,11 @@ pub fn framing(
     // the overshoot until it does.
     for _ in 0..64 {
         view.eye = [0, 1, 2].map(|k| target[k] + dir[k] * distance);
+        let projector = view.projector();
         let mut over: f64 = 0.0;
         for i in 0..8 {
             let corner = [0, 1, 2].map(|k| if i >> k & 1 == 0 { lo[k] } else { hi[k] });
-            match view.project(corner) {
+            match projector.project(corner) {
                 Some(q) => over = over.max(q[0].abs()).max(q[1].abs()),
                 None => over = f64::INFINITY,
             }

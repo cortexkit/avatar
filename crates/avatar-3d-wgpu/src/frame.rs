@@ -207,6 +207,14 @@ pub struct Shadow {
 /// (h + height / 2)`, the disc shrinks by `1 − k/2` and fades by
 /// `1 − 0.8 k`.
 pub fn shadow(robot: &Robot, pose: &Pose) -> Shadow {
+    shadow_within(robot, pose, &rest_bounds(robot))
+}
+
+/// The corners of the box holding every part's mesh at rest, lowest and
+/// highest, which [`shadow`] places the shadow by. The box never changes
+/// with the pose, so a renderer works it out once per robot and passes it
+/// to [`shadow_within`].
+pub fn rest_bounds(robot: &Robot) -> [[f64; 3]; 2] {
     let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     for p in robot.parts.iter().flat_map(|p| p.mesh.positions.iter()) {
         for k in 0..3 {
@@ -214,6 +222,13 @@ pub fn shadow(robot: &Robot, pose: &Pose) -> Shadow {
             hi[k] = hi[k].max(p[k]);
         }
     }
+    [lo, hi]
+}
+
+/// [`shadow`] with the robot's rest bounds given, as [`rest_bounds`]
+/// returns them.
+pub fn shadow_within(robot: &Robot, pose: &Pose, bounds: &[[f64; 3]; 2]) -> Shadow {
+    let [lo, hi] = *bounds;
     let rx = 0.42 * (hi[0] - lo[0]);
     let rz = (0.5 * (hi[2] - lo[2])).max(0.6 * rx);
     let root = robot.bone("root").expect("every robot has a root bone");
