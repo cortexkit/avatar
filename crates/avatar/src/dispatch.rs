@@ -9,7 +9,7 @@ use avatar_genome::{decode, Genome};
 use avatar_phenotype::Q32;
 use avatar_raster::{rasterize_tree, Image, ImageOptions, RasterError, MAX_SIZE_PX};
 use avatar_svg::wild::{self, Generation};
-use avatar_svg::{build_render_tree, Mood, RenderError, RenderParams, RenderTree};
+use avatar_svg::{build_render_tree, Mood, RenderError, RenderParams, RenderTree, Rgb};
 
 /// The stable registry type for the classic creature representation.
 pub const CLASSIC: &str = "creature.classic";
@@ -219,6 +219,49 @@ pub fn render_image(
     rasterize_tree(&tree, size_px, options).map_err(DispatchError::Raster)
 }
 
+/// The colour that identifies a stored avatar, read from its genome rather
+/// than from a drawing, for tinting what belongs to it: its quotes, speech
+/// bubbles and the like.
+///
+/// The row is checked exactly as [`render_tree_for_bytes`] checks it: type,
+/// then version, then the genome length that type requires, with the same
+/// errors. Nothing is drawn.
+///
+/// Wild, at either version, and the six newer types return wild's body
+/// colour for the genome: the solid fill of the body silhouette that
+/// `creature.wild` draws, decoded from the palette bytes all seven types
+/// share. The result is therefore the same whichever of these types the row
+/// names, so a creature keeps its colour when its type changes, even where
+/// the newer type softens or quantizes that colour when drawing it.
+///
+/// Classic returns its body's base colour: the palette's primary colour,
+/// which fills the body's first, outlined layer. The shading drawn over it
+/// runs from that colour to a darker shade, and a pattern may sit on top;
+/// neither changes the result.
+///
+/// Like the other calls, this is a pure function of its arguments.
+///
+/// ```
+/// use avatar::{identity_colour, DispatchError, KNITTED_TOYS, WILD};
+///
+/// let genome = vec![7_u8; 16_384];
+/// let colour = identity_colour(&genome, WILD, 2).expect("wild version 2 is known");
+///
+/// // The colour comes from the genome alone, whichever type draws it.
+/// assert_eq!(identity_colour(&genome, KNITTED_TOYS, 1), Ok(colour));
+/// assert_eq!(
+///     identity_colour(&genome[..1_024], WILD, 2),
+///     Err(DispatchError::GenomeLength { expected: 16_384, actual: 1_024 })
+/// );
+/// ```
+pub fn identity_colour(
+    genome_bytes: &[u8],
+    avatar_type: &str,
+    version: u32,
+) -> Result<Rgb, DispatchError> {
+    Ok(route(genome_bytes, avatar_type, version)?.identity_colour())
+}
+
 /// A stored row whose type, version and genome length have been accepted,
 /// holding the genome in the layout its generator reads.
 enum Route<'a> {
@@ -337,6 +380,28 @@ impl Route<'_> {
             }
         }
     }
+
+    /// The accepted row's identity colour, as [`identity_colour`] documents.
+    fn identity_colour(self) -> Rgb {
+        match self {
+            Self::ClassicV2(bytes) => decode(&Genome::from_bytes(*bytes)).palette.primary,
+            Self::Wild(bytes, _)
+            | Self::WildPlusV1(bytes)
+            | Self::SproutsV1(bytes)
+            | Self::PixelCrittersV1(bytes)
+            | Self::KnittedToysV1(bytes)
+            | Self::SmallRobotsV1(bytes)
+            | Self::DrawnHeadsV1(bytes) => wild_body_colour(bytes),
+        }
+    }
+}
+
+/// The colour wild fills its body silhouette with. The genome is decoded by
+/// wild's own decoder, and the palette's CSS colour converted by the same
+/// function that builds the body primitive's fill, so the two cannot differ.
+fn wild_body_colour(bytes: &[u8; WILD_GENOME_BYTES]) -> Rgb {
+    let creature = wild::decode_genome(bytes);
+    wild::render::css_rgb(&wild::palette::resolve(creature.recipe, creature.hue).body)
 }
 
 fn render_classic_v2(

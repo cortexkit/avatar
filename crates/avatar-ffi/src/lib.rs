@@ -1,13 +1,14 @@
-//! Allocation-owning C boundary for the canonical Rust render-tree pipeline
-//! and the finished images drawn from it.
+//! Allocation-owning C boundary for the canonical Rust render-tree pipeline,
+//! the finished images drawn from it, and the colour that identifies an
+//! avatar.
 
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 
 use avatar::{
-    render_image, render_tree_for_bytes, serialize_tree_json, Alpha, DispatchError, GroundShadow,
-    ImageOptions, Mood,
+    identity_colour, render_image, render_tree_for_bytes, serialize_tree_json, Alpha,
+    DispatchError, GroundShadow, ImageOptions, Mood,
 };
 
 const OK: i32 = 0;
@@ -213,6 +214,60 @@ pub unsafe extern "C" fn avatar_image_free(pixels: *mut u8, len: usize) {
             drop(Box::from_raw(ptr::slice_from_raw_parts_mut(pixels, len)));
         }
     }));
+}
+
+/// Writes the colour that identifies a stored avatar, computed from its
+/// genome as `avatar::identity_colour` computes it, to `out_r`, `out_g` and
+/// `out_b`. Nothing is allocated, so there is nothing to free.
+///
+/// A null argument returns `INVALID_ARGUMENT`. Then type, version and
+/// genome length are checked in that order, as the tree call checks them,
+/// with the same statuses.
+///
+/// # Safety
+/// Non-null inputs must be readable for their declared lengths; the type
+/// must be NUL-terminated. The three outputs must be writable and must not
+/// alias each other or the inputs.
+#[no_mangle]
+pub unsafe extern "C" fn avatar_identity_colour(
+    genome_ptr: *const u8,
+    genome_len: usize,
+    type_cstr: *const c_char,
+    version: u32,
+    out_r: *mut u8,
+    out_g: *mut u8,
+    out_b: *mut u8,
+) -> i32 {
+    boundary(|| {
+        // Clear every output the caller gave before anything can fail. They
+        // are written again only once the colour exists, so every failure,
+        // a contained panic included, leaves them 0.
+        for output in [out_r, out_g, out_b] {
+            if !output.is_null() {
+                *output = 0;
+            }
+        }
+        if out_r.is_null() || out_g.is_null() || out_b.is_null() {
+            return INVALID_ARGUMENT;
+        }
+        if genome_ptr.is_null() || type_cstr.is_null() {
+            return INVALID_ARGUMENT;
+        }
+        // As in the tree call, no length check happens here: dispatch checks
+        // type, then version, then the length that type requires.
+        let Ok(avatar_type) = CStr::from_ptr(type_cstr).to_str() else {
+            return UNKNOWN_TYPE;
+        };
+        let bytes = std::slice::from_raw_parts(genome_ptr, genome_len);
+        let colour = match identity_colour(bytes, avatar_type, version) {
+            Ok(colour) => colour,
+            Err(error) => return dispatch_status(&error),
+        };
+        *out_r = colour.r;
+        *out_g = colour.g;
+        *out_b = colour.b;
+        OK
+    })
 }
 
 #[cfg(test)]
@@ -735,5 +790,153 @@ mod tests {
         let first_pixels = take_pixels(first, first_len);
         assert!(first_difference(&first_pixels, &expected).is_none());
         assert_eq!(take_pixels(second, second_len).len(), 96 * 96 * 4);
+    }
+
+    /// A value no failed call leaves in an output, so a test can see that a
+    /// failure cleared all three.
+    const UNSET_CHANNEL: u8 = 0xa5;
+
+    /// Calls `avatar_identity_colour` with every output set to
+    /// `UNSET_CHANNEL`, and returns the status and the three outputs.
+    fn identity_colour_raw(bytes: &[u8], avatar_type: &CStr, version: u32) -> (i32, [u8; 3]) {
+        let mut rgb = [UNSET_CHANNEL; 3];
+        let [r, g, b] = &mut rgb;
+        let status = unsafe {
+            avatar_identity_colour(
+                bytes.as_ptr(),
+                bytes.len(),
+                avatar_type.as_ptr(),
+                version,
+                r,
+                g,
+                b,
+            )
+        };
+        (status, rgb)
+    }
+
+    /// The genomes committed as `.hex` files in one corpus directory.
+    fn corpus_genomes(directory: &str) -> Vec<(String, Vec<u8>)> {
+        let directory = vectors_root().join(directory);
+        let mut paths: Vec<_> = std::fs::read_dir(&directory)
+            .expect("the corpus directory is readable")
+            .map(|entry| entry.expect("a directory entry").path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "hex"))
+            .collect();
+        paths.sort();
+        paths
+            .into_iter()
+            .map(|path| (path.display().to_string(), read_genome(&path)))
+            .collect()
+    }
+
+    #[test]
+    fn identity_colour_returns_the_dispatch_colour_for_every_corpus_genome() {
+        let wild_rows = [
+            (avatar::WILD, 1),
+            (avatar::WILD, 2),
+            (avatar::WILD_PLUS, 1),
+            (avatar::SPROUTS, 1),
+            (avatar::PIXEL_CRITTERS, 1),
+            (avatar::KNITTED_TOYS, 1),
+            (avatar::SMALL_ROBOTS, 1),
+            (avatar::DRAWN_HEADS, 1),
+        ];
+        let rows = corpus_genomes("wild")
+            .into_iter()
+            .flat_map(|(label, genome)| {
+                wild_rows.map(|(avatar_type, version)| {
+                    (label.clone(), genome.clone(), avatar_type, version)
+                })
+            })
+            .chain(
+                corpus_genomes("dna")
+                    .into_iter()
+                    .map(|(label, genome)| (label, genome, avatar::CLASSIC, 2)),
+            )
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 12 * wild_rows.len() + 22);
+        let mut colours = std::collections::BTreeSet::new();
+        for (label, genome, avatar_type, version) in rows {
+            let expected = avatar::identity_colour(&genome, avatar_type, version)
+                .unwrap_or_else(|error| panic!("{label}: {error}"));
+            let avatar_type = CString::new(avatar_type).unwrap();
+            let (status, rgb) = identity_colour_raw(&genome, &avatar_type, version);
+            assert_eq!(status, OK, "{label} as {avatar_type:?}");
+            assert_eq!(
+                rgb,
+                [expected.r, expected.g, expected.b],
+                "{label} as {avatar_type:?}"
+            );
+            colours.insert(rgb);
+        }
+        // A call that wrote a fixed colour could not match every genome.
+        assert!(colours.len() > 1);
+    }
+
+    #[test]
+    fn identity_colour_refusals_have_distinct_statuses_and_clear_the_outputs() {
+        let classic = CString::new(avatar::CLASSIC).unwrap();
+        for (bytes, avatar_type, version, expected) in [
+            // An unknown type is reported as such whatever its length.
+            (&[0; 16_384][..], c"creature.newer", 1, UNKNOWN_TYPE),
+            (&[0; 1_024][..], c"creature.newer", 1, UNKNOWN_TYPE),
+            // A type name that is not UTF-8 names no known type.
+            (&[0; 1_024][..], c"creature.\xffclassic", 2, UNKNOWN_TYPE),
+            (&[0; 1_024][..], classic.as_c_str(), 999, UNKNOWN_VERSION),
+            (&[0; 16_384][..], classic.as_c_str(), 999, UNKNOWN_VERSION),
+            (&[0; 1_023][..], classic.as_c_str(), 2, GENOME_LENGTH),
+            (&[0; 16_384][..], classic.as_c_str(), 2, GENOME_LENGTH),
+        ] {
+            let (status, rgb) = identity_colour_raw(bytes, avatar_type, version);
+            assert_eq!(
+                status,
+                expected,
+                "{avatar_type:?} version {version}, {} bytes",
+                bytes.len()
+            );
+            assert_eq!(rgb, [0; 3], "{avatar_type:?} version {version}");
+        }
+
+        let genome = [0x5a; 1_024];
+        unsafe {
+            // Null inputs are refused, and every output given is cleared.
+            for (genome_ptr, type_cstr) in [
+                (ptr::null(), classic.as_ptr()),
+                (genome.as_ptr(), ptr::null()),
+            ] {
+                let (mut r, mut g, mut b) = (UNSET_CHANNEL, UNSET_CHANNEL, UNSET_CHANNEL);
+                let status = avatar_identity_colour(
+                    genome_ptr,
+                    genome.len(),
+                    type_cstr,
+                    2,
+                    &mut r,
+                    &mut g,
+                    &mut b,
+                );
+                assert_eq!(status, INVALID_ARGUMENT);
+                assert_eq!([r, g, b], [0; 3]);
+            }
+            // Any one output missing is refused, and the others are cleared.
+            for missing in 0..3 {
+                let (mut r, mut g, mut b) = (UNSET_CHANNEL, UNSET_CHANNEL, UNSET_CHANNEL);
+                let mut outputs: [*mut u8; 3] = [&mut r, &mut g, &mut b];
+                outputs[missing] = ptr::null_mut();
+                let status = avatar_identity_colour(
+                    genome.as_ptr(),
+                    genome.len(),
+                    classic.as_ptr(),
+                    2,
+                    outputs[0],
+                    outputs[1],
+                    outputs[2],
+                );
+                assert_eq!(status, INVALID_ARGUMENT, "output {missing} missing");
+                let mut cleared = [r, g, b];
+                cleared[missing] = 0;
+                assert_eq!(cleared, [0; 3], "output {missing} missing");
+            }
+        }
     }
 }

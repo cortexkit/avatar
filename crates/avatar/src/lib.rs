@@ -7,6 +7,8 @@
 //! [`render_tree_for_bytes`] instead routes the row to the generator that
 //! draws it and returns the generic [`RenderTree`]; [`serialize_tree`] turns
 //! the tree into SVG and [`serialize_tree_json`] into its canonical JSON.
+//! [`identity_colour`] returns the colour that identifies the row's
+//! creature, computed from its genome without drawing it.
 //!
 //! Registered types and the versions this build draws: [`CLASSIC`] 2 (a
 //! 1,024-byte genome); [`WILD`] 1 and 2; and [`WILD_PLUS`], [`SPROUTS`],
@@ -14,7 +16,7 @@
 //! at 1. Wild and the six newer types read the same 16,384-byte genome, so
 //! the type alone selects the look.
 //!
-//! Dispatch and [`render_image`] are implemented here. Every other item is
+//! Dispatch, [`render_image`] and [`identity_colour`] are implemented here. Every other item is
 //! re-exported unchanged from the crate that implements it, so a value from
 //! here is the same type the lower-level crates use.
 //!
@@ -62,6 +64,7 @@ pub use avatar_svg::{
 };
 pub use avatar_svg::{Bam16, Mood, RenderError, Rgb, Q32};
 pub use dispatch::{
-    render_image, render_tree_for, render_tree_for_bytes, render_tree_for_bytes_at, DispatchError,
-    CLASSIC, DRAWN_HEADS, KNITTED_TOYS, PIXEL_CRITTERS, SMALL_ROBOTS, SPROUTS, WILD, WILD_PLUS,
+    identity_colour, render_image, render_tree_for, render_tree_for_bytes,
+    render_tree_for_bytes_at, DispatchError, CLASSIC, DRAWN_HEADS, KNITTED_TOYS, PIXEL_CRITTERS,
+    SMALL_ROBOTS, SPROUTS, WILD, WILD_PLUS,
 };

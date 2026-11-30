@@ -1,8 +1,9 @@
 # Embedded AvatarCore
 
 `avatar-ffi` is a static-library C boundary around the `avatar` crate's
-versioned `render_tree_for` dispatch and canonical `serialize_tree_json`, and
-around `render_image`, which draws the same tree as a finished RGBA image. It
+versioned `render_tree_for` dispatch and canonical `serialize_tree_json`,
+around `render_image`, which draws the same tree as a finished RGBA image, and
+around `identity_colour`, the colour that identifies a stored avatar. It
 does not implement generation or select a default creature for unsupported
 requests.
 
@@ -60,11 +61,30 @@ version and genome length are checked. The wrapper copies the pixels into the
 returned `AvatarImage` and frees the core's allocation before returning; a
 null or wrongly sized success payload throws `invalidResponse`.
 
+An app that tints what belongs to an avatar (its quotes, bubbles or list
+row) asks for its identity colour, computed from the stored genome rather
+than read from a drawing:
+
+```swift
+let colour = try identityColourViaCore(
+    genomeBytes: genomeBytes, type: "creature.knitted-toys", version: 1)
+// colour.r, colour.g and colour.b: sRGB 8-bit channels.
+```
+
+Wild and the six newer types, which read the same 16,384-byte genome, give
+wild's body colour for it, so the colour stays the same when an avatar's type
+changes. Classic gives its body's base colour. The type, version and genome
+length are checked, and refused with the same errors, as by
+`renderTreeViaCore`. `vectors/identity-colour/pairs.json` lists the expected
+colour for each corpus genome.
+
 `include/AvatarCore.h` specifies the C pointer/ownership contract and stable
-status numbers. No caller memory is retained. Each successful call returns an
-independent allocation, freed **once** by `avatar_string_free` (trees) or
-`avatar_image_free` with the returned length (images) rather than a foreign
-allocator. There is no mutable global state or thread affinity.
+status numbers. No caller memory is retained. Each successful tree or image
+call returns an independent allocation, freed **once** by
+`avatar_string_free` (trees) or `avatar_image_free` with the returned length
+(images) rather than a foreign allocator; the identity colour call writes
+three bytes the caller owns and allocates nothing. There is no mutable
+global state or thread affinity.
 
 ## Verification
 
@@ -75,6 +95,7 @@ classic and wild tree against the embedded core using complete
 `EmbeddedCoreImageTests` compares the core's image for every cell of the
 golden image matrix in `vectors/image/` with its PNG, byte for byte, and
 `AvatarImagePublicAPITests` calls the image API without `@testable`, as an app
-does.
+does. `EmbeddedCoreIdentityColourTests` checks the identity colour against
+every pair in `vectors/identity-colour/pairs.json` and its error mapping.
 The Linux Swift package decodes committed trees without importing AvatarCore;
 the binary dependency is platform-conditional.
