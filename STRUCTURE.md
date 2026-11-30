@@ -25,7 +25,7 @@ crates/
 ports/
   swift/             AvatarKit and AvatarStage sources, AvatarKit tests, AvatarCore.xcframework and AvatarStageCore.xcframework with their hash files
   ts/                tree decoder and generic SVG serializer, with Bun tests
-vectors/             golden corpus: dna/, phenotype/, svg/, tree/, tree-svg/, wild/, one directory per newer type (wild-plus/ and so on), image/, tree-features/, robots-3d/ (the 3D robots' pins), manifest.json, contact-sheet.html
+vectors/             golden corpus: dna/, phenotype/, svg/, tree/, tree-svg/, wild/, one directory per newer type (wild-plus/ and so on), image/, identity-colour/ (each reference genome's identity colour), tree-features/, robots-3d/ (the 3D robots' pins), manifest.json, contact-sheet.html
 playground/          review harness (its own Cargo workspace) and the browser lab
 scripts/             the gate and its checks, the builds of both Swift frameworks, the cross-platform check
 docs/                design/ notes (working notes go in the git-ignored .cortexkit/internal-docs/)
