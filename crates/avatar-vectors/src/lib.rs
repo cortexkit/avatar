@@ -101,6 +101,7 @@ mod tree_fixture;
 
 #[cfg(test)]
 mod tests {
+    mod identity_colour;
     mod image;
     mod wild;
 
@@ -387,6 +388,7 @@ mod tests {
             "contact-sheet.html".to_owned(),
             "dna".to_owned(),
             "drawn-heads".to_owned(),
+            "identity-colour".to_owned(),
             "image".to_owned(),
             "knitted-toys".to_owned(),
             "manifest.json".to_owned(),
