@@ -575,6 +575,53 @@ mod tests {
         }
     }
 
+    /// Frames drawn onto window-like targets one after another, at one
+    /// size, then another, then the first again, each in a new pose, each
+    /// match the same frame read back: every frame's own per-frame data
+    /// reaches the GPU, and the copy onto the window reads the frame
+    /// targets of the frame's own size.
+    #[test]
+    #[ignore = "needs a GPU adapter"]
+    fn frames_drawn_onto_targets_across_a_resize_each_match_their_read_back() {
+        let renderer = Renderer::new().expect("a GPU adapter and device");
+        let robot = build(&[0x5a; GENOME_LEN]);
+        let gpu = renderer.upload(&robot);
+        let actor = Actor::new(&robot, Mood::Happy);
+        let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let mut last: Option<Vec<u8>> = None;
+        for (i, (width, height)) in [(160, 120), (96, 140), (160, 120)].into_iter().enumerate() {
+            let pose = actor.evaluate(0.7 * i as f64);
+            let items = [Item {
+                robot: &robot,
+                gpu: &gpu,
+                pose: &pose,
+                offset: [0.0; 3],
+            }];
+            let scene = Scene {
+                view: View::from(&robot.camera()).with_aspect(f64::from(width) / f64::from(height)),
+                width,
+                height,
+                background: Background::Opaque(Rgb {
+                    r: 0x20,
+                    g: 0x90,
+                    b: 0xe0,
+                }),
+                shadows: true,
+                items: &items,
+            };
+            let shown = shown(&renderer, &scene, format);
+            let image = renderer.render(&scene).expect("the frame reads back");
+            let worst = worst(&image.pixels, &shown);
+            assert!(
+                worst.is_some_and(|w| w <= 1),
+                "frame {i}, {width} x {height}: a channel differs by {worst:?}"
+            );
+            // Each pose is drawn as itself, not as the frame before.
+            assert_ne!(last.as_ref(), Some(&shown), "frame {i} repeats the last");
+            last = Some(shown);
+        }
+    }
+
     /// A frame with a transparent background reaches a window-like target
     /// that is not set up to composite premultiplied alpha with its alpha
     /// unchanged and its colour still premultiplied, as the frame target

@@ -300,19 +300,30 @@ impl Targets {
 }
 
 /// The buffers a frame's per-frame data passes through on its way to the
-/// GPU, each made larger when a frame needs more and kept from then on.
+/// GPU, kept from frame to frame.
 #[derive(Default)]
 struct PerFrame {
-    /// Every byte a frame rewrites, in one queue write: the camera, each
-    /// robot's placement, skin matrices and material colours, and the
-    /// ground-shadow instances. The frame's own command buffer then copies
-    /// each into place before the scene pass. wgpu makes a staging buffer
-    /// for each queue write, so one write a frame costs far less than one
-    /// for each buffer.
-    upload: Option<wgpu::Buffer>,
-    /// The frame's ground-shadow instances.
+    /// Takes every byte a frame rewrites (the camera, each robot's
+    /// placement, skin matrices and material colours, and the
+    /// ground-shadow instances) into a buffer mapped for writing, from
+    /// which the frame's own command buffer copies each into place before
+    /// the scene pass. Its buffers are mapped again once the GPU has
+    /// copied out of them, and reused, so a frame makes no buffer, where a
+    /// queue write would make a staging buffer for each write.
+    belt: Option<wgpu::util::StagingBelt>,
+    /// The frame's ground-shadow instances, made larger when a frame needs
+    /// more.
     shadows: Option<wgpu::Buffer>,
 }
+
+/// The size of the staging belt's buffers: room for the per-frame data of
+/// dozens of robots. A frame that needs more gets a buffer of its own size.
+const UPLOAD_CHUNK_BYTES: u64 = 1 << 18;
+
+/// Where a frame's upload starts within a staging belt buffer: as copies
+/// out of a buffer require.
+const UPLOAD_ALIGNMENT: wgpu::BufferSize =
+    wgpu::BufferSize::new(wgpu::COPY_BUFFER_ALIGNMENT).expect("a non-zero alignment");
 
 /// Makes `buffer` hold at least `size` bytes: a new, larger buffer when it
 /// is smaller. Sizes go up in powers of two, so a scene that grows makes
@@ -1372,7 +1383,7 @@ impl Renderer {
         }
         // Every byte the frame rewrites goes into one upload, and the
         // frame's command buffer copies each buffer's share into place
-        // before the scene pass ([`PerFrame::upload`]).
+        // before the scene pass ([`PerFrame::belt`]).
         let (near, far) = scene.view.clip_range();
         let mut upload = Vec::with_capacity(4096);
         push_matrix(&mut upload, &scene.view.view_matrix());
@@ -1413,27 +1424,25 @@ impl Renderer {
         }
         let targets = guard.as_mut().expect("the frame targets were just made");
         let mut per_frame = self.per_frame.lock().expect("the per-frame buffers lock");
-        let copy = wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST;
-        grow(
-            &self.device,
-            &mut per_frame.upload,
-            "per-frame upload",
-            copy,
-            upload.len() as u64,
-        );
+        let PerFrame { belt, shadows } = &mut *per_frame;
         if shadow_bytes > 0 {
             let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
-            grow(
-                &self.device,
-                &mut per_frame.shadows,
-                "shadows",
-                usage,
-                shadow_bytes,
-            );
+            grow(&self.device, shadows, "shadows", usage, shadow_bytes);
         }
-        let upload_buffer = per_frame.upload.as_ref().expect("grown above");
-        let shadow_buffer = per_frame.shadows.as_ref().filter(|_| shadow_bytes > 0);
-        self.queue.write_buffer(upload_buffer, 0, &upload);
+        let shadow_buffer = shadows.as_ref().filter(|_| shadow_bytes > 0);
+        let belt = belt.get_or_insert_with(|| {
+            wgpu::util::StagingBelt::new(self.device.clone(), UPLOAD_CHUNK_BYTES)
+        });
+        // The upload is never empty: it starts with the camera.
+        let size = wgpu::BufferSize::new(upload.len() as u64).expect("the camera's bytes");
+        let (upload_buffer, base) = {
+            let slice = belt.allocate(size, UPLOAD_ALIGNMENT);
+            slice
+                .get_mapped_range_mut()
+                .expect("a staging belt slice is mapped")
+                .copy_from_slice(&upload);
+            (slice.buffer().clone(), slice.offset())
+        };
 
         let mut encoder = self
             .device
@@ -1462,10 +1471,16 @@ impl Renderer {
         };
 
         for &(offset, buffer, size) in &copies {
-            encoder.copy_buffer_to_buffer(upload_buffer, offset, buffer, 0, size);
+            encoder.copy_buffer_to_buffer(&upload_buffer, base + offset, buffer, 0, size);
         }
         if let Some(buffer) = shadow_buffer {
-            encoder.copy_buffer_to_buffer(upload_buffer, shadows_at, buffer, 0, shadow_bytes);
+            encoder.copy_buffer_to_buffer(
+                &upload_buffer,
+                base + shadows_at,
+                buffer,
+                0,
+                shadow_bytes,
+            );
         }
         {
             let clear = match scene.background {
@@ -1561,7 +1576,11 @@ impl Renderer {
             );
         }
         then(&mut encoder, targets);
+        belt.finish();
         self.queue.submit([encoder.finish()]);
+        // The belt's buffer comes back for reuse once the GPU has copied
+        // out of it.
+        belt.recall();
         if let (Some(times), Some(resolved)) = (frame_times.as_mut(), resolved) {
             times.submitted(resolved, slot.map(|(index, _)| index), &self.queue);
         }
