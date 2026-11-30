@@ -7,6 +7,7 @@
 //! [`crate::fake::FakeRenderer`] implements it without a GPU for tests.
 
 use std::fmt;
+use std::time::Duration;
 
 use avatar_3d::motion::Pose;
 use avatar_3d::robot::Robot;
@@ -170,8 +171,13 @@ pub trait Renderer: Send + 'static {
 
     /// Starts a frame of this size: reconfigures the surface or the frame
     /// targets when the size changed, and acquires the surface's next
-    /// drawable. A failure here leaves the frame uncommitted.
-    fn begin(&mut self, width_px: u32, height_px: u32, scale: f64) -> Result<(), Failure>;
+    /// drawable. Returns the wall-clock time spent waiting for that
+    /// drawable alone, without the reconfiguring: on a surface stage the
+    /// stage reports it as [`crate::FrameStats::acquire`] and leaves it out
+    /// of [`crate::FrameStats::cpu`]. A renderer whose frames are read back
+    /// waits for no drawable and returns zero. A failure here leaves the
+    /// frame uncommitted.
+    fn begin(&mut self, width_px: u32, height_px: u32, scale: f64) -> Result<Duration, Failure>;
 
     /// Uploads a newly built robot. The textures with pixels are its
     /// resident layers, all at one edge; the rest are not resident until
@@ -243,12 +249,14 @@ pub struct GpuMemory {
     /// the textures waiting to be freed and the one empty layer a robot
     /// with no resident texture still takes.
     pub resident_layers: u64,
-    /// The frame targets: multisampled colour and depth, the resolved
-    /// frame, and the read-back buffer and image. A target the GPU keeps
-    /// only in tile memory while it draws, with no memory of its own, counts
-    /// as nothing: the wgpu renderer's multisampled colour and depth are
-    /// such targets where the adapter reports that transient attachments
-    /// save memory, as Apple's GPUs do.
+    /// The frame targets: multisampled colour and depth and the resolved
+    /// frame, and for a renderer whose frames are read back, the read-back
+    /// buffer and image; a renderer presenting to a surface reads nothing
+    /// back and holds neither. A target the GPU keeps only in tile memory
+    /// while it draws, with no memory of its own, counts as nothing: the
+    /// wgpu renderer's multisampled colour and depth are such targets where
+    /// the adapter reports that transient attachments save memory, as
+    /// Apple's GPUs do.
     pub targets: u64,
     /// Each robot's vertex and index buffers and the buffers rewritten
     /// every frame.

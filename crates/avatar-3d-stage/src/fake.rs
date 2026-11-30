@@ -2,11 +2,13 @@
 //! the stage uploads, retires and draws, and which texture layers each
 //! robot holds; it refuses, by panicking, a layer change that leaves a
 //! newly resident layer without pixels; it can fail at any step on
-//! request, and can hold a frame at its present or read-back.
+//! request, can make a surface frame wait for its drawable, and can hold a
+//! frame at its present or read-back.
 
 use std::collections::{HashMap, VecDeque};
 use std::mem;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use avatar_3d::motion::Pose;
@@ -153,6 +155,8 @@ struct Log {
     /// The GPU time of the latest finished frame, reported with the next.
     gpu_pending: Option<f64>,
     gpu_ready: Vec<f64>,
+    /// How long the next surface frames' begins block for their drawable.
+    acquire_script: VecDeque<Duration>,
 }
 
 impl Log {
@@ -320,13 +324,26 @@ impl Renderer for FakeRenderer {
         self.timestamps
     }
 
-    fn begin(&mut self, width_px: u32, height_px: u32, _scale: f64) -> Result<(), Failure> {
-        let mut log = self.shared.log();
-        log.fault(Step::Begin)?;
-        log.targets = Some((width_px, height_px));
-        // The frames that could read the layers retired so far are done.
-        log.retired_bytes = 0;
-        Ok(())
+    fn begin(&mut self, width_px: u32, height_px: u32, _scale: f64) -> Result<Duration, Failure> {
+        let wait = {
+            let mut log = self.shared.log();
+            log.fault(Step::Begin)?;
+            log.targets = Some((width_px, height_px));
+            // The frames that could read the layers retired so far are done.
+            log.retired_bytes = 0;
+            match self.target {
+                Target::Surface => log.acquire_script.pop_front(),
+                Target::Image => None,
+            }
+        };
+        let Some(wait) = wait else {
+            return Ok(Duration::ZERO);
+        };
+        // Blocks, without the log locked, as a surface's acquire blocks
+        // while no drawable is free, and reports the time it blocked.
+        let start = Instant::now();
+        thread::sleep(wait);
+        Ok(start.elapsed())
     }
 
     fn upload(
@@ -583,6 +600,14 @@ impl FakeControl {
     /// [`FAKE_GPU_SECONDS`]. Each is reported with the frame after.
     pub fn script_gpu_times(&self, seconds: &[f64]) {
         self.shared.log().gpu_script.extend(seconds);
+    }
+
+    /// How long the next frames' [`Renderer::begin`] block, in order, as a
+    /// surface's acquire blocks while no drawable is free; each begin
+    /// returns the time it blocked. After them, a begin does not block. A
+    /// fake drawing images has no drawable to wait for and never blocks.
+    pub fn script_acquire_waits(&self, waits: &[Duration]) {
+        self.shared.log().acquire_script.extend(waits);
     }
 
     /// Holds every frame at its present or read-back until

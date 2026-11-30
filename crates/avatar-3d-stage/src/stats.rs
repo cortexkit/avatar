@@ -36,8 +36,16 @@ pub struct Series {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct FrameStats {
-    /// CPU time of each frame, from the render call's entry to its submit.
+    /// CPU time of each frame: wall-clock time from the render call's entry
+    /// to its submit, less the time a surface frame spent waiting for its
+    /// drawable ([`FrameStats::acquire`]). It is measured on the wall clock,
+    /// the same on every platform, not on a thread's CPU clock.
     pub cpu: Series,
+    /// The time each frame presented to a surface waited for the surface's
+    /// next drawable, apart from its CPU time: when every drawable is still
+    /// on its way to or on the display, the render call waits here for one
+    /// to come back. Frames read back add no sample.
+    pub acquire: Series,
     /// GPU time of each frame from timestamp queries, whose results arrive
     /// a frame or more late: a renderer never waits on the GPU for them,
     /// and may leave a frame untimed rather than wait. It has no samples,

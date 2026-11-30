@@ -226,6 +226,17 @@ fn as_drawn(robot: &Robot, mut pose: Pose, drawn: Mood) -> Pose {
     pose
 }
 
+/// The wall-clock times of a frame that was presented or read back, in
+/// seconds, for its statistics.
+struct Timings {
+    /// From the render call's entry to its submit, less the drawable wait.
+    cpu: f64,
+    /// The wait for a surface's drawable; `None` for a frame read back.
+    acquire: Option<f64>,
+    /// The wait for the frame's pixels; `None` for a frame presented.
+    readback: Option<f64>,
+}
+
 /// The frame thread's state.
 pub(crate) struct Core<R: Renderer> {
     renderer: R,
@@ -258,6 +269,7 @@ pub(crate) struct Core<R: Renderer> {
     /// Scene commands taken from the queue, waiting for a drawn frame.
     pending: VecDeque<SceneCommand>,
     cpu: Window,
+    acquire: Window,
     gpu: Window,
     readback: Window,
     frames_dropped: u64,
@@ -300,6 +312,7 @@ impl<R: Renderer> Core<R> {
             creatures: HashMap::new(),
             pending: VecDeque::new(),
             cpu: Window::default(),
+            acquire: Window::default(),
             gpu: Window::default(),
             readback: Window::default(),
             frames_dropped: 0,
@@ -337,9 +350,17 @@ impl<R: Renderer> Core<R> {
             self.drop_robots(false);
             self.sample_memory();
         }
-        self.renderer
+        let waited = self
+            .renderer
             .begin(self.width_px, self.height_px, self.scale)
             .map_err(|f| self.failed(f))?;
+        // Only a surface frame waits for a drawable. That wait is kept out
+        // of the frame's CPU time, and an image frame's CPU time is the
+        // whole call up to its submit.
+        let acquire = match self.renderer.target() {
+            Target::Surface => Some(waited),
+            Target::Image => None,
+        };
         self.released = false;
         self.sample_memory();
 
@@ -449,7 +470,10 @@ impl<R: Renderer> Core<R> {
         drop(bodies);
         self.sample_memory();
         submitted.map_err(|f| self.failed(f))?;
-        let cpu = entry.elapsed().as_secs_f64();
+        let cpu = entry
+            .elapsed()
+            .saturating_sub(acquire.unwrap_or_default())
+            .as_secs_f64();
 
         let (image, readback) = match self.renderer.target() {
             Target::Surface => {
@@ -463,7 +487,12 @@ impl<R: Renderer> Core<R> {
             }
         };
         self.screen = screen;
-        self.succeeded(shared, &drawn, tick, cpu, readback, target_time);
+        let timings = Timings {
+            cpu,
+            acquire: acquire.map(|wait| wait.as_secs_f64()),
+            readback,
+        };
+        self.succeeded(shared, &drawn, tick, timings, target_time);
         Ok(image)
     }
 
@@ -1019,12 +1048,14 @@ impl<R: Renderer> Core<R> {
         shared: &Shared,
         drawn: &[String],
         tick: Tick,
-        cpu: f64,
-        readback: Option<f64>,
+        timings: Timings,
         target_time: f64,
     ) {
-        self.cpu.push(cpu);
-        if let Some(seconds) = readback {
+        self.cpu.push(timings.cpu);
+        if let Some(seconds) = timings.acquire {
+            self.acquire.push(seconds);
+        }
+        if let Some(seconds) = timings.readback {
             self.readback.push(seconds);
         }
         for seconds in self.renderer.take_gpu_times() {
@@ -1074,6 +1105,7 @@ impl<R: Renderer> Core<R> {
         shared.snapshot.store(Arc::new(Snapshot {
             stats: FrameStats {
                 cpu: self.cpu.series(),
+                acquire: self.acquire.series(),
                 gpu: self.gpu.series(),
                 gpu_timestamps: self.renderer.timestamps(),
                 readback: self.readback.series(),

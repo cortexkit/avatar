@@ -234,7 +234,9 @@ typedef struct AvatarEvent {
  * ceil(p * n)-th smallest sample) and the largest; all 0 when the count
  * is 0. The counters run from the stage's creation. */
 typedef struct AvatarFrameStats {
-    /* CPU time of each frame, from the render call's entry to its submit. */
+    /* CPU time of each frame: wall-clock time from the render call's entry
+     * to its submit, less the time it waited for the layer's drawable
+     * (acquire_*, below). */
     uint32_t cpu_count;
     uint64_t cpu_p50_us;
     uint64_t cpu_p99_us;
@@ -267,6 +269,14 @@ typedef struct AvatarFrameStats {
     /* The GPU memory the stage estimates it holds, in bytes: robots,
      * faces and frame targets. */
     uint64_t gpu_memory_bytes;
+    /* The time each frame presented on a layer waited for the layer's next
+     * drawable, apart from its CPU time: when every drawable is still on
+     * its way to or on the display, the render call waits here for one to
+     * come back. Frames read back add no sample. */
+    uint32_t acquire_count;
+    uint64_t acquire_p50_us;
+    uint64_t acquire_p99_us;
+    uint64_t acquire_max_us;
 } AvatarFrameStats;
 
 /* What avatar_stage_memory_report reports: the memory the stage holds,
@@ -290,9 +300,12 @@ typedef struct AvatarMemoryReport {
      * layer a robot with no texture still takes. */
     uint64_t resident_layers_bytes;
     uint64_t resident_layers_peak_bytes;
-    /* The frame and read-back targets. A target held only in the GPU's
-     * tile memory, as the multisampled colour and depth are on Apple's
-     * GPUs, counts as nothing. */
+    /* The frame targets, and on an offscreen stage the read-back targets:
+     * the buffer each frame is read back through and, over a transparent
+     * background, the image it is converted into. A layer's stage reads
+     * nothing back and has neither. A target held only in the GPU's tile
+     * memory, as the multisampled colour and depth are on Apple's GPUs,
+     * counts as nothing. */
     uint64_t targets_bytes;
     uint64_t targets_peak_bytes;
     /* The robots' vertex, index and per-frame buffers. */
@@ -328,9 +341,13 @@ AVATAR_STAGE_LAYOUT(sizeof(AvatarCreatureSpec) == 40, "AvatarCreatureSpec is 40 
 AVATAR_STAGE_LAYOUT(sizeof(AvatarAnchor) == 32, "AvatarAnchor is 32 bytes");
 AVATAR_STAGE_LAYOUT(sizeof(AvatarEvent) == 40, "AvatarEvent is 40 bytes");
 AVATAR_STAGE_LAYOUT(offsetof(AvatarEvent, time) == 32, "AvatarEvent.time at 32");
-AVATAR_STAGE_LAYOUT(sizeof(AvatarFrameStats) == 128, "AvatarFrameStats is 128 bytes");
+AVATAR_STAGE_LAYOUT(sizeof(AvatarFrameStats) == 160, "AvatarFrameStats is 160 bytes");
 AVATAR_STAGE_LAYOUT(offsetof(AvatarFrameStats, gpu_memory_bytes) == 120,
                     "AvatarFrameStats.gpu_memory_bytes at 120");
+AVATAR_STAGE_LAYOUT(offsetof(AvatarFrameStats, acquire_count) == 128,
+                    "AvatarFrameStats.acquire_count at 128");
+AVATAR_STAGE_LAYOUT(offsetof(AvatarFrameStats, acquire_max_us) == 152,
+                    "AvatarFrameStats.acquire_max_us at 152");
 AVATAR_STAGE_LAYOUT(sizeof(AvatarMemoryReport) == 128, "AvatarMemoryReport is 128 bytes");
 AVATAR_STAGE_LAYOUT(offsetof(AvatarMemoryReport, cpu_worker_pixels_peak_bytes) == 120,
                     "AvatarMemoryReport.cpu_worker_pixels_peak_bytes at 120");

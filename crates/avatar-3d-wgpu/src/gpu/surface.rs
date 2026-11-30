@@ -436,6 +436,7 @@ mod tests {
     use avatar_small_robots::{Mood, Rgb, GENOME_LEN};
 
     use super::*;
+    use crate::gpu::readback_bytes;
     use crate::view::View;
     use crate::{Background, Item};
 
@@ -620,6 +621,46 @@ mod tests {
             assert_ne!(last.as_ref(), Some(&shown), "frame {i} repeats the last");
             last = Some(shown);
         }
+    }
+
+    /// A frame drawn onto a window is never read back, so it makes no
+    /// read-back buffer; the first frame read back at that size makes one
+    /// of [`readback_bytes`], and it stays for later frames shown.
+    #[test]
+    #[ignore = "needs a GPU adapter"]
+    fn only_a_frame_read_back_makes_the_read_back_buffer() {
+        let renderer = Renderer::new().expect("a GPU adapter and device");
+        let robot = build(&[0x5a; GENOME_LEN]);
+        let gpu = renderer.upload(&robot);
+        let pose = Actor::new(&robot, Mood::Happy).evaluate(0.0);
+        let (width, height) = (160, 120);
+        let items = [Item {
+            robot: &robot,
+            gpu: &gpu,
+            pose: &pose,
+            offset: [0.0; 3],
+        }];
+        let scene = Scene {
+            view: View::from(&robot.camera()).with_aspect(f64::from(width) / f64::from(height)),
+            width,
+            height,
+            background: Background::Transparent,
+            shadows: true,
+            items: &items,
+        };
+        // The read-back buffer's size, if the frame targets hold one.
+        let readback = || {
+            let guard = renderer.targets.lock().expect("the frame targets lock");
+            let targets = guard.as_ref().expect("frame targets");
+            targets.readback.as_ref().map(wgpu::Buffer::size)
+        };
+        let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+        shown(&renderer, &scene, format);
+        assert_eq!(readback(), None, "a frame shown makes no read-back buffer");
+        renderer.render(&scene).expect("the frame reads back");
+        assert_eq!(readback(), Some(readback_bytes(width, height)));
+        shown(&renderer, &scene, format);
+        assert_eq!(readback(), Some(readback_bytes(width, height)));
     }
 
     /// A frame with a transparent background reaches a window-like target

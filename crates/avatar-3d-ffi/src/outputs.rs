@@ -82,7 +82,9 @@ pub struct AvatarEvent {
 
 /// What `avatar_stage_frame_stats` fills: each timing series as a count
 /// and its p50, p99 and largest sample in microseconds rounded to the
-/// nearest (0 when the count is 0), then the stage's counters.
+/// nearest (0 when the count is 0), and the stage's counters. The acquire
+/// series was added after the counters, at the end, so every field before
+/// it keeps its place.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AvatarFrameStats {
@@ -105,6 +107,11 @@ pub struct AvatarFrameStats {
     pub held_face_commands: u64,
     pub late_face_switches: u64,
     pub gpu_memory_bytes: u64,
+    /// The wait for each surface frame's drawable, which `cpu` leaves out.
+    pub acquire_count: u32,
+    pub acquire_p50_us: u64,
+    pub acquire_p99_us: u64,
+    pub acquire_max_us: u64,
 }
 
 /// What `avatar_stage_memory_report` fills: each figure of
@@ -139,8 +146,10 @@ const _: () = {
     assert!(size_of::<AvatarAnchor>() == 32);
     assert!(size_of::<AvatarEvent>() == 40);
     assert!(offset_of!(AvatarEvent, time) == 32);
-    assert!(size_of::<AvatarFrameStats>() == 128);
+    assert!(size_of::<AvatarFrameStats>() == 160);
     assert!(offset_of!(AvatarFrameStats, gpu_memory_bytes) == 120);
+    assert!(offset_of!(AvatarFrameStats, acquire_count) == 128);
+    assert!(offset_of!(AvatarFrameStats, acquire_max_us) == 152);
     assert!(size_of::<AvatarMemoryReport>() == 128);
     assert!(offset_of!(AvatarMemoryReport, cpu_worker_pixels_peak_bytes) == 120);
 };
@@ -290,6 +299,8 @@ impl From<&FrameStats> for AvatarFrameStats {
         let (gpu_count, gpu_p50_us, gpu_p99_us, gpu_max_us) = gpu;
         let (readback_count, readback_p50_us, readback_p99_us, readback_max_us) =
             series(&stats.readback);
+        let (acquire_count, acquire_p50_us, acquire_p99_us, acquire_max_us) =
+            series(&stats.acquire);
         Self {
             cpu_count,
             cpu_p50_us,
@@ -308,6 +319,10 @@ impl From<&FrameStats> for AvatarFrameStats {
             held_face_commands: stats.held_face_commands,
             late_face_switches: stats.late_face_switches,
             gpu_memory_bytes: stats.gpu_memory_bytes,
+            acquire_count,
+            acquire_p50_us,
+            acquire_p99_us,
+            acquire_max_us,
         }
     }
 }

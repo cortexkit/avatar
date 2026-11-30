@@ -158,6 +158,16 @@ fn stats_without_a_gpu_sample_report_gpu_invalid_and_zero_gpu_times() {
         stats.readback_count, 1,
         "an image stage reads every frame back"
     );
+    assert_eq!(
+        (
+            stats.acquire_count,
+            stats.acquire_p50_us,
+            stats.acquire_p99_us,
+            stats.acquire_max_us
+        ),
+        (0, 0, 0, 0),
+        "an image stage waits for no drawable"
+    );
     assert_eq!(stats.gpu_valid, 0);
     assert_eq!(
         (
@@ -200,6 +210,10 @@ fn stats_without_timestamp_queries_never_report_gpu_times() {
         stats.readback_count, 0,
         "a presented frame is not read back"
     );
+    assert_eq!(
+        stats.acquire_count, 5,
+        "each presented frame's drawable wait is a sample"
+    );
     assert_eq!(stats.gpu_valid, 0);
     assert_eq!(
         (
@@ -233,6 +247,10 @@ fn stats_round_to_the_nearest_microsecond_and_copy_every_counter() {
     stats.held_face_commands = 8;
     stats.late_face_switches = 9;
     stats.gpu_memory_bytes = 1 << 40;
+    stats.acquire = Series {
+        count: 4,
+        times: Some(times(0.004_000_6, 0.008_2, 0.016_6)),
+    };
     assert_eq!(
         AvatarFrameStats::from(&stats),
         AvatarFrameStats {
@@ -253,6 +271,10 @@ fn stats_round_to_the_nearest_microsecond_and_copy_every_counter() {
             held_face_commands: 8,
             late_face_switches: 9,
             gpu_memory_bytes: 1 << 40,
+            acquire_count: 4,
+            acquire_p50_us: 4001,
+            acquire_p99_us: 8200,
+            acquire_max_us: 16_600,
         }
     );
 

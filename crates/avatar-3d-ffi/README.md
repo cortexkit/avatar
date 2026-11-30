@@ -26,10 +26,10 @@ a module map at the top of `Headers/`, so the nesting lets the app link both.
   starting the display link, never on the main thread.
 - **Commands** (`set_creatures`, `set_state`, `play`, `set_view`, `orbit`,
   `zoom`, `resize`, `set_max_fps`, `tap`, `pause`, `resume`) and **reads**
-  (`anchors`, `events`, `frame_stats`) may be called from any thread at any
-  time, also while a render call runs on another thread. They never wait on
-  a frame, the GPU, a robot being built or a lock a frame holds, and are
-  meant to return in well under 1 ms.
+  (`anchors`, `events`, `frame_stats`, `memory_report`) may be called from
+  any thread at any time, also while a render call runs on another thread.
+  They never wait on a frame, the GPU, a robot being built or a lock a frame
+  holds, and are meant to return in well under 1 ms.
 - **Render calls** (`avatar_stage_render`, `avatar_stage_render_image`) run
   on one thread at a time: the host's render thread, driven by its display
   link (on the phone, a `CADisplayLink` on a dedicated thread's run loop,
@@ -118,13 +118,18 @@ the status.
 - Events (`AvatarEvent`) are ready, skipped, command dropped or overflow,
   each with the `target_time` of the frame it belongs to. Fields a kind does
   not use are NULL or 0.
-- `AvatarFrameStats` reports the CPU, GPU and read-back times of the last
-  120 drawn frames (count, p50, p99 and largest, in microseconds rounded to
-  the nearest; 0 when the count is 0), `gpu_valid` (0 without timestamp
-  queries or before the first GPU time, with GPU times 0), the frames
-  dropped, held face commands and late face switches since creation, and
-  the stage's GPU memory estimate in bytes. The header and the crate both
-  assert the structs' sizes, so the two cannot drift apart.
+- `AvatarFrameStats` reports the CPU, GPU, read-back and acquire times of
+  the last 120 drawn frames (count, p50, p99 and largest, in microseconds
+  rounded to the nearest; 0 when the count is 0), `gpu_valid` (0 without
+  timestamp queries or before the first GPU time, with GPU times 0), the
+  frames dropped, held face commands and late face switches since creation,
+  and the stage's GPU memory estimate in bytes. CPU time is wall-clock time
+  from the render call's entry to its submit, less the time the call waited
+  for the layer's drawable; that wait is reported as the acquire time, and
+  frames read back have none. The acquire fields come last, after the GPU
+  memory estimate, so the fields before them keep their places. The header
+  and the crate both assert the structs' sizes, so the two cannot drift
+  apart.
 
 ## Ownership
 

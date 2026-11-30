@@ -1,5 +1,8 @@
 //! Frame statistics through the stage: the windows' counts and ranks, GPU
-//! times a frame late, and what failed frames leave out.
+//! times a frame late, the drawable wait kept out of CPU time, and what
+//! failed frames leave out.
+
+use std::time::Duration;
 
 use avatar_3d_stage::fake::Step;
 use avatar_3d_stage::{BuildMode, Failure, RenderError, Series, Target, Times, STATS_WINDOW};
@@ -38,6 +41,11 @@ fn gpu_times_arrive_a_frame_late_and_the_window_rolls_over() {
     let stats = h.stage.frame_stats();
     assert_eq!(stats.cpu.count, STATS_WINDOW);
     assert_eq!(stats.readback.count, STATS_WINDOW);
+    assert_eq!(
+        stats.acquire,
+        Series::default(),
+        "an image stage waits for no drawable"
+    );
     // 129 results came, 1 ms to 129 ms; the window holds the last 120,
     // 10 ms to 129 ms: the 60th and the 119th of them, and the largest.
     assert_eq!(stats.gpu.count, STATS_WINDOW);
@@ -64,6 +72,34 @@ fn without_timestamps_gpu_times_never_come() {
     assert_eq!(stats.cpu.count, 5);
     // Presented frames are not read back.
     assert_eq!(stats.readback, Series::default());
+    // Each presented frame acquired a drawable, here without waiting.
+    assert_eq!(stats.acquire.count, 5);
+}
+
+/// A surface frame that waits for its drawable reports the wait as its
+/// acquire time and leaves it out of its CPU time, which counts only the
+/// frame's own work: here far less than the wait.
+#[test]
+fn the_drawable_wait_is_acquire_time_and_not_cpu_time() {
+    let mut h = harness_with(Target::Surface, BuildMode::Inline, 1, false);
+    let wait = Duration::from_millis(100);
+    h.fake.script_acquire_waits(&[wait; 3]);
+    for _ in 0..3 {
+        h.frame().unwrap();
+    }
+    let stats = h.stage.frame_stats();
+    assert_eq!(stats.acquire.count, 3);
+    let acquire = stats.acquire.times.expect("acquire times");
+    assert!(
+        acquire.p50 >= wait.as_secs_f64(),
+        "each frame waited {wait:?}: {acquire:?}"
+    );
+    assert_eq!(stats.cpu.count, 3);
+    let cpu = stats.cpu.times.expect("CPU times");
+    assert!(
+        cpu.max < wait.as_secs_f64() / 2.0,
+        "the {wait:?} drawable wait is kept out of CPU time: {cpu:?}"
+    );
 }
 
 #[test]

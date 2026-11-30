@@ -380,7 +380,14 @@ fn mb(bytes: u64) -> String {
 
 /// Prints the stage's own statistics and memory figures.
 fn print_stage(stats: &FrameStats, memory: &MemoryReport) {
-    println!("  frame_stats cpu (entry to submit): {}", ms(&stats.cpu));
+    println!(
+        "  frame_stats cpu (entry to submit, less the drawable wait): {}",
+        ms(&stats.cpu)
+    );
+    println!(
+        "  frame_stats acquire (drawable wait): {}",
+        ms(&stats.acquire)
+    );
     println!("  frame_stats gpu (scene pass): {}", ms(&stats.gpu));
     println!("  frame_stats readback: {}", ms(&stats.readback));
     println!(

@@ -88,8 +88,8 @@ pub mod view;
 
 #[cfg(feature = "gpu")]
 pub use gpu::{
-    target_bytes, transparent_image_bytes, vertex_data, Alpha, Background, GpuRobot, Image, Item,
-    RenderError, Renderer, Scene, Submitted, SurfaceSetup,
+    readback_bytes, target_bytes, transparent_image_bytes, vertex_data, Alpha, Background,
+    GpuRobot, Image, Item, RenderError, Renderer, Scene, Submitted, SurfaceSetup,
 };
 
 /// The WGSL source of the robot and shadow pipelines.

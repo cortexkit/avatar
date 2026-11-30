@@ -127,6 +127,10 @@ fn an_offscreen_stage_draws_a_robot_through_the_c_api() {
     let mut stats = AvatarFrameStats::default();
     assert_eq!(unsafe { avatar_stage_frame_stats(stage, &mut stats) }, OK);
     assert!(stats.cpu_count > 0 && stats.readback_count > 0, "{stats:?}");
+    assert_eq!(
+        stats.acquire_count, 0,
+        "an image stage waits for no drawable"
+    );
     // GPU times come from timestamp queries, where the device has them, a
     // few frames after each frame.
     let timestamps = unsafe { host(stage) }

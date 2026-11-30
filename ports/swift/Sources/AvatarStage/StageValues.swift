@@ -199,7 +199,9 @@ public struct StageTiming: Equatable, Sendable {
 /// it. Wall-clock time is used here and nowhere else: motion and events take
 /// their time from `render`'s target time alone.
 public struct StageFrameStats: Equatable, Sendable {
-    /// CPU time of each frame, from the render call's entry to its submit.
+    /// CPU time of each frame: wall-clock time from the render call's entry
+    /// to its submit, less the time it waited for the layer's drawable
+    /// (`acquire`).
     public let cpu: StageTiming
     /// GPU times of frames' scene passes, from timestamp queries, read a
     /// few frames late without any call waiting for the GPU; a frame drawn
@@ -222,6 +224,11 @@ public struct StageFrameStats: Equatable, Sendable {
     /// The GPU memory the stage estimates it holds, in bytes: robots, faces
     /// and frame targets.
     public let gpuMemoryBytes: UInt64
+    /// The time each frame presented on a layer waited for the layer's next
+    /// drawable, apart from its CPU time: when every drawable is still on
+    /// its way to or on the display, the render call waits here for one to
+    /// come back. Frames read back add no sample.
+    public let acquire: StageTiming
 }
 
 /// One figure of `StageMemoryReport`, in bytes.
@@ -248,9 +255,12 @@ public struct StageMemoryReport: Equatable, Sendable {
     /// textures replaced and not freed yet, or the one transparent layer a
     /// robot with no texture still takes.
     public let residentLayers: StageMemoryFigure
-    /// The frame and read-back targets. A target held only in the GPU's
-    /// tile memory, as the multisampled colour and depth are on Apple's
-    /// GPUs, counts as nothing.
+    /// The frame targets, and on an offscreen stage the read-back targets:
+    /// the buffer each frame is read back through and, over a transparent
+    /// background, the image it is converted into. A layer's stage reads
+    /// nothing back and has neither. A target held only in the GPU's tile
+    /// memory, as the multisampled colour and depth are on Apple's GPUs,
+    /// counts as nothing.
     public let targets: StageMemoryFigure
     /// The robots' vertex, index and per-frame buffers.
     public let meshes: StageMemoryFigure

@@ -346,7 +346,10 @@ public final class Stage: @unchecked Sendable {
                 count: stats.readback_count, p50Us: stats.readback_p50_us,
                 p99Us: stats.readback_p99_us, maxUs: stats.readback_max_us),
             framesDropped: stats.frames_dropped, heldFaceCommands: stats.held_face_commands,
-            lateFaceSwitches: stats.late_face_switches, gpuMemoryBytes: stats.gpu_memory_bytes)
+            lateFaceSwitches: stats.late_face_switches, gpuMemoryBytes: stats.gpu_memory_bytes,
+            acquire: StageTiming(
+                count: stats.acquire_count, p50Us: stats.acquire_p50_us,
+                p99Us: stats.acquire_p99_us, maxUs: stats.acquire_max_us))
     }
 
     /// The memory the stage holds now and the most it has held since it was

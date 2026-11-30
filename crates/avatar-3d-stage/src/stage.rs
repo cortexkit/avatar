@@ -585,8 +585,8 @@ impl<R: Renderer> Stage<R> {
     /// What the stage holds in memory now, and the most it has held since
     /// it was made or [`Stage::reset_memory_peaks`] was last called: GPU
     /// memory by kind, as the renderer counts it, and the texture pixels
-    /// held on the CPU. A diagnostic for measurements, outside the C
-    /// boundary; like the other reads, it never waits.
+    /// held on the CPU. A diagnostic for measurements; like the other
+    /// reads, it never waits.
     pub fn memory_report(&self) -> MemoryReport {
         self.shared.memory.report()
     }

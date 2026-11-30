@@ -271,7 +271,13 @@ struct Targets {
     resolve: wgpu::Texture,
     resolve_view: wgpu::TextureView,
     depth: wgpu::TextureView,
-    readback: wgpu::Buffer,
+    /// The buffer a frame is copied into to be read back, made for the
+    /// first frame read back at this size ([`readback_bytes`]). A frame
+    /// drawn onto a window is never read back, so a renderer that only
+    /// presents never makes one.
+    readback: Option<wgpu::Buffer>,
+    /// The read-back buffer's row length in bytes: a row of the frame
+    /// padded to the copy's alignment.
     padded_row: u32,
     /// Binds the resolved frame for the passes that read it: the copy onto
     /// a window and the alpha pass before a read-back. Made for the first
@@ -429,26 +435,26 @@ impl Submitted<'_> {
 }
 
 /// The bytes of the frame targets [`Renderer`] keeps for a frame of this
-/// size when every target takes memory of its own: the multisampled colour
-/// and depth, the resolved colour, and the readback buffer with its rows
-/// padded for the copy. Reading back a frame with a transparent background
-/// adds [`transparent_image_bytes`].
+/// size that is read back, when every target takes memory of its own: the
+/// multisampled colour and depth, the resolved colour, and the read-back
+/// buffer ([`readback_bytes`]). Reading back a frame with a transparent
+/// background adds [`transparent_image_bytes`]. A frame drawn onto a window
+/// needs no read-back buffer, so its targets take [`readback_bytes`] less.
 ///
 /// That is the count on an adapter where transient attachments save no
 /// memory. Where they do, the multisampled colour and depth are transient
 /// ([`Renderer::transient_targets`]) and take none, and
-/// [`Renderer::frame_target_bytes`] counts only the rest.
+/// [`Renderer::frame_target_bytes`] counts only the resolved colour.
 pub fn target_bytes(width: u32, height: u32) -> u64 {
-    targets_in_memory(width, height, false)
+    targets_in_memory(width, height, false) + readback_bytes(width, height)
 }
 
-/// The bytes of the frame targets for a frame of this size, counting the
-/// multisampled colour and depth as none when they are `transient`.
+/// The bytes of the targets every frame of this size draws into, the
+/// read-back buffer aside: the multisampled colour and depth, counted as
+/// none when they are `transient`, and the resolved colour.
 fn targets_in_memory(width: u32, height: u32, transient: bool) -> u64 {
     let pixels = u64::from(width) * u64::from(height);
     let samples = u64::from(SAMPLE_COUNT);
-    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let padded_row = u64::from((4 * width).div_ceil(align) * align);
     // Rgba8UnormSrgb colour and Depth32Float depth both take four bytes a
     // sample.
     let multisampled = if transient {
@@ -456,7 +462,23 @@ fn targets_in_memory(width: u32, height: u32, transient: bool) -> u64 {
     } else {
         4 * pixels * samples + 4 * pixels * samples
     };
-    multisampled + 4 * pixels + padded_row * u64::from(height)
+    multisampled + 4 * pixels
+}
+
+/// The row length in bytes of a frame `width` pixels wide as the read-back
+/// buffer holds it: 4 bytes a pixel, padded to the copy's alignment.
+fn padded_row(width: u32) -> u32 {
+    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    (4 * width).div_ceil(align) * align
+}
+
+/// The bytes [`Renderer`] adds to a frame's targets once a frame of this
+/// size has been read back: the buffer its pixels are copied into, each
+/// row padded to the copy's alignment. The buffer stays until the frame
+/// size changes or the targets are released. Frames drawn onto a window
+/// ([`Renderer::present`]) or timed ([`Renderer::draw`]) never make it.
+pub fn readback_bytes(width: u32, height: u32) -> u64 {
+    u64::from(padded_row(width)) * u64::from(height)
 }
 
 /// Whether the renderer makes its multisampled colour and depth targets
@@ -568,11 +590,13 @@ impl Renderer {
         self.transient
     }
 
-    /// The bytes of the frame targets this renderer keeps for a frame of
-    /// this size: [`target_bytes`], less the multisampled colour and depth
-    /// when they are transient ([`Renderer::transient_targets`]), as they
-    /// then take no memory. Reading back a frame with a transparent
-    /// background adds [`transparent_image_bytes`].
+    /// The bytes of the targets every frame of this size draws into: the
+    /// multisampled colour and depth, counted as none when they are
+    /// transient ([`Renderer::transient_targets`]), as they then take no
+    /// memory, and the resolved colour. Reading a frame back adds
+    /// [`readback_bytes`], and reading back a frame with a transparent
+    /// background [`transparent_image_bytes`] as well; a renderer that
+    /// only presents to a window adds neither.
     pub fn frame_target_bytes(&self, width: u32, height: u32) -> u64 {
         targets_in_memory(width, height, self.transient)
     }
@@ -1535,6 +1559,9 @@ impl Renderer {
             }
         }
         if let Purpose::Image(alpha) = purpose {
+            if targets.readback.is_none() {
+                targets.readback = Some(self.readback_buffer(scene.width, scene.height));
+            }
             // Under an opaque background every pixel has alpha 1, so the
             // frame is the same straight or premultiplied and is copied out
             // as drawn.
@@ -1561,7 +1588,7 @@ impl Renderer {
                     aspect: wgpu::TextureAspect::All,
                 },
                 wgpu::TexelCopyBufferInfo {
-                    buffer: &targets.readback,
+                    buffer: targets.readback.as_ref().expect("made above"),
                     layout: wgpu::TexelCopyBufferLayout {
                         offset: 0,
                         bytes_per_row: Some(targets.padded_row),
@@ -1622,14 +1649,6 @@ impl Renderer {
             attach | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
         );
         let depth = texture("depth", DEPTH_FORMAT, SAMPLE_COUNT, multisampled);
-        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let padded_row = (4 * width).div_ceil(align) * align;
-        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("readback"),
-            size: u64::from(padded_row) * u64::from(height),
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         Targets {
             width,
             height,
@@ -1637,11 +1656,22 @@ impl Renderer {
             resolve_view: resolve.create_view(&Default::default()),
             resolve,
             depth: depth.create_view(&Default::default()),
-            readback,
-            padded_row,
+            readback: None,
+            padded_row: padded_row(width),
             resolved_group: None,
             image: None,
         }
+    }
+
+    /// The buffer a frame of this size is copied into to be read back
+    /// ([`readback_bytes`]).
+    fn readback_buffer(&self, width: u32, height: u32) -> wgpu::Buffer {
+        self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("readback"),
+            size: readback_bytes(width, height),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
     }
 
     /// The texture a frame with a transparent background is converted into
@@ -1668,7 +1698,13 @@ impl Renderer {
     }
 
     fn read_back(&self, targets: &Targets) -> Result<Image, RenderError> {
-        let slice = targets.readback.slice(..);
+        // The frame to be read made the buffer when it copied itself out.
+        // There is none only when, since then, a frame of another size was
+        // drawn just to be shown and replaced the targets.
+        let readback = targets.readback.as_ref().ok_or_else(|| {
+            RenderError::Readback("no frame at this size was drawn to be read back".to_owned())
+        })?;
+        let slice = readback.slice(..);
         let (tx, rx) = mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |r| {
             // The receiver waits below, so the send cannot fail.
@@ -1692,7 +1728,7 @@ impl Renderer {
                 pixels.extend_from_slice(&row[..4 * targets.width as usize]);
             }
         }
-        targets.readback.unmap();
+        readback.unmap();
         Ok(Image {
             width: targets.width,
             height: targets.height,
@@ -1961,14 +1997,12 @@ mod tests {
             multisampled_usage(transient),
             U::RENDER_ATTACHMENT | U::TRANSIENT_ATTACHMENT
         );
-        // The resolved colour, 4 bytes a pixel, and the readback buffer,
-        // its 4000-byte rows padded to 4096 for the copy.
+        // The resolved colour, 4 bytes a pixel; a frame read back adds the
+        // read-back buffer, its 4000-byte rows padded to 4096 for the copy.
+        assert_eq!(targets_in_memory(width, height, transient), 4 * 1_000_000);
+        assert_eq!(readback_bytes(width, height), 4096 * 1000);
         assert_eq!(
-            targets_in_memory(width, height, transient),
-            4 * 1_000_000 + 4096 * 1000
-        );
-        assert_eq!(
-            targets_in_memory(width, height, transient),
+            targets_in_memory(width, height, transient) + readback_bytes(width, height),
             target_bytes(width, height) - multisampled
         );
 
@@ -1977,7 +2011,7 @@ mod tests {
             assert!(!transient, "an adapter reporting {saves:?}");
             assert_eq!(multisampled_usage(transient), U::RENDER_ATTACHMENT);
             assert_eq!(
-                targets_in_memory(width, height, transient),
+                targets_in_memory(width, height, transient) + readback_bytes(width, height),
                 target_bytes(width, height)
             );
         }

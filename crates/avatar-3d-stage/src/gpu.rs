@@ -11,12 +11,13 @@
 use std::fmt;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use avatar_3d::robot::Robot;
 use avatar_3d_wgpu::view::View;
 use avatar_3d_wgpu::{
-    transparent_image_bytes, Alpha, Background, GpuRobot, Item, RenderError as Error,
-    Renderer as Gpu, Scene,
+    readback_bytes, transparent_image_bytes, Alpha, Background, GpuRobot, Item,
+    RenderError as Error, Renderer as Gpu, Scene,
 };
 
 use crate::build::StageOptions;
@@ -136,7 +137,10 @@ impl DeviceLoss {
 /// Apple's GPUs do, the multisampled colour and depth targets are transient
 /// ([`avatar_3d_wgpu::Renderer::transient_targets`]): they live in tile
 /// memory while a frame is drawn, and [`Renderer::memory`] counts them as
-/// nothing. Elsewhere they are ordinary textures, counted in full.
+/// nothing. Elsewhere they are ordinary textures, counted in full. Only a
+/// renderer whose frames are read back holds a read-back buffer, and under
+/// a transparent background the image each frame is converted into for it;
+/// one presenting to a surface holds neither.
 ///
 /// # A lost device
 ///
@@ -353,29 +357,33 @@ impl Renderer for WgpuRenderer {
         self.gpu.timestamps()
     }
 
-    fn begin(&mut self, width_px: u32, height_px: u32, _scale: f64) -> Result<(), Failure> {
+    fn begin(&mut self, width_px: u32, height_px: u32, _scale: f64) -> Result<Duration, Failure> {
         if self.loss.take(LOSE_BEFORE_BEGIN) {
             self.gpu.lose_device();
         }
         self.alive()?;
         self.configure(width_px, height_px)?;
         let Output::Surface(window) = &mut self.output else {
-            return Ok(());
+            return Ok(Duration::ZERO);
         };
+        // Only the acquire is timed: it blocks until the surface has a
+        // drawable free, which is waiting, not work.
+        let start = Instant::now();
         let acquired = window.surface.get_current_texture();
+        let waited = start.elapsed();
         if self.gpu.device_lost() {
             return Err(Failure::DeviceLost);
         }
         match acquired {
             wgpu::CurrentSurfaceTexture::Success(frame) => {
                 window.frame = Some(frame);
-                Ok(())
+                Ok(waited)
             }
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
                 // Drawn as it is, and set up again for the next frame.
                 window.configured = None;
                 window.frame = Some(frame);
-                Ok(())
+                Ok(waited)
             }
             // The frame is skipped and the host's next call tries again.
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
@@ -540,14 +548,20 @@ impl Renderer for WgpuRenderer {
 
     fn memory(&self) -> GpuMemory {
         // The multisampled colour and depth count as nothing where they are
-        // transient, which takes them out of memory.
+        // transient, which takes them out of memory. Only frames read back
+        // make the read-back buffer, so a surface's renderer never holds
+        // one.
         let targets = self.targets.map_or(0, |(w, h)| {
-            self.gpu.frame_target_bytes(w, h)
-                + if self.image_target {
-                    transparent_image_bytes(w, h)
-                } else {
-                    0
-                }
+            let readback = match self.output {
+                Output::Image { .. } => readback_bytes(w, h),
+                Output::Surface(_) => 0,
+            };
+            let image = if self.image_target {
+                transparent_image_bytes(w, h)
+            } else {
+                0
+            };
+            self.gpu.frame_target_bytes(w, h) + readback + image
         });
         GpuMemory {
             layers: self.held.layers + self.gpu.retired_bytes(),

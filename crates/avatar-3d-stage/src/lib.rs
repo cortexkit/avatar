@@ -77,7 +77,8 @@
 //! - **Images.** [`Stage::render_to_image`] returns sRGB RGBA8, top row
 //!   first, tightly packed, in the straight or premultiplied alpha chosen
 //!   when the stage was made. [`Stage::frame_stats`] times the read-back
-//!   apart from the drawing.
+//!   apart from the drawing, and on a surface the wait for a drawable, so
+//!   its CPU time counts the frame's work and not its waiting.
 //! - **Devices.** `Stage::offscreen` and the surface constructors make a
 //!   device of their own; `Stage::offscreen_with_device` draws with the
 //!   host's `wgpu::Device` and `wgpu::Queue` and leaves that device's
@@ -87,9 +88,9 @@
 //!   series, re-exported as `avatar_3d_stage::wgpu`, so a host's patched
 //!   wgpu is the one copy a build links.
 //! - **Memory.** [`Stage::frame_stats`] reports the GPU memory the
-//!   renderer estimates it holds. [`Stage::memory_report`], a Rust-only
-//!   diagnostic, breaks it down with peaks, and counts the texture pixels
-//!   held on the CPU: none once uploaded.
+//!   renderer estimates it holds. [`Stage::memory_report`], a diagnostic,
+//!   breaks it down with peaks, and counts the texture pixels held on the
+//!   CPU: none once uploaded.
 //!
 //! [`Stage`] documents the order of steps within a render call, the commit
 //! point, the creatures' lifecycle, the plaza and the stage camera, and
