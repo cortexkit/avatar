@@ -60,6 +60,22 @@ int32_t avatar_render_image(const uint8_t *genome_ptr, size_t genome_len,
  * with exactly the length returned with it, exactly once. */
 void avatar_image_free(uint8_t *pixels, size_t len);
 
+/* Writes the colour that identifies a stored avatar, computed from its genome
+ * without drawing it, to *out_r, *out_g and *out_b as sRGB 8-bit channels.
+ * Wild and the six newer types that read wild's 16,384-byte genome give
+ * wild's body colour for it, the same for every one of these types; classic
+ * gives its body's base colour. Pure and reentrant like the tree call, with
+ * the same input rules; nothing is allocated, so nothing needs freeing.
+ * out_r, out_g and out_b must be writable and must not alias each other or
+ * any input. Each non-NULL output is first set to 0, and a NULL argument
+ * returns AVATAR_STATUS_INVALID_ARGUMENT before anything else is checked.
+ * Then come the tree call's checks, in the same order and with the same
+ * statuses: type, version, then genome length. */
+int32_t avatar_identity_colour(const uint8_t *genome_ptr, size_t genome_len,
+                               const char *type_cstr, uint32_t version,
+                               uint8_t *out_r, uint8_t *out_g,
+                               uint8_t *out_b);
+
 #ifdef __cplusplus
 }
 #endif

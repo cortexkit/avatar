@@ -130,4 +130,34 @@ func renderImageViaCoreBytes(
         sizePx: sizePx, alpha: options.alpha,
         pixels: Array(UnsafeBufferPointer(start: pixels, count: length)))
 }
+
+/// The colour that identifies a stored avatar, computed by the bundled Rust
+/// core from its genome without drawing it, for tinting what belongs to the
+/// avatar.
+/// Wild and the six newer types, which read the same 16,384-byte genome,
+/// give wild's body colour for it, so the colour stays the same when the
+/// avatar's type changes; classic gives its body's base colour. The core
+/// checks the type, version and byte count as `renderTreeViaCore` does, and
+/// refuses a row with the same errors. Each call owns its inputs and result;
+/// no shared state or main thread is used.
+public func identityColourViaCore(
+    genomeBytes: [UInt8],
+    type: String,
+    version: UInt32
+) throws -> Rgb {
+    // C strings cannot represent embedded NULs. Reject rather than silently
+    // truncating a stored type into a supported value.
+    guard !type.utf8.contains(0) else { throw CoreRenderError.unsupportedType }
+    var r: UInt8 = 0
+    var g: UInt8 = 0
+    var b: UInt8 = 0
+    let status = genomeBytes.withUnsafeBufferPointer { bytes in
+        type.withCString { typeCString in
+            avatar_identity_colour(
+                bytes.baseAddress, bytes.count, typeCString, version, &r, &g, &b)
+        }
+    }
+    try checkCoreStatus(status)
+    return Rgb(r: r, g: g, b: b)
+}
 #endif
