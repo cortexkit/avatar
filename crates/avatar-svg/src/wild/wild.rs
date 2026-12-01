@@ -296,8 +296,7 @@ fn prepared_points(body: &WildBody, dom: f64, symmetric: bool) -> Vec<(f64, f64,
     // decoded spoke contributes to the silhouette and symmetry cannot
     // degenerate. (The previous filter-the-right-half approach had a
     // fallback — keep the raw set when fewer than 3 spokes landed right of
-    // the axis — which silently produced FREE-FORM bodies: the seed-3003
-    // asymmetry, found by the probe, 19.05 cell units.)
+    // the axis — which silently produced free-form, asymmetric bodies.)
     let mut spokes: Vec<Spoke> = if body.mirrored {
         let mut half: Vec<Spoke> = body
             .spokes

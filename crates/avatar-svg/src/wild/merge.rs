@@ -249,8 +249,8 @@ fn cell_segments(
 /// "first within eps". Both rules are deterministic, but at a saddle where
 /// two segments qualify, first-by-index chains into an arbitrary branch
 /// while nearest follows the contour. The tiebreak is pinned because the
-/// JavaScript twin of this generator in the browser design lab must chain
-/// identically: squared distances avoid a needless square root for
+/// JavaScript copy of this generator in `playground/web/index.html` must
+/// chain identically: squared distances avoid a needless square root for
 /// ordering.
 fn nearest_unused(
     segs: &[Segment],
