@@ -407,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cortexkit-avatar-drawn-heads",
  "cortexkit-avatar-genome",
@@ -465,7 +465,7 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar-drawn-heads"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "cortexkit-avatar-raster",
@@ -487,7 +487,7 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar-knitted-toys"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "cortexkit-avatar-raster",
@@ -505,7 +505,7 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar-pixel-critters"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "cortexkit-avatar-raster",
@@ -516,7 +516,7 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar-raster"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cortexkit-avatar-genome",
  "cortexkit-avatar-svg",
@@ -525,7 +525,7 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar-small-robots"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "cortexkit-avatar-raster",
@@ -536,7 +536,7 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar-sprouts"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "cortexkit-avatar-raster",
@@ -547,7 +547,7 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar-svg"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "cortexkit-avatar-phenotype",
@@ -564,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar-wild-plus"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "cortexkit-avatar-raster",

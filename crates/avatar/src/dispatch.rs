@@ -42,7 +42,10 @@ pub const SMALL_ROBOTS: &str = "creature.small-robots";
 pub const DRAWN_HEADS: &str = "creature.drawn-heads";
 
 /// A creature type a person can pick for an avatar, as [`types`] lists it.
+/// Only this crate builds one; marked non-exhaustive so a later release can
+/// add a field without breaking code that reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct TypeInfo {
     /// The type string stored as `avatar_type` (one of the public constants).
     pub wire: &'static str,

@@ -29,7 +29,11 @@ mod version_3_tests;
 /// version forever: a fix that changed what an existing version draws would
 /// silently change an agent's face. So each fix is a new variant here, and
 /// every older variant keeps drawing exactly what it drew when it shipped.
+/// Marked non-exhaustive because later fixes add variants: code outside this
+/// crate that matches on it keeps a wildcard arm, so a new version is not a
+/// breaking change to the published crate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Generation {
     /// `creature.wild` version 1. Its mood lids and squints are drawn at the
     /// unscaled eye centres, while the eyes themselves are scaled about the
