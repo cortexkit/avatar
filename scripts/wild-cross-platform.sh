@@ -2,7 +2,7 @@
 # Run separately from check.sh: both Linux architectures need a container host.
 #
 #   scripts/wild-cross-platform.sh
-#       Mint every type's corpus trees, wild's 25 and each newer type's 18,
+#       Mint every type's corpus trees, wild's 33 and each newer type's 18,
 #       natively on macOS and in Linux arm64 and x86_64 containers, and
 #       compare them byte for byte, one type at a time: each platform's
 #       trees with the macOS mint, and the macOS mint with the type's

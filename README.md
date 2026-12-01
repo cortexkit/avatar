@@ -395,7 +395,7 @@ How it is checked:
   boundaries: genome to classic phenotype (`dna/`, `phenotype/`), classic
   phenotype to SVG (`svg/`), tree to canonical JSON (`tree/`) and tree to
   SVG (`tree-svg/`), plus the wild reference genomes in `vectors/wild/`,
-  each newer type's 18 trees in `vectors/<stem>/`, and 137 golden images
+  each newer type's 18 trees in `vectors/<stem>/`, and 139 golden images
   in `vectors/image/`. Rust renders every vector and compares bytes, and
   compares every golden image under the rule above. Swift decodes every
   tree and re-encodes it to identical bytes, and its embedded-core tests
@@ -408,7 +408,7 @@ How it is checked:
 - **Across platforms**: `scripts/wild-cross-platform.sh` runs natively on
   macOS arm64 and in Linux arm64 and x86_64 containers (it needs Docker,
   so it runs by hand). It has two modes:
-  - With no argument it mints every type's corpus trees, wild's 25 and
+  - With no argument it mints every type's corpus trees, wild's 33 and
     each newer type's 18, and compares them byte for byte, one type at a
     time: each platform with macOS, and macOS with the committed trees.
   - `scripts/wild-cross-platform.sh image` draws every golden image in

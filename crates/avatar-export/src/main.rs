@@ -27,10 +27,7 @@
 //!     With @file, reads one agent ID per line, ignoring blank lines and # comments.
 //!     Writes a JSON genome manifest, to standard output if --out is absent.
 
-use avatar::{
-    render_tree_for_bytes, serialize_tree, serialize_tree_json, Mood, DRAWN_HEADS, KNITTED_TOYS,
-    PIXEL_CRITTERS, SMALL_ROBOTS, SPROUTS, WILD_PLUS,
-};
+use avatar::{render_tree_for_bytes, serialize_tree, serialize_tree_json, Mood};
 use avatar_genome::{decode, derive_genome_bytes, Genome, SeatIdentity};
 // Classic SVG and PNG exports keep avatar-svg's direct classic renderer,
 // whose bytes differ from the generic tree serializer's.
@@ -83,8 +80,11 @@ fn classic_svg(genome: &Genome, mood: Mood) -> Result<Vec<u8>, String> {
 /// returns its bytes. Every export of a stored genome goes through this, so a
 /// malformed row is refused the same way whatever is being written.
 fn stored_genome_bytes(hex: &str, type_name: &str, version: u32) -> Result<Vec<u8>, String> {
-    let (_, len, versions) =
-        mintable(type_name).ok_or_else(|| format!("unknown avatar type {type_name:?}"))?;
+    let Mintable {
+        genome_len: len,
+        versions,
+        ..
+    } = mintable(type_name).ok_or_else(|| format!("unknown avatar type {type_name:?}"))?;
     if !versions.contains(&version) {
         let supported: Vec<String> = versions.iter().map(u32::to_string).collect();
         return Err(format!(
@@ -222,44 +222,55 @@ fn read_ids(arg: &str) -> Result<Vec<String>, String> {
 /// Every record carries `avatar_type`, because a genome is positional and
 /// uninterpretable without knowing which LAYOUT minted it. A row holding
 /// genome bytes with no type is corrupt rather than defaulting.
-/// The avatar types this tool can mint a genome for, with the genome
-/// LENGTH each layout requires. Length belongs to the type, never to the
-/// version: a version fixes generation bugs and never moves a field.
+///
+/// A type this tool can render and mint a genome for. The genome LENGTH
+/// belongs to the type, never to the version: a version fixes generation
+/// bugs and never moves a field.
 ///
 /// Derivation itself is type-independent (one XOF stream read to the
 /// required length), so a seat's longer genome extends its classic one
 /// rather than re-rolling it. That is what lets a type be a different
 /// REPRESENTATION of the same creature rather than a different creature.
-///
-/// The last field lists every generation version this tool renders for the
-/// type, oldest first. A stored row renders at the version it names, so a
-/// type keeps its older versions here; new rows are minted at the last one,
-/// the current generation.
-const MINTABLE: &[(&str, usize, &[u32])] = &[
-    (AVATAR_TYPE, 1_024, &[AVATAR_VERSION]),
-    // Version 2 puts mood lids and squints on aspect-scaled eyes; version 1
-    // drew them beside the eye and stays for rows that still store it.
-    ("creature.wild", 16_384, &[1, 2]),
-    // Six more styles of the same 16,384-byte genome wild reads, so an agent
-    // id minted for any of them gets the same genome it gets under wild.
-    (WILD_PLUS, 16_384, &[1]),
-    (SPROUTS, 16_384, &[1]),
-    (PIXEL_CRITTERS, 16_384, &[1]),
-    (KNITTED_TOYS, 16_384, &[1]),
-    (SMALL_ROBOTS, 16_384, &[1]),
-    (DRAWN_HEADS, 16_384, &[1]),
-];
-
-fn mintable(type_name: &str) -> Option<(&'static str, usize, &'static [u32])> {
-    MINTABLE.iter().copied().find(|(t, _, _)| *t == type_name)
+struct Mintable {
+    type_name: &'static str,
+    genome_len: usize,
+    /// Every version this tool renders, oldest first. A stored row renders
+    /// at the version it names, so a type keeps its older versions.
+    versions: &'static [u32],
+    /// The version new rows are minted at, and what a stored-genome export
+    /// renders when no version is given.
+    current_version: u32,
 }
 
-/// The current generation of a type: what new rows are minted at, and what a
-/// stored-genome export renders when no version is given.
-fn current_version(versions: &[u32]) -> u32 {
-    *versions
-        .last()
-        .expect("every mintable type renders at least one version")
+/// The 16,384-byte types come from the library's type catalogue
+/// (`avatar::types()`), so a version the library adds renders here with no
+/// second list to keep in step. Classic is not in the catalogue, because new
+/// avatars are no longer offered it, but its stored rows still render.
+fn mintable(type_name: &str) -> Option<Mintable> {
+    if type_name == AVATAR_TYPE {
+        return Some(Mintable {
+            type_name: AVATAR_TYPE,
+            genome_len: 1_024,
+            versions: &[AVATAR_VERSION],
+            current_version: AVATAR_VERSION,
+        });
+    }
+    avatar::types()
+        .iter()
+        .find(|info| info.wire == type_name)
+        .map(|info| Mintable {
+            type_name: info.wire,
+            genome_len: avatar_svg::wild::GENOME_LEN,
+            versions: info.versions,
+            current_version: info.current_version,
+        })
+}
+
+/// Every type this tool renders and mints, classic first.
+fn type_names() -> Vec<&'static str> {
+    std::iter::once(AVATAR_TYPE)
+        .chain(avatar::types().iter().map(|info| info.wire))
+        .collect()
 }
 
 /// One JSON object per agent, each carrying its own type and version.
@@ -270,8 +281,12 @@ fn current_version(versions: &[u32]) -> u32 {
 /// genome is uninterpretable without knowing which layout minted it, so
 /// the two must travel together.
 fn mint_manifest(ids: &[String], type_name: &str) -> String {
-    let (type_name, len, versions) = mintable(type_name).expect("caller validated the type");
-    let version = current_version(versions);
+    let Mintable {
+        type_name,
+        genome_len: len,
+        current_version: version,
+        ..
+    } = mintable(type_name).expect("caller validated the type");
     let mut out = String::from("[\n");
     for (i, id) in ids.iter().enumerate() {
         let bytes = derive_genome_bytes(
@@ -422,8 +437,8 @@ fn main() {
         (None, None) => None,
     };
     if let Some(hex) = genome_hex {
-        let default_version = mintable(type_name)
-            .map_or(AVATAR_VERSION, |(_, _, versions)| current_version(versions));
+        let default_version =
+            mintable(type_name).map_or(AVATAR_VERSION, |info| info.current_version);
         let version = match options.version {
             Some(value) => value.parse::<u32>().unwrap_or_else(|_| {
                 eprintln!("--version: expected an unsigned integer, got {value:?}");
@@ -465,10 +480,7 @@ fn main() {
         }
         if mintable(type_name).is_none() {
             eprintln!("--type: unknown avatar type {type_name:?}");
-            eprintln!("  known: {}", {
-                let names: Vec<&str> = MINTABLE.iter().map(|(t, _, _)| *t).collect();
-                names.join(", ")
-            });
+            eprintln!("  known: {}", type_names().join(", "));
             std::process::exit(2);
         }
         let manifest = mint_manifest(&ids, type_name);
@@ -482,9 +494,9 @@ fn main() {
         return;
     }
 
-    let types: Vec<&str> = MINTABLE.iter().map(|(t, _, _)| *t).collect();
+    let types = type_names();
     input_error(&format!(
-        "usage: avatar-export (--genome <hex> | --genome-file <path|->) [--type <type>] [--version N] [--out f.png|f.svg|f.json]\n       options: --size N (default 400, PNG only), --mood neutral|working|happy|waiting|blocked|sad|sleepy\n       stored-genome defaults: creature.classic; the newest version of the type (2 for classic, 2 for wild, 1 for the others)\n       avatar-export --mint-genomes <id,id,...|@file> [--type <type>] [--out <file>]\n       types: {}",
+        "usage: avatar-export (--genome <hex> | --genome-file <path|->) [--type <type>] [--version N] [--out f.png|f.svg|f.json]\n       options: --size N (default 400, PNG only), --mood neutral|working|happy|waiting|blocked|sad|sleepy\n       stored-genome defaults: creature.classic; the version new avatars of the type are written at\n       avatar-export --mint-genomes <id,id,...|@file> [--type <type>] [--out <file>]\n       types: {}",
         types.join(", ")
     ));
 }
@@ -513,6 +525,7 @@ mod tests {
     }
 
     use super::*;
+    use avatar::{DRAWN_HEADS, KNITTED_TOYS, PIXEL_CRITTERS, SMALL_ROBOTS, SPROUTS, WILD_PLUS};
 
     const WILD_HEX: &str = include_str!("../../../vectors/wild/wild-port-0005.hex");
     const WILD_V2_HEX: &str = include_str!("../../../vectors/wild/wild-port-0022.hex");
@@ -706,8 +719,12 @@ mod tests {
             let png = export_from_hex(WILD_HEX, type_name, 1, Mood::Happy, 64, rasterize).unwrap();
             assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "{type_name}");
             // A stored-genome export without --version draws version 1.
-            let (_, len, versions) = mintable(type_name).expect("the type is mintable");
-            assert_eq!((len, current_version(versions)), (16_384, 1), "{type_name}");
+            let info = mintable(type_name).expect("the type is mintable");
+            assert_eq!(
+                (info.genome_len, info.current_version),
+                (16_384, 1),
+                "{type_name}"
+            );
         }
     }
 
