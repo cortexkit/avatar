@@ -242,7 +242,7 @@ fn invalid_wild_metadata_or_hex_writes_no_file() {
             "1",
             "unknown avatar type",
         ),
-        (WILD_HEX.trim(), "creature.wild", "3", "unsupported version"),
+        (WILD_HEX.trim(), "creature.wild", "4", "unsupported version"),
         (WILD_HEX.trim(), "creature.wild", "no", "--version"),
         ("00", "creature.wild", "1", "hex characters"),
         (bad_hex.as_str(), "creature.wild", "1", "invalid hex"),

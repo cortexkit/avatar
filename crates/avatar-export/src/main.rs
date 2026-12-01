@@ -600,8 +600,8 @@ mod tests {
         let unicode_hex = "é".repeat(16_384);
         for (hex, type_name, version, error) in [
             (WILD_HEX, "creature.unknown", 1, "unknown avatar type"),
-            (WILD_HEX, "creature.wild", 3, "unsupported version"),
-            ("", "creature.wild", 3, "unsupported version"),
+            (WILD_HEX, "creature.wild", 4, "unsupported version"),
+            ("", "creature.wild", 4, "unsupported version"),
             (WILD_HEX, AVATAR_TYPE, 1, "unsupported version"),
             (WILD_HEX, AVATAR_TYPE, 2, "hex"),
             ("00", "creature.wild", 1, "expected 32768 hex characters"),
