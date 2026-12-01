@@ -60,6 +60,13 @@ off the body. Something a user would call a defect rather than a style.
 5. **Announce the upgrade path, not the change.** Nobody's face moves on
    deploy. Rows move when the person running the agents, or the agent
    itself, chooses, through the registry's controlled update path.
+6. **Make it the version new avatars get in a later release.** The type
+   catalogue (`avatar::types()`) lists, per type, every version the
+   library draws and the `current_version` that apps write for a new
+   avatar or a type change. A new version first ships in `versions` only.
+   It becomes `current_version` in a later release, once every app pins a
+   library that can draw it. Otherwise the first app to update would
+   write rows that the others draw blank.
 
 ## Adding a type
 
