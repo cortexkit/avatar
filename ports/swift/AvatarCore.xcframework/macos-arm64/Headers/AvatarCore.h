@@ -76,6 +76,57 @@ int32_t avatar_identity_colour(const uint8_t *genome_ptr, size_t genome_len,
                                uint8_t *out_r, uint8_t *out_g,
                                uint8_t *out_b);
 
+/* One creature type a person can pick for an avatar, as avatar_type_info
+ * writes it. Every pointer is static: it stays valid for the life of the
+ * process and must not be freed.
+ * wire: the type string stored with an avatar, such as "creature.wild",
+ *   NUL-terminated UTF-8.
+ * label: the name a person sees, NUL-terminated UTF-8.
+ * current_version: the version to write for a new avatar of this type, or
+ *   when an avatar changes to this type. It moves to a newer version only in
+ *   a release after every app can draw that version: a version first ships
+ *   in versions, and becomes current_version in a later release.
+ * versions, version_count: every version this library draws, oldest first.
+ *   A reader must draw any of them, because a stored avatar keeps the
+ *   version it was written at. */
+typedef struct AvatarTypeInfo {
+    const char *wire;
+    const char *label;
+    uint32_t current_version;
+    const uint32_t *versions;
+    size_t version_count;
+} AvatarTypeInfo;
+
+/* The layout above, on the 64-bit targets the library ships for. The Rust
+ * side asserts the same size and offsets, so a change to either side fails
+ * to build. */
+#if UINTPTR_MAX == UINT64_MAX
+#ifdef __cplusplus
+#define AVATAR_CORE_LAYOUT(test, message) static_assert(test, message)
+#else
+#define AVATAR_CORE_LAYOUT(test, message) _Static_assert(test, message)
+#endif
+AVATAR_CORE_LAYOUT(sizeof(AvatarTypeInfo) == 40, "AvatarTypeInfo is 40 bytes");
+AVATAR_CORE_LAYOUT(offsetof(AvatarTypeInfo, current_version) == 16,
+                   "AvatarTypeInfo.current_version at 16");
+AVATAR_CORE_LAYOUT(offsetof(AvatarTypeInfo, versions) == 24,
+                   "AvatarTypeInfo.versions at 24");
+AVATAR_CORE_LAYOUT(offsetof(AvatarTypeInfo, version_count) == 32,
+                   "AvatarTypeInfo.version_count at 32");
+#undef AVATAR_CORE_LAYOUT
+#endif
+
+/* How many creature types a person can pick. creature.classic is not among
+ * them: it is no longer offered, though the calls above still draw it. */
+size_t avatar_type_count(void);
+
+/* Writes the creature type at index, 0 to avatar_type_count() - 1 in the
+ * order an app shows them, to *out. A NULL out or an index past the last
+ * type returns AVATAR_STATUS_INVALID_ARGUMENT; after any failure a non-NULL
+ * out holds NULL pointers and zeros. Nothing is allocated, so nothing needs
+ * freeing. */
+int32_t avatar_type_info(size_t index, AvatarTypeInfo *out);
+
 #ifdef __cplusplus
 }
 #endif
