@@ -1,13 +1,14 @@
 //! Allocation-owning C boundary for the canonical Rust render-tree pipeline,
-//! the finished images drawn from it, and the colour that identifies an
-//! avatar.
+//! the finished images drawn from it, the colour that identifies an avatar,
+//! and the list of creature types a person can pick.
 
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
+use std::sync::OnceLock;
 
 use avatar::{
-    identity_colour, render_image, render_tree_for_bytes, serialize_tree_json, Alpha,
+    identity_colour, render_image, render_tree_for_bytes, serialize_tree_json, types, Alpha,
     DispatchError, GroundShadow, ImageOptions, Mood,
 };
 
@@ -266,6 +267,101 @@ pub unsafe extern "C" fn avatar_identity_colour(
         *out_r = colour.r;
         *out_g = colour.g;
         *out_b = colour.b;
+        OK
+    })
+}
+
+/// One creature type a person can pick, as `avatar_type_info` writes it:
+/// an entry of `avatar::types`. Every pointer is static, valid for the life
+/// of the process, and must not be freed.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct AvatarTypeInfo {
+    /// The type string stored with an avatar: NUL-terminated UTF-8.
+    pub wire: *const c_char,
+    /// The name a person sees: NUL-terminated UTF-8.
+    pub label: *const c_char,
+    /// The version a new avatar of this type is written at.
+    pub current_version: u32,
+    /// The `version_count` versions this library draws, oldest first.
+    pub versions: *const u32,
+    /// How many versions `versions` holds.
+    pub version_count: usize,
+}
+
+// The size and offsets `include/AvatarCore.h` asserts for the same struct,
+// so a layout changed on one side only fails to build.
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    assert!(size_of::<AvatarTypeInfo>() == 40);
+    assert!(offset_of!(AvatarTypeInfo, current_version) == 16);
+    assert!(offset_of!(AvatarTypeInfo, versions) == 24);
+    assert!(offset_of!(AvatarTypeInfo, version_count) == 32);
+};
+
+impl AvatarTypeInfo {
+    /// The value written for a failed call: every pointer null, every number 0.
+    const EMPTY: Self = Self {
+        wire: ptr::null(),
+        label: ptr::null(),
+        current_version: 0,
+        versions: ptr::null(),
+        version_count: 0,
+    };
+}
+
+/// The wire type and label of each entry of `avatar::types`, as C strings
+/// made on first use and kept for the life of the process, so the pointers
+/// `avatar_type_info` hands out never dangle and never need freeing.
+fn type_c_strings() -> &'static [(CString, CString)] {
+    static STRINGS: OnceLock<Vec<(CString, CString)>> = OnceLock::new();
+    STRINGS.get_or_init(|| {
+        types()
+            .iter()
+            .map(|info| {
+                let c_string =
+                    |text: &str| CString::new(text).expect("a type name holds no NUL byte");
+                (c_string(info.wire), c_string(info.label))
+            })
+            .collect()
+    })
+}
+
+/// How many creature types a person can pick: the number of entries
+/// `avatar_type_info` accepts.
+#[no_mangle]
+pub extern "C" fn avatar_type_count() -> usize {
+    types().len()
+}
+
+/// Writes the creature type at `index` (0 to `avatar_type_count() - 1`, in
+/// the order an app shows them) to `out`.
+///
+/// A null `out` or an `index` past the last type returns
+/// `INVALID_ARGUMENT`; after any failure a non-null `out` holds null
+/// pointers and zeros.
+///
+/// # Safety
+/// `out` must be null or writable.
+#[no_mangle]
+pub unsafe extern "C" fn avatar_type_info(index: usize, out: *mut AvatarTypeInfo) -> i32 {
+    boundary(|| {
+        if out.is_null() {
+            return INVALID_ARGUMENT;
+        }
+        *out = AvatarTypeInfo::EMPTY;
+        let (Some(info), Some((wire, label))) = (types().get(index), type_c_strings().get(index))
+        else {
+            return INVALID_ARGUMENT;
+        };
+        *out = AvatarTypeInfo {
+            wire: wire.as_ptr(),
+            label: label.as_ptr(),
+            current_version: info.current_version,
+            versions: info.versions.as_ptr(),
+            version_count: info.versions.len(),
+        };
         OK
     })
 }
@@ -938,5 +1034,69 @@ mod tests {
                 assert_eq!(cleared, [0; 3], "output {missing} missing");
             }
         }
+    }
+
+    /// Calls `avatar_type_info` with `out` set to values no written entry
+    /// holds, and returns the status and what the call left in `out`.
+    fn type_info_raw(index: usize) -> (i32, AvatarTypeInfo) {
+        let mut out = AvatarTypeInfo {
+            wire: ptr::dangling(),
+            label: ptr::dangling(),
+            current_version: u32::MAX,
+            versions: ptr::dangling(),
+            version_count: usize::MAX,
+        };
+        let status = unsafe { avatar_type_info(index, &mut out) };
+        (status, out)
+    }
+
+    #[test]
+    fn type_info_returns_every_entry_of_the_rust_list_in_order() {
+        assert_eq!(avatar_type_count(), types().len());
+        let genome = [0x5a; 16_384];
+        for (index, info) in types().iter().enumerate() {
+            let (status, out) = type_info_raw(index);
+            assert_eq!(status, OK, "entry {index}");
+            let (wire, label, versions) = unsafe {
+                (
+                    CStr::from_ptr(out.wire).to_str().unwrap(),
+                    CStr::from_ptr(out.label).to_str().unwrap(),
+                    std::slice::from_raw_parts(out.versions, out.version_count),
+                )
+            };
+            assert_eq!(wire, info.wire, "entry {index}");
+            assert_eq!(label, info.label, "entry {index}");
+            assert_eq!(out.current_version, info.current_version, "entry {index}");
+            assert_eq!(versions, info.versions, "entry {index}");
+
+            // The strings are static: a second call hands out the same ones.
+            let (_, again) = type_info_raw(index);
+            assert_eq!((again.wire, again.label), (out.wire, out.label));
+
+            // Every listed version draws through the C tree call.
+            for &version in versions {
+                let (status, json) = render(&genome, wire, version, "neutral");
+                assert_eq!(status, OK, "{wire} version {version}");
+                unsafe { avatar_string_free(json) };
+            }
+        }
+    }
+
+    #[test]
+    fn type_info_refuses_an_index_past_the_last_type_and_a_null_output() {
+        let count = avatar_type_count();
+        for index in [count, count + 1, usize::MAX] {
+            let (status, out) = type_info_raw(index);
+            assert_eq!(status, INVALID_ARGUMENT, "index {index}");
+            assert!(out.wire.is_null(), "index {index}");
+            assert!(out.label.is_null(), "index {index}");
+            assert!(out.versions.is_null(), "index {index}");
+            assert_eq!(out.current_version, 0, "index {index}");
+            assert_eq!(out.version_count, 0, "index {index}");
+        }
+        assert_eq!(
+            unsafe { avatar_type_info(0, ptr::null_mut()) },
+            INVALID_ARGUMENT
+        );
     }
 }

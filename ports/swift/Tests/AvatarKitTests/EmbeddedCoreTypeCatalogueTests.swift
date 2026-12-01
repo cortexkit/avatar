@@ -1,0 +1,54 @@
+#if os(macOS) && canImport(AvatarCore)
+import XCTest
+// Without @testable: the type list is read as an app reads it.
+import AvatarKit
+
+final class EmbeddedCoreTypeCatalogueTests: XCTestCase {
+    /// The list `avatar::types()` returns in Rust, which the Rust tests pin
+    /// to the same entries in the same order.
+    private let rustTypes = [
+        AvatarTypeInfo(wire: "creature.wild", label: "Wild", currentVersion: 2, versions: [1, 2]),
+        AvatarTypeInfo(
+            wire: "creature.wild-plus", label: "Wild++", currentVersion: 1, versions: [1]),
+        AvatarTypeInfo(wire: "creature.sprouts", label: "Sprouts", currentVersion: 1, versions: [1]),
+        AvatarTypeInfo(
+            wire: "creature.pixel-critters", label: "Pixel critters", currentVersion: 1,
+            versions: [1]),
+        AvatarTypeInfo(
+            wire: "creature.knitted-toys", label: "Knitted toys", currentVersion: 1,
+            versions: [1]),
+        AvatarTypeInfo(
+            wire: "creature.small-robots", label: "Small robots", currentVersion: 1,
+            versions: [1]),
+        AvatarTypeInfo(
+            wire: "creature.drawn-heads", label: "Drawn heads", currentVersion: 1, versions: [1]),
+    ]
+
+    func testTheCoreListsTheRustTypesInOrder() {
+        XCTAssertEqual(avatarTypes(), rustTypes)
+        XCTAssertFalse(avatarTypes().contains { $0.wire == "creature.classic" })
+    }
+
+    func testEveryListedVersionDrawsAndUnlistedVersionsAreRefused() throws {
+        let genome = [UInt8](repeating: 0x5a, count: 16_384)
+        for info in avatarTypes() {
+            XCTAssertTrue(info.versions.contains(info.currentVersion), info.wire)
+            for version in info.versions {
+                let image = try renderImageViaCore(
+                    genomeBytes: genome, type: info.wire, version: version, mood: .neutral,
+                    sizePx: 8)
+                XCTAssertEqual(image.pixels.count, 8 * 8 * 4, "\(info.wire) version \(version)")
+            }
+            let newest = try XCTUnwrap(info.versions.last, info.wire)
+            for version in [0, newest + 1, UInt32.max] {
+                XCTAssertThrowsError(
+                    try identityColourViaCore(genomeBytes: genome, type: info.wire, version: version)
+                ) {
+                    XCTAssertEqual(
+                        $0 as? CoreRenderError, .unsupportedVersion, "\(info.wire) version \(version)")
+                }
+            }
+        }
+    }
+}
+#endif

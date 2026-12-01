@@ -41,6 +41,98 @@ pub const SMALL_ROBOTS: &str = "creature.small-robots";
 /// in ink, drawn by `avatar_drawn_heads`.
 pub const DRAWN_HEADS: &str = "creature.drawn-heads";
 
+/// A creature type a person can pick for an avatar, as [`types`] lists it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TypeInfo {
+    /// The type string stored as `avatar_type` (one of the public constants).
+    pub wire: &'static str,
+    /// The version a new avatar of this type is written at: the version to
+    /// store when an avatar is created with this type, or when an existing
+    /// avatar changes to it.
+    ///
+    /// It moves to a newer version only in a release after every app can
+    /// draw that version. A version first ships in
+    /// [`versions`](Self::versions), so that apps learn to draw it, and
+    /// becomes `current_version` in a later release; an app that wrote a
+    /// version other apps cannot draw yet would leave them drawing nothing.
+    /// Readers must still draw every version in `versions`, because a stored
+    /// avatar keeps the version it was written at.
+    pub current_version: u32,
+    /// Every version this library draws, oldest first.
+    pub versions: &'static [u32],
+    /// The name a person sees.
+    pub label: &'static str,
+}
+
+static TYPES: [TypeInfo; 7] = [
+    TypeInfo {
+        wire: WILD,
+        current_version: 2,
+        versions: &[1, 2],
+        label: "Wild",
+    },
+    TypeInfo {
+        wire: WILD_PLUS,
+        current_version: 1,
+        versions: &[1],
+        label: "Wild++",
+    },
+    TypeInfo {
+        wire: SPROUTS,
+        current_version: 1,
+        versions: &[1],
+        label: "Sprouts",
+    },
+    TypeInfo {
+        wire: PIXEL_CRITTERS,
+        current_version: 1,
+        versions: &[1],
+        label: "Pixel critters",
+    },
+    TypeInfo {
+        wire: KNITTED_TOYS,
+        current_version: 1,
+        versions: &[1],
+        label: "Knitted toys",
+    },
+    TypeInfo {
+        wire: SMALL_ROBOTS,
+        current_version: 1,
+        versions: &[1],
+        label: "Small robots",
+    },
+    TypeInfo {
+        wire: DRAWN_HEADS,
+        current_version: 1,
+        versions: &[1],
+        label: "Drawn heads",
+    },
+];
+
+/// The creature types a person can pick for an avatar, in the order an app
+/// shows them, so that every app offers the same names in the same order
+/// and writes the same version.
+///
+/// [`CLASSIC`] is not listed: it is no longer offered for new avatars, and
+/// only the avatars of retired agents, which are no longer in use, still
+/// store it. Dispatch still draws it, at version 2, for those avatars.
+///
+/// ```
+/// use avatar::{render_tree_for_bytes, types, Mood, WILD};
+///
+/// let genome = vec![7_u8; 16_384];
+/// for info in types() {
+///     assert!(info.versions.contains(&info.current_version));
+///     render_tree_for_bytes(&genome, info.wire, info.current_version, Mood::Neutral)
+///         .expect("every listed type draws at its current version");
+/// }
+/// assert_eq!(types()[0].wire, WILD);
+/// assert_eq!(types()[0].label, "Wild");
+/// ```
+pub fn types() -> &'static [TypeInfo] {
+    &TYPES
+}
+
 const CLASSIC_VERSION: u32 = 2;
 const CLASSIC_GENOME_BYTES: usize = 1_024;
 const CLASSIC_CANVAS: u32 = 10_000;
@@ -283,6 +375,9 @@ fn route<'a>(
     avatar_type: &str,
     version: u32,
 ) -> Result<Route<'a>, DispatchError> {
+    // A type a person can pick also needs an entry in TYPES, and a version
+    // added here belongs in its entry's versions. The catalogue tests fail
+    // until both agree with these arms.
     match avatar_type {
         CLASSIC => match version {
             // Keep this arm when adding a newer version. Stored rows render at
@@ -955,6 +1050,122 @@ mod tests {
         assert_eq!(
             raster.source().map(ToString::to_string),
             Some(cause.to_string())
+        );
+    }
+
+    #[test]
+    fn catalogue_names_the_types_in_order_with_their_labels_and_versions() {
+        let listed = types()
+            .iter()
+            .map(|info| (info.wire, info.label, info.current_version, info.versions))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            listed,
+            [
+                (WILD, "Wild", 2, &[1, 2][..]),
+                (WILD_PLUS, "Wild++", 1, &[1][..]),
+                (SPROUTS, "Sprouts", 1, &[1][..]),
+                (PIXEL_CRITTERS, "Pixel critters", 1, &[1][..]),
+                (KNITTED_TOYS, "Knitted toys", 1, &[1][..]),
+                (SMALL_ROBOTS, "Small robots", 1, &[1][..]),
+                (DRAWN_HEADS, "Drawn heads", 1, &[1][..]),
+            ]
+        );
+    }
+
+    #[test]
+    fn catalogue_versions_all_draw_and_include_the_current_version() {
+        let genome = wild::probe_genome(0);
+        assert_eq!(genome.len(), 16_384);
+        for info in types() {
+            let wire = info.wire;
+            assert!(
+                info.versions.contains(&info.current_version),
+                "{wire} writes version {}, which it does not list",
+                info.current_version
+            );
+            assert!(
+                info.versions.windows(2).all(|pair| pair[0] < pair[1]),
+                "{wire} lists its versions oldest first, each once"
+            );
+            for &version in info.versions {
+                let tree = render_tree_for_bytes(&genome, wire, version, Mood::Neutral)
+                    .unwrap_or_else(|error| panic!("{wire} version {version}: {error}"));
+                assert!(!tree.primitives.is_empty(), "{wire} version {version}");
+            }
+        }
+    }
+
+    #[test]
+    fn catalogue_versions_are_the_only_versions_dispatch_accepts() {
+        let genome = wild::probe_genome(0);
+        for info in types() {
+            let wire = info.wire;
+            let newest = *info.versions.last().expect("every type lists a version");
+            for version in (0..=newest + 3).chain([u32::MAX - 1, u32::MAX]) {
+                if info.versions.contains(&version) {
+                    continue;
+                }
+                assert_eq!(
+                    render_tree_for_bytes(&genome, wire, version, Mood::Neutral),
+                    Err(DispatchError::UnsupportedVersion {
+                        avatar_type: wire.into(),
+                        requested: version
+                    }),
+                    "{wire} version {version}"
+                );
+            }
+        }
+    }
+
+    /// The value of every string constant declared at the top level of this
+    /// file, read from its source: the type constants. Rust cannot list a
+    /// module's constants, so reading the source is what makes a type
+    /// constant added without a catalogue entry fail a test.
+    fn type_constants_declared_in_this_file() -> Vec<&'static str> {
+        include_str!("dispatch.rs")
+            .lines()
+            .filter_map(|line| line.strip_prefix("pub const "))
+            .filter_map(|declaration| declaration.split_once(": &str = \""))
+            .map(|(name, value)| {
+                value
+                    .strip_suffix("\";")
+                    .unwrap_or_else(|| panic!("{name} is not one string literal on one line"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn catalogue_lists_every_type_constant_but_classic_exactly_once() {
+        let declared = type_constants_declared_in_this_file();
+        assert!(declared.contains(&CLASSIC), "the scan finds the constants");
+        // Every constant has a dispatch arm: no type ships a version 0, so
+        // a routed type refuses it as a version, never as an unknown type.
+        for &avatar_type in &declared {
+            assert_eq!(
+                render_tree_for_bytes(&[], avatar_type, 0, Mood::Neutral),
+                Err(DispatchError::UnsupportedVersion {
+                    avatar_type: avatar_type.into(),
+                    requested: 0
+                }),
+                "{avatar_type} has a dispatch arm"
+            );
+        }
+
+        let mut listed = types().iter().map(|info| info.wire).collect::<Vec<_>>();
+        listed.sort_unstable();
+        let before = listed.len();
+        listed.dedup();
+        assert_eq!(listed.len(), before, "a type is listed twice");
+
+        let mut offered = declared
+            .into_iter()
+            .filter(|&avatar_type| avatar_type != CLASSIC)
+            .collect::<Vec<_>>();
+        offered.sort_unstable();
+        assert_eq!(
+            listed, offered,
+            "types() must list every type constant except CLASSIC"
         );
     }
 }

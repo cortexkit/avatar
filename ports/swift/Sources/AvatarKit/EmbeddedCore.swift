@@ -160,4 +160,53 @@ public func identityColourViaCore(
     try checkCoreStatus(status)
     return Rgb(r: r, g: g, b: b)
 }
+
+/// A creature type a person can pick for an avatar, as `avatarTypes()` lists
+/// it.
+public struct AvatarTypeInfo: Equatable, Hashable, Sendable {
+    /// The type string stored with an avatar, such as "creature.wild".
+    public let wire: String
+    /// The name a person sees.
+    public let label: String
+    /// The version to write for a new avatar of this type, or when an avatar
+    /// changes to this type. It moves to a newer version only in a release
+    /// after every app can draw that version: a version first ships in
+    /// `versions`, and becomes `currentVersion` in a later release.
+    public let currentVersion: UInt32
+    /// Every version the bundled core draws, oldest first. A stored avatar
+    /// keeps the version it was written at, so any of these must still draw.
+    public let versions: [UInt32]
+
+    public init(wire: String, label: String, currentVersion: UInt32, versions: [UInt32]) {
+        self.wire = wire
+        self.label = label
+        self.currentVersion = currentVersion
+        self.versions = versions
+    }
+}
+
+/// The creature types a person can pick for an avatar, in the order to show
+/// them, read from the bundled Rust core so that every app offers the same
+/// names in the same order and writes the same version. "creature.classic"
+/// is not among them: it is no longer offered, though the core still draws
+/// it.
+public func avatarTypes() -> [AvatarTypeInfo] {
+    (0..<avatar_type_count()).map { index in
+        // The core's own name for the C struct; inside AvatarKit the bare
+        // name is the Swift struct above.
+        var info = AvatarCore.AvatarTypeInfo()
+        let status = avatar_type_info(index, &info)
+        // The core writes every index below the count it reports, so a
+        // failure here means a broken core binary, not a caller mistake.
+        guard status == Int32(AVATAR_STATUS_OK), let wire = info.wire, let label = info.label,
+            info.version_count == 0 || info.versions != nil
+        else {
+            preconditionFailure("the bundled core refused type \(index): status \(status)")
+        }
+        return AvatarTypeInfo(
+            wire: String(cString: wire), label: String(cString: label),
+            currentVersion: info.current_version,
+            versions: Array(UnsafeBufferPointer(start: info.versions, count: info.version_count)))
+    }
+}
 #endif

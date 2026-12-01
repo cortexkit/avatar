@@ -2,8 +2,9 @@
 
 `avatar-ffi` is a static-library C boundary around the `avatar` crate's
 versioned `render_tree_for` dispatch and canonical `serialize_tree_json`,
-around `render_image`, which draws the same tree as a finished RGBA image, and
-around `identity_colour`, the colour that identifies a stored avatar. It
+around `render_image`, which draws the same tree as a finished RGBA image,
+around `identity_colour`, the colour that identifies a stored avatar, and
+around `types`, the list of creature types a person can pick. It
 does not implement generation or select a default creature for unsupported
 requests.
 
@@ -78,12 +79,35 @@ length are checked, and refused with the same errors, as by
 `renderTreeViaCore`. `vectors/identity-colour/pairs.json` lists the expected
 colour for each corpus genome.
 
+An app that lets a person pick a creature type for a new avatar reads the
+list from the core, so every app offers the same names in the same order and
+writes the same version:
+
+```swift
+for info in avatarTypes() {
+    // info.wire, such as "creature.wild", is the type to store; info.label,
+    // such as "Wild", is the name to show; info.currentVersion is the version
+    // to store with it; info.versions lists every version the core draws.
+}
+```
+
+In C, `avatar_type_count` gives the number of types and `avatar_type_info`
+fills an `AvatarTypeInfo` for each index, refusing an index past the last
+with `AVATAR_STATUS_INVALID_ARGUMENT`. Its strings and version array are
+static: they stay valid for the life of the process and are never freed.
+`current_version` moves to a newer version only in a release after every app
+can draw it: a version first ships in `versions`, and becomes
+`current_version` in a later release. A reader must still draw every version
+in `versions`. `creature.classic` is not listed, because it is no longer
+offered, but it still draws.
+
 `include/AvatarCore.h` specifies the C pointer/ownership contract and stable
 status numbers. No caller memory is retained. Each successful tree or image
 call returns an independent allocation, freed **once** by
 `avatar_string_free` (trees) or `avatar_image_free` with the returned length
 (images) rather than a foreign allocator; the identity colour call writes
-three bytes the caller owns and allocates nothing. There is no mutable
+three bytes the caller owns and allocates nothing, and the type list hands
+out static data. There is no mutable
 global state or thread affinity.
 
 ## Verification
@@ -97,5 +121,8 @@ golden image matrix in `vectors/image/` with its PNG, byte for byte, and
 `AvatarImagePublicAPITests` calls the image API without `@testable`, as an app
 does. `EmbeddedCoreIdentityColourTests` checks the identity colour against
 every pair in `vectors/identity-colour/pairs.json` and its error mapping.
+`EmbeddedCoreTypeCatalogueTests` checks that `avatarTypes()` returns the
+list `avatar::types` returns, and that each listed version draws while
+others are refused.
 The Linux Swift package decodes committed trees without importing AvatarCore;
 the binary dependency is platform-conditional.
