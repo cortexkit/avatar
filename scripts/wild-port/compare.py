@@ -51,9 +51,9 @@ def wild_names(root):
     assert [(row["project_id"], row["version"], row["moods"]) for row in manifest["vectors"]] == [
         (name, version, moods) for name, version, moods in rows
     ], "shipped manifest differs from the frozen corpus list"
-    assert sorted({version for _, version, _ in rows}) == [1, 2], "corpus versions"
+    assert sorted({version for _, version, _ in rows}) == [1, 2, 3], "corpus versions"
     names = [tree_name(name, version, mood) for name, version, moods in rows for mood in moods]
-    assert len(rows) == 13 and len(names) == len(set(names)) == 25, "short/duplicate corpus"
+    assert len(rows) == 15 and len(names) == len(set(names)) == 33, "short/duplicate corpus"
     return set(names)
 
 

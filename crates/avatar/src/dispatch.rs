@@ -68,7 +68,7 @@ static TYPES: [TypeInfo; 7] = [
     TypeInfo {
         wire: WILD,
         current_version: 2,
-        versions: &[1, 2],
+        versions: &[1, 2, 3],
         label: "Wild",
     },
     TypeInfo {
@@ -319,7 +319,7 @@ pub fn render_image(
 /// then version, then the genome length that type requires, with the same
 /// errors. Nothing is drawn.
 ///
-/// Wild, at either version, and the six newer types return wild's body
+/// Wild, at any version, and the six newer types return wild's body
 /// colour for the genome: the solid fill of the body silhouette that
 /// `creature.wild` draws, decoded from the palette bytes all seven types
 /// share. The result is therefore the same whichever of these types the row
@@ -392,9 +392,11 @@ fn route<'a>(
         WILD => match version {
             // Keep every shipped arm when adding a newer one. Stored rows
             // render at their named generation, so version 1 keeps drawing
-            // its off-eye mood lids for the rows that still store it.
+            // its off-eye mood lids, and version 2 its lopsided faces and
+            // bodies, for the rows that still store them.
             1 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V1)),
             2 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V2)),
+            3 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V3)),
             requested => Err(DispatchError::UnsupportedVersion {
                 avatar_type: avatar_type.to_owned(),
                 requested,
@@ -594,7 +596,11 @@ mod tests {
     #[test]
     fn wild_dispatch_renders_every_mood_on_its_own_canvas() {
         let bytes = wild::probe_genome(0);
-        for (version, generation) in [(1, Generation::V1), (2, Generation::V2)] {
+        for (version, generation) in [
+            (1, Generation::V1),
+            (2, Generation::V2),
+            (3, Generation::V3),
+        ] {
             for mood in wild::mood::ALL {
                 let tree = render_tree_for_bytes(&bytes, WILD, version, mood).unwrap();
                 assert_eq!(tree.canvas, 240);
@@ -616,7 +622,7 @@ mod tests {
                     requested: "creature.unknown".into()
                 })
             );
-            for version in [0, 3, u32::MAX] {
+            for version in [0, 4, u32::MAX] {
                 assert_eq!(
                     render_tree_for_bytes(&bytes, WILD, version, Mood::Neutral),
                     Err(DispatchError::UnsupportedVersion {
@@ -626,7 +632,7 @@ mod tests {
                 );
             }
             if length != wild::GENOME_LEN {
-                for version in [1, 2] {
+                for version in [1, 2, 3] {
                     assert_eq!(
                         render_tree_for_bytes(&bytes, WILD, version, Mood::Neutral),
                         Err(DispatchError::GenomeLength {
@@ -847,16 +853,17 @@ mod tests {
         }
     }
 
-    /// Rows that cover the classic generation and both wild generations,
+    /// Rows that cover the classic generation and every wild generation,
     /// each with a genome of the length it requires. The six newer types
     /// have their own tests below, because some of them draw less detail at
     /// small sizes.
-    fn accepted_rows() -> [(Vec<u8>, &'static str, u32); 3] {
+    fn accepted_rows() -> [(Vec<u8>, &'static str, u32); 4] {
         let wild_bytes = wild::probe_genome(0).to_vec();
         [
             (vec![0; CLASSIC_GENOME_BYTES], CLASSIC, CLASSIC_VERSION),
             (wild_bytes.clone(), WILD, 1),
-            (wild_bytes, WILD, 2),
+            (wild_bytes.clone(), WILD, 2),
+            (wild_bytes, WILD, 3),
         ]
     }
 
@@ -902,6 +909,7 @@ mod tests {
                 (WILD, 1),
                 (WILD, 2),
                 (WILD, 3),
+                (WILD, 4),
                 (WILD, u32::MAX),
             ]
             .into_iter()
@@ -1062,7 +1070,7 @@ mod tests {
         assert_eq!(
             listed,
             [
-                (WILD, "Wild", 2, &[1, 2][..]),
+                (WILD, "Wild", 2, &[1, 2, 3][..]),
                 (WILD_PLUS, "Wild++", 1, &[1][..]),
                 (SPROUTS, "Sprouts", 1, &[1][..]),
                 (PIXEL_CRITTERS, "Pixel critters", 1, &[1][..]),

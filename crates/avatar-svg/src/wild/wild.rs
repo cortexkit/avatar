@@ -222,10 +222,21 @@ fn cubic_extremes(p0: f64, c1: f64, c2: f64, p3: f64) -> [f64; 4] {
 /// the ground flatten. This is the geometry source for the unified
 /// scale-to-fit transform (one transform for body, extremities, sites).
 pub fn build_raw(body: &WildBody, dom: f64) -> RawBody {
-    let pts = outline_impl(body, dom, None);
+    build_raw_with(body, dom, false)
+}
+
+/// [`build_raw`] as `creature.wild` version 3 builds it: the spoke ring is
+/// mirror-symmetric by construction (see [`symmetric_ring`]), so the outline
+/// is too.
+pub fn build_raw_symmetric(body: &WildBody, dom: f64) -> RawBody {
+    build_raw_with(body, dom, true)
+}
+
+fn build_raw_with(body: &WildBody, dom: f64, symmetric: bool) -> RawBody {
+    let pts = outline_impl(body, dom, None, symmetric);
     // Recompute the segment control points exactly as outline_impl does, to
     // extract true extremes rather than approximating them from sampled points.
-    let segs = control_segments(body, dom);
+    let segs = control_segments(body, dom, symmetric);
     let (mut min_x, mut max_x, mut min_y, mut max_y) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
     for s in &segs {
         for v in cubic_extremes(s[0].0, s[1].0, s[2].0, s[3].0) {
@@ -251,8 +262,8 @@ pub fn build_raw(body: &WildBody, dom: f64) -> RawBody {
 /// Prepared spoke ring → cubic segment control points [p1, c1, c2, p2].
 /// Shared by the sampler and the exact-extremes bbox so they can never
 /// disagree about the curve.
-fn control_segments(body: &WildBody, dom: f64) -> Vec<[(f64, f64); 4]> {
-    let pts = prepared_points(body, dom);
+fn control_segments(body: &WildBody, dom: f64, symmetric: bool) -> Vec<[(f64, f64); 4]> {
+    let pts = prepared_points(body, dom, symmetric);
     let n = pts.len();
     let mut segs = Vec::with_capacity(n);
     for i in 0..n {
@@ -277,8 +288,9 @@ fn control_segments(body: &WildBody, dom: f64) -> Vec<[(f64, f64); 4]> {
 
 /// Spoke preparation shared by the sampler and the segment builder: mirror,
 /// sort, dedup, domestication (radius smoothing + floor, tension pull),
-/// producing (x, y, tension) ring points.
-fn prepared_points(body: &WildBody, dom: f64) -> Vec<(f64, f64, f64)> {
+/// producing (x, y, tension) ring points. `symmetric` selects the dedup of
+/// [`symmetric_ring`] instead of the one versions 1 and 2 ship.
+fn prepared_points(body: &WildBody, dom: f64, symmetric: bool) -> Vec<(f64, f64, f64)> {
     // Mirroring by FOLDING: every spoke maps into the right half-plane
     // (θ → π−θ when cos θ < 0), then the folded set is reflected. Every
     // decoded spoke contributes to the silhouette and symmetry cannot
@@ -304,26 +316,33 @@ fn prepared_points(body: &WildBody, dom: f64) -> Vec<(f64, f64, f64)> {
                 }
             })
             .collect();
-        let mirrored: Vec<Spoke> = half
-            .iter()
-            .map(|s| Spoke {
-                theta: std::f64::consts::PI - s.theta,
-                r: s.r,
-                tension: s.tension,
-            })
-            .collect();
-        half.extend(mirrored);
-        half
+        if symmetric {
+            symmetric_ring(&half)
+        } else {
+            let mirrored: Vec<Spoke> = half
+                .iter()
+                .map(|s| Spoke {
+                    theta: std::f64::consts::PI - s.theta,
+                    r: s.r,
+                    tension: s.tension,
+                })
+                .collect();
+            half.extend(mirrored);
+            half
+        }
     } else {
         body.spokes.clone()
     };
-    for s in &mut spokes {
-        s.theta = s.theta.rem_euclid(std::f64::consts::TAU);
+    // The symmetric ring arrives normalized, sorted and deduplicated.
+    if !(body.mirrored && symmetric) {
+        for s in &mut spokes {
+            s.theta = s.theta.rem_euclid(std::f64::consts::TAU);
+        }
+        spokes.sort_by(|a, b| math::compare(a.theta, b.theta));
+        // Tolerance covers the vertical-pole mirror duplicates (θ ≈ π−θ) and
+        // jitter near-collisions; a doubled point makes the spline kink.
+        spokes.dedup_by(|a, b| (a.theta - b.theta).abs() < 1e-3);
     }
-    spokes.sort_by(|a, b| math::compare(a.theta, b.theta));
-    // Tolerance covers the vertical-pole mirror duplicates (θ ≈ π−θ) and
-    // jitter near-collisions; a doubled point makes the spline kink.
-    spokes.dedup_by(|a, b| (a.theta - b.theta).abs() < 1e-3);
 
     // 1. Radius smoothing (domestication): two passes of circular 3-tap
     // weighted average, weight rising with dom, PLUS a radius floor — dom
@@ -361,8 +380,81 @@ fn prepared_points(body: &WildBody, dom: f64) -> Vec<(f64, f64, f64)> {
     pts
 }
 
-fn outline_impl(body: &WildBody, dom: f64, normalize: Option<(f64, f64, f64)>) -> Vec<(f64, f64)> {
-    let pts = prepared_points(body, dom);
+/// The mirrored spoke ring `creature.wild` version 3 builds: symmetric about
+/// the vertical axis by construction. `half` holds every decoded spoke
+/// folded onto the right of the axis, as [`prepared_points`] folds them.
+///
+/// Versions 1 and 2 add each spoke's mirror image, sort the whole ring by
+/// angle and drop any spoke closer than 1e-3 radians to the last one kept.
+/// That treats the two sides differently in three ways. The left side meets
+/// the mirror images of a cluster of close spokes in the opposite order, so
+/// it can keep a different spoke than the right side did, and the body is
+/// lopsided by the difference in their radii. The first and last spokes of
+/// the ring, either side of angle 0, are never compared, while their mirror
+/// images either side of angle pi are. And a spoke that nearly coincides
+/// with its own mirror image on the axis loses one of the two copies, so it
+/// is left just off the axis.
+///
+/// Here the drop runs over the right side alone, in angle order from 3pi/2
+/// round through 0 to pi/2, comparing across angle 0 too, and every kept
+/// spoke is mirrored afterwards. A spoke that nearly coincides with its own
+/// mirror image is kept once, exactly on the axis. The angles are computed
+/// as versions 1 and 2 compute them, so where their ring already was
+/// symmetric this keeps the same spokes at the same angles.
+fn symmetric_ring(half: &[Spoke]) -> Vec<Spoke> {
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+    // Each spoke's angle on the right and its mirror image's angle.
+    let mut right: Vec<(f64, f64, Spoke)> = half
+        .iter()
+        .map(|s| (s.theta.rem_euclid(TAU), (PI - s.theta).rem_euclid(TAU), *s))
+        .collect();
+    // The right side's angles lie in [3pi/2, TAU) and [0, pi/2].
+    right.sort_by(|a, b| (a.0 < PI).cmp(&(b.0 < PI)).then(math::compare(a.0, b.0)));
+    let mut kept: Vec<(f64, f64, Spoke)> = Vec::with_capacity(right.len());
+    for spoke in right {
+        if let Some(last) = kept.last() {
+            let gap = if spoke.0 >= last.0 {
+                spoke.0 - last.0
+            } else {
+                spoke.0 + TAU - last.0
+            };
+            if gap < 1e-3 {
+                continue;
+            }
+        }
+        kept.push(spoke);
+    }
+    let mut ring = Vec::with_capacity(2 * kept.len());
+    for (theta, mirrored, spoke) in kept {
+        if (theta - mirrored).abs() < 1e-3 {
+            let axis = if theta < PI {
+                FRAC_PI_2
+            } else {
+                3.0 * FRAC_PI_2
+            };
+            ring.push(Spoke {
+                theta: axis,
+                ..spoke
+            });
+        } else {
+            ring.push(Spoke { theta, ..spoke });
+            ring.push(Spoke {
+                theta: mirrored,
+                ..spoke
+            });
+        }
+    }
+    ring.sort_by(|a, b| math::compare(a.theta, b.theta));
+    ring
+}
+
+fn outline_impl(
+    body: &WildBody,
+    dom: f64,
+    normalize: Option<(f64, f64, f64)>,
+    symmetric: bool,
+) -> Vec<(f64, f64)> {
+    let pts = prepared_points(body, dom, symmetric);
     // Closed Catmull-Rom through the spoke tips, tension-scaled tangents,
     // sampled densely.
     let n = pts.len();

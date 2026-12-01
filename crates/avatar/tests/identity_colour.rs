@@ -1,6 +1,6 @@
 //! `identity_colour` against the colours the generators actually draw.
 //!
-//! The genomes are the committed reference corpus: the 12 wild reference
+//! The genomes are the committed reference corpus: the 13 wild reference
 //! genomes in `vectors/wild/` and the classic genomes in `vectors/dna/`. Each
 //! expected colour is read from the tree the generator draws for that genome,
 //! so these tests fail if the call and the drawing ever disagree.
@@ -18,9 +18,10 @@ const WILD_GENOME_BYTES: usize = 16_384;
 const CLASSIC_GENOME_BYTES: usize = 1_024;
 
 /// Every type and version that reads the 16,384-byte genome wild reads.
-const WILD_GENOME_ROWS: [(&str, u32); 8] = [
+const WILD_GENOME_ROWS: [(&str, u32); 9] = [
     (WILD, 1),
     (WILD, 2),
+    (WILD, 3),
     (WILD_PLUS, 1),
     (SPROUTS, 1),
     (PIXEL_CRITTERS, 1),
@@ -66,8 +67,8 @@ fn wild_genomes() -> Vec<(String, Vec<u8>)> {
     let genomes = corpus_genomes("wild", WILD_GENOME_BYTES);
     assert_eq!(
         genomes.len(),
-        12,
-        "the wild reference corpus has 12 genomes"
+        13,
+        "the wild reference corpus has 13 genomes"
     );
     genomes
 }
@@ -186,10 +187,16 @@ fn every_type_on_the_wild_genome_gives_the_same_colour() {
                 "{name} as {avatar_type} version {version}"
             );
         }
-        // Version 1 of wild fills its body exactly as version 2 does.
-        let version_1 = render_tree_for_bytes(&genome, WILD, 1, Mood::Neutral)
-            .unwrap_or_else(|error| panic!("{name}: {error}"));
-        assert_eq!(wild_body_fill(&version_1, &name), expected, "{name}");
+        // Versions 1 and 3 of wild fill the body exactly as version 2 does.
+        for version in [1, 3] {
+            let tree = render_tree_for_bytes(&genome, WILD, version, Mood::Neutral)
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_eq!(
+                wild_body_fill(&tree, &name),
+                expected,
+                "{name} version {version}"
+            );
+        }
     }
 }
 
@@ -227,10 +234,10 @@ fn rows_are_refused_in_dispatch_order_with_the_tree_call_errors() {
     // whatever the genome's length.
     for genome in [&wild[..], &classic[..], &[][..]] {
         assert_eq!(
-            identity_colour(genome, WILD, 3),
+            identity_colour(genome, WILD, 4),
             Err(DispatchError::UnsupportedVersion {
                 avatar_type: WILD.to_owned(),
-                requested: 3
+                requested: 4
             })
         );
         assert_eq!(
@@ -264,7 +271,7 @@ fn rows_are_refused_in_dispatch_order_with_the_tree_call_errors() {
         .map(|&(avatar_type, _)| avatar_type)
         .chain([CLASSIC, "creature.unknown", "creature.wild "]);
     for avatar_type in types {
-        for version in [0, 1, 2, 3, u32::MAX] {
+        for version in [0, 1, 2, 3, 4, u32::MAX] {
             for length in [0, 1, 1_023, 1_024, 1_025, 16_383, 16_384, 16_385] {
                 let genome = vec![0x5a; length];
                 let label = format!("{avatar_type:?} version {version}, {length} bytes");

@@ -553,6 +553,30 @@
       "file": "wild__wild-port-0022__v2__neutral__256px__drop__straight.png"
     },
     {
+      "type": "creature.wild",
+      "genome": "wild-port-0869",
+      "version": 2,
+      "mood": "neutral",
+      "size_px": 256,
+      "ground_shadow": "keep",
+      "alpha": "premultiplied",
+      "genome_hex": "wild/wild-port-0869.hex",
+      "tree": "tree/wild-port-0869__v2__neutral.json",
+      "file": "wild__wild-port-0869__v2__neutral__256px__keep__premultiplied.png"
+    },
+    {
+      "type": "creature.wild",
+      "genome": "wild-port-0869",
+      "version": 3,
+      "mood": "neutral",
+      "size_px": 256,
+      "ground_shadow": "keep",
+      "alpha": "premultiplied",
+      "genome_hex": "wild/wild-port-0869.hex",
+      "tree": "tree/wild-port-0869__v3__neutral.json",
+      "file": "wild__wild-port-0869__v3__neutral__256px__keep__premultiplied.png"
+    },
+    {
       "type": "creature.classic",
       "genome": "all_zero",
       "version": 2,

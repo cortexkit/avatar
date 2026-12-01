@@ -142,16 +142,19 @@ mod tests {
 
     // Including file names and lengths makes this pin sensitive to boundary
     // changes, not only to the concatenated SVG payloads.
-    const TREE_SVG_BOUNDARY_SIZE: usize = 1_100_868;
+    const TREE_SVG_BOUNDARY_SIZE: usize = 1_165_925;
     const TREE_SVG_BOUNDARY_HASH: &str =
-        "e32c18f79931b3f69c6f0c81d9ab7f87533059a2924fd5c03450f4f7da134c9b";
+        "0ed71cfac49c8e3ee8791f6ffd31a6272c1305ca2d9a2bbef77e1c8ed2f3630e";
 
     /// Pins for the identity-derived wild corpus: at version 1, neutral for
-    /// each genome plus all seven moods for one genome; at version 2, all
-    /// seven moods for one genome whose narrowed eyes show where the two
-    /// generations differ. Their gradient paint, masked gradients and path
-    /// fill rules must survive decoding in Swift and TypeScript, even though
-    /// classic trees do not exercise those primitives.
+    /// each of twelve genomes plus all seven moods for one of them; at
+    /// version 2, all seven moods for one genome whose narrowed eyes show
+    /// where versions 1 and 2 differ, and neutral for the genome pinned at
+    /// version 3; at version 3, all seven moods for one genome whose version
+    /// 2 face sits off the axis on a lopsided welded body, so its trees show
+    /// what version 3 makes symmetric. Their gradient paint, masked gradients
+    /// and path fill rules must survive decoding in Swift and TypeScript,
+    /// even though classic trees do not exercise those primitives.
     const WILD_TREE_FIXTURES: &[(&str, usize, &str)] = &[
         (
             "wild-port-0005__neutral.json",
@@ -277,6 +280,46 @@ mod tests {
             "wild-port-0022__v2__sleepy.json",
             29995,
             "223072c1cd5a043bf60bf2a08d9758f7bba1ce60bde72ece9733e905eb55dd9d",
+        ),
+        (
+            "wild-port-0869__v2__neutral.json",
+            20173,
+            "be739db343a081d68e8d266742e9148467746719cea46bb41f2155cf36d6330f",
+        ),
+        (
+            "wild-port-0869__v3__neutral.json",
+            20187,
+            "4531a4873fcadff4853f6e46df21a530990e5ecb162c1f711428ec825e22ba65",
+        ),
+        (
+            "wild-port-0869__v3__working.json",
+            21276,
+            "dede300dd509eb53a3f2f4299dff609c04b5f2e84e0f336e7a58c3a04d3a4bbc",
+        ),
+        (
+            "wild-port-0869__v3__happy.json",
+            20675,
+            "c0f90b31aaf5e49ad9db5eb01061d23824aa5a9c2b8b2aaff1e3296b968f1e07",
+        ),
+        (
+            "wild-port-0869__v3__waiting.json",
+            20752,
+            "601eff8125a1c28cb896590c6668cac8551300b79ef80c4ab736ab971dc8d2bc",
+        ),
+        (
+            "wild-port-0869__v3__blocked.json",
+            20810,
+            "e46b6f8645bfac97d28267ed0280d8927ac3bb9ce8f9085198ae870b6d7ebb86",
+        ),
+        (
+            "wild-port-0869__v3__sad.json",
+            20863,
+            "5654e15d940a60df0f0ccc39a26ee7b317591dbff928715705c49456485ab63b",
+        ),
+        (
+            "wild-port-0869__v3__sleepy.json",
+            22905,
+            "bbad5ec94fa304d5227e8d68377ee181afcfe009260088cccccd9b1cf57430da",
         ),
     ];
 

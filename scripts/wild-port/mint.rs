@@ -17,11 +17,11 @@ use avatar::{
 use std::{collections::BTreeSet, fs, path::Path};
 
 /// Each type with the number of corpus rows and trees its corpus list,
-/// `vectors/<stem>/corpus.tsv`, must hold. Wild pins 12 genomes at version 1
-/// and one at version 2; each newer type pins 12 genomes at version 1, one
-/// of them in all seven moods.
+/// `vectors/<stem>/corpus.tsv`, must hold. Wild pins 12 genomes at version
+/// 1, two rows at version 2 and one at version 3; each newer type pins 12
+/// genomes at version 1, one of them in all seven moods.
 const TYPES: [(&str, usize, usize); 7] = [
-    (WILD, 13, 25),
+    (WILD, 15, 33),
     (WILD_PLUS, 12, 18),
     (SPROUTS, 12, 18),
     (PIXEL_CRITTERS, 12, 18),

@@ -128,37 +128,16 @@ pub fn merged_outline(
     let at = |i: usize, j: usize| field[j * (n + 1) + i];
 
     // Segment extraction (16-case, linear interpolation).
-    let lerp = |a: f64, b: f64| a / (a - b);
-    let mut segs: Vec<((f64, f64), (f64, f64))> = Vec::new();
+    let mut segs: Vec<Segment> = Vec::new();
     for j in 0..n {
         for i in 0..n {
-            let v00 = at(i, j);
-            let v10 = at(i + 1, j);
-            let v01 = at(i, j + 1);
-            let v11 = at(i + 1, j + 1);
-            let gx = x0 + i as f64 * dx;
-            let gy = y0 + j as f64 * dy;
-            let mut pts_on_edges: Vec<(f64, f64)> = Vec::new();
-            if (v00 < 0.0) != (v10 < 0.0) {
-                pts_on_edges.push((gx + dx * lerp(v00, v10), gy));
-            }
-            if (v10 < 0.0) != (v11 < 0.0) {
-                pts_on_edges.push((gx + dx, gy + dy * lerp(v10, v11)));
-            }
-            if (v01 < 0.0) != (v11 < 0.0) {
-                pts_on_edges.push((gx + dx * lerp(v01, v11), gy + dy));
-            }
-            if (v00 < 0.0) != (v01 < 0.0) {
-                pts_on_edges.push((gx, gy + dy * lerp(v00, v01)));
-            }
-            // 2 crossings = one segment; 4 = ambiguous saddle, pair them
-            // arbitrarily (fine at this resolution for organic blobs).
-            if pts_on_edges.len() == 2 {
-                segs.push((pts_on_edges[0], pts_on_edges[1]));
-            } else if pts_on_edges.len() == 4 {
-                segs.push((pts_on_edges[0], pts_on_edges[1]));
-                segs.push((pts_on_edges[2], pts_on_edges[3]));
-            }
+            cell_segments(
+                &mut segs,
+                [at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)],
+                (x0 + i as f64 * dx, y0 + j as f64 * dy),
+                (dx, dy),
+                false,
+            );
         }
     }
 
@@ -174,29 +153,7 @@ pub fn merged_outline(
         used[start] = true;
         loop {
             let tail = *chain.last().unwrap();
-            // NEAREST candidate wins, with lowest index as the tiebreak —
-            // not "first within eps". Both rules are deterministic, but at a
-            // saddle where two segments qualify, first-by-index chains into
-            // an arbitrary branch while nearest follows the contour. The
-            // tiebreak is pinned because ports must chain identically:
-            // squared distances avoid a needless square root for ordering.
-            let eps2 = eps * eps;
-            let mut best: Option<(f64, usize, bool)> = None;
-            for (idx, seg) in segs.iter().enumerate() {
-                if used[idx] {
-                    continue;
-                }
-                let dx0 = seg.0 .0 - tail.0;
-                let dy0 = seg.0 .1 - tail.1;
-                let dx1 = seg.1 .0 - tail.0;
-                let dy1 = seg.1 .1 - tail.1;
-                let d0 = dx0 * dx0 + dy0 * dy0;
-                let d1 = dx1 * dx1 + dy1 * dy1;
-                let (d, head_end) = if d0 <= d1 { (d0, true) } else { (d1, false) };
-                if d < eps2 && best.map(|(bd, _, _)| d < bd).unwrap_or(true) {
-                    best = Some((d, idx, head_end));
-                }
-            }
+            let best = nearest_unused(&segs, &used, tail, eps * eps);
             let extended = match best {
                 Some((_, idx, head_end)) => {
                     chain.push(if head_end { segs[idx].1 } else { segs[idx].0 });
@@ -227,6 +184,262 @@ pub fn merged_outline(
     // Respline: resample by arc length, then one smoothing pass (the raw
     // marching-squares contour carries grid stair noise).
     resample_smooth(&best_loop, 160)
+}
+
+/// One straight piece of a traced contour, between two cell-edge crossings.
+type Segment = ((f64, f64), (f64, f64));
+
+/// Appends the contour pieces crossing one grid cell. `v` holds the field at
+/// the cell's corners in the order (x, y), (x + dx, y), (x, y + dy),
+/// (x + dx, y + dy); `origin` is the corner (x, y) and `step` is (dx, dy).
+///
+/// In a saddle cell, where the two inside corners are diagonally opposite,
+/// [`merged_outline`] always cuts off the corners (x + dx, y) and
+/// (x, y + dy), which joins the inside corners on one diagonal and parts
+/// them on the other. With `join_inside`, the cut always joins the two inside
+/// corners, so a narrow neck of body stays connected whichever way the
+/// diagonal runs.
+fn cell_segments(
+    segs: &mut Vec<Segment>,
+    v: [f64; 4],
+    origin: (f64, f64),
+    step: (f64, f64),
+    join_inside: bool,
+) {
+    let [v00, v10, v01, v11] = v;
+    let (gx, gy) = origin;
+    let (dx, dy) = step;
+    let lerp = |a: f64, b: f64| a / (a - b);
+    let mut pts_on_edges: Vec<(f64, f64)> = Vec::new();
+    if (v00 < 0.0) != (v10 < 0.0) {
+        pts_on_edges.push((gx + dx * lerp(v00, v10), gy));
+    }
+    if (v10 < 0.0) != (v11 < 0.0) {
+        pts_on_edges.push((gx + dx, gy + dy * lerp(v10, v11)));
+    }
+    if (v01 < 0.0) != (v11 < 0.0) {
+        pts_on_edges.push((gx + dx * lerp(v01, v11), gy + dy));
+    }
+    if (v00 < 0.0) != (v01 < 0.0) {
+        pts_on_edges.push((gx, gy + dy * lerp(v00, v01)));
+    }
+    // 2 crossings = one segment; 4 = ambiguous saddle, pair them
+    // arbitrarily (fine at this resolution for organic blobs).
+    if pts_on_edges.len() == 2 {
+        segs.push((pts_on_edges[0], pts_on_edges[1]));
+    } else if pts_on_edges.len() == 4 {
+        // The crossings run top, right, bottom, left. Pairing top with right
+        // cuts off the corner (x + dx, y); when that corner is inside, the
+        // other pairing joins it to the inside corner (x, y + dy) instead.
+        if join_inside && v10 < 0.0 {
+            segs.push((pts_on_edges[0], pts_on_edges[3]));
+            segs.push((pts_on_edges[1], pts_on_edges[2]));
+        } else {
+            segs.push((pts_on_edges[0], pts_on_edges[1]));
+            segs.push((pts_on_edges[2], pts_on_edges[3]));
+        }
+    }
+}
+
+/// The unused segment with an end nearest `tail`, closer than the square
+/// root of `eps2`: its squared distance, its index, and whether its first
+/// end is the near one.
+///
+/// The NEAREST candidate wins, with lowest index as the tiebreak, not
+/// "first within eps". Both rules are deterministic, but at a saddle where
+/// two segments qualify, first-by-index chains into an arbitrary branch
+/// while nearest follows the contour. The tiebreak is pinned because the
+/// JavaScript twin of this generator in the browser design lab must chain
+/// identically: squared distances avoid a needless square root for
+/// ordering.
+fn nearest_unused(
+    segs: &[Segment],
+    used: &[bool],
+    tail: (f64, f64),
+    eps2: f64,
+) -> Option<(f64, usize, bool)> {
+    let mut best: Option<(f64, usize, bool)> = None;
+    for (idx, seg) in segs.iter().enumerate() {
+        if used[idx] {
+            continue;
+        }
+        let dx0 = seg.0 .0 - tail.0;
+        let dy0 = seg.0 .1 - tail.1;
+        let dx1 = seg.1 .0 - tail.0;
+        let dy1 = seg.1 .1 - tail.1;
+        let d0 = dx0 * dx0 + dy0 * dy0;
+        let d1 = dx1 * dx1 + dy1 * dy1;
+        let (d, head_end) = if d0 <= d1 { (d0, true) } else { (d1, false) };
+        if d < eps2 && best.map(|(bd, _, _)| d < bd).unwrap_or(true) {
+            best = Some((d, idx, head_end));
+        }
+    }
+    best
+}
+
+/// The merged silhouette as `creature.wild` version 3 draws it: the same
+/// blended field and marching squares as [`merged_outline`], but
+/// mirror-symmetric about the axis `x = 0` by construction.
+///
+/// [`merged_outline`] traces the whole grid, and two of its steps treat the
+/// two sides differently. A saddle cell is split along one fixed diagonal,
+/// which in the mirror-image cell is the other diagonal, so at each pair of
+/// mirror-image saddles one side keeps a narrow neck of body and the other
+/// cuts it: a limb welds to the body on one side, and on the other it comes
+/// loose and is dropped with every loop but the longest. And the arc-length
+/// resampling starts wherever the trace began, so the two sides are cut at
+/// different places.
+///
+/// Here only the right half of the field (`x >= 0`) is sampled and traced,
+/// on a grid with a column on the axis, and the silhouette is that half
+/// followed by its mirror image. Every saddle joins its two inside corners,
+/// so a limb that the field welds to the body stays welded on both sides.
+///
+/// `resolution` is the number of grid cells across the whole width and down
+/// the height, as for [`merged_outline`], and must be even. Returns `None`
+/// when no traced contour leaves the axis and comes back to it, so there is
+/// no half silhouette to mirror.
+pub fn merged_outline_mirrored(
+    shapes: &[Poly],
+    bbox: (f64, f64, f64, f64),
+    weld: f64,
+    resolution: usize,
+) -> Option<Vec<(f64, f64)>> {
+    let (min_x, min_y, max_x, max_y) = bbox;
+    let pad = weld * 2.0 + 6.0;
+    let half_width = (-min_x).max(max_x) + pad;
+    let (y0, y1) = (min_y - pad, max_y + pad);
+    let n = resolution;
+    let columns = resolution / 2;
+    let dx = half_width / columns as f64;
+    let dy = (y1 - y0) / n as f64;
+
+    // Sample the right half of the field, the axis column included. Column
+    // `i` is at x = i * dx, so column 0 lies exactly on the axis.
+    let stride = columns + 1;
+    let mut field = vec![0.0_f64; stride * (n + 1)];
+    for j in 0..=n {
+        for i in 0..=columns {
+            let x = i as f64 * dx;
+            let y = y0 + j as f64 * dy;
+            let mut v = f64::MAX;
+            for p in shapes {
+                v = smin(v, p.sdf(x, y), weld);
+            }
+            field[j * stride + i] = v;
+        }
+    }
+    let at = |i: usize, j: usize| field[j * stride + i];
+    let mut segs: Vec<Segment> = Vec::new();
+    for j in 0..n {
+        for i in 0..columns {
+            cell_segments(
+                &mut segs,
+                [at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)],
+                (i as f64 * dx, y0 + j as f64 * dy),
+                (dx, dy),
+                true,
+            );
+        }
+    }
+
+    // Trace from each crossing of the axis until the contour reaches the
+    // axis again. A crossing on the axis column's edges has x exactly 0, so
+    // the test is exact. Each such half contour and its mirror image form
+    // one closed loop, so the longest half gives the longest loop; as in
+    // `merged_outline`, the earliest in grid-scan order wins a tie. A loop
+    // entirely on one side, such as a limb that came loose, is left out,
+    // because its mirror image would be a second loop.
+    let on_axis = |p: (f64, f64)| p.0 == 0.0;
+    let eps = dx.min(dy) * 0.5;
+    let mut used = vec![false; segs.len()];
+    let mut best_half: Option<Vec<(f64, f64)>> = None;
+    for start in 0..segs.len() {
+        let (a, b) = segs[start];
+        let (head, next) = match (on_axis(a), on_axis(b)) {
+            _ if used[start] => continue,
+            (true, _) => (a, b),
+            (false, true) => (b, a),
+            (false, false) => continue,
+        };
+        used[start] = true;
+        let mut chain = vec![head, next];
+        let reached_axis = loop {
+            let tail = *chain.last().unwrap();
+            if on_axis(tail) {
+                break true;
+            }
+            match nearest_unused(&segs, &used, tail, eps * eps) {
+                Some((_, idx, head_end)) => {
+                    chain.push(if head_end { segs[idx].1 } else { segs[idx].0 });
+                    used[idx] = true;
+                }
+                None => break false,
+            }
+        };
+        if reached_axis
+            && best_half
+                .as_ref()
+                .is_none_or(|best| chain.len() > best.len())
+        {
+            best_half = Some(chain);
+        }
+    }
+    best_half.map(|half| mirror_resample_smooth(&half, 160))
+}
+
+/// Resamples a half silhouette, which runs from the axis `x = 0` back to it,
+/// and smooths it as [`resample_smooth`] does a whole loop, then appends its
+/// mirror image. The result has `target` points (an even number), and each
+/// point on the left is exactly the mirror image of one on the right.
+fn mirror_resample_smooth(half: &[(f64, f64)], target: usize) -> Vec<(f64, f64)> {
+    let k = target / 2;
+    let n = half.len();
+    let mut cum = Vec::with_capacity(n);
+    let mut total = 0.0;
+    cum.push(0.0);
+    for pair in half.windows(2) {
+        let (dx, dy) = (pair[1].0 - pair[0].0, pair[1].1 - pair[0].1);
+        total += (dx * dx + dy * dy).sqrt();
+        cum.push(total);
+    }
+    // Points 0 and k lie on the axis; 1 to k - 1 run down the right side.
+    let mut pts = Vec::with_capacity(k + 1);
+    for s in 0..=k {
+        let d = total * s as f64 / k as f64;
+        let idx = cum
+            .partition_point(|&c| c <= d)
+            .saturating_sub(1)
+            .min(n - 2);
+        let seg_len = (cum[idx + 1] - cum[idx]).max(1e-12);
+        let t = (d - cum[idx]) / seg_len;
+        let (a, b) = (half[idx], half[idx + 1]);
+        pts.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
+    }
+    pts[0].0 = 0.0;
+    pts[k].0 = 0.0;
+    // The same two 3-tap passes, with each end's missing neighbour taken
+    // from the mirror image, so an end stays exactly on the axis.
+    let mirror = |p: (f64, f64)| (-p.0, p.1);
+    for _ in 0..2 {
+        let prev = pts.clone();
+        for i in 0..=k {
+            let a = if i == 0 { mirror(prev[1]) } else { prev[i - 1] };
+            let c = if i == k {
+                mirror(prev[k - 1])
+            } else {
+                prev[i + 1]
+            };
+            let b = prev[i];
+            pts[i] = (
+                b.0 * 0.5 + (a.0 + c.0) * 0.25,
+                b.1 * 0.5 + (a.1 + c.1) * 0.25,
+            );
+        }
+    }
+    let mut out = pts.clone();
+    out.extend(pts[1..k].iter().rev().map(|&p| mirror(p)));
+    out
 }
 
 /// Even arc-length resampling + neighbor smoothing.

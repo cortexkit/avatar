@@ -21,9 +21,10 @@ const README_FILE: &str = "README.md";
 const MINT_COMMAND: &str = "UPDATE_IDENTITY_COLOUR_GOLDEN=1 cargo test -p avatar-vectors tests::identity_colour::mint_identity_colours -- --exact --nocapture --ignored";
 
 /// Every type and version that reads the 16,384-byte genome wild reads.
-const WILD_GENOME_ROWS: [(&str, u32); 8] = [
+const WILD_GENOME_ROWS: [(&str, u32); 9] = [
     (WILD, 1),
     (WILD, 2),
+    (WILD, 3),
     (WILD_PLUS, 1),
     (SPROUTS, 1),
     (PIXEL_CRITTERS, 1),
@@ -45,11 +46,11 @@ Each pair names a genome (`genome`, and `genome_hex`, its file relative to
 `vectors/`), a `type` and `version` that read it, and the expected colour as
 8-bit sRGB channels, `rgb: {r, g, b}`.
 
-- The 12 wild reference genomes in `vectors/wild/` are listed once for every
-  type and version that reads a 16,384-byte genome: `creature.wild` at 1 and
-  2, and the six newer types at 1. The eight pairs of a genome carry the same
-  colour, the colour wild fills the body with, because the identity colour
-  does not depend on which of these types draws the avatar.
+- The 13 wild reference genomes in `vectors/wild/` are listed once for every
+  type and version that reads a 16,384-byte genome: `creature.wild` at 1, 2
+  and 3, and the six newer types at 1. The nine pairs of a genome carry the
+  same colour, the colour wild fills the body with, because the identity
+  colour does not depend on which of these types draws the avatar.
 - The classic corpus genomes in `vectors/dna/` are listed at
   `creature.classic` 2, with the base colour of the classic body.
 
@@ -211,7 +212,7 @@ fn identity_colour_pairs_cover_the_corpus_and_share_a_colour_per_wild_genome() {
     let pairs = pairs();
     let wild_genomes = wild_genomes().len();
     let classic_genomes = vector_specs().len();
-    assert_eq!(wild_genomes, 12);
+    assert_eq!(wild_genomes, 13);
     assert_eq!(
         pairs.len(),
         wild_genomes * WILD_GENOME_ROWS.len() + classic_genomes

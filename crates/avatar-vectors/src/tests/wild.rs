@@ -8,7 +8,8 @@ const GENOME_LEN: usize = 16_384;
 // The version 1 identity/mood pairs have saved trees and population sheets
 // made by the original playground renderer using standard-library maths.
 // Reuse that list so every new golden has an original tree available for
-// visual comparison. The version 2 row reuses one of those genomes.
+// visual comparison. The version 2 row reuses one of those genomes; the
+// genome pinned at version 3, and once at version 2 to compare, is added.
 const FROZEN_CORPUS: &str = include_str!("../../../../vectors/wild/corpus.tsv");
 
 /// The wild reference corpus. Each vector records the `creature.wild`
@@ -118,7 +119,7 @@ fn every_wild_tree_has_exactly_one_ground_shadow_role() {
     for &(name, _, _) in WILD_TREE_FIXTURES {
         assert_shadow(&read_tree_fixture(name), name);
     }
-    assert_eq!(count, 91);
+    assert_eq!(count, 105);
     println!(
         "verified ground_shadow on {count} generated trees and {} saved trees",
         WILD_TREE_FIXTURES.len()
@@ -156,8 +157,8 @@ fn wild_trees_match_shipped_renderer() {
     }
     assert_eq!(
         (rendered_pairs, golden_pairs),
-        (91, 25),
-        "the frozen corpus requires twelve genomes at version 1 and one at version 2, each in seven moods, and twenty-five golden pairs"
+        (105, 33),
+        "the frozen corpus requires fifteen rows (twelve genomes at version 1, two at version 2 and one at version 3), each rendered in seven moods, and thirty-three golden pairs"
     );
     println!(
         "rendered {rendered_pairs} wild corpus/mood pairs; compared {golden_pairs} golden pairs"
@@ -257,7 +258,7 @@ fn wild_v2_differs_from_v1_only_in_lid_and_squint_placement() {
             }
         }
     }
-    assert_eq!(pairs, 84);
+    assert_eq!(pairs, 91);
     assert!(
         differing > 0,
         "no corpus pair exercised the version 2 change"
@@ -265,6 +266,95 @@ fn wild_v2_differs_from_v1_only_in_lid_and_squint_placement() {
     println!(
         "version 2 differs from version 1 in {differing} of {pairs} corpus genome and mood pairs"
     );
+}
+
+/// Version 3 draws every creature mirror-symmetric, face included. On every
+/// reference genome its outline is its own mirror image about the canvas
+/// axis x = 120, and its face sits exactly on that axis. The genome pinned
+/// at version 3 was chosen because version 2 draws it with a lopsided body
+/// and its face off the axis, so there version 3 must draw a different
+/// creature in every mood.
+#[test]
+fn wild_v3_draws_every_reference_genome_symmetric_with_its_face_on_the_axis() {
+    use avatar_svg::wild::{face_placement, outline_at, Creature, Generation};
+
+    // The largest distance from a point of `points` to the closed polygon
+    // `polygon`, measured to its edges.
+    fn distance_to(points: &[(f64, f64)], polygon: &[(f64, f64)]) -> f64 {
+        let n = polygon.len();
+        let mut worst = 0.0_f64;
+        for &(px, py) in points {
+            let mut nearest = f64::MAX;
+            for i in 0..n {
+                let (ax, ay) = polygon[i];
+                let (bx, by) = polygon[(i + 1) % n];
+                let (ex, ey) = (bx - ax, by - ay);
+                let length2 = ex * ex + ey * ey;
+                let t = if length2 > 0.0 {
+                    (((px - ax) * ex + (py - ay) * ey) / length2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let (dx, dy) = (ax + ex * t - px, ay + ey * t - py);
+                nearest = nearest.min(dx * dx + dy * dy);
+            }
+            worst = worst.max(nearest.sqrt());
+        }
+        worst
+    }
+    let mirror_distance = |outline: &[(f64, f64)]| {
+        let mirrored: Vec<(f64, f64)> = outline.iter().map(|&(x, y)| (240.0 - x, y)).collect();
+        distance_to(outline, &mirrored)
+    };
+    let face_x = |c: &Creature, outline: &[(f64, f64)], generation| {
+        face_placement(
+            outline,
+            c.face_style.mouth_w,
+            c.face_style.mouth_d,
+            120.0,
+            generation,
+        )
+        .map(|p| p.fx)
+    };
+
+    let manifest = read_manifest();
+    let genomes = manifest
+        .vectors
+        .iter()
+        .map(|vector| vector.project_id.clone())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(genomes.len(), 13);
+    for project_id in &genomes {
+        let c = decode_genome(&read_genome(project_id));
+        let outline = outline_at(&c, 120.0, 120.0, Generation::V3);
+        let distance = mirror_distance(&outline);
+        assert!(
+            distance <= 1e-9,
+            "{project_id}: the version 3 outline is {distance} off its mirror image"
+        );
+        assert_eq!(
+            face_x(&c, &outline, Generation::V3),
+            Some(120.0),
+            "{project_id}"
+        );
+    }
+
+    let pinned = manifest
+        .vectors
+        .iter()
+        .find(|vector| vector.version == 3)
+        .expect("the corpus pins one genome at version 3");
+    let genome = read_genome(&pinned.project_id);
+    let c = decode_genome(&genome);
+    let v2 = outline_at(&c, 120.0, 120.0, Generation::V2);
+    assert!(mirror_distance(&v2) > 10.0, "{}", pinned.project_id);
+    let v2_face = face_x(&c, &v2, Generation::V2).expect("version 2 draws a face");
+    assert!((v2_face - 120.0).abs() > 5.0, "{}", pinned.project_id);
+    for &mood in ALL_MOODS {
+        let render =
+            |version| render_tree_for_bytes(&genome, "creature.wild", version, mood).unwrap();
+        assert_ne!(render(2), render(3), "{} {mood:?}", pinned.project_id);
+    }
 }
 
 #[test]

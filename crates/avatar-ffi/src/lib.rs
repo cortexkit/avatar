@@ -931,6 +931,7 @@ mod tests {
         let wild_rows = [
             (avatar::WILD, 1),
             (avatar::WILD, 2),
+            (avatar::WILD, 3),
             (avatar::WILD_PLUS, 1),
             (avatar::SPROUTS, 1),
             (avatar::PIXEL_CRITTERS, 1),
@@ -951,7 +952,7 @@ mod tests {
                     .map(|(label, genome)| (label, genome, avatar::CLASSIC, 2)),
             )
             .collect::<Vec<_>>();
-        assert_eq!(rows.len(), 12 * wild_rows.len() + 22);
+        assert_eq!(rows.len(), 13 * wild_rows.len() + 22);
         let mut colours = std::collections::BTreeSet::new();
         for (label, genome, avatar_type, version) in rows {
             let expected = avatar::identity_colour(&genome, avatar_type, version)

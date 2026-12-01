@@ -31,8 +31,11 @@ const IMAGE_DIRECTORY: &str = "image";
 const WILD_VERSION_1_SIZES: [u32; 3] = [16, 256, 1_080];
 /// The size of every image that varies the mood, the options or the type.
 const CASE_SIZE_PX: u32 = 256;
-/// The one wild genome whose version 2 trees are committed.
+/// The one wild genome whose trees are committed in every mood at version 2.
 const WILD_VERSION_2_GENOME: &str = "wild-port-0022";
+/// The one wild genome whose version 3 trees are committed. Version 2 draws
+/// it with a lopsided body and its face off the axis.
+const WILD_VERSION_3_GENOME: &str = "wild-port-0869";
 /// Version 2 is the only classic version.
 const CLASSIC_VERSION: u32 = 2;
 /// The six types that read the stored genome wild reads, in manifest order.
@@ -246,7 +249,11 @@ fn matrix() -> Vec<Cell> {
         .iter()
         .filter(|row| row.version == 1)
         .collect::<Vec<_>>();
-    assert_eq!(version_1.len(), 12, "the wild corpus has twelve genomes");
+    assert_eq!(
+        version_1.len(),
+        12,
+        "the wild corpus has twelve genomes at version 1"
+    );
     for row in version_1 {
         assert!(row.moods.iter().any(|mood| mood == "neutral"));
         for size_px in WILD_VERSION_1_SIZES {
@@ -259,13 +266,26 @@ fn matrix() -> Vec<Cell> {
     let version_2 = corpus
         .iter()
         .find(|row| row.version == 2 && row.project_id == WILD_VERSION_2_GENOME)
-        .expect("the wild corpus commits version 2 trees for one genome");
+        .expect("the wild corpus commits version 2 trees in every mood for one genome");
     assert_eq!(version_2.moods.len(), ALL_MOODS.len());
     for &mood in ALL_MOODS {
         cells.push(Cell::wild(version_2, mood, CASE_SIZE_PX, default));
     }
     for options in every_option_combination() {
         cells.push(Cell::wild(version_2, Mood::Neutral, CASE_SIZE_PX, options));
+    }
+
+    // The genome pinned at version 3, neutral, at version 2 and then at
+    // version 3, so the pair shows what version 3 makes symmetric.
+    for version in [2, 3] {
+        let row = corpus
+            .iter()
+            .find(|row| row.version == version && row.project_id == WILD_VERSION_3_GENOME)
+            .unwrap_or_else(|| {
+                panic!("the wild corpus commits {WILD_VERSION_3_GENOME} at version {version}")
+            });
+        assert!(row.moods.iter().any(|mood| mood == "neutral"));
+        cells.push(Cell::wild(row, Mood::Neutral, CASE_SIZE_PX, default));
     }
 
     // The first classic vector, neutral.
@@ -553,10 +573,13 @@ fn image_manifest_lists_the_matrix_and_the_directory_holds_exactly_it() {
     assert_current(&image_manifest_path(), &image_manifest_bytes());
 
     let cells = matrix();
-    // Wild: 12 genomes at 3 sizes, 7 moods, 3 more option combinations; then
-    // 1 classic; then for each newer type 12 genomes and 3 more option
-    // combinations.
-    assert_eq!(cells.len(), 36 + 7 + 3 + 1 + NEWER_TYPES.len() * (12 + 3));
+    // Wild: 12 genomes at 3 sizes, 7 moods, 3 more option combinations, and
+    // one genome at versions 2 and 3; then 1 classic; then for each newer
+    // type 12 genomes and 3 more option combinations.
+    assert_eq!(
+        cells.len(),
+        36 + 7 + 3 + 2 + 1 + NEWER_TYPES.len() * (12 + 3)
+    );
     let keys = cells
         .iter()
         .map(|cell| {

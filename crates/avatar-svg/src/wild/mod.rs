@@ -20,6 +20,8 @@ pub use genome::{probe_genome, GENOME_LEN};
 mod decoder_tests;
 #[cfg(test)]
 mod generation_tests;
+#[cfg(test)]
+mod version_3_tests;
 
 /// Which shipped generation of the wild generator draws a creature.
 ///
@@ -40,11 +42,32 @@ pub enum Generation {
     /// and squint overlays get the same face-axis transform as the eyes, so
     /// they land on the eye that was actually drawn.
     V2,
+    /// `creature.wild` version 3. Identical to version 2 except that every
+    /// creature is exactly mirror-symmetric: its body outline and its face.
+    ///
+    /// The face: versions 1 and 2 centre it on the widest gap between outline
+    /// crossings at each tried row. Where the body splits into two lobes,
+    /// such as a notch between horns, that gap is one lobe, so about one
+    /// creature in fifty wears its face on one side. Version 3 puts the face
+    /// on the axis and takes the eye spacing from the stretch of body the
+    /// axis passes through, skipping a row where the axis is outside the body
+    /// (see [`place_face_on_axis`]).
+    ///
+    /// The outline: versions 1 and 2 can draw a lopsided body. Dropping
+    /// near-duplicate spokes can keep a different spoke on each side of the
+    /// ring, and tracing the silhouette that welds limbs onto the body treats
+    /// the two sides differently, so a limb can weld on one side and be lost
+    /// on the other. Version 3 builds the ring and that silhouette as one half
+    /// and its mirror image (see [`shape::build_raw_symmetric`] and
+    /// [`merge::merged_outline_mirrored`]).
+    V3,
 }
 
 impl Generation {
     /// The generation new rows are minted at, and the one the design-review
-    /// tools under `playground/` draw.
+    /// tools under `playground/` draw. Version 3 ships for drawing first; it
+    /// becomes the one new rows are minted at in a later release, once every
+    /// app can draw it.
     pub const LATEST: Generation = Generation::V2;
 }
 
@@ -300,14 +323,91 @@ pub fn belly_top_for(eye_y: f64, r: f64) -> f64 {
     eye_y + r * 3.4
 }
 
-/// SDF-verified face placement. The widest-scanline approach checked fit
-/// only HORIZONTALLY at one y — eye discs crossed the silhouette vertically
-/// on notched crowns and landed outside thin masses. Each candidate is
-/// scored by the signed distance of both
-/// eye centers to the outline: an eye exists only where the body has
+/// The face placement `generation` draws for a body outline whose mirror
+/// axis is the vertical line `x = axis_x`.
+///
+/// Versions 1 and 2 keep the original search, [`place_face`], which does not
+/// look at the axis. Version 3 uses [`place_face_on_axis`].
+pub fn face_placement(
+    outline: &[(f64, f64)],
+    mouth_w: f64,
+    mouth_d: f64,
+    axis_x: f64,
+    generation: Generation,
+) -> Option<FacePlacement> {
+    match generation {
+        Generation::V1 | Generation::V2 => place_face(outline, mouth_w, mouth_d),
+        Generation::V3 => place_face_on_axis(outline, mouth_w, mouth_d, axis_x),
+    }
+}
+
+/// SDF-verified face placement, as versions 1 and 2 draw it. Each tried row
+/// centres the face on the widest gap between neighbouring outline
+/// crossings, which on a body split into two lobes is one of the lobes, so
+/// the face can land off the mirror axis. Version 3 uses
+/// [`place_face_on_axis`] instead; this search must keep its exact results
+/// for the rows stored at versions 1 and 2.
+pub fn place_face(outline: &[(f64, f64)], mouth_w: f64, mouth_d: f64) -> Option<FacePlacement> {
+    search_face(outline, mouth_w, mouth_d, |y| {
+        wild::extent_at(outline, y).map(|(l, rgt)| ((l + rgt) / 2.0, rgt - l))
+    })
+}
+
+/// SDF-verified face placement, as version 3 draws it: the same search as
+/// [`place_face`], except that every candidate face is centred exactly on
+/// the mirror axis `x = axis_x`. Each tried row takes its eye spacing from
+/// the stretch of body that the axis passes through, and a row where the
+/// axis is outside the body is skipped.
+///
+/// The face sits on the axis by construction rather than at the middle of
+/// that stretch. Version 3 outlines are mirror-symmetric, so the two agree up
+/// to rounding, and centring on the axis leaves the face no rounding error
+/// to one side; an outline from versions 1 and 2 can lean several units to
+/// one side, and the face still sits on the axis. The depth checks are
+/// unchanged, so a face is still placed only where both eyes fit inside.
+///
+/// On a row whose widest gap already was that stretch, centred exactly on
+/// the axis, the row's candidates are bit-identical to [`place_face`]'s,
+/// because both read the same sorted crossings.
+pub fn place_face_on_axis(
+    outline: &[(f64, f64)],
+    mouth_w: f64,
+    mouth_d: f64,
+    axis_x: f64,
+) -> Option<FacePlacement> {
+    search_face(outline, mouth_w, mouth_d, |y| {
+        wild::extents_at(outline, y)
+            .into_iter()
+            .find(|&(l, rgt)| l <= axis_x && axis_x <= rgt)
+            .map(|(l, rgt)| (axis_x, rgt - l))
+    })
+}
+
+/// The heights the face search tries, top to bottom: 19 rows from 20% to
+/// about 67% of the way down the outline's bounding box.
+fn face_rows(outline: &[(f64, f64)]) -> impl Iterator<Item = f64> {
+    let (_, min_y, _, max_y) = wild::bbox(outline);
+    let h = max_y - min_y;
+    (0..=18).map(move |yi| min_y + h * (0.20 + 0.026 * yi as f64))
+}
+
+/// The SDF-verified placement search behind [`place_face`] and
+/// [`place_face_on_axis`]. `row_face(y)` gives, for height `y`, the face's
+/// centre x and the width of the stretch of body the eye spacing is taken
+/// from, or `None` to skip that row.
+///
+/// The widest-scanline approach checked fit only HORIZONTALLY at one y —
+/// eye discs crossed the silhouette vertically on notched crowns and landed
+/// outside thin masses. Each candidate is scored by the signed distance of
+/// both eye centers to the outline: an eye exists only where the body has
 /// interior DEPTH for it. Search over height band x eye spacing; radius is
 /// what the interior affords, capped by the cute proportions.
-pub fn place_face(outline: &[(f64, f64)], mouth_w: f64, mouth_d: f64) -> Option<FacePlacement> {
+fn search_face(
+    outline: &[(f64, f64)],
+    mouth_w: f64,
+    mouth_d: f64,
+    row_face: impl Fn(f64) -> Option<(f64, f64)>,
+) -> Option<FacePlacement> {
     let (_, min_y, _, max_y) = wild::bbox(outline);
     let h = max_y - min_y;
     let poly = merge::Poly::new(outline, 2);
@@ -321,13 +421,10 @@ pub fn place_face(outline: &[(f64, f64)], mouth_w: f64, mouth_d: f64) -> Option<
     // mouth: omitting it is safer than emitting geometry outside the body.
     let mut best: Option<(f64, FacePlacement)> = None;
     let mut best_eyes_only: Option<(f64, FacePlacement)> = None;
-    for yi in 0..=18 {
-        let y = min_y + h * (0.20 + 0.026 * yi as f64);
-        let Some((l, rgt)) = wild::extent_at(outline, y) else {
+    for y in face_rows(outline) {
+        let Some((fx, span)) = row_face(y) else {
             continue;
         };
-        let span = rgt - l;
-        let fx = (l + rgt) / 2.0;
         for ipd_ratio in [0.44_f64, 0.36, 0.28, 0.21] {
             let ex = span / 2.0 * ipd_ratio;
             // Interior depth at the shallower of the two eye centers.
@@ -395,7 +492,10 @@ pub fn draw_full(
     let dom = c.dom;
     let spec = mood::spec(m);
 
-    let raw = wild::build_raw(&c.wb, dom);
+    let raw = match generation {
+        Generation::V1 | Generation::V2 => wild::build_raw(&c.wb, dom),
+        Generation::V3 => wild::build_raw_symmetric(&c.wb, dom),
+    };
     let mean_r = c.wb.spokes.iter().map(|s| s.r).sum::<f64>() / c.wb.spokes.len() as f64;
     // Root radius measured on the ACTUAL post-domestication outline, not on
     // the nearest raw spoke: smoothing moves the curve inward, and roots
@@ -436,7 +536,13 @@ pub fn draw_full(
         for (_, pts) in &ext_outlines {
             shapes.push(merge::Poly::new(pts, 1));
         }
-        let merged = merge::merged_outline(&shapes, (bx0, by0, bx1, by1), mean_r * 0.16, 130);
+        let merged = merged_silhouette(
+            &shapes,
+            (bx0, by0, bx1, by1),
+            mean_r * 0.16,
+            &raw.pts,
+            generation,
+        );
         merged.iter().map(|&p| t(p)).collect()
     } else {
         raw.pts.iter().map(|&p| t(p)).collect()
@@ -494,7 +600,13 @@ pub fn draw_full(
 
     // Placement first: the Voronoi face-fade mask needs to know where the
     // face lives, while the body silhouette masks every inside-body feature.
-    let placement = place_face(&outline, c.face_style.mouth_w, c.face_style.mouth_d);
+    let placement = face_placement(
+        &outline,
+        c.face_style.mouth_w,
+        c.face_style.mouth_d,
+        cx,
+        generation,
+    );
     let body_mask = vec![render::filled(
         outline_shape,
         "white",
@@ -693,7 +805,7 @@ pub fn draw_full(
         // Version 1 shipped without it and must keep drawing that way.
         let overlay_transform = match generation {
             Generation::V1 => None,
-            Generation::V2 => eye_transform.as_ref(),
+            Generation::V2 | Generation::V3 => eye_transform.as_ref(),
         };
         for (x, side) in [(f.lx, -1.0), (f.rx, 1.0)] {
             // Overlays land on the radius the archetype actually DREW,
@@ -811,12 +923,40 @@ fn append_mask(primitives: &mut [Primitive], mask: &[Primitive]) {
     }
 }
 
+/// The welded silhouette of a body and its limbs in ring coordinates, as
+/// `generation` traces it. Version 3 traces one half and mirrors it; if no
+/// traced contour crosses the axis there is no half to mirror, and it draws
+/// the body ring alone, `body`, which is symmetric too.
+fn merged_silhouette(
+    shapes: &[merge::Poly],
+    bbox: (f64, f64, f64, f64),
+    weld: f64,
+    body: &[(f64, f64)],
+    generation: Generation,
+) -> Vec<(f64, f64)> {
+    match generation {
+        Generation::V1 | Generation::V2 => merge::merged_outline(shapes, bbox, weld, 130),
+        Generation::V3 => {
+            merge::merged_outline_mirrored(shapes, bbox, weld, 130).unwrap_or_else(|| body.to_vec())
+        }
+    }
+}
+
 /// Rebuilds exactly the outline draw_full renders (same transforms), for
 /// the eyes-inside checker. Kept beside draw_full in the same file so the
-/// two can never drift silently.
+/// two can never drift silently. Versions 1 and 2 draw the same outline,
+/// and this is it; [`outline_at`] gives any generation's.
 pub fn outline_for(c: &Creature, cx: f64, cy: f64) -> Vec<(f64, f64)> {
+    outline_at(c, cx, cy, Generation::V2)
+}
+
+/// The body outline draw_full renders for `c` at `generation`.
+pub fn outline_at(c: &Creature, cx: f64, cy: f64, generation: Generation) -> Vec<(f64, f64)> {
     let dom = c.dom;
-    let raw = wild::build_raw(&c.wb, dom);
+    let raw = match generation {
+        Generation::V1 | Generation::V2 => wild::build_raw(&c.wb, dom),
+        Generation::V3 => wild::build_raw_symmetric(&c.wb, dom),
+    };
     let mean_r = c.wb.spokes.iter().map(|s| s.r).sum::<f64>() / c.wb.spokes.len() as f64;
     // Must match draw_full exactly — a checker that rebuilds the geometry
     // differently is measuring a creature nobody renders.
@@ -848,10 +988,16 @@ pub fn outline_for(c: &Creature, cx: f64, cy: f64) -> Vec<(f64, f64)> {
         for pts in &ext_outlines {
             shapes.push(merge::Poly::new(pts, 1));
         }
-        merge::merged_outline(&shapes, (bx0, by0, bx1, by1), mean_r * 0.16, 130)
-            .iter()
-            .map(|&p| t(p))
-            .collect()
+        merged_silhouette(
+            &shapes,
+            (bx0, by0, bx1, by1),
+            mean_r * 0.16,
+            &raw.pts,
+            generation,
+        )
+        .iter()
+        .map(|&p| t(p))
+        .collect()
     } else {
         raw.pts.iter().map(|&p| t(p)).collect()
     }

@@ -13,9 +13,9 @@ final class EmbeddedCoreIdentityColourTests: XCTestCase {
             IdentityColourPairs.self,
             from: Data(contentsOf: root.appendingPathComponent("identity-colour/pairs.json"))
         ).pairs
-        // The 12 wild reference genomes under each of the eight types and
+        // The 13 wild reference genomes under each of the nine types and
         // versions that read them, and the 22 classic genomes.
-        XCTAssertEqual(pairs.count, 12 * 8 + 22)
+        XCTAssertEqual(pairs.count, 13 * 9 + 22)
         XCTAssertEqual(Set(pairs.map(\.type)), [
             "creature.classic", "creature.wild", "creature.wild-plus", "creature.sprouts",
             "creature.pixel-critters", "creature.knitted-toys", "creature.small-robots",
