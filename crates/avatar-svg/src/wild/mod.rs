@@ -1,6 +1,8 @@
 //! The single wild generator, shared by stored-avatar dispatch and the playground.
 
 pub mod body;
+#[cfg(feature = "experimental-colour-schemes")]
+pub mod colour_scheme;
 pub mod face;
 pub mod genome;
 pub mod math;

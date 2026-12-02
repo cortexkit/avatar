@@ -60,7 +60,7 @@ use avatar_phenotype::Rgb;
 /// The classic creature's palette table, read from the one committed copy.
 #[allow(clippy::large_const_arrays)]
 mod table {
-    include!("../../avatar-genome/src/generated/palette.rs");
+    include!("../../../avatar-genome/src/generated/palette.rs");
 }
 
 /// The table held once in memory, so looking up an entry copies nothing but

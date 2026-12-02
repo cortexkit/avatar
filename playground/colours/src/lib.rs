@@ -7,8 +7,9 @@
 //! Every genome is the 16,384 bytes wild and the six newer types share. A type
 //! is given by its index in `avatar::types()`, and is drawn at the newest
 //! version this build draws. A scheme is 0 for today's colours and 1 for the
-//! TOG preview scheme, which takes each body colour from the curated palette
-//! table the classic creature draws from (see `avatar_svg::colour_scheme`); a
+//! TOG preview scheme, named after the earlier project whose hand-curated
+//! palette table the classic creature still draws from: it takes each body
+//! colour from that table (see `avatar_svg::colour_scheme`); a
 //! mood is its index in neutral, working, happy, waiting, blocked, sad,
 //! sleepy.
 
