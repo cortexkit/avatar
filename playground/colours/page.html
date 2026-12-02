@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Avatar colour schemes</title>
+<!--
+  Compares colour schemes and backgrounds on the shipped creatures. The
+  creatures are drawn by the shipped Rust generators compiled to
+  WebAssembly (embedded below by build.sh), not by a copy in JavaScript.
+-->
+<style>
+  :root { --ink: #222; --muted: #777; --line: #d8d8d8; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 12px 16px 24px; background: #fff; color: var(--ink);
+    font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  header { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .row > .label { color: var(--muted); min-width: 84px; }
+  button, select, input {
+    font: inherit; color: inherit; background: #fff; border: 1px solid var(--line);
+    border-radius: 5px; padding: 3px 9px; cursor: pointer;
+  }
+  input { cursor: text; width: 190px; }
+  button[aria-pressed="true"] { background: #222; border-color: #222; color: #fff; }
+  #status { color: var(--muted); margin-left: 8px; }
+  #grid { display: flex; flex-wrap: wrap; gap: 10px 0; align-items: flex-start; }
+  .item { display: flex; gap: 4px; padding: 0 8px; }
+  .both .item + .item, .both .types-row .item { border-left: 1px solid var(--line); }
+  .cell { display: flex; flex-direction: column; align-items: center; }
+  .cell canvas { display: block; border-radius: 6px; }
+  .caption { font-size: 10px; color: var(--muted); margin-top: 2px; white-space: nowrap; }
+  table.all { border-collapse: collapse; }
+  table.all th {
+    font-weight: 500; color: var(--muted); text-align: center; padding: 0 0 6px;
+  }
+  table.all td { padding: 0 0 10px; vertical-align: top; }
+  table.all td.index { color: var(--muted); padding-right: 6px; text-align: right; }
+  .error { color: #b00020; }
+</style>
+</head>
+<body>
+<header>
+  <div class="row" id="types"><span class="label">Type</span></div>
+  <div class="row" id="schemes"><span class="label">Colours</span></div>
+  <div class="row" id="backgrounds"><span class="label">Background</span></div>
+  <div class="row">
+    <span class="label">Mood</span><select id="mood"></select>
+    <span class="label" style="min-width:0;margin-left:12px">Size</span><span id="sizes" class="row"></span>
+  </div>
+  <div class="row">
+    <span class="label">Genomes</span>
+    <button id="randomize">Randomize</button>
+    <input id="seed" spellcheck="false" aria-label="Seed">
+    <button id="prev">&larr; Previous 24</button>
+    <button id="next">Next 24 &rarr;</button>
+    <span id="status"></span>
+  </div>
+</header>
+<main id="grid"></main>
+
+<script id="wasm" type="application/octet-stream">
+@@WASM_BASE64@@
+</script>
+<script>
+"use strict";
+
+const PER_PAGE = 24;
+const GENOME_LEN = 16384;
+const MOODS = ["neutral", "working", "happy", "waiting", "blocked", "sad", "sleepy"];
+const SIZES = [48, 96, 160];
+const SCHEMES = [["today", "Today"], ["tog", "TOG"], ["both", "Both"]];
+const BACKGROUNDS = [
+  ["none", "None"], ["own", "Own colour"], ["opposite", "Opposite"],
+  ["matching", "Matching (genome)"], ["tog", "TOG background"],
+];
+// The hue turns the genome can pick for a matching background, by byte 16,000.
+const MATCH_TURNS = [120, 150, 180, 210, 240];
+
+// ---- Genomes: splitmix64, so a seed always gives the same bytes. ----
+// Genome k of a seed is the 2,048 outputs (16,384 bytes, each output's bytes
+// lowest first) that follow the first k * 2,048 outputs of the stream. The
+// generator's state only ever adds GAMMA, so any genome is reached directly.
+const MASK = (1n << 64n) - 1n;
+const GAMMA = 0x9E3779B97F4A7C15n;
+function genomeBytes(seed, index) {
+  const out = new Uint8Array(GENOME_LEN);
+  let state = (seed + BigInt(index) * 2048n * GAMMA) & MASK;
+  for (let w = 0; w < 2048; w++) {
+    state = (state + GAMMA) & MASK;
+    let z = state;
+    z = ((z ^ (z >> 30n)) * 0xBF58476D1CE4E5B9n) & MASK;
+    z = ((z ^ (z >> 27n)) * 0x94D049BB133111EBn) & MASK;
+    z ^= z >> 31n;
+    const lo = Number(z & 0xFFFFFFFFn);
+    const hi = Number(z >> 32n);
+    const at = w * 8;
+    out[at] = lo & 255; out[at + 1] = (lo >>> 8) & 255;
+    out[at + 2] = (lo >>> 16) & 255; out[at + 3] = lo >>> 24;
+    out[at + 4] = hi & 255; out[at + 5] = (hi >>> 8) & 255;
+    out[at + 6] = (hi >>> 16) & 255; out[at + 7] = hi >>> 24;
+  }
+  return out;
+}
+
+function randomSeed() {
+  const words = crypto.getRandomValues(new Uint32Array(2));
+  return (BigInt(words[0]) << 32n) | BigInt(words[1]);
+}
+
+// ---- State, kept in the URL hash so a reload shows the same page. ----
+const state = { seed: 0n, view: "0", scheme: "both", bg: "own", mood: 0, size: 96, page: 0 };
+
+function readHash() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  try { state.seed = BigInt.asUintN(64, BigInt(params.get("seed") ?? "x")); }
+  catch { state.seed = randomSeed(); }
+  const view = params.get("type");
+  if (view === "all" || /^[0-6]$/.test(view ?? "")) state.view = view;
+  if (SCHEMES.some(([key]) => key === params.get("scheme"))) state.scheme = params.get("scheme");
+  if (BACKGROUNDS.some(([key]) => key === params.get("bg"))) state.bg = params.get("bg");
+  const mood = MOODS.indexOf(params.get("mood"));
+  if (mood >= 0) state.mood = mood;
+  const size = Number(params.get("size"));
+  if (SIZES.includes(size)) state.size = size;
+  const page = Number(params.get("page"));
+  if (Number.isInteger(page) && page >= 0) state.page = page;
+}
+
+function writeHash() {
+  const params = new URLSearchParams({
+    seed: state.seed.toString(), type: state.view, scheme: state.scheme, bg: state.bg,
+    mood: MOODS[state.mood], size: String(state.size), page: String(state.page),
+  });
+  history.replaceState(null, "", "#" + params.toString());
+}
+
+// ---- The WebAssembly module. ----
+let wasm;
+let genomePtr = 0;
+let infoPtr = 0;
+let outPtr = 0;
+let outLen = 0;
+
+async function loadWasm() {
+  const text = document.getElementById("wasm").textContent.trim();
+  const binary = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+  const { instance } = await WebAssembly.instantiate(binary, {});
+  wasm = instance.exports;
+  genomePtr = wasm.buffer_alloc(GENOME_LEN);
+  infoPtr = wasm.buffer_alloc(10);
+}
+
+function memory() { return new Uint8Array(wasm.memory.buffer); }
+
+function typeLabels() {
+  const labels = [];
+  for (let i = 0; i < wasm.type_count(); i++) {
+    const bytes = memory().slice(wasm.type_label_ptr(i), wasm.type_label_ptr(i) + wasm.type_label_len(i));
+    labels.push(new TextDecoder().decode(bytes));
+  }
+  return labels;
+}
+
+function setGenome(bytes) { memory().set(bytes, genomePtr); }
+
+// The colours that decide a cell's background, for the genome last set.
+function colourInfo(scheme) {
+  const status = wasm.colour_info(genomePtr, scheme, infoPtr);
+  if (status !== 0) throw new Error("colour_info status " + status);
+  const b = memory().slice(infoPtr, infoPtr + 10);
+  return {
+    hue: (b[3] * 256 + b[4]) / 100,
+    slot: b[5] * 256 + b[6],
+    background: `rgb(${b[7]} ${b[8]} ${b[9]})`,
+  };
+}
+
+function renderPixels(type, scheme, px) {
+  const len = px * px * 4;
+  if (len > outLen) {
+    if (outPtr) wasm.buffer_free(outPtr, outLen);
+    outPtr = wasm.buffer_alloc(len);
+    outLen = len;
+  }
+  const status = wasm.render(genomePtr, type, state.mood, px, scheme, outPtr);
+  if (status !== 0) throw new Error("render status " + status);
+  return new Uint8ClampedArray(wasm.memory.buffer.slice(outPtr, outPtr + len));
+}
+
+// ---- Backgrounds. ----
+function background(info, genome) {
+  const hsl = (turn) => `hsl(${(info.hue + turn) % 360} 65% 92%)`;
+  switch (state.bg) {
+    case "own": return hsl(0);
+    case "opposite": return hsl(180);
+    case "matching": return hsl(MATCH_TURNS[genome[16000] % 5]);
+    case "tog": return info.background;
+    default: return "#fff";
+  }
+}
+
+// ---- Drawing. ----
+let generation = 0;
+
+function makeCell(caption) {
+  const cell = document.createElement("div");
+  cell.className = "cell";
+  const canvas = document.createElement("canvas");
+  canvas.style.width = canvas.style.height = state.size + "px";
+  const label = document.createElement("div");
+  label.className = "caption";
+  label.textContent = caption;
+  cell.append(canvas, label);
+  return { cell, canvas, label };
+}
+
+// One creature in one scheme: a canvas drawn at the device's pixel size.
+function drawCell(target, genome, index, type, scheme) {
+  const info = colourInfo(scheme);
+  const px = Math.max(1, Math.round(state.size * (window.devicePixelRatio || 1)));
+  target.canvas.width = target.canvas.height = px;
+  target.canvas.style.background = background(info, genome);
+  target.label.textContent = scheme === 1 ? `#${index} · slot ${info.slot}` : `#${index}`;
+  try {
+    const pixels = renderPixels(type, scheme, px);
+    target.canvas.getContext("2d").putImageData(new ImageData(pixels, px, px), 0, 0);
+  } catch (error) {
+    target.label.textContent += " · failed";
+    target.label.classList.add("error");
+    console.error(error);
+  }
+}
+
+function schemesShown() {
+  return state.scheme === "both" ? [0, 1] : [state.scheme === "tog" ? 1 : 0];
+}
+
+// An item is one creature: one cell, or a today and TOG pair.
+function makeItem(index) {
+  const item = document.createElement("div");
+  item.className = "item";
+  const cells = schemesShown().map((scheme) => {
+    const target = makeCell(`#${index}`);
+    item.append(target.cell);
+    return [target, scheme];
+  });
+  return { item, cells };
+}
+
+async function draw() {
+  const mine = ++generation;
+  writeHash();
+  syncControls();
+  const grid = document.getElementById("grid");
+  grid.replaceChildren();
+  grid.classList.toggle("both", state.scheme === "both");
+  const status = document.getElementById("status");
+  const started = performance.now();
+  document.body.dataset.done = "";
+  const first = state.page * PER_PAGE;
+  const jobs = [];
+  if (state.view === "all") {
+    const types = typeLabels();
+    const table = document.createElement("table");
+    table.className = "all";
+    const head = table.insertRow();
+    head.append(document.createElement("th"));
+    for (const label of types) {
+      const th = document.createElement("th");
+      th.textContent = label;
+      head.append(th);
+    }
+    for (let k = 0; k < PER_PAGE; k++) {
+      const index = first + k;
+      const row = table.insertRow();
+      row.className = "types-row";
+      const cell = row.insertCell();
+      cell.className = "index";
+      cell.textContent = "#" + index;
+      const items = types.map((_, type) => {
+        const { item, cells } = makeItem(index);
+        row.insertCell().append(item);
+        return { type, cells };
+      });
+      jobs.push({ index, items });
+    }
+    grid.append(table);
+  } else {
+    const type = Number(state.view);
+    for (let k = 0; k < PER_PAGE; k++) {
+      const index = first + k;
+      const { item, cells } = makeItem(index);
+      grid.append(item);
+      jobs.push({ index, items: [{ type, cells }] });
+    }
+  }
+  for (const job of jobs) {
+    // Yield between genomes so the page stays responsive and a newer draw
+    // can take over.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (mine !== generation) return;
+    const genome = genomeBytes(state.seed, job.index);
+    setGenome(genome);
+    for (const { type, cells } of job.items) {
+      for (const [target, scheme] of cells) drawCell(target, genome, job.index, type, scheme);
+    }
+    status.textContent = `drawing ${job.index - first + 1} of ${PER_PAGE}`;
+  }
+  status.textContent = `${PER_PAGE} genomes in ${Math.round(performance.now() - started)} ms`;
+  document.body.dataset.done = "1";
+}
+
+// ---- Controls. ----
+function button(parent, text, onClick) {
+  const b = document.createElement("button");
+  b.textContent = text;
+  b.addEventListener("click", onClick);
+  parent.append(b);
+  return b;
+}
+
+const toggles = [];
+function toggle(parent, text, isOn, set) {
+  const b = button(parent, text, () => { set(); draw(); });
+  toggles.push([b, isOn]);
+}
+
+function syncControls() {
+  for (const [b, isOn] of toggles) b.setAttribute("aria-pressed", String(isOn()));
+  document.getElementById("seed").value = state.seed.toString();
+  document.getElementById("mood").value = String(state.mood);
+  document.getElementById("prev").disabled = state.page === 0;
+}
+
+function buildControls() {
+  const types = document.getElementById("types");
+  typeLabels().forEach((label, i) => {
+    toggle(types, label, () => state.view === String(i), () => { state.view = String(i); });
+  });
+  toggle(types, "All types", () => state.view === "all", () => { state.view = "all"; });
+  for (const [key, label] of SCHEMES) {
+    toggle(document.getElementById("schemes"), label, () => state.scheme === key, () => { state.scheme = key; });
+  }
+  for (const [key, label] of BACKGROUNDS) {
+    toggle(document.getElementById("backgrounds"), label, () => state.bg === key, () => { state.bg = key; });
+  }
+  for (const size of SIZES) {
+    toggle(document.getElementById("sizes"), size + " px", () => state.size === size, () => { state.size = size; });
+  }
+  const mood = document.getElementById("mood");
+  MOODS.forEach((name, i) => mood.add(new Option(name, String(i))));
+  mood.addEventListener("change", () => { state.mood = Number(mood.value); draw(); });
+  document.getElementById("randomize").addEventListener("click", () => {
+    state.seed = randomSeed();
+    state.page = 0;
+    draw();
+  });
+  document.getElementById("seed").addEventListener("change", (event) => {
+    try { state.seed = BigInt.asUintN(64, BigInt(event.target.value.trim())); state.page = 0; }
+    catch { /* keep the seed shown */ }
+    draw();
+  });
+  document.getElementById("prev").addEventListener("click", () => { state.page = Math.max(0, state.page - 1); draw(); });
+  document.getElementById("next").addEventListener("click", () => { state.page += 1; draw(); });
+  window.addEventListener("hashchange", () => { readHash(); draw(); });
+  matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener("change", draw);
+}
+
+(async () => {
+  try {
+    await loadWasm();
+  } catch (error) {
+    document.getElementById("status").textContent = "could not load the generators: " + error;
+    throw error;
+  }
+  readHash();
+  buildControls();
+  draw();
+})();
+</script>
+</body>
+</html>

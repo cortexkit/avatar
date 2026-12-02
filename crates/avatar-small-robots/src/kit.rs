@@ -371,8 +371,7 @@ pub(crate) fn build_palette(r: &Reader) -> Palette {
     // that colour's hue, saturation and lightness for the paint and its
     // shades (see avatar_svg::colour_scheme).
     #[cfg(feature = "experimental-colour-schemes")]
-    let tog =
-        avatar_svg::colour_scheme::tog_colour(r.raw(161, 0, 8) as u8, r.raw(162, 0, 8) as u8);
+    let tog = avatar_svg::colour_scheme::tog_colour(r.raw(161, 0, 8) as u8, r.raw(162, 0, 8) as u8);
     #[cfg(feature = "experimental-colour-schemes")]
     let (recipe, h) = tog.map_or((recipe, h), |tog| (tog.recipe, tog.hue));
     let dark = recipe == 3;

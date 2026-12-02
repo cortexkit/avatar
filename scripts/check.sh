@@ -54,7 +54,7 @@ fi
 
 FAILED=()
 CARGO_STAGES=(
-  "fmt" "clippy" "clippy release" "test" "doc tests"
+  "fmt" "clippy" "clippy release" "clippy colour schemes" "test" "doc tests"
   "corpus coverage" "playground fmt" "playground clippy" "playground tests"
   "wild invariants" "renderer consts" "cortexkit layout"
   "no home paths tracked" "cross-platform comparison" "gate scheduler"
@@ -166,6 +166,10 @@ rust_lane() {
   run "fmt"             cargo fmt --all -- --check
   run "clippy"          cargo clippy --workspace --all-targets --locked -- -D warnings
   run "clippy release"  cargo clippy --workspace --release --locked -- -D warnings
+  # The colour-scheme preview compiles only behind its feature, which no other
+  # stage turns on, so it is linted here to keep it from rotting unseen.
+  run "clippy colour schemes" cargo clippy -p cortexkit-avatar --all-targets \
+    --features experimental-colour-schemes --locked -- -D warnings
   run "test"            cargo test --workspace --all-targets --locked
   run "doc tests"       cargo test --workspace --doc --locked
   # Does the corpus still cover what real genomes reach? The hand-picked

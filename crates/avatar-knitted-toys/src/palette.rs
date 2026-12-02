@@ -215,9 +215,7 @@ pub fn palette(t: &Traits) -> Palette {
     // every yarn made from the main one follows it (see
     // avatar_svg::colour_scheme).
     #[cfg(feature = "experimental-colour-schemes")]
-    let (s, l) = t
-        .tog
-        .map_or((s, l), |tog| (tog.saturation, tog.lightness));
+    let (s, l) = t.tog.map_or((s, l), |tog| (tog.saturation, tog.lightness));
     let main = ys.yarn(h, s, l);
     // The accent's hue comes from wild's belly variant: the main hue, the
     // main hue lighter, warmed towards orange, or turned 28 degrees.

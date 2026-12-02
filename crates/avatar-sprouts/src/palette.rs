@@ -264,7 +264,8 @@ pub(crate) fn build_accents(
     let l = recipe_tones(p.recipe).0[1];
     // In the TOG preview scheme the body's lightness is the TOG body's.
     #[cfg(feature = "experimental-colour-schemes")]
-    let l = avatar_svg::colour_scheme::tog_colour(r.u8(161), r.u8(162)).map_or(l, |tog| tog.lightness);
+    let l =
+        avatar_svg::colour_scheme::tog_colour(r.u8(161), r.u8(162)).map_or(l, |tog| tog.lightness);
     if flowers {
         let scheme = r.pick(o + 4, &[3, 2, 2, 3, 3, 2, 2, 2, 2, 1]);
         let [mut ph, ps, pl] = [

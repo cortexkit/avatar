@@ -190,8 +190,7 @@ pub fn build_palette(g: &Genes) -> Palette {
     // that colour's hue, saturation and lightness wherever the head wears the
     // body colour, as skin or as hair (see avatar_svg::colour_scheme).
     #[cfg(feature = "experimental-colour-schemes")]
-    let tog =
-        avatar_svg::colour_scheme::tog_colour(g.raw(161, 0, 8) as u8, g.raw(162, 0, 8) as u8);
+    let tog = avatar_svg::colour_scheme::tog_colour(g.raw(161, 0, 8) as u8, g.raw(162, 0, 8) as u8);
     #[cfg(feature = "experimental-colour-schemes")]
     let (recipe, h) = tog.map_or((recipe, h), |tog| (tog.recipe, tog.hue));
     let rc = recipe_of(recipe);

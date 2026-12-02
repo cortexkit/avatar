@@ -243,9 +243,30 @@ mod tests {
     #[test]
     fn entry_reads_the_committed_table() {
         let first = tog_entry(0);
-        assert_eq!(first[0], Rgb { r: 129, g: 255, b: 38 });
-        assert_eq!(first[1], Rgb { r: 0, g: 110, b: 214 });
-        assert_eq!(first[5], Rgb { r: 159, g: 255, b: 217 });
+        assert_eq!(
+            first[0],
+            Rgb {
+                r: 129,
+                g: 255,
+                b: 38
+            }
+        );
+        assert_eq!(
+            first[1],
+            Rgb {
+                r: 0,
+                g: 110,
+                b: 214
+            }
+        );
+        assert_eq!(
+            first[5],
+            Rgb {
+                r: 159,
+                g: 255,
+                b: 217
+            }
+        );
         let tog = TogColour::from_hue_bytes(0, 31);
         assert_eq!(tog.slot, 0);
         assert_eq!(tog.body, first[1]);
@@ -257,8 +278,19 @@ mod tests {
     fn hsl_of_known_colours() {
         assert_eq!(rgb_to_hsl(Rgb { r: 255, g: 0, b: 0 }), [0.0, 100.0, 50.0]);
         assert_eq!(rgb_to_hsl(Rgb { r: 0, g: 0, b: 255 }), [240.0, 100.0, 50.0]);
-        assert_eq!(rgb_to_hsl(Rgb { r: 255, g: 255, b: 255 }), [0.0, 0.0, 100.0]);
-        let [h, s, l] = rgb_to_hsl(Rgb { r: 0, g: 110, b: 214 });
+        assert_eq!(
+            rgb_to_hsl(Rgb {
+                r: 255,
+                g: 255,
+                b: 255
+            }),
+            [0.0, 0.0, 100.0]
+        );
+        let [h, s, l] = rgb_to_hsl(Rgb {
+            r: 0,
+            g: 110,
+            b: 214,
+        });
         assert!((h - 209.158).abs() < 0.001, "{h}");
         assert!((s - 100.0).abs() < 1e-9, "{s}");
         assert!((l - 41.961).abs() < 0.001, "{l}");

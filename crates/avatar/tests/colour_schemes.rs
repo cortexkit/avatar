@@ -55,9 +55,15 @@ fn today_draws_exactly_what_render_image_draws_and_tog_draws_something_else() {
     for (name, genome) in reference_genomes() {
         for info in types() {
             for &version in info.versions {
-                let shipped =
-                    render_image(&genome, info.wire, version, Mood::Neutral, SIZE_PX, &options)
-                        .expect("a reference genome renders");
+                let shipped = render_image(
+                    &genome,
+                    info.wire,
+                    version,
+                    Mood::Neutral,
+                    SIZE_PX,
+                    &options,
+                )
+                .expect("a reference genome renders");
                 let today = render_image_with_scheme(
                     &genome,
                     info.wire,
@@ -89,14 +95,16 @@ fn today_draws_exactly_what_render_image_draws_and_tog_draws_something_else() {
                     info.wire
                 );
                 // The preview leaves nothing behind on the thread.
-                let after =
-                    render_image(&genome, info.wire, version, Mood::Neutral, SIZE_PX, &options)
-                        .expect("a reference genome renders");
-                assert!(
-                    after == shipped,
-                    "{name} {}: the scheme leaked",
-                    info.wire
-                );
+                let after = render_image(
+                    &genome,
+                    info.wire,
+                    version,
+                    Mood::Neutral,
+                    SIZE_PX,
+                    &options,
+                )
+                .expect("a reference genome renders");
+                assert!(after == shipped, "{name} {}: the scheme leaked", info.wire);
             }
         }
     }
