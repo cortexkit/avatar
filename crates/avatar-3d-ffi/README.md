@@ -24,12 +24,12 @@ a module map at the top of `Headers/`, so the nesting lets the app link both.
   may run on any thread. It makes the GPU device and pipelines, which takes
   up to about 100 ms: on the phone, call it on the render thread before
   starting the display link, never on the main thread.
-- **Commands** (`set_creatures`, `set_state`, `play`, `set_view`, `orbit`,
-  `zoom`, `resize`, `set_max_fps`, `tap`, `pause`, `resume`) and **reads**
-  (`anchors`, `events`, `frame_stats`, `memory_report`) may be called from
-  any thread at any time, also while a render call runs on another thread.
-  They never wait on a frame, the GPU, a robot being built or a lock a frame
-  holds, and are meant to return in well under 1 ms.
+- **Commands** (`set_creatures`, `set_state`, `play`, `settle`, `set_view`,
+  `orbit`, `zoom`, `resize`, `set_max_fps`, `tap`, `pause`, `resume`) and
+  **reads** (`anchors`, `events`, `frame_stats`, `memory_report`) may be
+  called from any thread at any time, also while a render call runs on
+  another thread. They never wait on a frame, the GPU, a robot being built
+  or a lock a frame holds, and are meant to return in well under 1 ms.
 - **Render calls** (`avatar_stage_render`, `avatar_stage_render_image`) run
   on one thread at a time: the host's render thread, driven by its display
   link (on the phone, a `CADisplayLink` on a dedicated thread's run loop,
@@ -64,6 +64,13 @@ a module map at the top of `Headers/`, so the nesting lets the app link both.
   as soon as no frame is in flight, with no further call. Render calls then
   return `AVATAR_STAGE_STATUS_PAUSED` until `avatar_stage_resume`, which
   rebuilds lazily: creatures reappear as they are rebuilt.
+- `avatar_stage_settle` brings a creature to rest, awake or asleep, either
+  easing into it or, with `instant` 1 for the system's Reduce Motion
+  setting, at once; an `AVATAR_EVENT_SETTLED` event reports the first frame
+  that holds the still pose. Once every creature in view has settled, the
+  host may stop its display link until its next call that changes the
+  scene: the frame after the gap advances no stage time and counts no
+  dropped frames. A later `set_state` or `play` wakes the creature.
 
 ## Statuses
 
@@ -103,11 +110,12 @@ the status.
 - Status loops: `"working"`, `"waiting"`, `"blocked"`, `"sleepy"`, or NULL
   for none. Reactions: `"hello"`, `"ask"`, `"done"`, `"blocked"`, `"poke"`.
   An unknown loop or reaction returns `INVALID_ARGUMENT`.
-- Views, backgrounds and alpha are `uint32_t` values: `AVATAR_VIEW_STAGE`
-  (one creature, with its key) and `AVATAR_VIEW_PLAZA`;
+- Views, backgrounds, alpha and rests are `uint32_t` values:
+  `AVATAR_VIEW_STAGE` (one creature, with its key) and `AVATAR_VIEW_PLAZA`;
   `AVATAR_BACKGROUND_OPAQUE` (with a red, green, blue sRGB colour) and
   `AVATAR_BACKGROUND_TRANSPARENT`; `AVATAR_ALPHA_PREMULTIPLIED` and
-  `AVATAR_ALPHA_STRAIGHT`.
+  `AVATAR_ALPHA_STRAIGHT`; `AVATAR_REST_AWAKE` and `AVATAR_REST_ASLEEP`.
+  `avatar_stage_settle`'s `instant` is 0 or 1.
 - `avatar_stage_set_creatures` takes an array of `AvatarCreatureSpec`
   (`key`, `genome` and `genome_len`, `type`, `version`). A malformed call (a
   NULL array with a nonzero count, a NULL key or type, a NULL genome with a
@@ -115,9 +123,11 @@ the status.
   `INVALID_ARGUMENT` and leaves the cast untouched. Otherwise it returns
   `OK`, and each row refused for its type, version, genome length or a
   duplicate key arrives once as an `AVATAR_EVENT_SKIPPED` event.
-- Events (`AvatarEvent`) are ready, skipped, command dropped or overflow,
-  each with the `target_time` of the frame it belongs to. Fields a kind does
-  not use are NULL or 0.
+- Events (`AvatarEvent`) are ready, skipped, command dropped, settled or
+  overflow, each with the `target_time` of the frame it belongs to. A
+  settled event carries its rest in `rest`, a field that sits where the
+  struct had padding, so every other field keeps its place. Fields a kind
+  does not use are NULL or 0.
 - `AvatarFrameStats` reports the CPU, GPU, read-back and acquire times of
   the last 120 drawn frames (count, p50, p99 and largest, in microseconds
   rounded to the nearest; 0 when the count is 0), `gpu_valid` (0 without

@@ -15,7 +15,9 @@
 //! - the status, read in the status colour table for the status lights, and
 //!   the four chest LEDs' statuses;
 //! - `lit` and `rays`, which pick the bulb's and the beacon's entries;
-//! - thrust: the hover jet's emissive scale.
+//! - thrust: the hover jet's emissive scale;
+//! - lamp, 0 to 1: the scale of the status lights' emission, 1 but while
+//!   the robot rests asleep ([`Rest::Asleep`]).
 //!
 //! The status, LEDs, `lit` and `rays` are always the face set's 2D mood's
 //! own, so they switch with the face on the same blink and every frame
@@ -24,9 +26,11 @@
 //! # Layers
 //!
 //! A pose is built from the bottom up: each mood's static posture by its
-//! blend weight, the status loop, the procedural idle, the reaction's
-//! additive tracks and its set tracks, then the floor rule
-//! ([`Actor::evaluate`]). Every number comes from the creature, its events
+//! blend weight, the status loop, the procedural idle, the asleep pose,
+//! the reaction's additive tracks and its set tracks, then the floor rule
+//! ([`Actor::evaluate`]). A robot may settle into a pose that no later
+//! time changes, awake or asleep, and wake from it ([`rest`]). Every
+//! number comes from the creature, its events
 //! and the time asked for, through the exact arithmetic operations and the
 //! portable sine and arctangent of [`avatar_svg::wild::math`], so a pose is
 //! the same bytes on every platform.
@@ -36,6 +40,7 @@ mod clip;
 mod floor;
 mod idle;
 pub mod math;
+pub mod rest;
 mod rig;
 
 pub use actor::{
@@ -44,8 +49,10 @@ pub use actor::{
 pub use clip::{sample_keys, Channel, Clip, Keys, Mode, Track, TrackPath};
 pub use floor::HAND_CLEARANCE;
 pub use idle::{
-    blink_shape, glance_at, swap_blink, Idle, IdleExtra, MotionParams, MOTION_BYTE, SWAP_LEAD,
+    blink_shape, glance_at, swap_blink, Idle, IdleExtra, MotionParams, BLINK_LENGTH, MOTION_BYTE,
+    SWAP_LEAD,
 };
+pub use rest::{Rest, ASLEEP_EASE, ASLEEP_FACE, ASLEEP_LAMP, EYES_SHUT_AFTER, RESTS, WAKE_LIFT};
 pub use rig::{
     ArmRig, BoneOffset, MoodPose, Motion, Reaction, StatusLoop, REACTIONS, STATUS_LOOPS,
 };
@@ -78,14 +85,19 @@ pub struct Pose {
     pub rays: bool,
     /// The hover jet's thrust.
     pub thrust: f64,
+    /// The scale of the status lights' emission: 1, but eased toward
+    /// [`ASLEEP_LAMP`] in the asleep pose.
+    pub lamp: f64,
 }
 
 /// A pose as canonical bytes, for hashing: the bone matrices in bone order
 /// (16 f64 each, column-major), then the face set (its index in `MOODS`),
 /// blink, glow, the status and the four LEDs (each its index in
-/// [`Status::ALL`]), `lit`, `rays`, then thrust. Integers and flags are
-/// little-endian u32 and floats little-endian f64 with −0.0 written as
-/// +0.0; a non-finite value is an error.
+/// [`Status::ALL`]), `lit`, `rays`, then thrust, then lamp only when it is
+/// not 1, so every pose of an actor that never rests keeps the bytes it
+/// had before lamp existed. Integers and flags are little-endian u32 and
+/// floats little-endian f64 with −0.0 written as +0.0; a non-finite value
+/// is an error.
 pub fn pose_bytes(pose: &Pose) -> Result<Vec<u8>, MeshError> {
     let mut out = Vec::with_capacity(pose.bones.len() * 128 + 64);
     let u32le = |out: &mut Vec<u8>, v: u32| out.extend_from_slice(&v.to_le_bytes());
@@ -118,5 +130,8 @@ pub fn pose_bytes(pose: &Pose) -> Result<Vec<u8>, MeshError> {
     u32le(&mut out, u32::from(pose.lit));
     u32le(&mut out, u32::from(pose.rays));
     f64le(&mut out, pose.thrust)?;
+    if pose.lamp != 1.0 {
+        f64le(&mut out, pose.lamp)?;
+    }
     Ok(out)
 }

@@ -6,17 +6,20 @@
 //! cargo run -p cortexkit-avatar-3d --example robot_pins [-- --write | --check]
 //! ```
 //!
-//! Standard output is the three pins files' content without their comments:
+//! Standard output is the four pins files' content without their comments:
 //! the coverage seed and prefix and one `label<TAB>sha256` line per rest
 //! mesh (see `cases.rs`), then one line per pinned pose (see `scripts.rs`),
-//! then one line per robot's stage camera (see `cases.rs`).
+//! then one line per robot's stage camera (see `cases.rs`), then one line
+//! per pinned rest pose and settle time (see `rests.rs`).
 //! Each robot's triangle count and texture bytes go to standard error.
 //! `--write` runs the coverage search and writes the pins to
-//! `vectors/robots-3d/digests.tsv`, `vectors/robots-3d/poses.tsv` and
-//! `vectors/robots-3d/cameras.tsv`, the only way those files are written.
+//! `vectors/robots-3d/digests.tsv`, `vectors/robots-3d/poses.tsv`,
+//! `vectors/robots-3d/cameras.tsv` and `vectors/robots-3d/rests.tsv`, the
+//! only way those files are written.
 //! `--check` exits non-zero unless the output equals the committed pins.
 
 mod cases;
+mod rests;
 mod scripts;
 
 use std::process::ExitCode;
@@ -43,7 +46,8 @@ fn main() -> ExitCode {
     let lines = cases::pin_lines(count);
     let poses = scripts::pose_lines();
     let cameras = cases::camera_lines(count);
-    for line in lines.iter().chain(&poses).chain(&cameras) {
+    let rest_pins = rests::rest_lines();
+    for line in lines.iter().chain(&poses).chain(&cameras).chain(&rest_pins) {
         println!("{line}");
     }
     for (label, genome) in cases::cases(count) {
@@ -61,6 +65,7 @@ fn main() -> ExitCode {
                 (cases::PINS, cases::HEADER, &lines),
                 (scripts::POSE_PINS, scripts::POSE_HEADER, &poses),
                 (cases::CAMERA_PINS, cases::CAMERA_HEADER, &cameras),
+                (rests::REST_PINS, rests::REST_HEADER, &rest_pins),
             ] {
                 let path = cases::vectors().join(file);
                 fs::create_dir_all(path.parent().expect("the pins file has a directory"))
@@ -73,7 +78,8 @@ fn main() -> ExitCode {
         "--check"
             if lines != cases::committed()
                 || poses != scripts::committed_poses()
-                || cameras != cases::committed_cameras() =>
+                || cameras != cases::committed_cameras()
+                || rest_pins != rests::committed_rests() =>
         {
             eprintln!("robot_pins: the digests differ from the committed pins");
             return ExitCode::FAILURE;

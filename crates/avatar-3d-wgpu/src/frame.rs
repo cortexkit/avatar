@@ -162,12 +162,14 @@ pub fn colour(robot: &Robot, material: usize, pose: &Pose) -> Rgb {
 }
 
 /// How much a material shows its own colour unlit in a pose: a status
-/// light [`LAMP_REST_EMISSION`] raised toward 1 by the glow, a jet's flame
-/// the thrust, anything else nothing.
+/// light [`LAMP_REST_EMISSION`] raised toward 1 by the glow, then scaled by
+/// the pose's lamp (dimmed in the asleep pose), a jet's flame the thrust,
+/// anything else nothing.
 pub fn emission(robot: &Robot, material: usize, pose: &Pose) -> f64 {
     match robot.materials[material].emission {
         Emission::Status { .. } => {
-            LAMP_REST_EMISSION + (1.0 - LAMP_REST_EMISSION) * pose.glow.clamp(0.0, 1.0)
+            (LAMP_REST_EMISSION + (1.0 - LAMP_REST_EMISSION) * pose.glow.clamp(0.0, 1.0))
+                * pose.lamp.clamp(0.0, 1.0)
         }
         Emission::Thrust => pose.thrust.clamp(0.0, 1.0),
         _ => 0.0,
@@ -245,5 +247,45 @@ pub fn shadow_within(robot: &Robot, pose: &Pose, bounds: &[[f64; 3]; 2]) -> Shad
         ],
         radii: [rx * scale, rz * scale],
         opacity: base * (1.0 - 0.8 * k),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use avatar_3d::motion::{Actor, Rest, ASLEEP_LAMP};
+    use avatar_3d::robot::{build_with, BuildOptions};
+    use avatar_small_robots::{Mood, GENOME_LEN};
+
+    use super::*;
+
+    #[test]
+    fn the_lamp_dims_the_status_lights_alone() {
+        let robot = (0..=u8::MAX)
+            .map(|b| build_with(&[b; GENOME_LEN], BuildOptions::untextured()))
+            .find(|r| {
+                r.materials
+                    .iter()
+                    .any(|m| matches!(m.emission, Emission::Status { .. }))
+            })
+            .expect("a robot with a status light");
+        let mut actor = Actor::new(&robot, Mood::Neutral).without_idle();
+        let awake = actor.evaluate(0.0);
+        actor.settle_instantly(1.0, Rest::Asleep);
+        let asleep = actor.evaluate(1.0);
+        assert_eq!(awake.lamp, 1.0);
+        assert_eq!(asleep.lamp, ASLEEP_LAMP);
+        for (i, m) in robot.materials.iter().enumerate() {
+            let (open, dim) = (emission(&robot, i, &awake), emission(&robot, i, &asleep));
+            match m.emission {
+                Emission::Status { .. } => {
+                    assert_eq!(open, LAMP_REST_EMISSION, "{}", m.name);
+                    assert_eq!(dim, LAMP_REST_EMISSION * ASLEEP_LAMP, "{}", m.name);
+                }
+                // The jet follows the thrust, which the asleep pose turns
+                // down by its own rule.
+                Emission::Thrust => {}
+                _ => assert_eq!((open, dim), (0.0, 0.0), "{}", m.name),
+            }
+        }
     }
 }

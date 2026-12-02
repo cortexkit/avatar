@@ -136,6 +136,7 @@ fn a_full_event_queue_reports_an_overflow_first() {
             reason: 0,
             command: 0,
             dropped: extra as u32,
+            rest: 0,
             time: 0.0,
         }
     );

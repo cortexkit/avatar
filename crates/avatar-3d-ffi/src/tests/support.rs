@@ -93,6 +93,7 @@ pub struct Ev {
     pub reason: u32,
     pub command: u32,
     pub dropped: u32,
+    pub rest: u32,
     pub time: f64,
 }
 
@@ -206,6 +207,7 @@ impl Fixture {
                 reason: e.reason,
                 command: e.command,
                 dropped: e.dropped,
+                rest: e.rest,
                 time: e.time,
             })
             .collect();

@@ -28,10 +28,11 @@
 #       Run the 3D robots' pins example (crates/avatar-3d, robot_pins) on
 #       the same three platforms. Each prints the labelled SHA-256 digests
 #       of the robots' rest meshes and of their poses in the motion scripts,
-#       then the exact bits of each robot's stage camera; the output must be
-#       identical on every platform and equal to the committed
-#       vectors/robots-3d/digests.tsv, poses.tsv and cameras.tsv, in that
-#       order. The digests leave out texture pixels, which come from the
+#       then the exact bits of each robot's stage camera, then the digests
+#       of their poses in the rest scripts and the bits of each settle time;
+#       the output must be identical on every platform and equal to the
+#       committed vectors/robots-3d/digests.tsv, poses.tsv, cameras.tsv and
+#       rests.tsv, in that order. The digests leave out texture pixels, which come from the
 #       rasterizer, so they are exact everywhere.
 set -euo pipefail
 usage() {
@@ -88,9 +89,9 @@ CARGO_TARGET_DIR="$root/target/wild-cross-platform"
 export CARGO_TARGET_DIR
 
 if [[ $mode == robots-3d ]]; then
-    # The example writes both pins files' lines to standard output, rest
-    # meshes then poses, and each robot's triangle count and texture bytes
-    # to standard error.
+    # The example writes every pins file's lines to standard output, rest
+    # meshes, poses, cameras, then rest poses, and each robot's triangle
+    # count and texture bytes to standard error.
     host="macos-$(uname -m)"
     mkdir "$run/$host"
     cargo run --locked -j 4 -p cortexkit-avatar-3d --example robot_pins \
@@ -111,7 +112,8 @@ if [[ $mode == robots-3d ]]; then
                     --example robot_pins >/out/robots-3d.tsv 2>/out/robots-3d.stats
             ' bash "$arch"
     done
-    cat vectors/robots-3d/digests.tsv vectors/robots-3d/poses.tsv vectors/robots-3d/cameras.tsv | grep -v '^#' >"$run/committed.tsv"
+    cat vectors/robots-3d/digests.tsv vectors/robots-3d/poses.tsv vectors/robots-3d/cameras.tsv \
+        vectors/robots-3d/rests.tsv | grep -v '^#' >"$run/committed.tsv"
     status=0
     for platform in "$host" linux-arm64 linux-amd64; do
         if cmp -s "$run/committed.tsv" "$run/$platform/robots-3d.tsv"; then

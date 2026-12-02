@@ -24,12 +24,13 @@ import QuartzCore
 ///   pipelines, which takes up to about 100 ms, so on the phone make it on
 ///   the render thread before starting the display link, never on the main
 ///   thread.
-/// - Commands (`setCreatures`, `setState`, `play`, `setView`, `orbit`,
-///   `zoom`, `resize`, `setMaxFps`, `tap`, `pause`, `resume`) and reads
-///   (`anchors`, `events`, `frameStats`, `memoryReport`) may be called from
-///   any thread at any time, also while a render call runs on another
-///   thread. They never wait on a frame, the GPU, a robot being built or a
-///   lock a frame holds; each is meant to return in well under 1 ms.
+/// - Commands (`setCreatures`, `setState`, `play`, `settle`, `setView`,
+///   `orbit`, `zoom`, `resize`, `setMaxFps`, `tap`, `pause`, `resume`) and
+///   reads (`anchors`, `events`, `frameStats`, `memoryReport`) may be
+///   called from any thread at any time, also while a render call runs on
+///   another thread. They never wait on a frame, the GPU, a robot being
+///   built or a lock a frame holds; each is meant to return in well under
+///   1 ms.
 /// - Render calls (`render`, `renderImage`) run on one thread at a time:
 ///   the host's render thread, driven by its display link (on the phone, a
 ///   `CADisplayLink` on a dedicated thread's run loop, which also handles
@@ -218,6 +219,32 @@ public final class Stage: @unchecked Sendable {
     public func play(key: String, reaction: Reaction) throws {
         try refuseNul(key)
         try checkStageStatus(avatar_stage_play(handle, key, reaction.rawValue))
+    }
+
+    /// Settles a creature into `rest`, so it comes to hold a pose that no
+    /// later frame changes and the host can stop drawing it. A reaction
+    /// playing finishes first; then the status loop and the idle motion
+    /// fade out and the robot eases into its rest. With `instantly`, for
+    /// the system's Reduce Motion setting, the next frame draws the still
+    /// pose of the creature's latest mood without a status loop at once: no
+    /// blend, no fade, and the face switched without a blink; typically
+    /// after `setState(key:mood:statusLoop: nil)`. When the face it rests
+    /// with (the mood's awake, the neutral face asleep) is not on the GPU
+    /// yet, the settle is held as `setState`'s mood is.
+    /// `StageEvent.settled` follows once the pose is still. A later
+    /// `setState` or `play` wakes the creature, easing back from the still
+    /// pose. For a key in the cast whose robot is not built yet, the robot
+    /// starts in the rest; for a key not in the cast the call is dropped
+    /// and reported as `StageEvent.commandDropped`. Throws
+    /// `invalidArgument` for a key holding a NUL byte.
+    public func settle(_ key: String, rest: Rest, instantly: Bool = false) throws {
+        try refuseNul(key)
+        let cRest: UInt32
+        switch rest {
+        case .awake: cRest = UInt32(AVATAR_REST_AWAKE)
+        case .asleep: cRest = UInt32(AVATAR_REST_ASLEEP)
+        }
+        try checkStageStatus(avatar_stage_settle(handle, key, cRest, instantly ? 1 : 0))
     }
 
     /// Shows one creature alone or the whole cast (see `StageView`). Orbit
@@ -452,9 +479,18 @@ public final class Stage: @unchecked Sendable {
             switch event.command {
             case UInt32(AVATAR_COMMAND_SET_STATE): command = .setState
             case UInt32(AVATAR_COMMAND_PLAY): command = .play
+            case UInt32(AVATAR_COMMAND_SETTLE): command = .settle
             default: throw StageError.invalidResponse
             }
             return .commandDropped(key: key, command: command, time: event.time)
+        case UInt32(AVATAR_EVENT_SETTLED):
+            let rest: Rest
+            switch event.rest {
+            case UInt32(AVATAR_REST_AWAKE): rest = .awake
+            case UInt32(AVATAR_REST_ASLEEP): rest = .asleep
+            default: throw StageError.invalidResponse
+            }
+            return .settled(key: key, rest: rest, time: event.time)
         default:
             throw StageError.invalidResponse
         }

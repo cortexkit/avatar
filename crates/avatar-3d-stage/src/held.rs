@@ -1,15 +1,15 @@
 //! Face commands held until their face set can be drawn.
 //!
-//! A `set_state` that changes the mood, or a `play` whose reaction shows a
-//! face, needs a face set. When that set is not resident yet, the command
-//! waits here instead of reaching the actor, so the face it asks for never
-//! has to be drawn before it exists. Each key keeps the host's order: once
-//! a key has a command waiting, every later `set_state` or `play` for it
-//! waits behind.
+//! A `set_state` that changes the mood, a `play` whose reaction shows a
+//! face, or an instant settle, needs a face set. When that set is not
+//! resident yet, the command waits here instead of reaching the actor, so
+//! the face it asks for never has to be drawn before it exists. Each key
+//! keeps the host's order: once a key has a command waiting, every later
+//! `set_state`, `play` or settle for it waits behind.
 
 use std::collections::VecDeque;
 
-use avatar_3d::motion::{ActorState, Reaction, StatusLoop};
+use avatar_3d::motion::{ActorState, Reaction, Rest, StatusLoop, ASLEEP_FACE};
 use avatar_3d::robot::Robot;
 use avatar_small_robots::Mood;
 
@@ -23,12 +23,20 @@ pub(crate) enum FaceCommand {
         status_loop: Option<StatusLoop>,
     },
     Play(Reaction),
+    /// A settle into `rest`; an instant one draws at once the face it rests
+    /// with: [`ASLEEP_FACE`] asleep, else `mood`, the latest mood the host
+    /// asked for before it.
+    Settle {
+        rest: Rest,
+        instant: bool,
+        mood: Mood,
+    },
 }
 
 impl FaceCommand {
     /// The face set the command needs on `robot` driven by `actor`: the
     /// new mood's for a mood change, the reaction's face for a reaction
-    /// that shows one, else none.
+    /// that shows one, the face an instant settle rests with, else none.
     pub fn needs(&self, robot: &Robot, actor: &ActorState) -> Option<Mood> {
         match *self {
             Self::SetState { mood, .. } => {
@@ -39,24 +47,43 @@ impl FaceCommand {
                 (mood != current).then_some(mood)
             }
             Self::Play(reaction) => robot.motion.reaction(reaction).face,
+            Self::Settle {
+                rest: Rest::Asleep,
+                instant: true,
+                ..
+            } => Some(ASLEEP_FACE),
+            Self::Settle { instant, mood, .. } => instant.then_some(mood),
         }
     }
 
-    /// Gives the command to the actor at `t`.
-    pub fn apply(&self, actor: &mut ActorState, t: f64) {
+    /// Gives the command to the actor at `t`. A `set_state` or `play`
+    /// wakes a resting actor first.
+    pub fn apply(&self, robot: &Robot, actor: &mut ActorState, t: f64) {
         match *self {
             Self::SetState { mood, status_loop } => {
+                actor.wake(t);
                 actor.set_mood(t, mood);
                 actor.set_loop(t, status_loop);
             }
-            Self::Play(reaction) => actor.play(t, reaction),
+            Self::Play(reaction) => {
+                actor.wake(t);
+                actor.play(t, reaction);
+            }
+            Self::Settle {
+                rest,
+                instant: true,
+                ..
+            } => actor.settle_instantly(t, rest),
+            Self::Settle { rest, .. } => actor.settle(robot, t, rest),
         }
     }
 
     fn same_kind(&self, other: &Self) -> bool {
         matches!(
             (self, other),
-            (Self::SetState { .. }, Self::SetState { .. }) | (Self::Play(_), Self::Play(_))
+            (Self::SetState { .. }, Self::SetState { .. })
+                | (Self::Play(_), Self::Play(_))
+                | (Self::Settle { .. }, Self::Settle { .. })
         )
     }
 }

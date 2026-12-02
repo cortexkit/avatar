@@ -165,6 +165,18 @@ public enum DroppedCommand: Equatable, Sendable {
     case setState
     /// `play` for a key not in the cast or whose robot is not built yet.
     case play
+    /// `settle` for a key not in the cast.
+    case settle
+}
+
+/// How a settled creature rests (`Stage.settle`).
+public enum Rest: Equatable, Sendable {
+    /// Still in its mood's posture, with the eyes open.
+    case awake
+    /// Asleep: the neutral face with its eyes shut, whatever the mood, the
+    /// head dropped, the arms slack and the lights dimmed. The mood's own
+    /// face comes back on waking.
+    case asleep
 }
 
 /// Something the host should know, delivered once by `Stage.events()`.
@@ -175,8 +187,15 @@ public enum StageEvent: Equatable, Sendable {
     case ready(key: String, time: Double)
     /// A `setCreatures` row was skipped and is not drawn.
     case skipped(key: String, reason: SkipReason, time: Double)
-    /// A `setState` or `play` was dropped.
+    /// A `setState`, `play` or `settle` was dropped.
     case commandDropped(key: String, command: DroppedCommand, time: Double)
+    /// The key's robot holds its rest: no later frame draws it otherwise
+    /// until a `setState` or `play` wakes it. Once per `settle`, at the
+    /// first frame that draws the still pose, and again when a robot
+    /// rebuilt for the key first holds its rest. Once every creature in
+    /// view has settled, the host may stop its display link until its next
+    /// call that changes the scene.
+    case settled(key: String, rest: Rest, time: Double)
     /// More than 256 events waited, and this many of the oldest were
     /// dropped. It comes first in the batch after the drop.
     case overflow(dropped: UInt32)

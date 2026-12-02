@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use arc_swap::ArcSwap;
-use avatar_3d::motion::{ActorState, Pose, Reaction, StatusLoop};
+use avatar_3d::motion::{ActorState, Pose, Reaction, Rest, StatusLoop, ASLEEP_FACE};
 use avatar_3d::robot::Robot;
 use avatar_3d_wgpu::view::View;
 use avatar_small_robots::{Mood, GENOME_LEN};
@@ -62,6 +62,11 @@ pub(crate) enum SceneCommand {
     Play {
         key: String,
         reaction: Reaction,
+    },
+    Settle {
+        key: String,
+        rest: Rest,
+        instant: bool,
     },
     SetView(StageView),
     /// Finite angles in degrees.
@@ -116,6 +121,10 @@ struct Creature<G> {
     /// appears starts in.
     mood: Mood,
     status_loop: Option<StatusLoop>,
+    /// The latest rest asked for since the latest `set_state` or `play`
+    /// taken, with whether it was instant. A robot that appears starts in
+    /// it at once.
+    rest: Option<(Rest, bool)>,
     /// The generation of the latest build asked for the current spec, or
     /// `None` when a build is still to be asked for.
     wanted: Option<u64>,
@@ -133,12 +142,22 @@ struct Creature<G> {
 }
 
 impl<G> Creature<G> {
+    /// The face set a robot that appears for the key first shows: its
+    /// latest mood's, or [`ASLEEP_FACE`] while the key rests asleep.
+    fn face(&self) -> Mood {
+        match self.rest {
+            Some((Rest::Asleep, _)) => ASLEEP_FACE,
+            _ => self.mood,
+        }
+    }
+
     /// A key first listed, whose first build is rasterized at `edge`.
     fn new(genome: Arc<[u8; GENOME_LEN]>, edge: u32) -> Self {
         Self {
             genome,
             mood: Mood::Neutral,
             status_loop: None,
+            rest: None,
             wanted: None,
             cancel: None,
             edge,
@@ -206,6 +225,21 @@ struct Shown<G> {
     /// Whether a successful frame has shown this generation, and so its
     /// `Ready` event has gone out.
     announced: bool,
+    /// How many settles the actor has taken, and how many of them a
+    /// `Settled` event has gone out for: at most the latest, once its pose
+    /// holds still.
+    settles: u64,
+    settles_announced: u64,
+}
+
+impl<G> Shown<G> {
+    /// Gives `command` to the actor at `t`, counting a settle.
+    fn give(&mut self, command: FaceCommand, t: f64) {
+        command.apply(&self.body.robot, &mut self.actor, t);
+        if matches!(command, FaceCommand::Settle { .. }) {
+            self.settles += 1;
+        }
+    }
 }
 
 /// Gives a robot back to the renderer and cancels its queued work.
@@ -399,13 +433,21 @@ impl<R: Renderer> Core<R> {
                 .expect("drawn keys are shown");
             let robot = &shown.body.robot;
             let pose = shown.actor.evaluate(robot, t);
-            if shown.body.faces.choose(&pose, t) {
+            if shown.actor.instant_at(t) {
+                // Resting after an instant settle: no blink comes to hide
+                // a face switch under, so it shows at once.
+                shown.body.faces.snap(&pose, t);
+            } else if shown.body.faces.choose(&pose, t) {
                 self.late_face_switches += 1;
             }
             let posed_face = pose.face;
             poses.push((as_drawn(robot, pose, shown.body.faces.drawn()), posed_face));
         }
         self.look_after(&drawn, &offsets, &poses, view.as_ref(), t);
+        let (settled, at_rest) = self.holding_still(&drawn, &poses, t);
+        if at_rest {
+            self.clock.rest();
+        }
 
         let bodies: Vec<&Body<R::Robot>> = drawn
             .iter()
@@ -492,7 +534,7 @@ impl<R: Renderer> Core<R> {
             acquire: acquire.map(|wait| wait.as_secs_f64()),
             readback,
         };
-        self.succeeded(shared, &drawn, tick, timings, target_time);
+        self.succeeded(shared, &drawn, &settled, tick, timings, target_time);
         Ok(image)
     }
 
@@ -591,6 +633,15 @@ impl<R: Renderer> Core<R> {
                     let command = FaceCommand::Play(reaction);
                     self.face_command(shared, key, command, t, target_time);
                 }
+                SceneCommand::Settle { key, rest, instant } => {
+                    // The mood is the key's latest, filled in below.
+                    let command = FaceCommand::Settle {
+                        rest,
+                        instant,
+                        mood: Mood::Neutral,
+                    };
+                    self.face_command(shared, key, command, t, target_time);
+                }
                 SceneCommand::SetView(view) => self.view = view,
                 SceneCommand::Orbit { yaw, pitch } => self.orbit.turn(yaw, pitch),
                 SceneCommand::Zoom(zoom) => self.orbit.zoom(zoom),
@@ -598,14 +649,14 @@ impl<R: Renderer> Core<R> {
         }
     }
 
-    /// Gives a `set_state` or `play` to the key's actor at `t`, or holds it
-    /// while the face set it needs is not drawable or an earlier command of
-    /// the key waits; a held command's set is asked for at once.
+    /// Gives a `set_state`, `play` or settle to the key's actor at `t`, or
+    /// holds it while the face set it needs is not drawable or an earlier
+    /// command of the key waits; a held command's set is asked for at once.
     ///
-    /// A key not shown yet keeps a `set_state` for the robot that appears
-    /// and drops a `play`, unless commands of the key wait from before a
-    /// pause or a lost device, which it then waits behind. A key not in the
-    /// cast drops both. Dropped commands are reported.
+    /// A key not shown yet keeps a `set_state` and a settle for the robot
+    /// that appears and drops a `play`, unless commands of the key wait
+    /// from before a pause or a lost device, which it then waits behind. A
+    /// key not in the cast drops all three. Dropped commands are reported.
     fn face_command(
         &mut self,
         shared: &Shared,
@@ -617,6 +668,7 @@ impl<R: Renderer> Core<R> {
         let kind = match command {
             FaceCommand::SetState { .. } => CommandKind::SetState,
             FaceCommand::Play(_) => CommandKind::Play,
+            FaceCommand::Settle { .. } => CommandKind::Settle,
         };
         let Some(creature) = self.creatures.get_mut(&key) else {
             shared.events.push(Event::CommandDropped {
@@ -626,13 +678,31 @@ impl<R: Renderer> Core<R> {
             });
             return;
         };
-        if let FaceCommand::SetState { mood, status_loop } = command {
-            // The robot that appears next starts in the latest state.
-            creature.mood = mood;
-            creature.status_loop = status_loop;
-        }
+        // The robot that appears next starts in the latest state and rest.
+        let command = match command {
+            FaceCommand::SetState { mood, status_loop } => {
+                creature.mood = mood;
+                creature.status_loop = status_loop;
+                creature.rest = None;
+                command
+            }
+            FaceCommand::Settle { rest, instant, .. } => {
+                creature.rest = Some((rest, instant));
+                // An instant settle draws the face of the latest mood the
+                // host asked for before it.
+                FaceCommand::Settle {
+                    rest,
+                    instant,
+                    mood: creature.mood,
+                }
+            }
+            FaceCommand::Play(_) => command,
+        };
         let Some(shown) = &mut creature.shown else {
             if !creature.held.is_empty() {
+                if matches!(command, FaceCommand::Play(_)) {
+                    creature.rest = None;
+                }
                 creature.held.hold(command, t);
                 self.held_face_commands += 1;
             } else if matches!(command, FaceCommand::Play(_)) {
@@ -644,13 +714,16 @@ impl<R: Renderer> Core<R> {
             }
             return;
         };
+        if matches!(command, FaceCommand::Play(_)) {
+            creature.rest = None;
+        }
         let needs = command.needs(&shown.body.robot, &shown.actor);
         let drawable = match needs {
             Some(mood) => shown.body.faces.drawable(mood),
             None => true,
         };
         if creature.held.is_empty() && drawable {
-            command.apply(&mut shown.actor, t);
+            shown.give(command, t);
             return;
         }
         creature.held.hold(command, t);
@@ -734,7 +807,7 @@ impl<R: Renderer> Core<R> {
                 genome: Arc::clone(&creature.genome),
                 texture_px: creature.edge,
                 task: Work::Build {
-                    mood: creature.mood,
+                    mood: creature.face(),
                 },
                 cancelled: cancel,
             });
@@ -770,7 +843,7 @@ impl<R: Renderer> Core<R> {
             creature.cancel = None;
             // Read before the upload takes the pixels.
             let edge = robot.textures.first().map_or(built.texture_px, |t| t.px);
-            let faces = Faces::new(&robot, edge, creature.mood, t);
+            let faces = Faces::new(&robot, edge, creature.face(), t);
             match self
                 .renderer
                 .upload(&built.key, built.generation, &mut robot)
@@ -804,8 +877,9 @@ impl<R: Renderer> Core<R> {
     /// waiting to take over, unless it has it or it is on its way.
     fn ask_for_landed(&mut self, t: f64) {
         for (key, creature) in &mut self.creatures {
+            let face = creature.face();
             if let Some(landed) = &mut creature.landed {
-                let asks = landed.faces.asks(&[creature.mood], t);
+                let asks = landed.faces.asks(&[face], t);
                 landed.ask(&self.builds, key, asks);
             }
         }
@@ -846,7 +920,8 @@ impl<R: Renderer> Core<R> {
 
     /// Lets each landed robot take over its key once the face set of the
     /// key's latest mood is drawable, with an actor in that mood and the
-    /// key's status loop, so it first draws the latest mood's face. In the
+    /// key's status loop, or at once in the key's latest rest, so it first
+    /// draws the latest mood's face. In the
     /// plaza it also waits for the installed layout to place it, so the
     /// robot it replaces keeps drawing at its own place until then.
     fn take_over(&mut self, t: f64) {
@@ -857,21 +932,33 @@ impl<R: Renderer> Core<R> {
                 .get_mut(key)
                 .expect("every listed key has a creature");
             if !creature.landed.as_ref().is_some_and(|l| {
-                l.faces.drawable(creature.mood)
+                l.faces.drawable(creature.face())
                     && (!plaza || self.layouts.place(key, l.generation).is_some())
             }) {
                 continue;
             }
             let mut body = creature.landed.take().expect("checked above");
             let mut actor = ActorState::new(&body.robot, creature.mood);
-            if creature.status_loop.is_some() {
-                actor.set_loop(t, creature.status_loop);
+            let mut settles = 0;
+            match creature.rest {
+                // A robot rebuilt at rest, or listed after a settle, shows
+                // the rest at once.
+                Some((rest, _)) => {
+                    actor.settle_instantly(t, rest);
+                    settles = 1;
+                }
+                None if creature.status_loop.is_some() => {
+                    actor.set_loop(t, creature.status_loop);
+                }
+                None => {}
             }
-            body.faces.show(creature.mood, t);
+            body.faces.show(creature.face(), t);
             let shown = Shown {
                 body,
                 actor,
                 announced: false,
+                settles,
+                settles_announced: 0,
             };
             if let Some(old) = creature.shown.replace(shown) {
                 retire(&mut self.renderer, old.body);
@@ -896,7 +983,7 @@ impl<R: Renderer> Core<R> {
                     None => true,
                 });
             for command in due {
-                command.apply(&mut shown.actor, t);
+                shown.give(command, t);
             }
         }
     }
@@ -929,6 +1016,11 @@ impl<R: Renderer> Core<R> {
                 None => shown.actor.face(robot, t),
             };
             let mut needed = vec![shown.body.faces.drawn(), face];
+            if shown.actor.rest() == Some(Rest::Asleep) {
+                // The face it wakes into stays ready while it sleeps, so
+                // the wake can swap it in while the eyes are still shut.
+                needed.push(shown.actor.face_awake(robot, t));
+            }
             needed.extend(
                 shown
                     .actor
@@ -1005,7 +1097,7 @@ impl<R: Renderer> Core<R> {
             let landed = creature
                 .landed
                 .as_ref()
-                .filter(|l| l.faces.drawable(creature.mood));
+                .filter(|l| l.faces.drawable(creature.face()));
             for body in shown.into_iter().chain(landed) {
                 out.push((key.clone(), body.generation, Arc::clone(&body.robot)));
             }
@@ -1041,12 +1133,14 @@ impl<R: Renderer> Core<R> {
     }
 
     /// Publishes a frame that was presented or read back: its timings and
-    /// dropped frames, the snapshot, and `Ready` for each robot it showed
-    /// for the first time.
+    /// dropped frames, the snapshot, `Ready` for each robot it showed for
+    /// the first time, then `Settled` for each robot `settled` names (its
+    /// key, rest and settle count) whose latest settle it first drew still.
     fn succeeded(
         &mut self,
         shared: &Shared,
         drawn: &[String],
+        settled: &[(String, Rest, u64)],
         tick: Tick,
         timings: Timings,
         target_time: f64,
@@ -1077,6 +1171,78 @@ impl<R: Renderer> Core<R> {
                 });
             }
         }
+        for (key, rest, settles) in settled {
+            let shown = self
+                .creatures
+                .get_mut(key)
+                .and_then(|c| c.shown.as_mut())
+                .expect("settled keys are shown");
+            shown.settles_announced = *settles;
+            shared.events.push(Event::Settled {
+                key: key.clone(),
+                rest: *rest,
+                time: target_time,
+            });
+        }
+    }
+
+    /// After the drawn frame at `t` has chosen its faces and aimed its
+    /// edges: the robots of `drawn` (with their `poses` and the faces the
+    /// poses ask for) whose latest settle this frame first draws still,
+    /// with the rest and settle count to announce if the frame is shown,
+    /// and whether everything in view holds still, so no time passes until
+    /// the next frame.
+    ///
+    /// A robot holds still when its actor's pose no longer changes at `t`,
+    /// its drawn face is the one the pose asks for, its layers are steady,
+    /// it has no held command, and no new build of its key is on its way or
+    /// waiting to take over. Everything in view holds still when the frame
+    /// draws at least one robot, every key the view shows (each key of the
+    /// cast in the plaza, the staged key alone otherwise) is drawn and holds
+    /// still, and in the plaza no layout job runs or is due. A view with
+    /// nothing in it never counts as at rest, so its time runs as before.
+    fn holding_still(
+        &self,
+        drawn: &[String],
+        poses: &[(Pose, Mood)],
+        t: f64,
+    ) -> (Vec<(String, Rest, u64)>, bool) {
+        let mut settled = Vec::new();
+        let mut all = true;
+        for (key, (_, posed_face)) in drawn.iter().zip(poses) {
+            let creature = &self.creatures[key];
+            let shown = creature.shown.as_ref().expect("drawn keys are shown");
+            let still = shown
+                .actor
+                .settled_at(&shown.body.robot)
+                .is_some_and(|at| at <= t)
+                && shown.body.faces.drawn() == *posed_face
+                && shown.body.faces.steady()
+                && creature.held.is_empty()
+                && creature.landed.is_none()
+                && creature.wanted == Some(shown.body.generation);
+            if !still {
+                all = false;
+            } else if shown.settles != shown.settles_announced {
+                let rest = shown.actor.rest().expect("a settled actor rests");
+                settled.push((key.clone(), rest, shown.settles));
+            }
+        }
+        let in_view = match &self.view {
+            StageView::Plaza => {
+                let eligible: Vec<(String, u64)> = self
+                    .eligible()
+                    .into_iter()
+                    .map(|(key, generation, _)| (key, generation))
+                    .collect();
+                drawn.len() == self.order.len()
+                    && self
+                        .layouts
+                        .steady(self.width_px, self.height_px, &eligible)
+            }
+            StageView::Stage { key } => drawn.iter().any(|k| k == key),
+        };
+        (settled, all && in_view && !drawn.is_empty())
     }
 
     /// Records what the renderer holds now, and the texture pixels the

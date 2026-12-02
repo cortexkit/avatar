@@ -4,18 +4,21 @@
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
 
+use avatar_3d::motion::Rest;
 use avatar_3d_stage::ANCHOR_NAMES;
 use avatar_3d_stage::{
     CommandKind, Event, FrameStats, MemoryReport, ScreenAnchor, Series, SkipReason,
 };
 
 use crate::quietly;
+use crate::values::{REST_ASLEEP, REST_AWAKE};
 
 /// `AVATAR_EVENT_*`: what an [`AvatarEvent`] reports.
 pub(crate) const EVENT_READY: u32 = 1;
 pub(crate) const EVENT_SKIPPED: u32 = 2;
 pub(crate) const EVENT_COMMAND_DROPPED: u32 = 3;
 pub(crate) const EVENT_OVERFLOW: u32 = 4;
+pub(crate) const EVENT_SETTLED: u32 = 5;
 
 /// `AVATAR_SKIP_*`: why a row of `avatar_stage_set_creatures` was skipped.
 pub(crate) const SKIP_UNKNOWN_TYPE: u32 = 1;
@@ -26,6 +29,7 @@ pub(crate) const SKIP_DUPLICATE_KEY: u32 = 4;
 /// `AVATAR_COMMAND_*`: which command was dropped.
 pub(crate) const COMMAND_SET_STATE: u32 = 1;
 pub(crate) const COMMAND_PLAY: u32 = 2;
+pub(crate) const COMMAND_SETTLE: u32 = 3;
 
 /// One row of `avatar_stage_set_creatures`, as the caller passes it.
 #[repr(C)]
@@ -75,6 +79,9 @@ pub struct AvatarEvent {
     pub command: u32,
     /// How many events an overflow dropped, at most `u32::MAX`.
     pub dropped: u32,
+    /// `AVATAR_REST_*`, for a settled robot; 0 otherwise. It sits where
+    /// the struct had padding, so every other field keeps its place.
+    pub rest: u32,
     /// The `target_time` of the frame the event belongs to; 0 for an
     /// overflow.
     pub time: f64,
@@ -145,6 +152,7 @@ const _: () = {
     assert!(size_of::<AvatarCreatureSpec>() == 40);
     assert!(size_of::<AvatarAnchor>() == 32);
     assert!(size_of::<AvatarEvent>() == 40);
+    assert!(offset_of!(AvatarEvent, rest) == 28);
     assert!(offset_of!(AvatarEvent, time) == 32);
     assert!(size_of::<AvatarFrameStats>() == 160);
     assert!(offset_of!(AvatarFrameStats, gpu_memory_bytes) == 120);
@@ -211,39 +219,67 @@ pub(crate) fn anchor_array(anchors: &[ScreenAnchor]) -> (*mut AvatarAnchor, usiz
     )
 }
 
+/// One event's fields as C reads them, its key not yet handed out.
+struct Row {
+    kind: u32,
+    key: Option<CString>,
+    reason: u32,
+    command: u32,
+    dropped: u32,
+    rest: u32,
+    time: f64,
+}
+
+impl Row {
+    /// A row of `kind` for `key` at `time`, its other fields 0.
+    fn new(kind: u32, key: Option<&str>, time: f64) -> Self {
+        Self {
+            kind,
+            key: key.map(c_key),
+            reason: 0,
+            command: 0,
+            dropped: 0,
+            rest: 0,
+            time,
+        }
+    }
+}
+
 /// An event as C reads it, with its key not yet handed out; `None` for an
 /// event kind this boundary does not know, which is left out rather than
 /// reported as another kind.
-fn event_row(event: &Event) -> Option<(u32, Option<CString>, u32, u32, u32, f64)> {
+fn event_row(event: &Event) -> Option<Row> {
     Some(match event {
-        Event::Ready { key, time } => (EVENT_READY, Some(c_key(key)), 0, 0, 0, *time),
-        Event::Skipped { key, reason, time } => {
-            let reason = match reason {
+        Event::Ready { key, time } => Row::new(EVENT_READY, Some(key), *time),
+        Event::Skipped { key, reason, time } => Row {
+            reason: match reason {
                 SkipReason::UnknownType => SKIP_UNKNOWN_TYPE,
                 SkipReason::UnknownVersion => SKIP_UNKNOWN_VERSION,
                 SkipReason::GenomeLength => SKIP_GENOME_LENGTH,
                 SkipReason::DuplicateKey => SKIP_DUPLICATE_KEY,
-            };
-            (EVENT_SKIPPED, Some(c_key(key)), reason, 0, 0, *time)
-        }
-        Event::CommandDropped { key, command, time } => {
-            let command = match command {
+            },
+            ..Row::new(EVENT_SKIPPED, Some(key), *time)
+        },
+        Event::CommandDropped { key, command, time } => Row {
+            command: match command {
                 CommandKind::SetState => COMMAND_SET_STATE,
                 CommandKind::Play => COMMAND_PLAY,
-            };
-            (
-                EVENT_COMMAND_DROPPED,
-                Some(c_key(key)),
-                0,
-                command,
-                0,
-                *time,
-            )
-        }
-        Event::Overflow { dropped } => {
-            let dropped = u32::try_from(*dropped).unwrap_or(u32::MAX);
-            (EVENT_OVERFLOW, None, 0, 0, dropped, 0.0)
-        }
+                CommandKind::Settle => COMMAND_SETTLE,
+            },
+            ..Row::new(EVENT_COMMAND_DROPPED, Some(key), *time)
+        },
+        Event::Overflow { dropped } => Row {
+            dropped: u32::try_from(*dropped).unwrap_or(u32::MAX),
+            ..Row::new(EVENT_OVERFLOW, None, 0.0)
+        },
+        Event::Settled { key, rest, time } => Row {
+            rest: match rest {
+                Rest::Awake => REST_AWAKE,
+                Rest::Asleep => REST_ASLEEP,
+                _ => return None,
+            },
+            ..Row::new(EVENT_SETTLED, Some(key), *time)
+        },
         _ => return None,
     })
 }
@@ -252,16 +288,17 @@ fn event_row(event: &Event) -> Option<(u32, Option<CString>, u32, u32, u32, f64)
 pub(crate) fn event_array(events: &[Event]) -> (*mut AvatarEvent, usize) {
     // Every key is made before any is handed out, so a panic here leaks
     // nothing.
-    let rows: Vec<_> = events.iter().filter_map(event_row).collect();
+    let rows: Vec<Row> = events.iter().filter_map(event_row).collect();
     into_raw_array(
         rows.into_iter()
-            .map(|(kind, key, reason, command, dropped, time)| AvatarEvent {
-                kind,
-                key: key.map_or(ptr::null_mut(), CString::into_raw),
-                reason,
-                command,
-                dropped,
-                time,
+            .map(|row| AvatarEvent {
+                kind: row.kind,
+                key: row.key.map_or(ptr::null_mut(), CString::into_raw),
+                reason: row.reason,
+                command: row.command,
+                dropped: row.dropped,
+                rest: row.rest,
+                time: row.time,
             })
             .collect(),
     )

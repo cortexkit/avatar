@@ -15,6 +15,7 @@
 //!
 //! - **Threads.** `create` (a constructor) may run on any thread. Commands
 //!   ([`Stage::set_creatures`], [`Stage::set_state`], [`Stage::play`],
+//!   [`Stage::settle`], [`Stage::settle_instantly`],
 //!   [`Stage::set_view`], [`Stage::orbit`], [`Stage::zoom`],
 //!   [`Stage::resize`], [`Stage::set_max_fps`], [`Stage::tap`],
 //!   [`Stage::pause`], [`Stage::resume`]) and reads ([`Stage::anchors`],
@@ -34,6 +35,11 @@
 //!   time is used only for [`Stage::frame_stats`]. A command takes effect
 //!   at the target time of the first frame drawn after it, and events are
 //!   stamped with that time.
+//! - **Rest.** [`Stage::settle`] brings a creature to a pose that no later
+//!   frame changes, and [`Event::Settled`] says when it holds. Once every
+//!   creature in view has settled, the host may stop calling render until
+//!   its next command; the frame after the gap advances no stage time and
+//!   counts no dropped frames.
 //! - **Units.** Positions on screen, for [`Stage::tap`] and
 //!   [`Stage::anchors`], are in view points: origin top-left, y down. The
 //!   `scale` given with the size converts points to device pixels.

@@ -8,7 +8,7 @@ use avatar_3d_stage::Target;
 
 use super::support::*;
 use crate::outputs::*;
-use crate::values::{VIEW_PLAZA, VIEW_STAGE};
+use crate::values::{REST_ASLEEP, REST_AWAKE, VIEW_PLAZA, VIEW_STAGE};
 use crate::*;
 
 /// A string that is not UTF-8.
@@ -41,6 +41,10 @@ fn every_call_refuses_a_null_stage() {
         );
         assert_eq!(
             avatar_stage_play(stage, key.as_ptr(), reaction.as_ptr()),
+            INVALID_ARGUMENT
+        );
+        assert_eq!(
+            avatar_stage_settle(stage, key.as_ptr(), REST_AWAKE, 0),
             INVALID_ARGUMENT
         );
         assert_eq!(
@@ -279,6 +283,7 @@ fn set_state_reads_moods_and_loops_and_drops_unknown_keys() {
                 reason: 0,
                 command: COMMAND_SET_STATE,
                 dropped: 0,
+                rest: 0,
                 time: f.t,
             }
         );
@@ -310,6 +315,92 @@ fn play_reads_reactions_and_drops_unknown_keys() {
         assert_eq!(event.command, COMMAND_PLAY);
         assert_eq!((event.reason, event.dropped, event.time), (0, 0, f.t));
     }
+}
+
+#[test]
+fn settle_reads_rests_and_drops_unknown_keys() {
+    let mut f = Fixture::new(Target::Image);
+    let (stage, key) = (f.stage, c("nobody"));
+    let call = |key: *const c_char, rest: u32, instant: u8| unsafe {
+        avatar_stage_settle(stage, key, rest, instant)
+    };
+    for rest in [0, 3, u32::MAX] {
+        assert_eq!(call(key.as_ptr(), rest, 0), INVALID_ARGUMENT, "{rest}");
+    }
+    for instant in [2, u8::MAX] {
+        assert_eq!(call(key.as_ptr(), REST_AWAKE, instant), INVALID_ARGUMENT);
+    }
+    assert_eq!(call(ptr::null(), REST_AWAKE, 0), INVALID_ARGUMENT);
+    assert_eq!(call(not_utf8(), REST_AWAKE, 0), INVALID_ARGUMENT);
+    assert_eq!(
+        unsafe { avatar_stage_settle(ptr::null_mut(), key.as_ptr(), REST_AWAKE, 0) },
+        INVALID_ARGUMENT
+    );
+    assert_eq!(f.frame(), OK);
+    assert_eq!(f.events(), [], "refused calls reach no frame");
+
+    for rest in [REST_AWAKE, REST_ASLEEP] {
+        for instant in [0, 1] {
+            assert_eq!(call(key.as_ptr(), rest, instant), OK);
+        }
+    }
+    assert_eq!(f.frame(), OK);
+    let events = f.events();
+    assert_eq!(events.len(), 4);
+    for event in events {
+        assert_eq!(
+            event,
+            Ev {
+                kind: EVENT_COMMAND_DROPPED,
+                key: Some("nobody".into()),
+                reason: 0,
+                command: COMMAND_SETTLE,
+                dropped: 0,
+                rest: 0,
+                time: f.t,
+            }
+        );
+    }
+}
+
+#[test]
+fn a_settled_robot_is_reported_with_its_rest() {
+    let mut f = Fixture::new(Target::Image);
+    assert_eq!(f.set_creatures(&[Row::robot("a", 1)]), OK);
+    f.until_ready(&["a"]);
+    let a = c("a");
+    for (rest, instant) in [(REST_ASLEEP, 1), (REST_AWAKE, 1)] {
+        assert_eq!(
+            unsafe { avatar_stage_settle(f.stage, a.as_ptr(), rest, instant) },
+            OK
+        );
+        // An instant settle holds still on the frame that applies it.
+        assert_eq!(f.frame(), OK);
+        assert_eq!(
+            f.events(),
+            [Ev {
+                kind: EVENT_SETTLED,
+                key: Some("a".into()),
+                reason: 0,
+                command: 0,
+                dropped: 0,
+                rest,
+                time: f.t,
+            }]
+        );
+    }
+    // A gradual settle reports once its pose is still.
+    assert_eq!(
+        unsafe { avatar_stage_settle(f.stage, a.as_ptr(), REST_ASLEEP, 0) },
+        OK
+    );
+    let mut settled = Vec::new();
+    for _ in 0..240 {
+        assert_eq!(f.frame(), OK);
+        settled.extend(f.events().into_iter().filter(|e| e.kind == EVENT_SETTLED));
+    }
+    assert_eq!(settled.len(), 1, "{settled:?}");
+    assert_eq!(settled[0].rest, REST_ASLEEP);
 }
 
 #[test]
