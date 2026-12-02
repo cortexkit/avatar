@@ -48,6 +48,10 @@ def main():
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
     rust = set()
     sources = sorted(glob.glob(os.path.join(root, "crates/avatar-svg/src/wild/**/*.rs"), recursive=True))
+    # The colour-scheme preview sits beside the wild generator but is not part
+    # of it: it is compiled only behind an off-by-default feature, and the lab
+    # does not mirror it, so its constants have no lab counterpart to match.
+    sources = [p for p in sources if os.path.basename(p) != "colour_scheme.rs"]
     if not sources:
         print("const-drift: no Rust sources found", file=sys.stderr)
         return 2
