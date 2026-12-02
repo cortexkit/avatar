@@ -47,8 +47,11 @@ avatar = { version = "0.2.0", path = "../avatar", package = "cortexkit-avatar" }
 # Derives the plaza's genomes in the examples and the GPU tests, the same
 # genomes avatar-3d-wgpu's review_sheets example draws.
 blake3 = "1.5"
-# Waits for the live example's window adapter and device.
+# Waits for the adapters and devices of the live example and of the GPU
+# tests that make a host's device.
 pollster = "1"
+# Writes and reads the reference frames in vectors/robots-3d-frames/.
+png = "0.17"
 # Opens the live example's window and reads its keys and mouse. Default
 # features less the Adwaita-styled Wayland title bar, so its font stack is
 # not pulled in; Wayland windows get winit's plain decorations instead.
@@ -65,6 +68,10 @@ required-features = ["gpu"]
 
 [[example]]
 name = "workload"
+required-features = ["gpu"]
+
+[[example]]
+name = "texture_costs"
 required-features = ["gpu"]
 
 [[test]]

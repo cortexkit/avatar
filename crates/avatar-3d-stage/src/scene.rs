@@ -323,6 +323,12 @@ impl<R: Renderer> Core<R> {
         }
     }
 
+    /// The renderer, for a render call to hand it what the call draws into
+    /// before [`Core::render`].
+    pub fn renderer_mut(&mut self) -> &mut R {
+        &mut self.renderer
+    }
+
     /// One render call past the checks that consume nothing (busy, target,
     /// a non-finite time), in the documented order.
     pub fn render(
@@ -359,7 +365,7 @@ impl<R: Renderer> Core<R> {
         // whole call up to its submit.
         let acquire = match self.renderer.target() {
             Target::Surface => Some(waited),
-            Target::Image => None,
+            Target::Image | Target::Texture => None,
         };
         self.released = false;
         self.sample_memory();
@@ -476,7 +482,9 @@ impl<R: Renderer> Core<R> {
             .as_secs_f64();
 
         let (image, readback) = match self.renderer.target() {
-            Target::Surface => {
+            // A host's texture holds the frame once submitted, as a
+            // surface does: nothing is read back.
+            Target::Surface | Target::Texture => {
                 self.renderer.present().map_err(|f| self.failed(f))?;
                 (None, None)
             }

@@ -4,11 +4,13 @@
 //! a software adapter such as lavapipe on Linux counts as one.
 
 mod alpha;
+mod frames;
 mod latency;
 mod layers;
 mod loss;
 mod memory;
 mod shadow;
+mod texture;
 mod times;
 
 use avatar_3d_stage::{

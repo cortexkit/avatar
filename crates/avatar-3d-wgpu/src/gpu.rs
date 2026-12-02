@@ -4,7 +4,7 @@
 mod surface;
 mod times;
 
-pub use surface::SurfaceSetup;
+pub use surface::{SurfaceSetup, HOST_TEXTURE_FORMATS};
 
 use std::borrow::Cow;
 use std::fmt;
@@ -371,7 +371,7 @@ enum Purpose {
     /// A frame drawn with [`Renderer::draw`], timed for
     /// [`Submitted::wait`] and not read back.
     Timed,
-    /// A frame drawn onto a window, not read back.
+    /// A frame drawn onto a window or a host's texture, not read back.
     Shown,
 }
 

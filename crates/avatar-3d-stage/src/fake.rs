@@ -333,7 +333,7 @@ impl Renderer for FakeRenderer {
             log.retired_bytes = 0;
             match self.target {
                 Target::Surface => log.acquire_script.pop_front(),
-                Target::Image => None,
+                Target::Image | Target::Texture => None,
             }
         };
         let Some(wait) = wait else {

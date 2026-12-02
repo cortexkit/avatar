@@ -2,7 +2,7 @@
 //! frame thread at a time.
 
 use std::fmt;
-use std::sync::atomic::{fence, AtomicBool, Ordering};
+use std::sync::atomic::{fence, AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::Instant;
 
@@ -54,8 +54,9 @@ pub enum RenderStatus {
     /// `NotDue` makes a new device and rebuilds every creature from its
     /// spec in its latest mood and status loop.
     DeviceLost,
-    /// A surface call on a stage that renders images, or the reverse.
-    /// Nothing changed.
+    /// A call for another target than the stage's (a surface call on a
+    /// stage that renders images, say), or a texture the stage cannot draw
+    /// into. Nothing changed.
     WrongTarget,
     /// The renderer failed otherwise.
     Render(RenderError),
@@ -106,6 +107,8 @@ pub enum StageError {
     /// The window's or layer's surface could not be made or set up, or the
     /// adapter cannot present to it.
     Surface(String),
+    /// A texture format the stage cannot draw into, named.
+    UnsupportedFormat(String),
 }
 
 impl fmt::Display for StageError {
@@ -115,6 +118,7 @@ impl fmt::Display for StageError {
             Self::NoGraphicsDevice(m) => write!(f, "no graphics device: {m}"),
             Self::Pipeline(m) => write!(f, "the GPU pipelines could not be made: {m}"),
             Self::Surface(m) => write!(f, "the surface: {m}"),
+            Self::UnsupportedFormat(m) => write!(f, "unsupported texture format: {m}"),
         }
     }
 }
@@ -137,7 +141,8 @@ impl std::error::Error for StageError {}
 /// none of them waits on a frame, the GPU, a build, a layout or a lock a
 /// frame, build or layout thread holds.
 ///
-/// Render calls ([`Stage::render_to_surface`], [`Stage::render_to_image`])
+/// Render calls ([`Stage::render_to_surface`], [`Stage::render_to_image`],
+/// and `Stage::render_to_texture` with the `gpu` feature)
 /// run on one thread at a time, the host's frame thread; a call made while
 /// another runs returns [`RenderStatus::Busy`] at once. They may block, for
 /// a drawable, a read-back, a device recovery or an inline build, so they
@@ -165,7 +170,9 @@ impl std::error::Error for StageError {}
 ///
 /// 1. Another call running: [`RenderStatus::Busy`]. The wrong target:
 ///    [`RenderStatus::WrongTarget`]. A non-finite `target_time`:
-///    [`RenderStatus::InvalidArgument`]. None of these takes a command.
+///    [`RenderStatus::InvalidArgument`]. A host's texture the stage cannot
+///    draw into: [`RenderStatus::WrongTarget`]. None of these takes a
+///    command.
 /// 2. Pause, resume, resize and fps commands apply. A paused stage frees
 ///    its GPU resources if it still holds any and returns
 ///    [`RenderStatus::Paused`].
@@ -319,6 +326,10 @@ pub struct Stage<R: Renderer> {
     shared: Shared,
     core: Mutex<Core<R>>,
     target: Target,
+    /// The frame size of the latest [`Stage::resize`] (or creation), width
+    /// in the high 32 bits: what a texture handed to a render call must
+    /// match, checked before the call takes any command.
+    size: AtomicU64,
     /// Set while a render call runs, so a second one returns `Busy`.
     rendering: AtomicBool,
     /// Set by `pause` until the thread that next holds the frame lock has
@@ -391,6 +402,7 @@ impl<R: Renderer> Stage<R> {
                 renderer, width_px, height_px, scale, builds, memory,
             )),
             target,
+            size: AtomicU64::new(pack(width_px, height_px)),
             rendering: AtomicBool::new(false),
             pause_waiting: AtomicBool::new(false),
         })
@@ -483,11 +495,14 @@ impl<R: Renderer> Stage<R> {
     /// point. The next render call reconfigures the surface or targets, so
     /// no frame is drawn at another size than the last resize. A size of 0
     /// draws nothing until resized. A scale that is not finite and above 0
-    /// is refused and changes nothing.
+    /// is refused and changes nothing. A stage drawing into a host's
+    /// texture takes, from its next render call, only a texture of this
+    /// size.
     pub fn resize(&self, width_px: u32, height_px: u32, scale: f64) -> Result<(), InvalidArgument> {
         if !valid_scale(scale) {
             return Err(InvalidArgument);
         }
+        self.size.store(pack(width_px, height_px), Ordering::SeqCst);
         self.lifecycle(Lifecycle::Resize {
             width_px,
             height_px,
@@ -610,6 +625,22 @@ impl<R: Renderer> Stage<R> {
     }
 
     fn render(&self, target_time: f64, target: Target) -> Result<Option<Image>, RenderStatus> {
+        self.render_into(target_time, target, |_, _| true, |_| {})
+    }
+
+    /// A render call for `target`. With the frame lock held and before
+    /// anything else changes, `hand` gives the renderer what this call
+    /// draws into, checked against the size of the latest resize, or
+    /// returns false to refuse it with [`RenderStatus::WrongTarget`];
+    /// `let_go` runs once the call is done with it, drawn or not, so the
+    /// renderer keeps nothing of it between calls.
+    pub(crate) fn render_into(
+        &self,
+        target_time: f64,
+        target: Target,
+        hand: impl FnOnce(&mut R, (u32, u32)) -> bool,
+        let_go: impl FnOnce(&mut R),
+    ) -> Result<Option<Image>, RenderStatus> {
         let entry = Instant::now();
         let Some(turn) = Turn::take(&self.rendering) else {
             return Err(RenderStatus::Busy);
@@ -620,11 +651,18 @@ impl<R: Renderer> Stage<R> {
         if !target_time.is_finite() {
             return Err(RenderStatus::InvalidArgument);
         }
-        let result = self
-            .core
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .render(&self.shared, target_time, entry);
+        let result = {
+            let mut core = self.core.lock().unwrap_or_else(PoisonError::into_inner);
+            let size = unpack(self.size.load(Ordering::SeqCst));
+            if hand(core.renderer_mut(), size) {
+                let result = core.render(&self.shared, target_time, entry);
+                let_go(core.renderer_mut());
+                result
+            } else {
+                let_go(core.renderer_mut());
+                Err(RenderStatus::WrongTarget)
+            }
+        };
         drop(turn);
         // Pairs with the fence in `pause`.
         fence(Ordering::SeqCst);
@@ -656,4 +694,14 @@ impl<R: Renderer> Stage<R> {
 
 fn valid_scale(scale: f64) -> bool {
     scale.is_finite() && scale > 0.0
+}
+
+/// A frame size as one atomic word: width high, height low.
+fn pack(width_px: u32, height_px: u32) -> u64 {
+    (u64::from(width_px) << 32) | u64::from(height_px)
+}
+
+/// The size [`pack`] made the word of.
+fn unpack(size: u64) -> (u32, u32) {
+    ((size >> 32) as u32, size as u32)
 }

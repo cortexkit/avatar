@@ -167,12 +167,32 @@ fn a_call_for_the_other_target_is_refused_and_takes_nothing() {
         let wrong = match target {
             Target::Image => h.stage.render_to_surface(1.0),
             Target::Surface => h.stage.render_to_image(1.0).map(|_| ()),
+            Target::Texture => unreachable!("only image and surface stages here"),
         };
         assert_eq!(wrong, Err(RenderStatus::WrongTarget));
         assert_eq!(h.fake.frame_count(), 0);
         h.render_at(1.0).unwrap();
         assert_eq!(dropped_plays(&h), 1);
     }
+}
+
+/// A stage drawing into a host's texture refuses image and surface calls
+/// before it takes a command or begins a frame.
+#[test]
+fn a_texture_stage_refuses_image_and_surface_calls() {
+    let h = harness(Target::Texture, BuildMode::Inline);
+    assert_eq!(h.stage.target(), Target::Texture);
+    h.stage.play("zz", Reaction::Poke);
+    assert_eq!(
+        h.stage.render_to_image(1.0).map(|_| ()),
+        Err(RenderStatus::WrongTarget)
+    );
+    assert_eq!(
+        h.stage.render_to_surface(1.0),
+        Err(RenderStatus::WrongTarget)
+    );
+    assert_eq!(h.fake.frame_count(), 0);
+    assert_eq!(h.stage.events(), Vec::new(), "no command was applied");
 }
 
 #[test]

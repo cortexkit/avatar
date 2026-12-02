@@ -717,6 +717,7 @@ impl Harness {
         let result = match self.target {
             Target::Surface => self.stage.render_to_surface(t),
             Target::Image => self.stage.render_to_image(t).map(|_| ()),
+            Target::Texture => unreachable!("only a wgpu stage draws into a host's texture"),
         };
         self.events.extend(self.stage.events());
         result

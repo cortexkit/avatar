@@ -476,6 +476,7 @@ impl Link<'_> {
         let result = match self.stage.target() {
             Target::Surface => self.stage.render_to_surface(at),
             Target::Image => self.stage.render_to_image(at).map(|_| ()),
+            Target::Texture => unreachable!("the workloads draw into no host texture"),
         };
         let wall = wall.elapsed().as_secs_f64();
         let cpu = cpu.zip(cpu_time::thread()).map_or(0.0, |(a, b)| b - a);

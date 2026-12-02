@@ -1,12 +1,14 @@
-//! Frames on a window, and the pass that converts a frame drawn over a
-//! transparent background before it is read back. A scene is drawn into the
-//! renderer's offscreen targets as for any frame, and the resolved frame is
-//! then drawn onto the target by one triangle that covers it
-//! ([`BLIT_SHADER`]). The robot pipelines keep their one target format
-//! whatever format the window's surface takes, and a frame shown on a
-//! window is not read back. A surface that composites premultiplied alpha
-//! gets premultiplied sRGB, `encode(c)·a`, the bytes a premultiplied
-//! read-back returns, written through a view without the sRGB encoding.
+//! Frames on a window or a host's texture, and the pass that converts a
+//! frame drawn over a transparent background before it is read back. A
+//! scene is drawn into the renderer's offscreen targets as for any frame,
+//! and the resolved frame is then drawn onto the target by one triangle
+//! that covers it ([`BLIT_SHADER`]). The robot pipelines keep their one
+//! target format whatever format the window's surface or the host's
+//! texture takes, and a frame shown there is not read back. A surface that
+//! composites premultiplied alpha gets premultiplied sRGB, `encode(c)·a`,
+//! the bytes a premultiplied read-back returns, written through a view
+//! without the sRGB encoding. A host's texture gets the same bytes through
+//! its own view ([`Renderer::render_into`]).
 
 use super::{Alpha, Purpose, RenderError, Renderer, Scene, IMAGE_FORMAT};
 use crate::BLIT_SHADER;
@@ -20,6 +22,15 @@ pub struct SurfaceSetup {
     /// behind the window.
     pub alpha_mode: wgpu::CompositeAlphaMode,
 }
+
+/// The formats of a host's texture that [`Renderer::render_into`] draws
+/// into: 8-bit RGBA or BGRA, sRGB or not.
+pub const HOST_TEXTURE_FORMATS: [wgpu::TextureFormat; 4] = [
+    wgpu::TextureFormat::Rgba8UnormSrgb,
+    wgpu::TextureFormat::Bgra8UnormSrgb,
+    wgpu::TextureFormat::Rgba8Unorm,
+    wgpu::TextureFormat::Bgra8Unorm,
+];
 
 /// What copies drawn frames onto windows and converts transparent frames
 /// for read-back: the shader, its bindings and a pipeline for each target
@@ -393,6 +404,73 @@ impl Renderer {
         };
         let view = target.create_view(&wgpu::TextureViewDescriptor {
             format: Some(format),
+            ..Default::default()
+        });
+        let guard = self.submit_then(scene, Purpose::Shown, |encoder, targets| {
+            let mut blit = self.blit.lock().expect("the blit lock");
+            let blit = blit.get_or_insert_with(|| Blit::new(&self.device));
+            targets.make_resolved_group(&self.device, blit);
+            let group = targets.resolved_group.as_ref().expect("made above");
+            let pipeline = blit.pipeline(&self.device, format, entry);
+            cover(encoder, pipeline, group, &view);
+        });
+        drop(guard);
+    }
+
+    /// Draws a scene into `texture`, a texture the host made on this
+    /// renderer's device, and submits the frame on the renderer's queue. It
+    /// returns without waiting for the GPU and reads nothing back: the
+    /// frame is in the texture once the GPU has drawn it, before any later
+    /// work the host submits on the same queue runs.
+    ///
+    /// The texture is 2D, single-sampled, one layer of the scene's size,
+    /// with [`wgpu::TextureUsages::RENDER_ATTACHMENT`], in one of
+    /// [`HOST_TEXTURE_FORMATS`]; its first mip level is drawn. Each pixel is
+    /// stored as the same frame read back with [`Alpha::Premultiplied`]
+    /// holds it: under a transparent background premultiplied sRGB,
+    /// `encode(c)·a`, and under an opaque one the opaque frame, so a frame
+    /// read back and a frame drawn here have the same bytes. Each is
+    /// written through the texture's own view, so the host lists no extra
+    /// view formats: a plain format takes the bytes as they are, and an
+    /// sRGB one is given the linear value its encoding on write turns into
+    /// exactly those bytes. BGRA formats hold the same colours in their
+    /// own channel order.
+    ///
+    /// Frames drawn here are timed as presented frames are
+    /// ([`Renderer::take_frame_times`]), and make no read-back buffer.
+    ///
+    /// # Panics
+    ///
+    /// As [`Renderer::render`]; and when the texture's format is not one of
+    /// [`HOST_TEXTURE_FORMATS`] or its size is not the scene's. A texture
+    /// without the usage, of another dimension or sample count, or from
+    /// another device fails wgpu's validation, which the device's error
+    /// handler reports.
+    pub fn render_into(&self, scene: &Scene<'_>, texture: &wgpu::Texture) {
+        let format = texture.format();
+        assert!(
+            HOST_TEXTURE_FORMATS.contains(&format),
+            "a host's texture in {format:?}, not one of {HOST_TEXTURE_FORMATS:?}"
+        );
+        assert_eq!(
+            (texture.width(), texture.height()),
+            (scene.width, scene.height),
+            "a host's texture of the scene's size"
+        );
+        // Each pixel reads the one frame pixel at its own place, as the
+        // read-back's alpha pass does, so both store the same values.
+        let entry = if format.is_srgb() {
+            "fs_premultiplied_srgb"
+        } else {
+            "fs_premultiplied"
+        };
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("host texture"),
+            dimension: Some(wgpu::TextureViewDimension::D2),
+            base_mip_level: 0,
+            mip_level_count: Some(1),
+            base_array_layer: 0,
+            array_layer_count: Some(1),
             ..Default::default()
         });
         let guard = self.submit_then(scene, Purpose::Shown, |encoder, targets| {

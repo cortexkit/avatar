@@ -58,6 +58,14 @@
 //! target format whatever format the window takes, and nothing is read
 //! back.
 //!
+//! # Into a host's texture
+//!
+//! [`Renderer::render_into`] draws a frame into a texture the host made on
+//! the renderer's device, such as one a desktop app composites into its own
+//! frame, and submits it without waiting or reading anything back. The
+//! texture stores the bytes a premultiplied read-back of the frame holds,
+//! in any of [`HOST_TEXTURE_FORMATS`], through its own view.
+//!
 //! # Transparent frames
 //!
 //! A scene with a [`Background::Transparent`] background clears to
@@ -90,6 +98,7 @@ pub mod view;
 pub use gpu::{
     readback_bytes, target_bytes, transparent_image_bytes, vertex_data, Alpha, Background,
     GpuRobot, Image, Item, RenderError, Renderer, Scene, Submitted, SurfaceSetup,
+    HOST_TEXTURE_FORMATS,
 };
 
 /// The WGSL source of the robot and shadow pipelines.

@@ -1,12 +1,13 @@
 //! The wgpu renderer: the stage's frames drawn by [`avatar_3d_wgpu`] onto a
-//! window's or layer's surface, or read back as images.
+//! window's or layer's surface or into a host's texture, or read back as
+//! images.
 //!
 //! [`WgpuRenderer`] implements [`Renderer`] over
 //! [`avatar_3d_wgpu::Renderer`]: robots are uploaded with their pixels taken
 //! ([`avatar_3d_wgpu::Renderer::upload_consuming`]), their resident layers
 //! change without a GPU wait ([`avatar_3d_wgpu::Renderer::restock`]), and a
-//! frame is drawn offscreen, then copied onto the surface or converted to
-//! the image's alpha and read back.
+//! frame is drawn offscreen, then copied onto the surface or the host's
+//! texture, or converted to the image's alpha and read back.
 
 use std::fmt;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -17,14 +18,14 @@ use avatar_3d::robot::Robot;
 use avatar_3d_wgpu::view::View;
 use avatar_3d_wgpu::{
     readback_bytes, transparent_image_bytes, Alpha, Background, GpuRobot, Item,
-    RenderError as Error, Renderer as Gpu, Scene,
+    RenderError as Error, Renderer as Gpu, Scene, HOST_TEXTURE_FORMATS,
 };
 
 use crate::build::StageOptions;
 use crate::renderer::{
     Failure, Frame, GpuMemory, Image, LayerChange, RenderError, Renderer, Target,
 };
-use crate::stage::{Stage, StageError};
+use crate::stage::{RenderStatus, Stage, StageError};
 
 /// A robot uploaded by [`WgpuRenderer`].
 #[derive(Debug)]
@@ -43,6 +44,16 @@ enum Output {
     },
     /// A window's or layer's surface.
     Surface(Box<Window>),
+    /// A texture the host owns on its own device, handed in with each
+    /// render call.
+    Texture {
+        /// The format every texture handed in has.
+        format: wgpu::TextureFormat,
+        /// The texture of the render call running, from its check until
+        /// the call ends; `None` between calls, so the renderer never keeps
+        /// a host's texture alive.
+        frame: Option<wgpu::Texture>,
+    },
 }
 
 /// A surface and what drawing on it needs.
@@ -123,7 +134,8 @@ impl DeviceLoss {
 /// back in the [`Alpha`] chosen at creation, and a surface is set up to
 /// composite premultiplied alpha and stores premultiplied sRGB,
 /// `encode(c)·a`, the bytes an [`Alpha::Premultiplied`] image of the frame
-/// holds, so what lies behind it shows through.
+/// holds, so what lies behind it shows through. A host's texture
+/// ([`WgpuRenderer::texture_with_device`]) stores those same bytes.
 ///
 /// GPU times are measured when the device has timestamp queries
 /// ([`Renderer::timestamps`]): frames presented or read back time their
@@ -140,14 +152,16 @@ impl DeviceLoss {
 /// nothing. Elsewhere they are ordinary textures, counted in full. Only a
 /// renderer whose frames are read back holds a read-back buffer, and under
 /// a transparent background the image each frame is converted into for it;
-/// one presenting to a surface holds neither.
+/// one presenting to a surface or drawing into a host's texture holds
+/// neither, and the host's texture is the host's own memory, not counted.
 ///
 /// # A lost device
 ///
 /// A renderer that made its own device notices when that device is lost
 /// and reports [`Failure::DeviceLost`]; the stage then has it make a new
 /// device and rebuilds every creature. On a host's device
-/// ([`WgpuRenderer::offscreen_with_device`]) the host keeps the device's
+/// ([`WgpuRenderer::offscreen_with_device`],
+/// [`WgpuRenderer::texture_with_device`]) the host keeps the device's
 /// callbacks, so a loss shows as failed frames, and the host makes a new
 /// device and a new stage.
 pub struct WgpuRenderer {
@@ -243,6 +257,44 @@ impl WgpuRenderer {
                 host_device: true,
             },
         )
+    }
+
+    /// A renderer drawing into textures the host owns
+    /// ([`Stage::render_to_texture`]), with the host's own device and
+    /// queue, so the host composites each frame into its own with no
+    /// read-back. Every texture handed in has `format`, one of
+    /// `Rgba8UnormSrgb`, `Bgra8UnormSrgb`, `Rgba8Unorm` and `Bgra8Unorm`;
+    /// any other fails with [`StageError::UnsupportedFormat`].
+    ///
+    /// Each pixel is stored as an [`Alpha::Premultiplied`] image of the
+    /// same frame holds it: under a transparent background premultiplied
+    /// sRGB, `encode(c)·a`, as a surface stores it, and under an opaque one
+    /// the opaque frame. An sRGB format stores them
+    /// through the texture's own view, so the host makes its texture with
+    /// no extra view formats. As with
+    /// [`WgpuRenderer::offscreen_with_device`], the renderer leaves the
+    /// device's lost and error callbacks to the host; after a loss, make a
+    /// new device and a new stage.
+    pub fn texture_with_device(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        format: wgpu::TextureFormat,
+        background: Background,
+    ) -> Result<Self, StageError> {
+        if !HOST_TEXTURE_FORMATS.contains(&format) {
+            return Err(StageError::UnsupportedFormat(format!(
+                "{format:?}; a stage draws into Rgba8UnormSrgb, Bgra8UnormSrgb, Rgba8Unorm \
+                 or Bgra8Unorm"
+            )));
+        }
+        Ok(Self::with(
+            Gpu::from_device(device, queue),
+            background,
+            Output::Texture {
+                format,
+                frame: None,
+            },
+        ))
     }
 
     /// A renderer presenting on `surface`, made by `instance` from a window
@@ -341,6 +393,36 @@ impl WgpuRenderer {
         window.configured = Some((width, height));
         Ok(())
     }
+
+    /// Takes `texture` for the render call starting, if this renderer draws
+    /// into a host's textures and the texture is one it can draw a frame of
+    /// `size` into: 2D, single-sampled, one layer of that size, with
+    /// render-attachment usage and the renderer's format. Returns whether
+    /// it took it; a texture refused leaves everything as it was.
+    fn hand(&mut self, texture: &wgpu::Texture, size: (u32, u32)) -> bool {
+        let Output::Texture { format, frame } = &mut self.output else {
+            return false;
+        };
+        let fits = texture.format() == *format
+            && texture
+                .usage()
+                .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+            && texture.dimension() == wgpu::TextureDimension::D2
+            && texture.sample_count() == 1
+            && texture.depth_or_array_layers() == 1
+            && (texture.width(), texture.height()) == size;
+        if fits {
+            *frame = Some(texture.clone());
+        }
+        fits
+    }
+
+    /// Lets go of the host's texture once a render call ends.
+    fn let_go(&mut self) {
+        if let Output::Texture { frame, .. } = &mut self.output {
+            *frame = None;
+        }
+    }
 }
 
 impl Renderer for WgpuRenderer {
@@ -350,6 +432,7 @@ impl Renderer for WgpuRenderer {
         match self.output {
             Output::Image { .. } => Target::Image,
             Output::Surface(_) => Target::Surface,
+            Output::Texture { .. } => Target::Texture,
         }
     }
 
@@ -363,6 +446,20 @@ impl Renderer for WgpuRenderer {
         }
         self.alive()?;
         self.configure(width_px, height_px)?;
+        if let Output::Texture { frame, .. } = &self.output {
+            // The texture was checked against the latest resize when it was
+            // handed in; a resize from another thread since then can still
+            // have changed the frame's size before this call took it.
+            return match frame {
+                Some(texture) if (texture.width(), texture.height()) == (width_px, height_px) => {
+                    Ok(Duration::ZERO)
+                }
+                _ => Err(Failure::Render(RenderError::new(format!(
+                    "the host's texture is not {width_px} x {height_px}, the size of a resize \
+                     made while the call began"
+                )))),
+            };
+        }
         let Output::Surface(window) = &mut self.output else {
             return Ok(Duration::ZERO);
         };
@@ -487,6 +584,14 @@ impl Renderer for WgpuRenderer {
                 // the frame is shown once the GPU has drawn it.
                 self.gpu.present(&scene, texture);
             }
+            Output::Texture { frame, .. } => {
+                let texture = frame.as_ref().ok_or_else(|| {
+                    Failure::Render(RenderError::new("no host texture was handed in"))
+                })?;
+                // Submitted on the host's queue, so the host's own work
+                // submitted after this call sees the frame; nothing waits.
+                self.gpu.render_into(&scene, texture);
+            }
         }
         if self.loss.take(LOSE_AFTER_SUBMIT) {
             self.gpu.lose_device();
@@ -527,7 +632,8 @@ impl Renderer for WgpuRenderer {
             } => Gpu::new(),
             Output::Image {
                 host_device: true, ..
-            } => {
+            }
+            | Output::Texture { .. } => {
                 return Err(Failure::Render(RenderError::new(
                     "the host's device was lost; make a new device and a new stage",
                 )))
@@ -549,12 +655,12 @@ impl Renderer for WgpuRenderer {
     fn memory(&self) -> GpuMemory {
         // The multisampled colour and depth count as nothing where they are
         // transient, which takes them out of memory. Only frames read back
-        // make the read-back buffer, so a surface's renderer never holds
-        // one.
+        // make the read-back buffer, so a renderer presenting to a surface
+        // or drawing into a host's texture never holds one.
         let targets = self.targets.map_or(0, |(w, h)| {
             let readback = match self.output {
                 Output::Image { .. } => readback_bytes(w, h),
-                Output::Surface(_) => 0,
+                Output::Surface(_) | Output::Texture { .. } => 0,
             };
             let image = if self.image_target {
                 transparent_image_bytes(w, h)
@@ -676,6 +782,42 @@ impl Stage<WgpuRenderer> {
             scale,
             StageOptions::default(),
         )
+    }
+
+    /// Draws a frame at `target_time` into `texture`, a texture the host
+    /// owns, on a stage whose renderer draws into the host's textures
+    /// ([`WgpuRenderer::texture_with_device`]). The texture must come from
+    /// that renderer's device, and be 2D, single-sampled and one layer,
+    /// with [`wgpu::TextureUsages::RENDER_ATTACHMENT`], the renderer's
+    /// format, and the size of the latest [`Stage::resize`] (or of
+    /// creation); its first mip level is drawn. Any other texture, or this
+    /// call on a stage of another target, returns
+    /// [`RenderStatus::WrongTarget`] before the call takes any command, so
+    /// nothing changes; so do [`Stage::render_to_image`] and
+    /// [`Stage::render_to_surface`] on a texture stage.
+    ///
+    /// The frame is encoded and submitted on the host's queue before the
+    /// call returns, so work the host submits on that queue afterwards,
+    /// such as compositing the texture into its own frame, sees it. The
+    /// call never waits on the GPU and reads nothing back: its
+    /// [`crate::FrameStats`] count CPU and GPU time as for any frame, and
+    /// no read-back or drawable wait. It follows the steps every render
+    /// call does (see [`Stage`]); a resize made on another thread while the
+    /// call begins can make it fail with [`RenderStatus::Render`] before
+    /// its commit point. The renderer keeps no hold on the texture after
+    /// the call.
+    pub fn render_to_texture(
+        &self,
+        target_time: f64,
+        texture: &wgpu::Texture,
+    ) -> Result<(), RenderStatus> {
+        self.render_into(
+            target_time,
+            Target::Texture,
+            |renderer, size| renderer.hand(texture, size),
+            WgpuRenderer::let_go,
+        )
+        .map(|_| ())
     }
 }
 

@@ -21,6 +21,10 @@ pub enum Target {
     Surface,
     /// Images read back to the CPU: [`crate::Stage::render_to_image`].
     Image,
+    /// A texture the host owns, handed in with each render call and drawn
+    /// into on the host's device, with nothing read back:
+    /// `Stage::render_to_texture`, with the `gpu` feature.
+    Texture,
 }
 
 /// Why a renderer could not do what it was asked.

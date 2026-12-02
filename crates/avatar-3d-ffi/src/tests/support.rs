@@ -174,6 +174,7 @@ impl Fixture {
                 let image = render_image(self.stage, t);
                 image.status
             }
+            Target::Texture => unreachable!("the C boundary makes no texture stages"),
         }
     }
 

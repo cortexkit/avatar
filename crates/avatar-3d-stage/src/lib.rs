@@ -7,9 +7,10 @@
 //! statistics. It drives the GPU only through the [`Renderer`] trait. With
 //! the default `gpu` feature, `WgpuRenderer` implements it on wgpu, behind
 //! `Stage::offscreen`, `Stage::offscreen_with_device`, `Stage::with_surface`
-//! and `Stage::with_surface_unsafe`; [`fake::FakeRenderer`] implements it
-//! without a GPU, so every rule here is tested on any machine. Without the
-//! `gpu` feature the crate links no wgpu or naga.
+//! and `Stage::with_surface_unsafe`, and `WgpuRenderer::texture_with_device`
+//! for a stage drawing into a host's textures; [`fake::FakeRenderer`]
+//! implements it without a GPU, so every rule here is tested on any
+//! machine. Without the `gpu` feature the crate links no wgpu or naga.
 //!
 //! # The host contract
 //!
@@ -74,14 +75,29 @@
 //!   premultiplied image of the same frame holds, and what a window
 //!   system reads from a layer that is not opaque, so the host's own
 //!   background shows through and the ground shadow blends over it.
+//! - **A host's texture.** `Stage::render_to_texture` draws each frame
+//!   into a texture the host owns, on the host's device and queue
+//!   (`WgpuRenderer::texture_with_device`), for a host that composites the
+//!   stage into its own frame. The texture is one of `Rgba8UnormSrgb`,
+//!   `Bgra8UnormSrgb`, `Rgba8Unorm` and `Bgra8Unorm`, chosen when the stage
+//!   is made, with render-attachment usage and the size of the latest
+//!   [`Stage::resize`]; any other is refused with
+//!   [`RenderStatus::WrongTarget`] and changes nothing. The frame is
+//!   submitted on the host's queue before the call returns, which never
+//!   waits on the GPU and reads nothing back. Each pixel holds the bytes a
+//!   premultiplied image of the frame holds, as a surface does: over a
+//!   transparent background premultiplied sRGB, `encode(c)·a`, written
+//!   through the texture's own view, so the host lists no extra view
+//!   formats.
 //! - **Images.** [`Stage::render_to_image`] returns sRGB RGBA8, top row
 //!   first, tightly packed, in the straight or premultiplied alpha chosen
 //!   when the stage was made. [`Stage::frame_stats`] times the read-back
 //!   apart from the drawing, and on a surface the wait for a drawable, so
 //!   its CPU time counts the frame's work and not its waiting.
 //! - **Devices.** `Stage::offscreen` and the surface constructors make a
-//!   device of their own; `Stage::offscreen_with_device` draws with the
-//!   host's `wgpu::Device` and `wgpu::Queue` and leaves that device's
+//!   device of their own; `Stage::offscreen_with_device` and
+//!   `WgpuRenderer::texture_with_device` draw with the
+//!   host's `wgpu::Device` and `wgpu::Queue` and leave that device's
 //!   callbacks to the host. Every constructor returns
 //!   [`StageError::NoGraphicsDevice`] when no GPU adapter exists, never a
 //!   panic. The stage uses only the `wgpu` crate's own API, of the 30.0

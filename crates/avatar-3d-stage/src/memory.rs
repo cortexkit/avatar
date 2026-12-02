@@ -35,7 +35,8 @@ pub struct MemoryReport {
     pub resident_layers: Gauge,
     /// The frame targets, and on a stage that renders images the read-back
     /// targets ([`GpuMemory::targets`]); a stage presenting to a surface
-    /// has no read-back targets. Targets held only in the GPU's tile
+    /// or drawing into a host's texture has no read-back targets, and the
+    /// host's texture is not counted. Targets held only in the GPU's tile
     /// memory, as the multisampled colour and depth are on an adapter where
     /// transient attachments save memory, count as nothing.
     pub targets: Gauge,
