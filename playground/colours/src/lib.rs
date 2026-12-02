@@ -7,8 +7,10 @@
 //! Every genome is the 16,384 bytes wild and the six newer types share. A type
 //! is given by its index in `avatar::types()`, and is drawn at the newest
 //! version this build draws. A scheme is 0 for today's colours and 1 for the
-//! TOG preview scheme; a mood is its index in neutral, working, happy,
-//! waiting, blocked, sad, sleepy.
+//! TOG preview scheme, which takes each body colour from the curated palette
+//! table the classic creature draws from (see `avatar_svg::colour_scheme`); a
+//! mood is its index in neutral, working, happy, waiting, blocked, sad,
+//! sleepy.
 
 use std::alloc::Layout;
 
@@ -145,9 +147,10 @@ pub unsafe extern "C" fn render(
 
 /// Writes ten bytes about the genome's colours to `out`: the identity colour
 /// in `scheme` (red, green, blue); that colour's hue in hundredths of a
-/// degree (two bytes, high byte first); the TOG palette slot the genome's
-/// hue bytes pick (two bytes, high byte first); and that slot's background
-/// colour (red, green, blue). Returns 0, or a status saying what was refused.
+/// degree (two bytes, high byte first); the slot of the classic creature's
+/// palette table that the genome's hue bytes pick, whatever the scheme (two
+/// bytes, high byte first); and that slot's background colour (red, green,
+/// blue). Returns 0, or a status saying what was refused.
 ///
 /// # Safety
 ///
