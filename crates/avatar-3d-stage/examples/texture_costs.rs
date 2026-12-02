@@ -41,10 +41,11 @@ const PERIOD: f64 = 1.0 / 60.0;
 /// The format of the host's texture.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
-/// Genome `index` of the sheet drawn with `seed`, as the review sheets
-/// derive their robots': the BLAKE3 extendable output of the text `avatar
-/// random_sheet genome`, keyed by the seed and the index as little-endian
-/// u64 values followed by 16 zero bytes.
+/// Genome `index` of the set drawn with `seed`, derived the same way as the
+/// `review_sheets` example of `avatar-3d-wgpu` derives its robots, so the
+/// same seed and index give the same robot there: the BLAKE3 extendable
+/// output of the text `avatar random_sheet genome`, keyed by the seed and the
+/// index as little-endian u64 values followed by 16 zero bytes.
 fn genome(seed: u64, index: u64) -> Vec<u8> {
     let mut key = [0_u8; 32];
     key[..8].copy_from_slice(&seed.to_le_bytes());

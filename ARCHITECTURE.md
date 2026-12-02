@@ -71,7 +71,7 @@ Small robots (`creature.small-robots`, version 1) can also be drawn in 3D and in
 
 - `avatar-3d` builds a robot from its stored genome as plain data and poses it at any time. Nothing in it touches a GPU, and everything a renderer needs is reachable from it alone, so a native renderer could take over the drawing without the crates below.
 - `avatar-3d-wgpu` draws robots with wgpu, kept to the 30.0 series the desktop apps link.
-- `avatar-3d-stage` is the runtime a host drives. `Stage::with_surface` draws on a window or a `CAMetalLayer`, and `Stage::offscreen` reads frames back as images. Rust hosts, such as the desktop app, depend on it directly; its `live` example runs it in a window, offscreen or headless.
+- `avatar-3d-stage` is the runtime a host drives. A stage draws on a window or a `CAMetalLayer` (`WgpuRenderer::with_surface`), reads frames back as images (`WgpuRenderer::offscreen`), or draws into a texture the host owns on the host's own device and queue, with no read-back (`WgpuRenderer::texture_with_device` and `Stage::render_to_texture`). The texture's pixels are exactly the premultiplied image's. Rust hosts, such as the desktop app, depend on it directly; its `live` example runs it in a window, offscreen or headless. `vectors/robots-3d-frames/` holds reference frames drawn with Mesa's software renderer, with the pixel tolerance a host's test should allow.
 - `avatar-3d-ffi` is its C boundary for the phone, and `AvatarStage` the Swift wrapper over it.
 
 The stage draws one creature type: `creature.small-robots` at version 1 with a 16,384-byte genome. It checks each row's type, then version, then genome length, as the 2D dispatch does, and skips and reports any other row; it never draws a default.
