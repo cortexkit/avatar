@@ -315,6 +315,8 @@ pub(crate) struct Palette {
     pub(crate) glow_dim: Rgb,
     pub(crate) glass: Rgb,
     pub(crate) blush: Rgb,
+    /// How opaque cheeks painted straight onto the robot are drawn.
+    pub(crate) blush_opacity: f64,
 }
 
 impl Palette {
@@ -365,6 +367,14 @@ pub(crate) fn build_palette(r: &Reader) -> Palette {
         3
     };
     let h = (f64::from(r.raw(161, 0, 8)) / 255.0 + f64::from(r.raw(162, 0, 8)) / 65535.0) * 360.0;
+    // The TOG preview scheme swaps in the recipe nearest its body colour, and
+    // that colour's hue, saturation and lightness for the paint and its
+    // shades (see avatar_svg::colour_scheme).
+    #[cfg(feature = "experimental-colour-schemes")]
+    let tog =
+        avatar_svg::colour_scheme::tog_colour(r.raw(161, 0, 8) as u8, r.raw(162, 0, 8) as u8);
+    #[cfg(feature = "experimental-colour-schemes")]
+    let (recipe, h) = tog.map_or((recipe, h), |tog| (tog.recipe, tog.hue));
     let dark = recipe == 3;
     // Body saturation and lightness, outline saturation and lightness, and
     // the turn of the hue, saturation and lightness of the part colour.
@@ -374,6 +384,8 @@ pub(crate) fn build_palette(r: &Reader) -> Palette {
         3 => (38.0, 26.0, [30.0, 14.0], [24.0, 45.0, 44.0]),
         _ => (24.0, 62.0, [26.0, 30.0], [-26.0, 30.0, 48.0]),
     };
+    #[cfg(feature = "experimental-colour-schemes")]
+    let (body_s, body_l) = tog.map_or((body_s, body_l), |tog| (tog.saturation, tog.lightness));
     let body = hsl(h, body_s, body_l);
     let paint = Material {
         base: body,
@@ -457,6 +469,18 @@ pub(crate) fn build_palette(r: &Reader) -> Palette {
     } else {
         hsl(h + 20.0, 35.0, 58.0)
     };
+    let blush_opacity = 0.85;
+    // In the TOG preview scheme the cheeks are made from the body colour and
+    // drawn more see-through.
+    #[cfg(feature = "experimental-colour-schemes")]
+    let (blush, blush_opacity) = match tog {
+        Some(_) => {
+            use avatar_svg::colour_scheme::{cheek, CHEEK_ALPHA};
+            let [ch, cs, cl] = cheek(h, body_s, body_l);
+            (hsl(ch, cs, cl), blush_opacity * CHEEK_ALPHA)
+        }
+        None => (blush, blush_opacity),
+    };
     Palette {
         recipe,
         dark,
@@ -481,5 +505,6 @@ pub(crate) fn build_palette(r: &Reader) -> Palette {
         glow_dim,
         glass,
         blush,
+        blush_opacity,
     }
 }

@@ -70,3 +70,12 @@ pub use dispatch::{
     render_tree_for_bytes_at, types, DispatchError, TypeInfo, CLASSIC, DRAWN_HEADS, KNITTED_TOYS,
     PIXEL_CRITTERS, SMALL_ROBOTS, SPROUTS, WILD, WILD_PLUS,
 };
+
+/// Unstable preview, compiled only with the `experimental-colour-schemes`
+/// feature and covered by no compatibility promise: a stored avatar drawn in
+/// another colour scheme, for comparing schemes. Apps draw stored avatars
+/// with [`render_image`] and [`identity_colour`].
+#[cfg(feature = "experimental-colour-schemes")]
+pub use avatar_svg::colour_scheme::ColourScheme;
+#[cfg(feature = "experimental-colour-schemes")]
+pub use dispatch::{identity_colour_with_scheme, render_image_with_scheme};

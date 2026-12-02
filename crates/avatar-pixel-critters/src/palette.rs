@@ -189,8 +189,17 @@ pub(crate) fn build_palette(reader: &mut Reader) -> Palette {
         _ => 3,
     };
     let h = (b161 / 255.0 + b162 / 65535.0) * 360.0;
+    // The TOG preview scheme swaps in the recipe nearest its body colour, and
+    // that colour's hue, saturation and lightness for the body and every ramp
+    // built from it (see avatar_svg::colour_scheme).
+    #[cfg(feature = "experimental-colour-schemes")]
+    let tog = avatar_svg::colour_scheme::tog_colour(b161 as u8, b162 as u8);
+    #[cfg(feature = "experimental-colour-schemes")]
+    let (number, h) = tog.map_or((number, h), |tog| (tog.recipe, tog.hue));
     let dark = number == 3;
     let (_, [s, l], [so, lo]) = recipe(number);
+    #[cfg(feature = "experimental-colour-schemes")]
+    let [s, l] = tog.map_or([s, l], |tog| [tog.saturation, tog.lightness]);
 
     reader.at(crate::genes::DNA_COLOUR);
     // How strongly the body is shaded, and how far the hue turns per step.
@@ -369,6 +378,26 @@ pub(crate) fn build_palette(reader: &mut Reader) -> Palette {
         hsl(h - 12.0, 88.0, 74.0)
     } else {
         hsl(h + 20.0, 46.0, 52.0)
+    };
+    // In the TOG preview scheme the cheeks are made from the body colour. A
+    // pixel cell is opaque, so the see-through cheek is mixed into the body
+    // it sits on.
+    #[cfg(feature = "experimental-colour-schemes")]
+    let blush = match tog {
+        Some(_) => {
+            use avatar_svg::colour_scheme::{cheek, CHEEK_ALPHA};
+            let [ch, cs, cl] = cheek(h, s, l);
+            let over = hsl(ch, cs, cl);
+            let mix = |under: u8, over: u8| {
+                rnd(f64::from(under) + (f64::from(over) - f64::from(under)) * CHEEK_ALPHA) as u8
+            };
+            Rgb {
+                r: mix(body.r, over.r),
+                g: mix(body.g, over.g),
+                b: mix(body.b, over.b),
+            }
+        }
+        None => blush,
     };
 
     let mut table = [None; TABLE_LEN];

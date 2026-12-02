@@ -14,6 +14,8 @@
 
 mod brows;
 mod build;
+#[cfg(feature = "experimental-colour-schemes")]
+pub mod colour_scheme;
 pub mod experimental;
 mod eyes;
 mod face;

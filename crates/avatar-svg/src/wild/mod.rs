@@ -114,6 +114,11 @@ pub struct Creature {
     /// Bounded proportions and posture distinguish creatures that share the
     /// same eye and mouth archetypes without enlarging their placed features.
     pub face_style: FaceStyle,
+    /// The TOG preview scheme's colours, when the genome was decoded in that
+    /// scheme; `recipe` and `hue` then already hold its nearest recipe and
+    /// hue. See [`crate::colour_scheme`].
+    #[cfg(feature = "experimental-colour-schemes")]
+    pub tog: Option<crate::colour_scheme::TogColour>,
 }
 
 #[derive(Clone, Copy)]
@@ -159,6 +164,10 @@ pub fn decode_genome(bytes: &[u8; genome::GENOME_LEN]) -> Creature {
         _ => 3,
     };
     let hue = (bytes[161] as f64 / 255.0 + bytes[162] as f64 / 65535.0) * 360.0;
+    #[cfg(feature = "experimental-colour-schemes")]
+    let tog = crate::colour_scheme::tog_colour(bytes[161], bytes[162]);
+    #[cfg(feature = "experimental-colour-schemes")]
+    let (recipe, hue) = tog.map_or((recipe, hue), |tog| (usize::from(tog.recipe), tog.hue));
     let eyes = match bytes[176] % 5 {
         0 => face::EyeKind::DotShine,
         1 => face::EyeKind::Lidded,
@@ -213,6 +222,8 @@ pub fn decode_genome(bytes: &[u8; genome::GENOME_LEN]) -> Creature {
         voronoi,
         belly_variant,
         face_style,
+        #[cfg(feature = "experimental-colour-schemes")]
+        tog,
     }
 }
 
@@ -493,6 +504,8 @@ pub fn draw_full(
     generation: Generation,
 ) -> Vec<Primitive> {
     let colors = palette::resolve(c.recipe, c.hue);
+    #[cfg(feature = "experimental-colour-schemes")]
+    let colors = c.tog.as_ref().map_or(colors, palette::resolve_tog);
     let dom = c.dom;
     let spec = mood::spec(m);
 

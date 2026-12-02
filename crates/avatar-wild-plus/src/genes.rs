@@ -135,6 +135,11 @@ pub fn decode_wild(r: &Reader) -> Wild {
         3
     };
     let hue = (f64::from(r.u8(161)) / 255.0 + f64::from(r.u8(162)) / 65535.0) * 360.0;
+    // The TOG preview scheme swaps in the recipe nearest its body colour and
+    // that colour's hue (see avatar_svg::colour_scheme).
+    #[cfg(feature = "experimental-colour-schemes")]
+    let (recipe, hue) = avatar_svg::colour_scheme::tog_colour(r.u8(161), r.u8(162))
+        .map_or((recipe, hue), |tog| (u32::from(tog.recipe), tog.hue));
     let belly_variant = r.mod_(163, 4);
     let eyes = r.mod_(176, 5);
     let eye_aspect = r.lin(177, 0.80, 1.28);

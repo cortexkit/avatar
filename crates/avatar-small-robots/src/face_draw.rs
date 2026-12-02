@@ -740,7 +740,7 @@ pub(crate) fn face(out: &mut Out, ctx: &Ctx, f: &Face, p: &Palette, hull: &Hull,
                             if f.lcd { 0.35 } else { 0.85 },
                         ))
                     } else {
-                        e.fill(p.blush).opacity(0.85)
+                        e.fill(p.blush).opacity(p.blush_opacity)
                     });
                 }
             });

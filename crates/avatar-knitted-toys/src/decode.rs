@@ -281,6 +281,11 @@ pub struct Temper {
 pub struct Traits {
     pub tone: &'static str,
     pub hue_wild: f64,
+    /// The TOG preview scheme's colours, when the genome was decoded in that
+    /// scheme; `tone` and `hue_wild` then already hold its nearest recipe and
+    /// hue (see avatar_svg::colour_scheme).
+    #[cfg(feature = "experimental-colour-schemes")]
+    pub tog: Option<avatar_svg::colour_scheme::TogColour>,
     pub accent_family: u32,
     pub plan: &'static str,
     pub stacked: bool,
@@ -408,6 +413,21 @@ pub fn decode(bytes: &[u8; 16_384]) -> Traits {
         _ => "dark",
     };
     let hue_wild = (f64::from(r.u(161, 8)) / 255.0 + f64::from(r.u(162, 8)) / 65535.0) * 360.0;
+    #[cfg(feature = "experimental-colour-schemes")]
+    let tog = avatar_svg::colour_scheme::tog_colour(r.u(161, 8) as u8, r.u(162, 8) as u8);
+    #[cfg(feature = "experimental-colour-schemes")]
+    let (tone, hue_wild) = match tog {
+        Some(tog) => (
+            match tog.recipe {
+                0 => "pastel",
+                2 => "vivid",
+                4 => "muted",
+                _ => "dark",
+            },
+            tog.hue,
+        ),
+        None => (tone, hue_wild),
+    };
     let accent_family = r.low(163, 2);
 
     let plan_name = r.pick(
@@ -907,6 +927,8 @@ pub fn decode(bytes: &[u8; 16_384]) -> Traits {
     Traits {
         tone,
         hue_wild,
+        #[cfg(feature = "experimental-colour-schemes")]
+        tog,
         accent_family,
         plan: plan_name,
         stacked,

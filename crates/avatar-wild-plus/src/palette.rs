@@ -184,6 +184,13 @@ pub fn build_palette(r: &Reader, w: &Wild) -> Palette {
     let accent_lift = r.lin(1835, -6.0, 6.0);
     let s = s0 + ds;
     let l = l0 + dl;
+    // The TOG preview scheme's body, nudged as today's is; the recipe's own
+    // saturation and lightness (s0, l0) stay for the belly and tone fills,
+    // as wild's do (see avatar_svg::colour_scheme).
+    #[cfg(feature = "experimental-colour-schemes")]
+    let tog = avatar_svg::colour_scheme::tog_colour(r.u8(161), r.u8(162));
+    #[cfg(feature = "experimental-colour-schemes")]
+    let (s, l) = tog.map_or((s, l), |tog| (tog.saturation + ds, tog.lightness + dl));
     // Where wild puts its second colour, by recipe: hue offset, saturation,
     // lightness.
     let (kin, sp, lp): (f64, f64, f64) = match recipe {
@@ -237,6 +244,27 @@ pub fn build_palette(r: &Reader, w: &Wild) -> Palette {
         [(hsl(h, 42.0, 38.0), 0.5), (hsl(h - 8.0, 40.0, 18.0), 0.45)]
     } else {
         [(hsl(h, 28.0, 72.0), 0.5), (hsl(h - 12.0, 26.0, 50.0), 0.35)]
+    };
+    let blush = if dark {
+        hsl(h + 14.0 + blush_shift, 60.0, 55.0)
+    } else if recipe == 0 {
+        hsl(h + 8.0 + blush_shift, 75.0, 72.0)
+    } else if recipe == 2 {
+        hsl(h - 12.0 + blush_shift, 85.0, 70.0)
+    } else {
+        hsl(h + 20.0 + blush_shift, 35.0, 58.0)
+    };
+    let blush_alpha = if dark { 0.32 } else { 0.8 };
+    // In the TOG preview scheme the cheeks are made from the body colour and
+    // drawn see-through, at the opacity a light body's cheeks take today.
+    #[cfg(feature = "experimental-colour-schemes")]
+    let (blush, blush_alpha) = match tog {
+        Some(_) => {
+            use avatar_svg::colour_scheme::{cheek, CHEEK_ALPHA};
+            let [ch, cs, cl] = cheek(h, s, l);
+            (hsl(ch, cs, cl), 0.8 * CHEEK_ALPHA)
+        }
+        None => (blush, blush_alpha),
     };
     Palette {
         recipe,
@@ -302,16 +330,8 @@ pub fn build_palette(r: &Reader, w: &Wild) -> Palette {
                 }
             }
         },
-        blush: if dark {
-            hsl(h + 14.0 + blush_shift, 60.0, 55.0)
-        } else if recipe == 0 {
-            hsl(h + 8.0 + blush_shift, 75.0, 72.0)
-        } else if recipe == 2 {
-            hsl(h - 12.0 + blush_shift, 85.0, 70.0)
-        } else {
-            hsl(h + 20.0 + blush_shift, 35.0, 58.0)
-        },
-        blush_alpha: if dark { 0.32 } else { 0.8 },
+        blush,
+        blush_alpha,
         ink: if dark {
             hex(0xf4eee6)
         } else if recipe == 4 {

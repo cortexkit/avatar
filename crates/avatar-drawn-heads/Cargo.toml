@@ -11,6 +11,12 @@ description = "Draws the creature.drawn-heads avatar type: a stored 16,384-byte 
 [lib]
 name = "avatar_drawn_heads"
 
+[features]
+# Unstable preview, with no compatibility promise: draws this type in
+# another colour scheme (see avatar-svg's colour_scheme module). Off by
+# default; with it off, nothing it adds is compiled.
+experimental-colour-schemes = ["avatar-svg/experimental-colour-schemes"]
+
 [dependencies]
 avatar-svg = { version = "0.2.0", path = "../avatar-svg", package = "cortexkit-avatar-svg" }
 avatar-tables = { version = "0.1.0", path = "../avatar-tables", package = "cortexkit-avatar-tables" }
