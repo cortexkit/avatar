@@ -864,6 +864,13 @@ impl ActorState {
     fn swap_blink_at(&self, t: f64, spans: &[Span], eff: &[Change]) -> f64 {
         let cut = rest::cut(eff, t);
         let live = |at: f64| !cut.is_some_and(|r| at <= r);
+        // A moment is its cause's time plus SWAP_LEAD, rounded, so at the
+        // cause's own time the blink may come out a hair above 0. A robot
+        // that has rested must draw its still pose exactly on the frame
+        // that wakes it, with whatever that frame also changes, so with
+        // rest changes held the blink starts a nanosecond later. Without
+        // them every pose keeps the value it always had.
+        let rise = if eff.is_empty() { 0.0 } else { 1e-9 };
         let mut moments: Vec<f64> = self
             .moods
             .iter()
@@ -877,7 +884,7 @@ impl ActorState {
         let mut b: f64 = 0.0;
         for c in moments {
             let x = t - c;
-            if x <= -SWAP_LEAD || x >= 0.09 {
+            if x <= -SWAP_LEAD + rise || x >= 0.09 {
                 continue;
             }
             if self.face_shown(c - 1e-6, spans, eff) != self.face_shown(c, spans, eff) {

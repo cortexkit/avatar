@@ -445,8 +445,11 @@ impl Faces {
     }
 
     /// Whether the robot's layers stay as they are: no move to a new edge
-    /// is wanted or under way. A robot that holds still is drawn the same
-    /// only once this holds.
+    /// is wanted or under way. A target that waits out [`SHRINK_AFTER`] to
+    /// draw them smaller does not count: the smaller layers draw the robot
+    /// no differently at its size, and while everything in view rests,
+    /// stage time, and so that wait, stands still. A robot that holds
+    /// still is drawn the same only once this holds.
     pub fn steady(&self) -> bool {
         self.change.is_none() && self.want == self.edge
     }

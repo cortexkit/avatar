@@ -195,13 +195,26 @@ fn waking_starts_from_the_still_pose() {
     for (id, robot) in robots().into_iter().take(6) {
         for mood in MOODS {
             for rest in RESTS {
-                for wake_with in ["state", "play", "nothing"] {
-                    let label = format!("{id} {} {} {wake_with}", mood_name(mood), rest.name());
+                // Uneven wake times, as a stage's frames give them, so a
+                // change given with the wake is never exactly rounded.
+                for (wake_with, after) in [
+                    ("state", 1.7),
+                    ("state", 0.913_7),
+                    ("state", 3.331_9),
+                    ("play", 1.7),
+                    ("play", 2.071_3),
+                    ("nothing", 1.7),
+                ] {
+                    let label = format!(
+                        "{id} {} {} {wake_with} {after}",
+                        mood_name(mood),
+                        rest.name()
+                    );
                     let mut a = actor(&robot, mood, Before::Loop);
                     a.settle(SETTLE_AT, rest);
                     let still = a.settled_at().expect("settled");
                     let held = holds_still(&label, &a, still);
-                    let woken = still + 1.7;
+                    let woken = still + after;
                     a.wake(woken);
                     match wake_with {
                         "state" => {

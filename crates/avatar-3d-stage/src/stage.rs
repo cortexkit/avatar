@@ -303,8 +303,10 @@ impl std::error::Error for StageError {}
 /// [`Stage::settle`] and [`Stage::settle_instantly`] bring a creature to
 /// rest ([`avatar_3d::motion::rest`]), and [`Event::Settled`] reports the
 /// first frame its robot holds still: its pose no longer changes, its
-/// drawn face is the one the pose asks for, its layers are steady, and it
-/// has no held command or new build on its way. A robot resting after an
+/// drawn face is the one the pose asks for, its layers are steady (a
+/// coming move to smaller layers, which draws it no differently, does not
+/// count), and it has no held command or new build on its way. A robot
+/// resting after an
 /// instant settle switches its drawn mood as soon as the set is drawable,
 /// without waiting for a blink. Any later [`Stage::set_state`] or
 /// [`Stage::play`] of the key wakes it, easing back from the still pose.
