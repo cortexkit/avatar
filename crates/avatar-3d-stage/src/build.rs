@@ -68,7 +68,8 @@ pub struct BuildRequest<'a> {
 }
 
 /// One mood's face set to rasterize for a robot already built: the head
-/// face and each stalk eye, as drawn and blinking.
+/// face and each stalk eye, as drawn and blinking; or that mood's talking
+/// faces ([`Builder::talking_faces`]).
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct FaceRequest<'a> {
@@ -118,6 +119,13 @@ pub trait Builder: Send + Sync + 'static {
     /// does.
     fn face_set(&self, request: &FaceRequest<'_>) -> Vec<(usize, Vec<u8>)> {
         avatar_3d::robot::face_set(request.genome, request.mood, request.texture_px)
+    }
+
+    /// Rasterizes one mood's talking faces, as
+    /// [`avatar_3d::robot::talking_faces`] does: each comes with its talk
+    /// index ([`avatar_3d::robot::talk_index`]) in place of a binding index.
+    fn talking_faces(&self, request: &FaceRequest<'_>) -> Vec<(usize, Vec<u8>)> {
+        avatar_3d::robot::talking_faces(request.genome, request.mood, request.texture_px)
     }
 
     /// Rasterizes the marks, the chest drawing and the face sets of
@@ -208,6 +216,12 @@ pub enum Work {
         /// The moods whose face sets come along.
         moods: MoodSet,
     },
+    /// One mood's talking faces for a robot built before:
+    /// [`Builder::talking_faces`].
+    Talk {
+        /// The mood.
+        mood: Mood,
+    },
     /// A plaza layout: [`Builder::layout`]. Its [`JobInfo`] has an empty
     /// key, the layout job's number for a generation and a `texture_px` of
     /// 0.
@@ -264,6 +278,11 @@ pub(crate) enum Output {
     Layers {
         pixels: Vec<(usize, Vec<u8>)>,
     },
+    /// By talk index.
+    Talk {
+        mood: Mood,
+        pixels: Vec<(usize, Vec<u8>)>,
+    },
 }
 
 /// A finished job.
@@ -285,7 +304,9 @@ impl Built {
                 .filter_map(|t| t.pixels.as_ref())
                 .map(|p| p.len() as u64)
                 .sum(),
-            Output::Faces { pixels, .. } | Output::Layers { pixels } => sum(pixels),
+            Output::Faces { pixels, .. }
+            | Output::Layers { pixels }
+            | Output::Talk { pixels, .. } => sum(pixels),
         }
     }
 }
@@ -519,6 +540,16 @@ fn run(builder: &dyn Builder, job: &Job) -> Option<Built> {
                 generation,
                 genome,
                 moods,
+                texture_px: px,
+            }),
+        }),
+        Work::Talk { mood } => Some(Output::Talk {
+            mood,
+            pixels: builder.talking_faces(&FaceRequest {
+                key,
+                generation,
+                genome,
+                mood,
                 texture_px: px,
             }),
         }),

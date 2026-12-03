@@ -16,7 +16,7 @@
 //!
 //! - **Threads.** `create` (a constructor) may run on any thread. Commands
 //!   ([`Stage::set_creatures`], [`Stage::set_state`], [`Stage::play`],
-//!   [`Stage::settle`], [`Stage::settle_instantly`],
+//!   [`Stage::settle`], [`Stage::settle_instantly`], [`Stage::set_speaking`],
 //!   [`Stage::set_view`], [`Stage::orbit`], [`Stage::zoom`],
 //!   [`Stage::resize`], [`Stage::set_max_fps`], [`Stage::tap`],
 //!   [`Stage::pause`], [`Stage::resume`]) and reads ([`Stage::anchors`],

@@ -12,7 +12,9 @@ use std::sync::Arc;
 
 use avatar_3d::motion::math::{cos, sin};
 use avatar_3d::motion::{mood_index, Pose};
-use avatar_3d::robot::{MoodSet, Robot, TextureContent, TEXTURE_PX_MAX, TEXTURE_PX_MIN, UNIT};
+use avatar_3d::robot::{
+    texture_slots, MoodSet, Robot, TextureContent, TEXTURE_PX_MAX, TEXTURE_PX_MIN, UNIT,
+};
 use avatar_3d_wgpu::view::View;
 use avatar_small_robots::{Mood, MOODS};
 
@@ -145,6 +147,8 @@ pub(crate) enum Ask {
     Faces { mood: Mood, edge: u32 },
     /// The marks, chest and these face sets at a new edge.
     Layers { moods: MoodSet, edge: u32 },
+    /// One mood's talking faces at an edge.
+    Talk { mood: Mood, edge: u32 },
 }
 
 /// Pixels of some bindings.
@@ -177,6 +181,7 @@ pub(crate) struct Plan {
 pub(crate) struct Kept {
     resident: Moods,
     edge: u32,
+    talk: Option<Mood>,
 }
 
 impl Plan {
@@ -213,6 +218,15 @@ pub(crate) struct Faces {
     low_since: Option<f64>,
     /// The one move to a new edge in progress.
     change: Option<EdgeChange>,
+    /// The mood whose talking faces the robot's talking slots hold.
+    talk: Option<Mood>,
+    /// When talking faces were last needed, in stage time.
+    talk_used: f64,
+    /// Talking faces asked of a worker and not landed yet, with their edge.
+    talk_in_flight: Option<(Mood, u32)>,
+    /// Talking faces landed at the current edge, by talk index, installed
+    /// at the next frame's start.
+    talk_landed: Option<(Mood, Pixels)>,
     /// Cancels the robot's work still queued once it is retired.
     pub cancel: Arc<AtomicBool>,
 }
@@ -240,6 +254,10 @@ impl Faces {
             want: edge,
             low_since: None,
             change: None,
+            talk: None,
+            talk_used: t,
+            talk_in_flight: None,
+            talk_landed: None,
             cancel: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -256,10 +274,11 @@ impl Faces {
             pixels.iter().map(|(_, p)| p.len() as u64).sum()
         }
         let landed: u64 = self.landed.iter().map(|(_, p)| bytes(p)).sum();
+        let talk = self.talk_landed.as_ref().map_or(0, |(_, p)| bytes(p));
         let change = self.change.as_ref().map_or(0, |c| {
             c.base.as_ref().map_or(0, bytes) + c.extra.iter().map(|(_, p)| bytes(p)).sum::<u64>()
         });
-        landed + change
+        landed + talk + change
     }
 
     /// The mood the head and stalk eyes show.
@@ -270,6 +289,22 @@ impl Faces {
     /// Whether `mood`'s face set is resident, and so drawable.
     pub fn drawable(&self, mood: Mood) -> bool {
         self.resident[mood_index(mood)]
+    }
+
+    /// Whether `mood`'s talking faces are resident, and so drawable.
+    pub fn talk_drawable(&self, mood: Mood) -> bool {
+        self.talk == Some(mood)
+    }
+
+    /// Takes talking faces a worker rasterized: kept when they are the
+    /// ones last asked for at the current edge.
+    pub fn land_talk(&mut self, mood: Mood, edge: u32, pixels: Pixels) {
+        if self.talk_in_flight == Some((mood, edge)) {
+            self.talk_in_flight = None;
+            if edge == self.edge && !pixels.is_empty() {
+                self.talk_landed = Some((mood, pixels));
+            }
+        }
     }
 
     /// Starts drawing the robot at `t`, in `mood`, whose set is resident.
@@ -316,7 +351,10 @@ impl Faces {
     /// The layer change to make at the start of the frame at `t`, if any:
     /// a move to a new edge once every set kept is rasterized at it, or
     /// else the sets landed since and the release of each set neither drawn
-    /// nor needed for [`RELEASE_AFTER`] s.
+    /// nor needed for [`RELEASE_AFTER`] s. Talking faces landed since
+    /// replace those resident, and those resident are released once not
+    /// needed for [`RELEASE_AFTER`] s; a move to a new edge leaves them
+    /// behind, to be asked for again at the new edge while needed.
     pub fn plan(&mut self, robot: &Robot, t: f64) -> Option<Plan> {
         let kept: Moods = std::array::from_fn(|i| {
             self.resident[i] && (MOODS[i] == self.drawn || t - self.last_used[i] < RELEASE_AFTER)
@@ -338,20 +376,34 @@ impl Faces {
         for (mood, _) in &self.landed {
             resident[mood_index(*mood)] = true;
         }
-        if resident == self.resident {
+        let talk = match &self.talk_landed {
+            Some((mood, _)) => Some(*mood),
+            None => self.talk.filter(|_| t - self.talk_used < RELEASE_AFTER),
+        };
+        if resident == self.resident && talk == self.talk {
             return None;
         }
         let mut fresh: Pixels = self.landed.drain(..).flat_map(|(_, p)| p).collect();
+        // A talking face's slot follows the robot's textures.
+        let first = robot.textures.len();
+        if let Some((_, pixels)) = self.talk_landed.take() {
+            fresh.extend(pixels.into_iter().map(|(k, p)| (first + k, p)));
+        }
         fresh.sort_by_key(|(i, _)| *i);
+        let mut bindings = resident_bindings(robot, &resident);
+        if talk.is_some() {
+            bindings.extend(first..texture_slots(robot));
+        }
         Some(Plan {
             change: LayerChange {
                 edge: self.edge,
-                resident: resident_bindings(robot, &resident),
+                resident: bindings,
                 fresh,
             },
             kept: Kept {
                 resident,
                 edge: self.edge,
+                talk,
             },
         })
     }
@@ -378,6 +430,7 @@ impl Faces {
             kept: Kept {
                 resident,
                 edge: change.edge,
+                talk: None,
             },
         }
     }
@@ -391,9 +444,11 @@ impl Faces {
             }
         }
         self.resident = kept.resident;
+        self.talk = kept.talk;
         if kept.edge != self.edge {
             self.edge = kept.edge;
             self.landed.clear();
+            self.talk_landed = None;
         }
     }
 
@@ -401,6 +456,7 @@ impl Faces {
     /// asked for again while needed.
     pub fn refused(&mut self) {
         self.landed.clear();
+        self.talk_landed = None;
     }
 
     /// Applies the drawn-mood rule on a drawn frame at `t` whose pose is
@@ -481,11 +537,24 @@ impl Faces {
     }
 
     /// Marks `needed` as used at `t`, and returns the work to ask for: each
-    /// needed set not resident or on its way, and, while the wanted edge
-    /// differs from the edge, the move to it, one at a time, with each set
-    /// it must keep.
-    pub fn asks(&mut self, needed: &[Mood], t: f64) -> Vec<Ask> {
+    /// needed set not resident or on its way; the talking faces of
+    /// `talking`, the mood drawn while the robot talks, unless resident or
+    /// on their way; and, while the wanted edge differs from the edge, the
+    /// move to it, one at a time, with each set it must keep.
+    pub fn asks(&mut self, needed: &[Mood], talking: Option<Mood>, t: f64) -> Vec<Ask> {
         let mut asks = Vec::new();
+        if let Some(mood) = talking {
+            self.talk_used = t;
+            let coming = self.talk_landed.as_ref().is_some_and(|(m, _)| *m == mood)
+                || self.talk_in_flight == Some((mood, self.edge));
+            if self.talk != Some(mood) && !coming {
+                self.talk_in_flight = Some((mood, self.edge));
+                asks.push(Ask::Talk {
+                    mood,
+                    edge: self.edge,
+                });
+            }
+        }
         for &mood in needed {
             let i = mood_index(mood);
             self.last_used[i] = t;

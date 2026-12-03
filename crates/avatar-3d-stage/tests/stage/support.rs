@@ -6,7 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use avatar_3d::motion::{ActorState, Pose};
-use avatar_3d::robot::{build_with, BuildOptions, MoodSet, Robot, TextureContent};
+use avatar_3d::robot::{build_with, texture_slots, BuildOptions, MoodSet, Robot, TextureContent};
 use avatar_3d_stage::fake::{FakeControl, FakeFrame, FakeItem, FakeRenderer};
 use avatar_3d_stage::{
     BuildMode, BuildRequest, Builder, CreatureSpec, Event, FaceRequest, Footprint, JobInfo,
@@ -145,6 +145,8 @@ pub enum TextureWork {
     Faces(Mood),
     /// The marks, chest and these face sets at a new edge.
     Layers(MoodSet),
+    /// One mood's talking faces.
+    Talk(Mood),
 }
 
 /// One texture call of the test builder: a face set or a new edge.
@@ -261,6 +263,7 @@ impl BuilderState {
         let texture = match job.work {
             Work::Faces { mood } => Some(TextureWork::Faces(mood)),
             Work::Layers { moods } => Some(TextureWork::Layers(moods)),
+            Work::Talk { mood } => Some(TextureWork::Talk(mood)),
             _ => None,
         };
         let finished = match (job.work, texture) {
@@ -374,6 +377,22 @@ impl Builder for TestBuilder {
             work,
             request.texture_px,
             || stand_in_pixels(&robot(request.genome), request.moods, request.texture_px),
+        )
+    }
+
+    fn talking_faces(&self, request: &FaceRequest<'_>) -> Vec<(usize, Vec<u8>)> {
+        let work = TextureWork::Talk(request.mood);
+        let px = request.texture_px as usize;
+        self.texture_work(
+            request.key,
+            request.generation,
+            work,
+            request.texture_px,
+            || {
+                let robot = robot(request.genome);
+                let count = texture_slots(&robot) - robot.textures.len();
+                (0..count).map(|k| (k, vec![0; 4 * px * px])).collect()
+            },
         )
     }
 

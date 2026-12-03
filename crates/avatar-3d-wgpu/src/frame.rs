@@ -7,7 +7,9 @@
 
 use avatar_3d::motion::math::{m_apply, m_mul, M4};
 use avatar_3d::motion::Pose;
-use avatar_3d::robot::{Emission, LightKind, Robot, TextureContent, TextureSurface};
+use avatar_3d::robot::{
+    talk_opening, talk_slot, Emission, LightKind, Robot, TextureContent, TextureSurface,
+};
 use avatar_small_robots::Rgb;
 
 /// The blink amount from which the blinking face and stalk-eye textures
@@ -53,6 +55,17 @@ pub fn faces(robot: &Robot, pose: &Pose) -> Faces {
             })
         }),
     }
+}
+
+/// The talking face a pose asks for in place of its head face: the one at
+/// the opening nearest its speech level ([`avatar_3d::robot::talk_opening`]),
+/// blinking as [`faces`] blinks, as a texture slot
+/// ([`avatar_3d::robot::texture_slots`]); `None` at the mood's own mouth,
+/// or on a robot without a head face. The talking faces in the slots are
+/// those of whichever mood the host made resident, so a renderer shows
+/// one only where it holds the pose's face set's.
+pub fn talking_face(robot: &Robot, pose: &Pose) -> Option<usize> {
+    talk_slot(robot, talk_opening(pose.speech), pose.blink >= BLINK_SHOWS)
 }
 
 /// The slot a part's face texture fills in [`Faces`]: 1 for the head's

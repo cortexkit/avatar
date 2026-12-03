@@ -2,7 +2,9 @@
 //! resident sets an upload and a restock lay out, and the bindings buffer
 //! whose fourth lane gives the shader each texture's layer.
 
-use avatar_3d::robot::{build_with, BuildOptions, Robot, TextureContent};
+use avatar_3d::robot::{
+    build_with, talk_binding, texture_slots, BuildOptions, Robot, TextureContent, TALK_FACES,
+};
 use avatar_3d_wgpu::layers::{binding_data, layer_bytes, Residency};
 use avatar_small_robots::Mood;
 
@@ -149,6 +151,8 @@ fn the_bindings_buffer_gives_each_texture_its_canvas_and_its_layer_or_minus_one(
         })
         .expect("a corpus robot has marks");
     let n = robot.textures.len();
+    let slots = texture_slots(&robot);
+    assert_eq!(slots, n + TALK_FACES, "a robot with a face has talking faces");
     let sad = textures(&robot, |c| {
         matches!(
             c,
@@ -163,11 +167,11 @@ fn the_bindings_buffer_gives_each_texture_its_canvas_and_its_layer_or_minus_one(
     });
     let marks = textures(&robot, |c| c == TextureContent::Marks);
     let mut resident: Vec<usize> = marks.iter().chain(&sad).copied().collect();
-    let residency = Residency::packed(n, 128, &resident);
+    let residency = Residency::packed(slots, 128, &resident);
     resident.sort_unstable();
 
     let packed = entries(&binding_data(&robot, &residency));
-    assert_eq!(packed.len(), n, "one entry per texture");
+    assert_eq!(packed.len(), slots, "one entry per texture slot");
     for (b, (entry, t)) in packed.iter().zip(&robot.textures).enumerate() {
         let canvas = [
             t.binding.origin[0] as f32,
@@ -186,10 +190,23 @@ fn the_bindings_buffer_gives_each_texture_its_canvas_and_its_layer_or_minus_one(
     // and the other moods' faces are not resident.
     assert!(sad.iter().chain(&marks).all(|&b| packed[b][3] < b as f32));
     assert!(packed.iter().any(|e| e[3] == -1.0));
+    // The talking faces lie where the head face lies, and none is
+    // resident.
+    let face = talk_binding(&robot).expect("a head face");
+    let canvas = [
+        face.origin[0] as f32,
+        face.origin[1] as f32,
+        face.extent as f32,
+    ];
+    for entry in &packed[n..] {
+        assert_eq!(entry[..3], canvas);
+        assert_eq!(entry[3], -1.0);
+    }
 
     // A borrowing upload's lanes are the textures' own indices.
-    let every = entries(&binding_data(&robot, &Residency::every(n, 256)));
-    for (b, entry) in every.iter().enumerate() {
+    let own: Vec<usize> = (0..n).collect();
+    let every = entries(&binding_data(&robot, &Residency::packed(slots, 256, &own)));
+    for (b, entry) in every[..n].iter().enumerate() {
         assert_eq!(entry[3], b as f32, "texture {b}'s layer");
     }
 }

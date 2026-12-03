@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use arc_swap::ArcSwap;
-use avatar_3d::motion::{ActorState, Pose, Reaction, Rest, StatusLoop, ASLEEP_FACE};
-use avatar_3d::robot::Robot;
+use avatar_3d::motion::{loudness, ActorState, Pose, Reaction, Rest, StatusLoop, ASLEEP_FACE};
+use avatar_3d::robot::{talk_binding, Robot};
 use avatar_3d_wgpu::view::View;
 use avatar_small_robots::{Mood, GENOME_LEN};
 use crossbeam_queue::SegQueue;
@@ -67,6 +67,11 @@ pub(crate) enum SceneCommand {
         key: String,
         rest: Rest,
         instant: bool,
+    },
+    /// A speaking level, clamped to 0 to 1.
+    Speak {
+        key: String,
+        level: f64,
     },
     SetView(StageView),
     /// Finite angles in degrees.
@@ -206,6 +211,7 @@ impl<G> Body<G> {
             let (texture_px, task) = match ask {
                 Ask::Faces { mood, edge } => (edge, Work::Faces { mood }),
                 Ask::Layers { moods, edge } => (edge, Work::Layers { moods }),
+                Ask::Talk { mood, edge } => (edge, Work::Talk { mood }),
             };
             builds.request(Job {
                 key: key.to_owned(),
@@ -249,14 +255,20 @@ fn retire<R: Renderer>(renderer: &mut R, body: Body<R::Robot>) {
 }
 
 /// `pose` as drawn in `drawn`: the face shows that mood's set, and the
-/// status lights, LEDs, `lit` and `rays` are that mood's own.
-fn as_drawn(robot: &Robot, mut pose: Pose, drawn: Mood) -> Pose {
+/// status lights, LEDs, `lit` and `rays` are that mood's own. Its speech
+/// level opens the mouth only once `faces` holds the drawn mood's talking
+/// faces; until then the mouth is the face set's own, and only the head
+/// and the lights, already in the pose, move with the speech.
+fn as_drawn(robot: &Robot, mut pose: Pose, drawn: Mood, faces: &Faces) -> Pose {
     let lights = robot.motion.mood(drawn);
     pose.face = drawn;
     pose.status = lights.status;
     pose.leds = lights.leds;
     pose.lit = lights.lit;
     pose.rays = lights.rays;
+    if !faces.talk_drawable(drawn) {
+        pose.speech = 0.0;
+    }
     pose
 }
 
@@ -431,6 +443,8 @@ impl<R: Renderer> Core<R> {
         let (drawn, offsets): (Vec<String>, Vec<[f64; 3]>) = self.drawn().into_iter().unzip();
         let view = self.frame_view();
         let mut poses = Vec::with_capacity(drawn.len());
+        // Whether each robot drawn talks this frame.
+        let mut talking = Vec::with_capacity(drawn.len());
         for key in &drawn {
             let shown = self
                 .creatures
@@ -447,9 +461,11 @@ impl<R: Renderer> Core<R> {
                 self.late_face_switches += 1;
             }
             let posed_face = pose.face;
-            poses.push((as_drawn(robot, pose, shown.body.faces.drawn()), posed_face));
+            talking.push(pose.speech > 0.0);
+            let faces = &shown.body.faces;
+            poses.push((as_drawn(robot, pose, faces.drawn(), faces), posed_face));
         }
-        self.look_after(&drawn, &offsets, &poses, view.as_ref(), t);
+        self.look_after(&drawn, &offsets, &poses, &talking, view.as_ref(), t);
         let (settled, at_rest) = self.holding_still(&drawn, &poses, t);
         if at_rest {
             self.clock.rest();
@@ -651,10 +667,37 @@ impl<R: Renderer> Core<R> {
                     self.face_command(shared, key, command, t, target_time);
                 }
                 SceneCommand::SetView(view) => self.view = view,
+                SceneCommand::Speak { key, level } => self.speak(&key, level, t),
                 SceneCommand::Orbit { yaw, pitch } => self.orbit.turn(yaw, pitch),
                 SceneCommand::Zoom(zoom) => self.orbit.zoom(zoom),
             }
         }
+    }
+
+    /// Gives the speaking level `level` to the key's actor at `t`. A level
+    /// above silence ([`loudness`]) wakes a robot resting at `t` first, as
+    /// a `set_state` or `play` does, but leaves a settle that waits for
+    /// the speech to end waiting; a robot that appears for the key later
+    /// starts awake. Levels are not held behind the key's held
+    /// commands, as they carry no face. A key not in the cast, or whose
+    /// robot is not shown yet, drops the level without an event: the host
+    /// gives the next one within about 0.1 s.
+    fn speak(&mut self, key: &str, level: f64, t: f64) {
+        let Some(creature) = self.creatures.get_mut(key) else {
+            return;
+        };
+        let talking = loudness(level) > 0.0;
+        let Some(shown) = &mut creature.shown else {
+            if talking {
+                creature.rest = None;
+            }
+            return;
+        };
+        if talking && shown.actor.rests_at(t) {
+            creature.rest = None;
+            shown.actor.wake(t);
+        }
+        shown.actor.speak(t, level);
     }
 
     /// Gives a `set_state`, `play` or settle to the key's actor at `t`, or
@@ -737,7 +780,7 @@ impl<R: Renderer> Core<R> {
         creature.held.hold(command, t);
         self.held_face_commands += 1;
         if let Some(mood) = needs {
-            let asks = shown.body.faces.asks(&[mood], t);
+            let asks = shown.body.faces.asks(&[mood], None, t);
             shown.body.ask(&self.builds, &key, asks);
         }
     }
@@ -844,6 +887,12 @@ impl<R: Renderer> Core<R> {
                     }
                     continue;
                 }
+                Output::Talk { mood, pixels } => {
+                    if let Some(body) = creature.body(built.generation) {
+                        body.faces.land_talk(mood, built.texture_px, pixels);
+                    }
+                    continue;
+                }
             };
             if creature.wanted != Some(built.generation) {
                 continue;
@@ -887,7 +936,7 @@ impl<R: Renderer> Core<R> {
         for (key, creature) in &mut self.creatures {
             let face = creature.face();
             if let Some(landed) = &mut creature.landed {
-                let asks = landed.faces.asks(&[face], t);
+                let asks = landed.faces.asks(&[face], None, t);
                 landed.ask(&self.builds, key, asks);
             }
         }
@@ -998,16 +1047,18 @@ impl<R: Renderer> Core<R> {
 
     /// After the drawn frame at `t` has chosen its faces: keeps resident,
     /// and asks for, each robot's drawn set, its pose's set, the sets its
-    /// coming face changes show and those its held commands need; and
+    /// coming face changes show and those its held commands need, and the
+    /// drawn mood's talking faces while it talks; and
     /// aims the edge of each robot drawn at the size it is drawn at,
     /// through the frame's `view` at its offset. `drawn` are the keys
-    /// drawn, `offsets` where each stands and `poses` their poses with the
-    /// face each pose asks for.
+    /// drawn, `offsets` where each stands, `poses` their poses with the
+    /// face each pose asks for, and `talking` whether each talks.
     fn look_after(
         &mut self,
         drawn: &[String],
         offsets: &[[f64; 3]],
         poses: &[(Pose, Mood)],
+        talking: &[bool],
         view: Option<&View>,
         t: f64,
     ) {
@@ -1048,7 +1099,12 @@ impl<R: Renderer> Core<R> {
                 .map(|(i, view)| edge_target(robot, view, offsets[i], height_px));
             largest = largest.max(target);
             shown.body.faces.aim(target, t);
-            let asks = shown.body.faces.asks(&needed, t);
+            // A robot with a head face that talks needs its drawn mood's
+            // talking faces, at the edge its layers have.
+            let talk = drawn_at
+                .filter(|&i| talking[i] && talk_binding(robot).is_some())
+                .map(|_| shown.body.faces.drawn());
+            let asks = shown.body.faces.asks(&needed, talk, t);
             shown.body.ask(&self.builds, key, asks);
             creature.edge = shown.body.faces.edge();
         }

@@ -1380,6 +1380,16 @@ impl ActorState {
         rest::instant_at(&rest::effective(&self.rests), t)
     }
 
+    /// Whether the actor rests at `t`: its latest settle has started by
+    /// `t`, and no wake has followed. A settle still waiting, for the
+    /// reactions playing when it was given or for talking to end, does not
+    /// count.
+    pub fn rests_at(&self, t: f64) -> bool {
+        rest::effective(&self.rests)
+            .last()
+            .is_some_and(|c| c.rest.is_some() && c.start <= t)
+    }
+
     /// The time from which the pose no longer changes, while the actor
     /// rests: every pose at or after it is the same. `None` while the actor
     /// is awake (it never settled, or woke since).

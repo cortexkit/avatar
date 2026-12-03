@@ -6,6 +6,10 @@
 //! nothing is drawn. The bindings buffer the shader reads gives each
 //! texture's canvas and, in its fourth lane, the layer holding it or −1
 //! ([`binding_data`]), so the layers need not follow the binding order.
+//! After the textures come the slots of a robot's talking faces
+//! ([`avatar_3d::robot::texture_slots`]), which a stage fills with the
+//! talking faces of the mood it shows; residency counts them as it counts
+//! the textures.
 //!
 //! [`Renderer::upload`] makes every texture resident at its own index, as
 //! the `review_sheets` example draws every mood's faces at once.
@@ -17,7 +21,9 @@
 //! [`Renderer::upload_consuming`]: crate::Renderer::upload_consuming
 //! [`Renderer::restock`]: crate::Renderer::restock
 
-use avatar_3d::robot::{Robot, TEXTURE_PX_MAX, TEXTURE_PX_MIN};
+use avatar_3d::robot::{
+    talk_binding, Robot, TextureBinding, TALK_FACES, TEXTURE_PX_MAX, TEXTURE_PX_MIN,
+};
 
 use crate::upload::mip_levels;
 
@@ -217,16 +223,18 @@ pub fn edge(robot: &Robot) -> u32 {
     px
 }
 
-/// Each texture's canvas as the bindings buffer holds it: origin x, origin
-/// y and edge, in projection units.
+/// Each texture slot's canvas as the bindings buffer holds it: origin x,
+/// origin y and edge, in projection units. The slots are the robot's
+/// textures, then its talking faces, which lie where its head face lies
+/// ([`avatar_3d::robot::texture_slots`]).
 pub(crate) fn canvases(robot: &Robot) -> Vec<[f32; 3]> {
+    let canvas = |b: TextureBinding| [b.origin[0], b.origin[1], f64::from(b.extent)].map(|v| v as f32);
+    let talking = talk_binding(robot).map_or(0, |_| TALK_FACES);
     robot
         .textures
         .iter()
-        .map(|t| {
-            let b = t.binding;
-            [b.origin[0], b.origin[1], f64::from(b.extent)].map(|v| v as f32)
-        })
+        .map(|t| canvas(t.binding))
+        .chain(talk_binding(robot).map(canvas).into_iter().cycle().take(talking))
         .collect()
 }
 
@@ -251,15 +259,16 @@ pub(crate) fn canvas_data(canvases: &[[f32; 3]], residency: &Residency) -> Vec<u
     data
 }
 
-/// A robot's bindings buffer as the shader reads it: per texture, in
-/// [`Robot::textures`] order, four little-endian f32 values: its canvas's
-/// origin x and y and its edge, in projection units, then the layer of the
-/// array texture holding it, or −1 when it is not resident. A robot without
+/// A robot's bindings buffer as the shader reads it: per texture slot, in
+/// [`avatar_3d::robot::texture_slots`] order ([`Robot::textures`], then
+/// the talking faces), four little-endian f32 values: its canvas's origin
+/// x and y and its edge, in projection units, then the layer of the array
+/// texture holding it, or −1 when it is not resident. A robot without
 /// textures gets one zeroed entry, since a storage buffer cannot be empty.
 ///
 /// # Panics
 ///
-/// Panics when `residency` is for another number of textures.
+/// Panics when `residency` is for another number of texture slots.
 pub fn binding_data(robot: &Robot, residency: &Residency) -> Vec<u8> {
     canvas_data(&canvases(robot), residency)
 }

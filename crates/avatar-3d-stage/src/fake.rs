@@ -69,7 +69,13 @@ pub struct FakeItem {
     /// The face bindings it showed: the head face and each stalk eye in the
     /// drawn mood, blinking when the pose's blink is at least 0.5.
     pub faces: Vec<usize>,
-    /// Those of [`FakeItem::faces`] that had no resident layer.
+    /// The talking-face slot it showed over the head face, at the opening
+    /// nearest its pose's speech level
+    /// ([`avatar_3d_wgpu::frame::talking_face`]); `None` at the mood's own
+    /// mouth.
+    pub talking: Option<usize>,
+    /// Those of [`FakeItem::faces`] and [`FakeItem::talking`] that had no
+    /// resident layer.
     pub missing: Vec<usize>,
 }
 
@@ -440,9 +446,11 @@ impl Renderer for FakeRenderer {
                     .cloned()
                     .expect("a drawn robot is resident");
                 let faces = face_bindings(item.robot, item.pose.face, item.pose.blink >= SHUT);
+                let talking = avatar_3d_wgpu::frame::talking_face(item.robot, item.pose);
                 let missing = faces
                     .iter()
                     .copied()
+                    .chain(talking)
                     .filter(|i| !layers.resident.contains(i))
                     .collect();
                 FakeItem {
@@ -453,6 +461,7 @@ impl Renderer for FakeRenderer {
                     offset: item.offset,
                     edge: layers.edge,
                     faces,
+                    talking,
                     missing,
                 }
             })

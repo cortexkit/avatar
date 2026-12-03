@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 
 use avatar_3d::motion::Pose;
-use avatar_3d::robot::Robot;
+use avatar_3d::robot::{texture_slots, Robot};
 use avatar_small_robots::Rgb;
 use wgpu::util::DeviceExt;
 
@@ -901,7 +901,9 @@ impl Renderer {
     /// buffers sized for its bones and materials.
     ///
     /// Every texture is resident at its own index ([`Residency::every`]),
-    /// at the edge the robot's textures share. A texture built without
+    /// at the edge the robot's textures share; the talking faces
+    /// ([`avatar_3d::robot::texture_slots`]) are not resident. A texture
+    /// built without
     /// pixels, such as a face of a mood outside the build's
     /// [`avatar_3d::robot::BuildOptions::moods`], takes a transparent layer
     /// that [`Renderer::restock`] can fill later. The robot keeps its
@@ -911,7 +913,8 @@ impl Renderer {
     ///
     /// Panics when the robot's textures do not share one edge.
     pub fn upload(&self, robot: &Robot) -> GpuRobot {
-        let residency = Residency::every(robot.textures.len(), layers::edge(robot));
+        let own: Vec<usize> = (0..robot.textures.len()).collect();
+        let residency = Residency::packed(texture_slots(robot), layers::edge(robot), &own);
         let texture = self.layer_texture(&residency);
         for (binding, t) in robot.textures.iter().enumerate() {
             if let (Some(pixels), Some(layer)) = (&t.pixels, residency.layer(binding)) {
@@ -938,7 +941,7 @@ impl Renderer {
             .filter(|(_, t)| t.pixels.is_some())
             .map(|(binding, _)| binding)
             .collect();
-        let residency = Residency::packed(robot.textures.len(), layers::edge(robot), &resident);
+        let residency = Residency::packed(texture_slots(robot), layers::edge(robot), &resident);
         let texture = self.layer_texture(&residency);
         for (binding, t) in robot.textures.iter_mut().enumerate() {
             if let (Some(pixels), Some(layer)) = (t.pixels.take(), residency.layer(binding)) {
@@ -1908,7 +1911,14 @@ fn item_data<'a>(
     }
     model[12..15].copy_from_slice(&item.offset);
     push_matrix(upload, &model);
-    let faces = frame::faces(robot, pose);
+    let mut faces = frame::faces(robot, pose);
+    // A talking face shows over the face set's own only once it is
+    // resident; the stage keeps resident only the drawn mood's.
+    if let Some(talking) = frame::talking_face(robot, pose) {
+        if item.gpu.residency.layer(talking).is_some() {
+            faces.head = Some(talking);
+        }
+    }
     let slot = |t: Option<usize>| t.map_or(-1, |i| i as i32);
     for v in [
         -1,

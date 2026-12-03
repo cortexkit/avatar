@@ -83,7 +83,10 @@ pub struct Image {
 /// Every texture binding of [`Robot::textures`] keeps its place whatever is
 /// resident: a resident binding is drawn from its layer, and a binding not
 /// resident is never drawn, because the stage draws only the face sets it
-/// keeps resident.
+/// keeps resident. The robot's talking-face slots follow its textures
+/// ([`avatar_3d::robot::texture_slots`]): the stage makes them resident with
+/// the talking faces of one mood, and they are indices past the textures in
+/// `resident` and `fresh`.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct LayerChange {
@@ -121,7 +124,10 @@ pub struct DrawItem<'a, G> {
     /// and `rays` are that mood's own, so the lights always agree with the
     /// face. The drawn mood follows the actor's face only under a blink,
     /// so it may lag [`DrawItem::posed_face`]. Its face set is always
-    /// resident.
+    /// resident. Its `speech` is the actor's while the drawn mood's
+    /// talking faces are resident, and 0 otherwise, so a renderer shows
+    /// the talking face at the opening nearest it
+    /// (`avatar_3d_wgpu::frame::talking_face`) only when it has it.
     pub pose: &'a Pose,
     /// The face set the actor's pose asks for this frame, which the drawn
     /// mood moves to on a blink once that set is resident.

@@ -7,7 +7,8 @@
 
 use avatar_3d::motion::Actor;
 use avatar_3d::robot::{
-    build, build_with, face_set, BuildOptions, MoodSet, Robot, TextureContent, TEXTURE_PX,
+    build, build_with, face_set, texture_slots, BuildOptions, MoodSet, Robot, TextureContent,
+    TEXTURE_PX,
 };
 use avatar_3d_wgpu::layers::{layer_bytes, Residency};
 use avatar_3d_wgpu::view::View;
@@ -171,6 +172,14 @@ fn shared_textures(robot: &Robot) -> Vec<usize> {
     })
 }
 
+/// Every texture resident at its own index, at `px`, and the talking
+/// faces' slots after them not resident: what an upload of a robot whose
+/// textures all have pixels lays out.
+fn own_layers(robot: &Robot, px: u32) -> Residency {
+    let own: Vec<usize> = (0..robot.textures.len()).collect();
+    Residency::packed(texture_slots(robot), px, &own)
+}
+
 /// The first corpus genome whose robot has marks.
 fn marked_genome() -> Box<[u8; GENOME_LEN]> {
     genomes::corpus()
@@ -202,7 +211,7 @@ fn compacted_layers_draw_as_every_layer_resident_does() {
     assert!(owned.textures.iter().all(|t| t.pixels.is_none()));
     assert_eq!(
         gpu.residency(),
-        &Residency::every(robot.textures.len(), TEXTURE_PX)
+        &own_layers(&robot, TEXTURE_PX)
     );
     assert_eq!(gpu.texture_bytes, all.texture_bytes);
 
@@ -326,7 +335,7 @@ fn a_128_px_build_of_two_moods_uploads_at_its_edge_with_layers_left_to_fill() {
     let n = two.textures.len();
 
     let mut gpu = renderer.upload(&two);
-    assert_eq!(gpu.residency(), &Residency::every(n, 128));
+    assert_eq!(gpu.residency(), &own_layers(&two, 128));
     assert_eq!(gpu.texture_bytes, n as u64 * layer_bytes(128));
     let every_gpu = renderer.upload(&every);
     assert_eq!(gpu.texture_bytes, every_gpu.texture_bytes);
@@ -349,7 +358,7 @@ fn a_128_px_build_of_two_moods_uploads_at_its_edge_with_layers_left_to_fill() {
         .filter(|b| fill.iter().all(|(f, _)| f != b))
         .collect();
     renderer.restock(&mut gpu, 128, &keep, fill);
-    assert_eq!(gpu.residency(), &Residency::every(n, 128));
+    assert_eq!(gpu.residency(), &own_layers(&two, 128));
     let diff = worst(&draw(&renderer, view, &two, &gpu, Mood::Sad), &sad);
     assert!(diff <= 1, "sad, filled: a channel differs by {diff}");
 }

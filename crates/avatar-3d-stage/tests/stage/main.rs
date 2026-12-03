@@ -14,6 +14,7 @@ mod outcomes;
 mod pause;
 mod plaza;
 mod rest;
+mod speaking;
 mod stats;
 mod support;
 mod threads;

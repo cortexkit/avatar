@@ -316,7 +316,10 @@ impl std::error::Error for StageError {}
 /// resting after an
 /// instant settle switches its drawn mood as soon as the set is drawable,
 /// without waiting for a blink. Any later [`Stage::set_state`] or
-/// [`Stage::play`] of the key wakes it, easing back from the still pose.
+/// [`Stage::play`] of the key wakes it, easing back from the still pose,
+/// and so does a [`Stage::set_speaking`] level above silence; a settle
+/// given while the creature talks waits until it has been quiet for
+/// [`avatar_3d::motion::SPEECH_HUSH`] seconds.
 ///
 /// When a drawn frame finds everything in view holding still (each key of
 /// the cast in the plaza, with no plaza layout due; the staged key
@@ -512,6 +515,41 @@ impl<R: Renderer> Stage<R> {
             key: key.to_owned(),
             rest,
             instant: true,
+        });
+    }
+
+    /// Gives the level of the voice a creature speaks with: its linear
+    /// amplitude from 0 to 1, where 1 is full scale (0 dBov), the scale
+    /// WebRTC's `audioLevel` uses; without WebRTC, the RMS of the samples
+    /// in −1 to 1. A host gives it about every 0.1 s while the creature
+    /// speaks, and 0 when the speech stops. The level is clamped to 0 to
+    /// 1, and NaN counts as 0.
+    ///
+    /// Each level is an event at the frame that takes it
+    /// ([`avatar_3d::motion::speech`]): the stage reads it on a loudness
+    /// scale (from [`avatar_3d::motion::SPEECH_QUIET_DB`] to
+    /// [`avatar_3d::motion::SPEECH_LOUD_DB`]), smooths it, and from the
+    /// smoothed level opens the mouth, nods and tilts the head a little and
+    /// pulses the status lights, over the idle layer, any status loop and
+    /// under any reaction. The mouth shows the opening nearest the smoothed
+    /// level among the mood's own mouth, half open and fully open
+    /// ([`avatar_3d::robot::TALK_OPENINGS`]): the drawn mood's talking
+    /// faces are rasterized when the creature first talks, at the edge its
+    /// layers have, and until they are on the GPU only the head and the
+    /// lights move. A level above silence wakes a creature at rest; a
+    /// settle waits until the speech has been 0 for
+    /// [`avatar_3d::motion::SPEECH_HUSH`] seconds. A level for a key whose
+    /// robot is not shown yet, or not in the cast, is dropped without an
+    /// event.
+    pub fn set_speaking(&self, key: &str, level: f32) {
+        let level = if level.is_nan() {
+            0.0
+        } else {
+            f64::from(level.clamp(0.0, 1.0))
+        };
+        self.scene(SceneCommand::Speak {
+            key: key.to_owned(),
+            level,
         });
     }
 
