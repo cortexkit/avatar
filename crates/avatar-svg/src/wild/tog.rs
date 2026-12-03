@@ -179,8 +179,9 @@ impl TogColour {
 }
 
 // The fractional values these tests need are written as ratios of whole
-// numbers: scripts/const-drift.py compares every fractional literal under
-// src/wild with the browser lab, which has no TOG colours to match them.
+// numbers: scripts/const-drift.py requires every fractional literal under
+// src/wild to appear in the browser copy of the wild generator
+// (playground/web/index.html), which has no TOG colours to match them.
 #[cfg(test)]
 mod tests {
     use super::*;
