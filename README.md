@@ -321,7 +321,7 @@ const svg = serializeTree(tree); // the same bytes as Rust's serialize_tree
 | Type | Genome | Versions | Notes |
 | --- | --- | --- | --- |
 | `creature.classic` | 1,024 bytes | 2 | The TOG-derived creature. Integer and fixed-point arithmetic throughout. |
-| `creature.wild` | 16,384 bytes | 1, 2 | The current design. Version 2 fixes mood lids and squints that version 1 draws beside eyes the creature's eye aspect has narrowed; version 1 still draws every record that stores it. |
+| `creature.wild` | 16,384 bytes | 1, 2, 3 | The current design. Version 2 fixes mood lids and squints that version 1 draws beside eyes the creature's eye aspect has narrowed. Version 3 makes every body exactly mirror-symmetric and puts the face on the centre line, where versions 1 and 2 can draw a body lopsided with its face on one lobe. New avatars are written at version 3; versions 1 and 2 still draw every record that stores them. |
 | `creature.wild-plus` | 16,384 bytes | 1 | The wild body as the head, with more masses, limbs, a crest, a tail, a coat and a hide pattern (`crates/avatar-wild-plus`). |
 | `creature.sprouts` | 16,384 bytes | 1 | Small plant creatures: a plant-organ body with a face, shoots grown from rules the genome writes, and roots (`crates/avatar-sprouts`). |
 | `creature.pixel-critters` | 16,384 bytes | 1 | Pixel-art creatures on a 24 by 24 grid (`crates/avatar-pixel-critters`). |

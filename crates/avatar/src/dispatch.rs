@@ -70,7 +70,7 @@ pub struct TypeInfo {
 static TYPES: [TypeInfo; 7] = [
     TypeInfo {
         wire: WILD,
-        current_version: 2,
+        current_version: 3,
         versions: &[1, 2, 3],
         label: "Wild",
     },
@@ -1078,7 +1078,7 @@ mod tests {
         assert_eq!(
             listed,
             [
-                (WILD, "Wild", 2, &[1, 2, 3][..]),
+                (WILD, "Wild", 3, &[1, 2, 3][..]),
                 (WILD_PLUS, "Wild++", 1, &[1][..]),
                 (SPROUTS, "Sprouts", 1, &[1][..]),
                 (PIXEL_CRITTERS, "Pixel critters", 1, &[1][..]),

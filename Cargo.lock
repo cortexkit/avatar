@@ -407,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "cortexkit-avatar-drawn-heads",
  "cortexkit-avatar-genome",

@@ -765,7 +765,7 @@ mod tests {
                     "\"avatar_type\":\"creature.wild\"",
                     &format!("\"avatar_type\":\"{type_name}\""),
                 )
-                .replace("\"avatar_version\":2", "\"avatar_version\":1");
+                .replace("\"avatar_version\":3", "\"avatar_version\":1");
             // Both replacements must have matched every record.
             assert_eq!(expected.matches("\"avatar_version\":1").count(), ids.len());
             assert_eq!(
@@ -804,7 +804,7 @@ mod tests {
         let wild = mint_manifest(&ids, "creature.wild");
         assert!(wild.contains("\"avatar_type\":\"creature.wild\""));
         // New rows carry the current wild generation, not the first one.
-        assert!(wild.contains("\"avatar_version\":2"));
+        assert!(wild.contains("\"avatar_version\":3"));
         let classic_hex = first
             .split("\"avatar_genome\":\"")
             .nth(1)

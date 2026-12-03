@@ -8,7 +8,7 @@ final class EmbeddedCoreTypeCatalogueTests: XCTestCase {
     /// to the same entries in the same order.
     private let rustTypes = [
         AvatarTypeInfo(
-            wire: "creature.wild", label: "Wild", currentVersion: 2, versions: [1, 2, 3]),
+            wire: "creature.wild", label: "Wild", currentVersion: 3, versions: [1, 2, 3]),
         AvatarTypeInfo(
             wire: "creature.wild-plus", label: "Wild++", currentVersion: 1, versions: [1]),
         AvatarTypeInfo(wire: "creature.sprouts", label: "Sprouts", currentVersion: 1, versions: [1]),
