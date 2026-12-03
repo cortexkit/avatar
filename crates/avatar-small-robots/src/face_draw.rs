@@ -4,11 +4,11 @@
 use avatar_svg::Rgb;
 
 use crate::draw::{clip_of, Ctx, El, Out};
-use crate::face::{BrowKind, Eye, Face, Form, MouthKind, Tech};
+use crate::face::{BrowKind, Eye, Face, Form, Mouth, MouthKind, Tech};
 use crate::geom::{line_path, poly_path, quad, quad_at, rrect, shift_pts, Cp, Path};
 use crate::hull::Hull;
 use crate::kit::{blend, hex, lerp, max, min, min3, Palette, P2};
-use crate::mood::{EyeSpec, MoodSpec, Shut};
+use crate::mood::{EyeSpec, MoodSpec, Shut, TALK_OPEN};
 
 /// The outline of an eye scaled by `k`, `sx` and `sy`, about (x, y).
 fn eye_pts(e: &Eye, x: f64, y: f64, k: f64, sx: f64, sy: f64) -> Vec<Cp> {
@@ -532,6 +532,72 @@ fn mouth_class(kind: MouthKind) -> &'static str {
     }
 }
 
+/// A grille parted by talking ([`MoodSpec::talking`]): the closed band's
+/// upper half stays as the upper row of teeth and its lower half drops as
+/// the lower row, with the dark inside of the mouth between them. The gap
+/// grows with `talk` until the mouth is about as tall as an open slot
+/// mouth on the same face, and never less than three quarters of the
+/// closed band. `[x, w, yc, ym, t]` are the band's centre, half width, the
+/// heights of its line's ends and middle control, and its closed height.
+fn talking_grille(
+    out: &mut Out,
+    ctx: &Ctx,
+    m: &Mouth,
+    p: &Palette,
+    ink: Rgb,
+    [x, w, yc, ym, t]: [f64; 5],
+    talk: f64,
+) {
+    let gap = talk * max(1.5 * TALK_OPEN * m.dh - t, 0.75 * t);
+    // The band between the mouth's line moved down by `top` and by
+    // `bottom`, with its upper edge.
+    let band = |top: f64, bottom: f64| {
+        let upper: [P2; 3] = [
+            [x - w, yc + top],
+            [x, 2.0 * ym - yc + top],
+            [x + w, yc + top],
+        ];
+        let low = [x + w, yc + bottom];
+        let mut d = Path::new();
+        d.move_to(upper[0]);
+        d.quad_to(upper[0], upper[1], upper[2]);
+        d.line_to(low);
+        d.quad_to(low, [x, 2.0 * ym - yc + bottom], [x - w, yc + bottom]);
+        d.close();
+        (upper, d)
+    };
+    let stroke = max(1.6, ctx.line_w * 0.7);
+    let inside = if p.dark { hex(0x191419) } else { p.paint.line };
+    let (_, whole) = band(-t / 2.0, gap + t / 2.0);
+    out.put(
+        El::path(&whole)
+            .class("rb-mouth-open")
+            .fill(inside)
+            .stroke(ink, stroke)
+            .round_join(),
+    );
+    let mut bars = Path::new();
+    for (top, bottom) in [(-t / 2.0, 0.0), (gap, gap + t / 2.0)] {
+        let (upper, row) = band(top, bottom);
+        out.put(
+            El::path(&row)
+                .class("rb-mouth-grille")
+                .fill(p.white)
+                .stroke(ink, stroke)
+                .round_join(),
+        );
+        for i in 1..=m.bars {
+            let u = f64::from(i) / f64::from(m.bars + 1);
+            let q = quad_at(upper[0], upper[1], upper[2], u);
+            bars.move_to(q);
+            bars.line_to([q[0], q[1] + t / 2.0]);
+        }
+    }
+    if ctx.fine {
+        out.put(El::path(&bars).class("rb-mouth-bars").stroke(ink, 1.5));
+    }
+}
+
 pub(crate) fn mouth(out: &mut Out, ctx: &Ctx, f: &Face, p: &Palette, md: &MoodSpec) {
     let m = &f.mouth;
     if m.kind == MouthKind::None {
@@ -576,6 +642,10 @@ pub(crate) fn mouth(out: &mut Out, ctx: &Ctx, f: &Face, p: &Palette, md: &MoodSp
             };
             let yc = y - cc * m.dh;
             let ym = y + cc * m.dh;
+            if mm.talk > 0.0 {
+                talking_grille(out, ctx, m, p, ink, [x, w, yc, ym, t], mm.talk);
+                return;
+            }
             let upper: [P2; 3] = [
                 [x - w, yc - t / 2.0],
                 [x, 2.0 * ym - yc - t / 2.0],

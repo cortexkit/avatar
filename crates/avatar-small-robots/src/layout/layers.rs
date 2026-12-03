@@ -121,7 +121,7 @@ fn face_primitives(c: &Robot, mood: Mood, blinking: bool) -> Vec<Primitive> {
 /// ([`crate::mood::MoodSpec::talking`]); at 0 they are the mood's own.
 fn face_primitives_talking(c: &Robot, mood: Mood, blinking: bool, open: f64) -> Vec<Primitive> {
     let mut out = Out::new();
-    let m = c.mood(mood).talking(c.f.mouth.form, open);
+    let m = c.mood(mood).talking(&c.f.mouth, open);
     let m = if blinking { m.blinking() } else { m };
     out.group("rb-face", &[], |out| {
         face(out, &detail(), &c.f, &c.p, &c.head, &m)

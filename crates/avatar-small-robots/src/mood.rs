@@ -3,7 +3,7 @@
 
 use avatar_svg::Mood;
 
-use crate::face::{BrowKind, Face, Form, MouthKind};
+use crate::face::{BrowKind, Face, Form, Mouth, MouthKind};
 use crate::kit::{lerp, max, Reader, Status};
 
 /// The seven moods, in the order the reference lists them.
@@ -219,7 +219,7 @@ pub(crate) struct MoodSpec {
 
 /// The `open` a talking mouth reaches at a talking amount of 1, for the
 /// mouths that open as a closed shape below the line of the lips.
-const TALK_OPEN: f64 = 1.3;
+pub(crate) const TALK_OPEN: f64 = 1.3;
 
 /// The `open` a round mouth reaches at a talking amount of 1.
 const TALK_ROUND: f64 = 1.6;
@@ -231,25 +231,30 @@ const TALK_ROUND_W: f64 = 0.42;
 
 impl MoodSpec {
     /// The mood with its mouth talking, opened by `amount` over the mood's
-    /// own mouth, from 0 to 1 (clamped, with NaN read as 0); `rest` is the
-    /// face's resting form, which the mood's mouth takes when it names
-    /// none. At 0 it is the mood exactly.
+    /// own mouth, from 0 to 1 (clamped, with NaN read as 0); `face_mouth`
+    /// is the face's own mouth, whose resting form the mood's mouth takes
+    /// when it names none. At 0 it is the mood exactly.
     ///
     /// A mouth opens toward [`TALK_OPEN`], a round one toward
     /// [`TALK_ROUND`], from the mood's own opening, so a mood whose mouth
     /// is already open still opens further. A form whose drawing ignores
     /// the opening takes an open form of its family: a progress bar becomes
     /// a round mouth; a zigzag and a wave keep their line as the upper lip,
-    /// with the lower lip hanging below it. Every other part of the mood,
+    /// with the lower lip hanging below it. A grille keeps its band, which
+    /// parts into an upper and a lower row of teeth as the talking amount
+    /// grows. Every other part of the mood,
     /// the eyes included, is unchanged, so only the mouth differs from the
     /// mood's own face.
-    pub(crate) fn talking(&self, rest: Form, amount: f64) -> Self {
+    pub(crate) fn talking(&self, face_mouth: &Mouth, amount: f64) -> Self {
         let a = amount.clamp(0.0, 1.0);
         if a.is_nan() || a <= 0.0 {
             return self.clone();
         }
         let own = self.mouth;
-        let mouth = match own.form.unwrap_or(rest) {
+        let mouth = match own.form.unwrap_or(face_mouth.form) {
+            // A grille keeps its own band and parts it
+            // ([`crate::face_draw::mouth`]).
+            _ if face_mouth.kind == MouthKind::Grid => MouthSpec { talk: a, ..own },
             Form::Bar => MouthSpec {
                 form: Some(Form::O),
                 w: TALK_ROUND_W,
