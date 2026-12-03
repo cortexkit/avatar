@@ -1892,8 +1892,8 @@ fn item_data<'a>(
     );
     assert_eq!(
         item.gpu.residency.bindings(),
-        robot.textures.len(),
-        "the uploaded robot's textures"
+        texture_slots(robot),
+        "the uploaded robot's texture slots"
     );
     // Records the bytes appended since `start` as a copy into `buffer`,
     // unless there are none.
