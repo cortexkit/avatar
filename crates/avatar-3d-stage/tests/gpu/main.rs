@@ -13,9 +13,11 @@ mod shadow;
 mod texture;
 mod times;
 
+use std::cell::RefCell;
+
 use avatar_3d_stage::{
-    Alpha, Background, BuildMode, CreatureSpec, Event, Image, RenderStatus, Stage, StageError,
-    StageOptions, StageView, WgpuRenderer,
+    Alpha, Background, BuildMode, CreatureSpec, DeviceLoss, Event, Image, RenderStatus, Stage,
+    StageError, StageOptions, StageView, WgpuRenderer,
 };
 use avatar_small_robots::GENOME_LEN;
 
@@ -46,7 +48,10 @@ pub fn robot_spec(key: &str, index: u64) -> CreatureSpec {
 /// GPU adapter exists.
 pub fn renderer(background: Background, alpha: Alpha) -> Option<WgpuRenderer> {
     match WgpuRenderer::offscreen(background, alpha) {
-        Ok(renderer) => Some(renderer),
+        Ok(renderer) => {
+            LOSSES.with(|losses| losses.borrow_mut().push(renderer.device_loss()));
+            Some(renderer)
+        }
         Err(StageError::NoGraphicsDevice(reason)) => {
             eprintln!("skipped: wgpu finds no GPU adapter, not even a software one: {reason}");
             None
@@ -63,6 +68,33 @@ pub fn inline_stage(renderer: WgpuRenderer, width: u32, height: u32) -> Stage<Wg
         build_threads: 1,
     };
     Stage::new(renderer, width, height, 1.0, options).expect("a valid scale")
+}
+
+thread_local! {
+    /// The device-loss handles of the renderers this test has made
+    /// ([`renderer`]), so that a frame that fails can say why a device was
+    /// lost. The test harness runs each test on a thread of its own, so
+    /// these are the test's own.
+    static LOSSES: RefCell<Vec<DeviceLoss>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The image of a frame that has to draw. A frame that fails panics with
+/// its status and, for each of the test's renderers whose device has been
+/// lost, why: the reason wgpu gave, such as memory running out.
+pub fn drawn(result: Result<Image, RenderStatus>) -> Image {
+    result.unwrap_or_else(|status| {
+        let reasons: Vec<String> = LOSSES.with(|losses| {
+            losses
+                .borrow()
+                .iter()
+                .filter_map(DeviceLoss::reason)
+                .collect()
+        });
+        if reasons.is_empty() {
+            panic!("the frame draws: {status:?}");
+        }
+        panic!("the frame draws: {status:?}; devices lost: {reasons:?}")
+    })
 }
 
 /// A stage that reads frames back, builds inline and shows `key` alone, or
@@ -88,7 +120,7 @@ pub fn until_ready(stage: &Stage<WgpuRenderer>, keys: &[&str], t: &mut f64, step
     let mut waiting: Vec<&str> = keys.to_vec();
     for _ in 0..2000 {
         *t += step;
-        let image = stage.render_to_image(*t).expect("the frame draws");
+        let image = drawn(stage.render_to_image(*t));
         for event in stage.events() {
             if let Event::Ready { key, .. } = event {
                 waiting.retain(|k| *k != key);
@@ -108,7 +140,7 @@ pub fn run_for(stage: &Stage<WgpuRenderer>, t: &mut f64, step: f64, seconds: f64
     let mut last = None;
     while *t < end {
         *t += step;
-        last = Some(stage.render_to_image(*t).expect("the frame draws"));
+        last = Some(drawn(stage.render_to_image(*t)));
     }
     last.expect("at least one frame")
 }

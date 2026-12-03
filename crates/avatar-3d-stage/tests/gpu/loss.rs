@@ -83,6 +83,11 @@ fn a_device_lost_during_an_upload_is_reported_and_every_creature_is_rebuilt() {
         }
     };
     assert_eq!(lost, Err(RenderStatus::DeviceLost), "after {frames} frames");
+    assert_eq!(
+        loss.reason().as_deref(),
+        Some("destroyed on purpose by Renderer::lose_device"),
+        "the stage keeps why the device was lost"
+    );
     assert!(
         !stage
             .events()

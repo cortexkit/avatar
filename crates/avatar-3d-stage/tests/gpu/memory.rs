@@ -8,7 +8,7 @@ use avatar_3d_stage::{
     StageView, WgpuRenderer,
 };
 
-use crate::{genome, renderer, until_ready};
+use crate::{drawn, genome, renderer, until_ready};
 
 /// The budget for the whole single-robot stage, render targets included.
 const BUDGET: u64 = 50_000_000;
@@ -39,7 +39,7 @@ fn frames(stage: &Stage<WgpuRenderer>, t: &mut f64, seconds: f64) {
     let end = *t + seconds;
     while *t < end {
         *t += STEP;
-        stage.render_to_image(*t).expect("the frame draws");
+        drawn(stage.render_to_image(*t));
     }
 }
 

@@ -5,7 +5,7 @@
 use avatar_3d::robot::camera::AZIMUTH;
 use avatar_3d_stage::{Alpha, Background, Stage, StageView, WgpuRenderer, MAX_PITCH, MIN_PITCH};
 
-use crate::{inline_stage, pixel, renderer, robot_spec, until_ready, TICK};
+use crate::{drawn, inline_stage, pixel, renderer, robot_spec, until_ready, TICK};
 
 /// A stage over a transparent background showing robot `index` of the
 /// plaza's seed alone; with or without ground shadows.
@@ -45,8 +45,8 @@ fn pixels_the_robot_covers_are_unchanged_by_its_shadow() {
                 stage.zoom(zoom).unwrap();
                 // The camera moves on the first frame after the commands;
                 // the second is drawn from it, the same in both.
-                stage.render_to_image(t).expect("the frame draws");
-                images.push(stage.render_to_image(t + TICK).expect("the frame draws"));
+                drawn(stage.render_to_image(t));
+                images.push(drawn(stage.render_to_image(t + TICK)));
             }
             t += TICK;
             let (alone, shadowed) = (&images[0], &images[1]);

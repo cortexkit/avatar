@@ -518,6 +518,15 @@ mod tests {
     use crate::view::View;
     use crate::{Background, Item};
 
+    /// `result`'s value. A failure panics with `what`, the error and, once
+    /// the renderer's device is lost, why it was lost.
+    fn ok<T>(renderer: &Renderer, result: Result<T, RenderError>, what: &str) -> T {
+        result.unwrap_or_else(|error| match renderer.device_lost_reason() {
+            Some(reason) => panic!("{what}: {error}; the device was lost: {reason}"),
+            None => panic!("{what}: {error}"),
+        })
+    }
+
     /// Reads a 4-byte-per-pixel texture back, rows top first.
     fn read(renderer: &Renderer, texture: &wgpu::Texture) -> Vec<u8> {
         let (width, height) = (texture.width(), texture.height());
@@ -547,7 +556,7 @@ mod tests {
         buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        renderer.wait_idle().expect("the GPU finishes");
+        ok(renderer, renderer.wait_idle(), "the GPU finishes");
         rx.recv().expect("the map").expect("the buffer maps");
         let data = buffer
             .slice(..)
@@ -644,7 +653,7 @@ mod tests {
             shadows: true,
             items: &items,
         };
-        let image = renderer.render(&scene).expect("the frame reads back");
+        let image = ok(&renderer, renderer.render(&scene), "the frame reads back");
         for format in WINDOW_FORMATS {
             let worst = worst(&image.pixels, &shown(&renderer, &scene, format));
             assert!(
@@ -689,7 +698,7 @@ mod tests {
                 items: &items,
             };
             let shown = shown(&renderer, &scene, format);
-            let image = renderer.render(&scene).expect("the frame reads back");
+            let image = ok(&renderer, renderer.render(&scene), "the frame reads back");
             let worst = worst(&image.pixels, &shown);
             assert!(
                 worst.is_some_and(|w| w <= 1),
@@ -735,7 +744,7 @@ mod tests {
         let format = wgpu::TextureFormat::Bgra8UnormSrgb;
         shown(&renderer, &scene, format);
         assert_eq!(readback(), None, "a frame shown makes no read-back buffer");
-        renderer.render(&scene).expect("the frame reads back");
+        ok(&renderer, renderer.render(&scene), "the frame reads back");
         assert_eq!(readback(), Some(readback_bytes(width, height)));
         shown(&renderer, &scene, format);
         assert_eq!(readback(), Some(readback_bytes(width, height)));
@@ -817,9 +826,11 @@ mod tests {
             shadows: true,
             items: &items,
         };
-        let image = renderer
-            .render_as(&scene, Alpha::Premultiplied)
-            .expect("the frame reads back");
+        let image = ok(
+            &renderer,
+            renderer.render_as(&scene, Alpha::Premultiplied),
+            "the frame reads back",
+        );
         let partly = image
             .pixels
             .chunks(4)

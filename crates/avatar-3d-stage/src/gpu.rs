@@ -11,7 +11,7 @@
 
 use std::fmt;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use avatar_3d::robot::Robot;
@@ -99,34 +99,56 @@ const LOSE_AFTER_SUBMIT: u8 = 2;
 const LOSE_BEFORE_UPLOAD: u8 = 3;
 
 /// Makes a [`WgpuRenderer`] lose its device on purpose, once, so a test
-/// can see how the stage recovers. Not for use outside tests.
+/// can see how the stage recovers, and tells a test why the renderer's
+/// device was lost. Not for use outside tests.
 #[doc(hidden)]
 #[derive(Clone, Debug, Default)]
-pub struct DeviceLoss(Arc<AtomicU8>);
+pub struct DeviceLoss {
+    when: Arc<AtomicU8>,
+    reason: Arc<Mutex<Option<String>>>,
+}
 
 impl DeviceLoss {
     /// Loses the device when the next frame begins, before it acquires
     /// anything or commits.
     pub fn before_begin(&self) {
-        self.0.store(LOSE_BEFORE_BEGIN, Ordering::SeqCst);
+        self.when.store(LOSE_BEFORE_BEGIN, Ordering::SeqCst);
     }
 
     /// Loses the device once the next drawn frame is submitted, before it
     /// is presented or read back.
     pub fn after_submit(&self) {
-        self.0.store(LOSE_AFTER_SUBMIT, Ordering::SeqCst);
+        self.when.store(LOSE_AFTER_SUBMIT, Ordering::SeqCst);
     }
 
     /// Loses the device as the next robot upload starts, after the
     /// renderer has checked that the device is still there, as a driver
     /// can lose it at any moment.
     pub fn before_upload(&self) {
-        self.0.store(LOSE_BEFORE_UPLOAD, Ordering::SeqCst);
+        self.when.store(LOSE_BEFORE_UPLOAD, Ordering::SeqCst);
+    }
+
+    /// Why the renderer's device was last lost, as the renderer gave it
+    /// ([`avatar_3d_wgpu::Renderer::device_lost_reason`]), once the loss
+    /// has been reported to the stage; `None` before that, and on a host's
+    /// device, whose loss reaches the host's own callback.
+    pub fn reason(&self) -> Option<String> {
+        self.reason
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Keeps `reason`, when there is one, as why the device was last lost.
+    fn record(&self, reason: Option<String>) {
+        if let Some(reason) = reason {
+            *self.reason.lock().unwrap_or_else(PoisonError::into_inner) = Some(reason);
+        }
     }
 
     /// Whether the loss is set for `step`; clears it if so.
     fn take(&self, step: u8) -> bool {
-        self.0
+        self.when
             .compare_exchange(step, LOSE_NEVER, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
     }
@@ -208,12 +230,19 @@ fn start_error(error: Error) -> StageError {
 }
 
 /// What the stage is told of an error from drawing.
-fn failure(gpu: &Gpu, error: Error) -> Failure {
+fn failure(gpu: &Gpu, loss: &DeviceLoss, error: Error) -> Failure {
     if gpu.device_lost() || error == Error::DeviceLost {
-        Failure::DeviceLost
+        lost(gpu, loss)
     } else {
         Failure::Render(RenderError::new(error.to_string()))
     }
+}
+
+/// The failure that reports `gpu`'s lost device, with why it was lost
+/// kept in `loss`.
+fn lost(gpu: &Gpu, loss: &DeviceLoss) -> Failure {
+    loss.record(gpu.device_lost_reason());
+    Failure::DeviceLost
 }
 
 impl WgpuRenderer {
@@ -377,7 +406,7 @@ impl WgpuRenderer {
     /// Fails with [`Failure::DeviceLost`] once the device is lost.
     fn alive(&self) -> Result<(), Failure> {
         if self.gpu.device_lost() {
-            Err(Failure::DeviceLost)
+            Err(lost(&self.gpu, &self.loss))
         } else {
             Ok(())
         }
@@ -397,7 +426,7 @@ impl WgpuRenderer {
         };
         self.gpu
             .configure(&window.surface, width, height, mode)
-            .map_err(|e| failure(&self.gpu, e))?;
+            .map_err(|e| failure(&self.gpu, &self.loss, e))?;
         window.configured = Some((width, height));
         Ok(())
     }
@@ -477,7 +506,7 @@ impl Renderer for WgpuRenderer {
         let acquired = window.surface.get_current_texture();
         let waited = start.elapsed();
         if self.gpu.device_lost() {
-            return Err(Failure::DeviceLost);
+            return Err(lost(&self.gpu, &self.loss));
         }
         match acquired {
             wgpu::CurrentSurfaceTexture::Success(frame) => {
@@ -587,7 +616,7 @@ impl Renderer for WgpuRenderer {
                 }
                 self.gpu
                     .submit_as(&scene, *alpha)
-                    .map_err(|e| failure(&self.gpu, e))?;
+                    .map_err(|e| failure(&self.gpu, &self.loss, e))?;
             }
             Output::Surface(window) => {
                 let texture = window.frame.take().ok_or_else(|| {
@@ -617,7 +646,10 @@ impl Renderer for WgpuRenderer {
     }
 
     fn read_back(&mut self) -> Result<Image, Failure> {
-        let image = self.gpu.read_image().map_err(|e| failure(&self.gpu, e))?;
+        let image = self
+            .gpu
+            .read_image()
+            .map_err(|e| failure(&self.gpu, &self.loss, e))?;
         Ok(Image {
             width: image.width,
             height: image.height,
@@ -658,7 +690,11 @@ impl Renderer for WgpuRenderer {
             }
         };
         // Without a device yet, the stage asks again on its next call.
-        self.gpu = gpu.map_err(|_| Failure::DeviceLost)?;
+        self.gpu = gpu.map_err(|e| {
+            self.loss
+                .record(Some(format!("no new device after a loss: {e}")));
+            Failure::DeviceLost
+        })?;
         self.held = Held::default();
         self.targets = None;
         self.image_target = false;

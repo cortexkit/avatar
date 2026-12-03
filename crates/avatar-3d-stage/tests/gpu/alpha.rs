@@ -6,7 +6,7 @@ use avatar_3d_stage::{Alpha, Background, Image};
 use avatar_3d_wgpu::colour::{linear_to_srgb, srgb_to_linear};
 use avatar_small_robots::Rgb;
 
-use crate::{pixel, staged, until_ready, TICK};
+use crate::{drawn, pixel, staged, until_ready, TICK};
 
 const BLACK: Rgb = Rgb { r: 0, g: 0, b: 0 };
 const WHITE: Rgb = Rgb {
@@ -41,7 +41,7 @@ fn frames() -> Option<Frames> {
         let mut t = 10.0;
         until_ready(&stage, &["a"], &mut t, TICK);
         // A fixed time well after the robot appeared, the same in each.
-        Some(stage.render_to_image(12.0).expect("the frame draws"))
+        Some(drawn(stage.render_to_image(12.0)))
     };
     Some(Frames {
         black: render(Background::Opaque(BLACK), Alpha::Straight)?,

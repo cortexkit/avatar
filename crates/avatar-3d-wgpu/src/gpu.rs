@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex, MutexGuard};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 
 use avatar_3d::motion::Pose;
 use avatar_3d::robot::{texture_slots, Robot};
@@ -141,8 +141,9 @@ pub struct Scene<'a> {
 /// A renderer that made its own device ([`Renderer::new`],
 /// [`Renderer::for_surface`]) watches it: when the device is lost, wgpu's
 /// errors from then on are recorded instead of panicking,
-/// [`Renderer::device_lost`] turns true, and the calls that report errors
-/// return [`RenderError::DeviceLost`]. A renderer on a host's device
+/// [`Renderer::device_lost`] turns true, [`Renderer::device_lost_reason`]
+/// says why, and the calls that report errors return
+/// [`RenderError::DeviceLost`]. A renderer on a host's device
 /// ([`Renderer::from_device`]) leaves the device's callbacks to the host.
 pub struct Renderer {
     /// The adapter the device came from; `None` on a host's device, which
@@ -180,10 +181,44 @@ pub struct Renderer {
     retired_bytes: AtomicU64,
     /// Set once the device is lost, by wgpu's device-lost callback or
     /// [`Renderer::lose_device`].
-    lost: Arc<AtomicBool>,
+    lost: Arc<Lost>,
     /// Set by [`Renderer::submit_as`] until [`Renderer::read_image`] reads
     /// that frame back.
     image_waiting: AtomicBool,
+}
+
+/// Whether a renderer's device is lost, and why.
+#[derive(Debug, Default)]
+struct Lost {
+    flag: AtomicBool,
+    /// The first reason recorded: why the device went. Anything reported
+    /// after that follows from the loss.
+    reason: Mutex<Option<String>>,
+}
+
+impl Lost {
+    /// Records that the device is lost, and why, unless a reason is
+    /// recorded already.
+    fn record(&self, reason: String) {
+        // The reason is in place before the flag is, so whoever sees the
+        // flag can read why.
+        self.reason
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert(reason);
+        self.flag.store(true, Ordering::Release);
+    }
+
+    fn is_set(&self) -> bool {
+        self.flag.load(Ordering::Acquire)
+    }
+
+    fn reason(&self) -> Option<String> {
+        self.reason
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }
 
 /// A robot array texture no later frame samples, which the GPU may still be
@@ -541,7 +576,7 @@ impl Renderer {
             ..Default::default()
         }))
         .map_err(|e| RenderError::NoDevice(e.to_string()))?;
-        let lost = Arc::new(AtomicBool::new(false));
+        let lost = Arc::new(Lost::default());
         watch(&device, &lost);
         // A shader, pipeline or buffer the device refuses would otherwise
         // reach the error handler `watch` sets, which panics. Captured
@@ -570,7 +605,7 @@ impl Renderer {
     /// ([`Renderer::configure`]). Timestamp queries time frames when the
     /// device was made with [`wgpu::Features::TIMESTAMP_QUERY`].
     pub fn from_device(device: wgpu::Device, queue: wgpu::Queue) -> Self {
-        Self::with_device(None, device, queue, Arc::new(AtomicBool::new(false)))
+        Self::with_device(None, device, queue, Arc::new(Lost::default()))
     }
 
     /// The adapter's name and backend.
@@ -634,14 +669,25 @@ impl Renderer {
     /// the renderer holds can be drawn again; make a new renderer and
     /// upload the robots again.
     pub fn device_lost(&self) -> bool {
-        self.lost.load(Ordering::Acquire)
+        self.lost.is_set()
+    }
+
+    /// Why the device was lost, once it is ([`Renderer::device_lost`]):
+    /// the reason and message wgpu gave, such as memory running out or the
+    /// driver losing the device, or that [`Renderer::lose_device`]
+    /// destroyed it. `None` while the device is there, and on a host's
+    /// device ([`Renderer::from_device`]), whose loss reaches the host's own
+    /// callback.
+    pub fn device_lost_reason(&self) -> Option<String> {
+        self.lost.reason()
     }
 
     /// Destroys the device, as a driver reset would lose it, so a test can
     /// see how a lost device is reported. Not for use outside tests.
     #[doc(hidden)]
     pub fn lose_device(&self) {
-        self.lost.store(true, Ordering::Release);
+        self.lost
+            .record("destroyed on purpose by Renderer::lose_device".to_owned());
         self.device.destroy();
     }
 
@@ -649,7 +695,7 @@ impl Renderer {
         adapter: Option<wgpu::Adapter>,
         device: wgpu::Device,
         queue: wgpu::Queue,
-        lost: Arc<AtomicBool>,
+        lost: Arc<Lost>,
     ) -> Self {
         let info = device.adapter_info();
         let transient = makes_transient_targets(&info);
@@ -1795,16 +1841,23 @@ fn required_limits(adapter: &wgpu::Limits) -> wgpu::Limits {
     }
 }
 
-/// Records in `lost` when `device` is lost, and keeps the errors wgpu
-/// reports for a lost device from panicking.
-fn watch(device: &wgpu::Device, lost: &Arc<AtomicBool>) {
-    let flag = Arc::clone(lost);
-    device.set_device_lost_callback(move |_, _| flag.store(true, Ordering::Release));
+/// Records in `lost` when `device` is lost, with the reason and message
+/// wgpu gives, and keeps the errors wgpu reports for a lost device from
+/// panicking.
+fn watch(device: &wgpu::Device, lost: &Arc<Lost>) {
+    let record = Arc::clone(lost);
+    device.set_device_lost_callback(move |reason, message| {
+        record.record(if message.is_empty() {
+            format!("wgpu lost the device ({reason:?})")
+        } else {
+            format!("wgpu lost the device ({reason:?}): {message}")
+        });
+    });
     let flag = Arc::clone(lost);
     device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
         // Every call on a lost device fails. The loss is recorded, and the
         // next call that reports errors returns it.
-        if flag.load(Ordering::Acquire) {
+        if flag.is_set() {
             return;
         }
         // Any other error is a bug in the renderer, which wgpu's own
@@ -2074,6 +2127,36 @@ mod tests {
             }
             other => panic!("expected no adapter, got {other:?}"),
         }
+    }
+
+    /// wgpu's own report of a lost device reaches the renderer with wgpu's
+    /// reason. Here the device is destroyed behind the renderer's back,
+    /// which wgpu reports once it next polls the device.
+    #[test]
+    #[ignore = "needs a GPU adapter"]
+    fn a_device_wgpu_reports_lost_is_lost_with_wgpus_reason() {
+        let renderer = Renderer::new().expect("a GPU adapter and device");
+        assert_eq!(renderer.device_lost_reason(), None);
+        renderer.device.destroy();
+        assert_eq!(renderer.wait_idle(), Err(RenderError::DeviceLost));
+        assert_eq!(
+            renderer.device_lost_reason().as_deref(),
+            Some("wgpu lost the device (Destroyed)")
+        );
+    }
+
+    /// A device destroyed by [`Renderer::lose_device`] says so, and keeps
+    /// saying so once wgpu has reported the loss too.
+    #[test]
+    #[ignore = "needs a GPU adapter"]
+    fn a_device_lost_on_purpose_says_so() {
+        let renderer = Renderer::new().expect("a GPU adapter and device");
+        renderer.lose_device();
+        assert_eq!(renderer.wait_idle(), Err(RenderError::DeviceLost));
+        assert_eq!(
+            renderer.device_lost_reason().as_deref(),
+            Some("destroyed on purpose by Renderer::lose_device")
+        );
     }
 
     /// The renderer's device request fits the iOS simulator, which refused

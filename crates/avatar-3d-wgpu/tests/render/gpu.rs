@@ -19,6 +19,15 @@ use avatar_small_robots::{Mood, Rgb, GENOME_LEN};
 
 use crate::genomes;
 
+/// `result`'s value. A failure panics with `what`, the error and, once the
+/// renderer's device is lost, why it was lost.
+fn ok<T>(renderer: &Renderer, result: Result<T, RenderError>, what: &str) -> T {
+    result.unwrap_or_else(|error| match renderer.device_lost_reason() {
+        Some(reason) => panic!("{what}: {error}; the device was lost: {reason}"),
+        None => panic!("{what}: {error}"),
+    })
+}
+
 #[test]
 #[ignore = "needs a GPU adapter"]
 fn a_render_returns_rgba8_of_the_requested_size_with_the_robot_on_it() {
@@ -32,8 +41,9 @@ fn a_render_returns_rgba8_of_the_requested_size_with_the_robot_on_it() {
         g: 0xf0,
         b: 0xf3,
     };
-    let image = renderer
-        .render(&Scene {
+    let image = ok(
+        &renderer,
+        renderer.render(&Scene {
             view: View::from(&robot.camera()).with_aspect(f64::from(width) / f64::from(height)),
             width,
             height,
@@ -45,8 +55,9 @@ fn a_render_returns_rgba8_of_the_requested_size_with_the_robot_on_it() {
                 pose: &pose,
                 offset: [0.0; 3],
             }],
-        })
-        .expect("the frame reads back");
+        }),
+        "the frame reads back",
+    );
     assert_eq!((image.width, image.height), (width, height));
     assert_eq!(image.pixels.len(), (width * height * 4) as usize);
     let bg = [background.r, background.g, background.b];
@@ -96,7 +107,11 @@ fn every_drawn_frame_is_timed_on_the_gpu_when_the_device_has_timestamps() {
                 offset: [0.0; 3],
             }],
         };
-        let time = renderer.draw(&scene).wait().expect("the frame finishes");
+        let time = ok(
+            &renderer,
+            renderer.draw(&scene).wait(),
+            "the frame finishes",
+        );
         if renderer.timestamps() {
             // A time read before the GPU had written the frame's end would
             // come back missing, or end before it started.
@@ -118,8 +133,9 @@ const BACKGROUND: Rgb = Rgb {
 /// A robot in `mood` at rest, drawn alone at 288 × 288 px.
 fn draw(renderer: &Renderer, view: View, robot: &Robot, gpu: &GpuRobot, mood: Mood) -> Image {
     let pose = Actor::new(robot, mood).evaluate(0.0);
-    renderer
-        .render(&Scene {
+    ok(
+        renderer,
+        renderer.render(&Scene {
             view,
             width: 288,
             height: 288,
@@ -131,8 +147,9 @@ fn draw(renderer: &Renderer, view: View, robot: &Robot, gpu: &GpuRobot, mood: Mo
                 pose: &pose,
                 offset: [0.0; 3],
             }],
-        })
-        .expect("the frame reads back")
+        }),
+        "the frame reads back",
+    )
 }
 
 /// The largest difference of any channel between two images of one size.
@@ -386,11 +403,11 @@ fn transparent(
             offset: [0.0; 3],
         }],
     };
-    match alpha {
+    let image = match alpha {
         Some(alpha) => renderer.render_as(&scene, alpha),
         None => renderer.render(&scene),
-    }
-    .expect("the frame reads back")
+    };
+    ok(renderer, image, "the frame reads back")
 }
 
 #[test]
@@ -531,7 +548,10 @@ fn uploads_and_frames_after_the_device_is_lost_report_the_loss() {
     let consumed = renderer.upload_consuming(&mut robot);
     assert!(renderer.device_lost());
     let pose = Actor::new(&robot, Mood::Neutral).evaluate(0.0);
-    for background in [Background::Transparent, Background::Opaque(Rgb { r: 0, g: 0, b: 0 })] {
+    for background in [
+        Background::Transparent,
+        Background::Opaque(Rgb { r: 0, g: 0, b: 0 }),
+    ] {
         for uploaded in [&gpu, &consumed] {
             let scene = Scene {
                 view: View::from(&robot.camera()),
