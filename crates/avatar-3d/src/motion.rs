@@ -17,7 +17,9 @@
 //! - `lit` and `rays`, which pick the bulb's and the beacon's entries;
 //! - thrust: the hover jet's emissive scale;
 //! - lamp, 0 to 1: the scale of the status lights' emission, 1 but while
-//!   the robot rests asleep ([`Rest::Asleep`]).
+//!   the robot rests asleep ([`Rest::Asleep`]);
+//! - speech, 0 to 1: the smoothed level of the voice the robot speaks
+//!   with ([`speech`]), which a renderer opens the mouth by.
 //!
 //! The status, LEDs, `lit` and `rays` are always the face set's 2D mood's
 //! own, so they switch with the face on the same blink and every frame
@@ -27,12 +29,14 @@
 //!
 //! A pose is built from the bottom up: each mood's static posture by its
 //! blend weight, the status loop, the procedural idle, the asleep pose,
-//! the reaction's additive tracks and its set tracks, then the floor rule
-//! ([`Actor::evaluate`]). A robot may settle into a pose that no later
-//! time changes, awake or asleep, and wake from it ([`rest`]). Every
+//! the talking head, the reaction's additive tracks and its set tracks,
+//! then the floor rule ([`Actor::evaluate`]). A robot may settle into a
+//! pose that no later time changes, awake or asleep, and wake from it
+//! ([`rest`]), and talks from the levels of its voice ([`speech`]). Every
 //! number comes from the creature, its events
 //! and the time asked for, through the exact arithmetic operations and the
-//! portable sine and arctangent of [`avatar_svg::wild::math`], so a pose is
+//! portable sine and arctangent of [`avatar_svg::wild::math`], and the
+//! portable exponential and logarithm of [`math`], so a pose is
 //! the same bytes on every platform.
 
 mod actor;
@@ -42,6 +46,7 @@ mod idle;
 pub mod math;
 pub mod rest;
 mod rig;
+pub mod speech;
 
 pub use actor::{
     mood_index, Actor, ActorState, IDLE_BLEND, LOOP_BLEND, MOOD_BLEND, REACT_CUT, SWAP_TAIL,
@@ -55,6 +60,10 @@ pub use idle::{
 pub use rest::{Rest, ASLEEP_EASE, ASLEEP_FACE, ASLEEP_LAMP, EYES_SHUT_AFTER, RESTS, WAKE_LIFT};
 pub use rig::{
     ArmRig, BoneOffset, MoodPose, Motion, Reaction, StatusLoop, REACTIONS, STATUS_LOOPS,
+};
+pub use speech::{
+    loudness, SPEECH_FALL, SPEECH_FLOOR, SPEECH_GLOW, SPEECH_HUSH, SPEECH_LOUD_DB, SPEECH_NOD,
+    SPEECH_QUIET_DB, SPEECH_RAMP, SPEECH_RISE, SPEECH_TILT,
 };
 
 use avatar_small_robots::layout::Status;
@@ -88,14 +97,21 @@ pub struct Pose {
     /// The scale of the status lights' emission: 1, but eased toward
     /// [`ASLEEP_LAMP`] in the asleep pose.
     pub lamp: f64,
+    /// The smoothed level of the voice the robot speaks with, 0 to 1
+    /// ([`speech`]): 0 for a robot not talking. The head and the glow
+    /// already move with it; a renderer shows the talking face whose
+    /// opening is nearest it ([`crate::robot::talk_opening`]).
+    pub speech: f64,
 }
 
 /// A pose as canonical bytes, for hashing: the bone matrices in bone order
 /// (16 f64 each, column-major), then the face set (its index in `MOODS`),
 /// blink, glow, the status and the four LEDs (each its index in
 /// [`Status::ALL`]), `lit`, `rays`, then thrust, then lamp only when it is
-/// not 1, so every pose of an actor that never rests keeps the bytes it
-/// had before lamp existed. Integers and flags are little-endian u32 and
+/// not 1 or speech is not 0, then speech only when it is not 0, so every
+/// pose of an actor that never rests keeps the bytes it had before lamp
+/// existed, and every pose of an actor that is not talking the bytes it
+/// had before speech existed. Integers and flags are little-endian u32 and
 /// floats little-endian f64 with −0.0 written as +0.0; a non-finite value
 /// is an error.
 pub fn pose_bytes(pose: &Pose) -> Result<Vec<u8>, MeshError> {
@@ -130,8 +146,11 @@ pub fn pose_bytes(pose: &Pose) -> Result<Vec<u8>, MeshError> {
     u32le(&mut out, u32::from(pose.lit));
     u32le(&mut out, u32::from(pose.rays));
     f64le(&mut out, pose.thrust)?;
-    if pose.lamp != 1.0 {
+    if pose.lamp != 1.0 || pose.speech != 0.0 {
         f64le(&mut out, pose.lamp)?;
+    }
+    if pose.speech != 0.0 {
+        f64le(&mut out, pose.speech)?;
     }
     Ok(out)
 }

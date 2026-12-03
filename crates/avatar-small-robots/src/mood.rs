@@ -138,6 +138,9 @@ pub(crate) struct MouthSpec {
     pub(crate) w: f64,
     pub(crate) form: Option<Form>,
     pub(crate) lit: f64,
+    /// How far talking opens the mouth, 0 to 1 ([`MoodSpec::talking`]): 0
+    /// in every mood's own drawing.
+    pub(crate) talk: f64,
 }
 
 fn mouth(form: Option<Form>, c: f64, open: f64, w: f64) -> MouthSpec {
@@ -147,6 +150,7 @@ fn mouth(form: Option<Form>, c: f64, open: f64, w: f64) -> MouthSpec {
         w,
         form,
         lit: 0.5,
+        talk: 0.0,
     }
 }
 
@@ -250,14 +254,17 @@ impl MoodSpec {
                 form: Some(Form::O),
                 w: TALK_ROUND_W,
                 open: lerp(0.0, TALK_ROUND, a),
+                talk: a,
                 ..own
             },
             Form::O => MouthSpec {
                 open: lerp(own.open, max(TALK_ROUND, own.open), a),
+                talk: a,
                 ..own
             },
             _ => MouthSpec {
                 open: lerp(own.open, max(TALK_OPEN, own.open), a),
+                talk: a,
                 ..own
             },
         };

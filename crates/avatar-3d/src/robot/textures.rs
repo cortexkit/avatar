@@ -6,7 +6,10 @@ use avatar_small_robots::{decode, Creature, Mood, GENOME_LEN, MOODS};
 
 use super::build::Builder;
 use super::fittings::stalk_name;
-use super::{BuildOptions, Texture, TextureBinding, TextureContent, TextureSurface};
+use super::{
+    talk_index, BuildOptions, Texture, TextureBinding, TextureContent, TextureSurface,
+    TALK_OPENINGS,
+};
 
 /// A texture before its part's index is looked up and its pixels are drawn:
 /// the part's name, the binding's other fields and the layer to draw.
@@ -165,4 +168,26 @@ pub(super) fn face_set(genome: &[u8; GENOME_LEN], mood: Mood, px: u32) -> Vec<(u
         .filter(|(_, p)| face_mood(p.content) == Some(mood))
         .map(|(index, p)| (index, rasterize(&p.layer, px)))
         .collect()
+}
+
+/// One mood's talking faces drawn at `px`, each with its talk index; see
+/// [`super::talking_faces`].
+pub(super) fn talking_faces(
+    genome: &[u8; GENOME_LEN],
+    mood: Mood,
+    px: u32,
+) -> Vec<(usize, Vec<u8>)> {
+    let creature = decode(genome);
+    let mut out = Vec::new();
+    for (opening, amount) in TALK_OPENINGS.iter().enumerate() {
+        for blinking in [false, true] {
+            let Some(index) = talk_index(opening, blinking) else {
+                continue;
+            };
+            if let Some(layer) = creature.talking_face_layer(mood, blinking, *amount) {
+                out.push((index, rasterize(&layer, px)));
+            }
+        }
+    }
+    out
 }

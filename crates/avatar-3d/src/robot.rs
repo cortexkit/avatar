@@ -352,6 +352,82 @@ pub fn face_set(genome: &[u8; GENOME_LEN], mood: Mood, px: u32) -> Vec<(usize, V
     textures::face_set(genome, mood, px)
 }
 
+/// The openings a talking face is drawn at, as the amounts
+/// [`avatar_small_robots::Creature::talking_face_layer`] opens the mouth
+/// by: the mood's own mouth (the face set's own textures), half open and
+/// fully open.
+pub const TALK_OPENINGS: [f64; 3] = [0.0, 0.5, 1.0];
+
+/// The talking faces a robot with a head face has beside
+/// [`Robot::textures`]: for one mood, half open and fully open, each as
+/// drawn and blinking ([`talking_faces`]).
+pub const TALK_FACES: usize = 4;
+
+/// The opening nearest a smoothed speaking level
+/// ([`crate::motion::Pose::speech`]), as an index into [`TALK_OPENINGS`];
+/// a level exactly between two takes the wider one.
+pub fn talk_opening(level: f64) -> usize {
+    let mut best = 0;
+    for (i, opening) in TALK_OPENINGS.iter().enumerate() {
+        if (level - opening).abs() <= (level - TALK_OPENINGS[best]).abs() {
+            best = i;
+        }
+    }
+    best
+}
+
+/// The index among a mood's talking faces ([`talking_faces`]) of the face
+/// at `opening` (an index into [`TALK_OPENINGS`]), as drawn or blinking:
+/// `None` for the mood's own mouth, which the face set draws.
+pub fn talk_index(opening: usize, blinking: bool) -> Option<usize> {
+    (1..TALK_OPENINGS.len())
+        .contains(&opening)
+        .then(|| 2 * (opening - 1) + usize::from(blinking))
+}
+
+/// Where a robot's talking faces lie: the binding of its head face, whose
+/// canvas every mood's face shares; `None` for a robot without one.
+pub fn talk_binding(robot: &Robot) -> Option<TextureBinding> {
+    robot
+        .textures
+        .iter()
+        .find(|t| matches!(t.binding.content, TextureContent::Face { .. }))
+        .map(|t| t.binding)
+}
+
+/// The places a renderer keeps a robot's textures in: one for each of
+/// [`Robot::textures`], in their order, then, on a robot with a head face,
+/// [`TALK_FACES`] for the talking faces of the mood shown, in
+/// [`talk_index`] order, each lying where [`talk_binding`] lies.
+pub fn texture_slots(robot: &Robot) -> usize {
+    robot.textures.len() + talk_binding(robot).map_or(0, |_| TALK_FACES)
+}
+
+/// The place among [`texture_slots`] of the talking face at `opening`, as
+/// drawn or blinking: `None` for the mood's own mouth, or a robot without
+/// a head face.
+pub fn talk_slot(robot: &Robot, opening: usize, blinking: bool) -> Option<usize> {
+    talk_binding(robot)?;
+    Some(robot.textures.len() + talk_index(opening, blinking)?)
+}
+
+/// Rasterizes one mood's talking faces at `px` pixels a side from the
+/// genome alone: the head face with its mouth half open and fully open
+/// ([`TALK_OPENINGS`]), each as drawn and blinking, each with its
+/// [`talk_index`]. Only the mouth differs from the mood's own face
+/// textures: the eyes are drawn alike, so a renderer may swap between the
+/// openings on any frame. A stalk robot's eyes keep their own textures.
+/// The pixels are as [`face_set`] draws them; empty for a robot without a
+/// head face.
+///
+/// # Panics
+///
+/// As [`face_set`].
+pub fn talking_faces(genome: &[u8; GENOME_LEN], mood: Mood, px: u32) -> Vec<(usize, Vec<u8>)> {
+    check_texture_px(px);
+    textures::talking_faces(genome, mood, px)
+}
+
 /// Refuses a texture edge outside the allowed powers of two.
 fn check_texture_px(px: u32) {
     assert!(

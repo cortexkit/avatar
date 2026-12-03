@@ -15,6 +15,7 @@ use super::rest::{
     ASLEEP_SLUMP, ASLEEP_THRUST, REST_REACH, SLEEPY_LOW, STILL_MARGIN,
 };
 use super::rig::{MoodPose, Reaction, StatusLoop};
+use super::speech::{Speech, SPEECH_GLOW, SPEECH_NOD, SPEECH_TILT};
 use super::Pose;
 use crate::robot::Robot;
 
@@ -40,7 +41,8 @@ pub const SWAP_TAIL: f64 = 0.1;
 /// the actor keeps no history, so times may be evaluated in any order and
 /// give the same poses. Events of each kind are given in time order; a
 /// later query sees an ended reaction contribute nothing and a status loop
-/// still running. Settles and wakes are one kind ([`super::rest`]).
+/// still running. Settles and wakes are one kind ([`super::rest`]), and
+/// speaking levels another ([`super::speech`]).
 #[derive(Clone, Debug)]
 pub struct Actor<'a> {
     robot: &'a Robot,
@@ -64,6 +66,7 @@ pub struct ActorState {
     reactions: Vec<Played>,
     idles: Vec<(f64, bool)>,
     rests: Vec<Change>,
+    speech: Speech,
     latest: Latest,
     floor: Floor,
 }
@@ -91,6 +94,7 @@ struct Latest {
     reaction: Option<f64>,
     idle: Option<f64>,
     rest: Option<f64>,
+    speech: Option<f64>,
 }
 
 /// Panics unless `t` comes no earlier than `latest`, the latest event of
@@ -315,6 +319,27 @@ impl Build<'_> {
         }
     }
 
+    /// The talking head at the smoothed speaking level `level`: the
+    /// glancing bone nods forward [`SPEECH_NOD`] degrees and tilts toward
+    /// the side that leads the robot's one-sided gestures
+    /// [`SPEECH_TILT`] degrees at a level of 1, both scaled by the robot's
+    /// energy. A level of 0 moves nothing.
+    fn speak(&mut self, level: f64) {
+        if level <= 0.0 {
+            return;
+        }
+        let motion = &self.robot.motion;
+        let deg = super::math::DEG * motion.params.energy;
+        // A turn about +x tips the head's top forward; one about −z tips
+        // it toward +x.
+        let turn = [
+            SPEECH_NOD * deg,
+            0.0,
+            -motion.params.lead * SPEECH_TILT * deg,
+        ];
+        self.rot(motion.idle.glance_bone, turn, level);
+    }
+
     /// Each bone's local matrix: its rest offset from its parent plus its
     /// slot's translation, then the slot's rotation and scale.
     fn local(&self, j: usize) -> M4 {
@@ -420,6 +445,11 @@ impl<'a> Actor<'a> {
         self.state.wake(t);
     }
 
+    /// Takes the voice's level at `t`, as [`ActorState::speak`] does.
+    pub fn speak(&mut self, t: f64, level: f64) {
+        self.state.speak(t, level);
+    }
+
     /// The rest asked for, unless the actor is awake ([`ActorState::rest`]).
     pub fn rest(&self) -> Option<Rest> {
         self.state.rest()
@@ -477,6 +507,7 @@ impl ActorState {
             reactions: Vec::new(),
             idles: Vec::new(),
             rests: Vec::new(),
+            speech: Speech::default(),
             latest: Latest::default(),
             floor: Floor::new(robot),
         }
@@ -593,14 +624,17 @@ impl ActorState {
 
     /// Settles into `rest` from `t`, or from the end of the reactions
     /// playing at `t` when that is later (the reactions held at `t`; one
-    /// given afterwards does not delay it). From then the status loop and
-    /// the idle layer fade out and no idle blink starts; [`super::rest`]
-    /// tells the rest. A wake given before the settle starts cancels it.
+    /// given afterwards does not delay it), and once the robot has been
+    /// quiet for [`super::SPEECH_HUSH`] when it talks then: a settle given
+    /// while the latest level is above silence waits for the 0 that ends
+    /// the talking. From then the status loop and the idle layer fade out
+    /// and no idle blink starts; [`super::rest`] tells the rest. A wake
+    /// given before the settle starts cancels it.
     pub fn settle(&mut self, robot: &Robot, t: f64, rest: Rest) {
         in_order(self.latest.rest, t);
         let eff = rest::effective(&self.rests);
         let cut = rest::cut(&eff, t);
-        let mut start = t;
+        let mut ready = t;
         for (i, p) in self.reactions.iter().enumerate() {
             if p.at > t || cut.is_some_and(|r| p.at <= r) {
                 continue;
@@ -609,11 +643,12 @@ impl ActorState {
             if let Some((next, _)) = self.next_reaction(i) {
                 end = end.min(next + REACT_CUT);
             }
-            start = start.max(end);
+            ready = ready.max(end);
         }
         self.push_rest(Change {
             at: t,
-            start,
+            start: self.speech.quiet_from(ready),
+            ready,
             rest: Some(rest),
             instant: false,
         });
@@ -622,12 +657,14 @@ impl ActorState {
     /// Settles into `rest` at once at `t`: from `t` the pose is the rest's
     /// still pose in the latest mood, with every reaction, status loop,
     /// mood blend, face swap and blink given before over and nothing
-    /// fading.
+    /// fading. It does not wait for talking to end: the talking head and
+    /// lights go on over the rest until the speech is quiet.
     pub fn settle_instantly(&mut self, t: f64, rest: Rest) {
         in_order(self.latest.rest, t);
         self.push_rest(Change {
             at: t,
             start: t,
+            ready: t,
             rest: Some(rest),
             instant: true,
         });
@@ -643,9 +680,32 @@ impl ActorState {
             self.push_rest(Change {
                 at: t,
                 start: t,
+                ready: t,
                 rest: None,
                 instant: false,
             });
+        }
+    }
+
+    /// Takes the level of the voice the robot speaks with at `t`: its
+    /// linear amplitude, 1 at full scale, about every 0.1 s while it
+    /// speaks and 0 when the speech stops ([`super::speech`]). Levels are
+    /// given in time order. The talking head and lights follow from the
+    /// levels alone; a settle that has not started yet waits until the
+    /// robot has been quiet for [`super::SPEECH_HUSH`]. Speaking does not
+    /// wake a resting robot by itself: a host wakes it first.
+    pub fn speak(&mut self, t: f64, level: f64) {
+        in_order(self.latest.speech, t);
+        self.speech.speak(t, level);
+        self.latest.speech = Some(t);
+        // A settle not started by `t` starts once the talking that holds
+        // its time has ended, which this level may have changed. Talking
+        // after it has started does not move it.
+        if let Some(c) = self.rests.last() {
+            if c.rest.is_some() && !c.instant && c.start >= t {
+                let start = self.speech.quiet_from(c.ready);
+                self.rests.last_mut().expect("checked above").start = start;
+            }
         }
     }
 
@@ -1075,7 +1135,10 @@ impl ActorState {
     /// - every settle and wake before the latest one that took effect a
     ///   few seconds before `t` (long enough for any ease it starts, a loop's
     ///   fade and a blink to be over) is dropped; that one stays as the
-    ///   rest setting.
+    ///   rest setting;
+    /// - every speaking level before the latest one given by `t` is dropped,
+    ///   its effect kept as the state the later levels go on from, and so
+    ///   is every stretch of talking that ended before `t` but the latest.
     ///
     /// Every event still in effect at `t` (a playing status loop, an
     /// unfinished blend, swap or reaction, the idle and rest settings) is
@@ -1176,6 +1239,10 @@ impl ActorState {
                 .expect("an effective change is held");
             self.rests.drain(..k);
         }
+
+        // The levels given before `t` but the latest are folded into the
+        // speech's state, which the later ones go on from.
+        self.speech.forget_before(t);
     }
 
     /// The pose at `t` seconds.
@@ -1183,7 +1250,8 @@ impl ActorState {
     /// Layers, from the bottom: each mood's posture by its weight; the
     /// status loop's additive tracks; idle (calmed to 30% under a reaction,
     /// except for breathing, and faded out by a rest); the asleep pose by
-    /// how far it is eased in; the reactions' additive tracks; then their
+    /// how far it is eased in; the talking head ([`super::speech`]); the
+    /// reactions' additive tracks; then their
     /// set tracks by their envelopes. Rotations compose as quaternions in
     /// that order, translations add and scales multiply. Then the floor
     /// rule: a hand that would come within 2.5 robot units of the floor
@@ -1232,6 +1300,8 @@ impl ActorState {
         };
         b.idle(t, idle, 1.0 - 0.7 * rw, hovering);
         b.asleep(levels.sleep, hovering);
+        let talk = self.speech.level(t);
+        b.speak(talk);
         for r in &reacts {
             b.add_clip(r.clip, r.tt, r.w, Mode::Add);
         }
@@ -1281,6 +1351,9 @@ impl ActorState {
                 glow = glow.max(sample_keys(&l.clip.glow, tt) * l.w);
             }
         }
+        if talk > 0.0 {
+            glow = glow.max(SPEECH_GLOW * talk);
+        }
         let lights = motion.mood(face);
         Pose {
             bones: b.world,
@@ -1297,6 +1370,7 @@ impl ActorState {
             } else {
                 lerp(1.0, ASLEEP_LAMP, levels.sleep)
             },
+            speech: talk,
         }
     }
 
@@ -1313,8 +1387,8 @@ impl ActorState {
     /// It is a function of the events alone: the latest of the settle's
     /// start and the end of everything still moving after it (each rest
     /// change's eases, mood blends and face swaps, reactions and their
-    /// faces, the status loops' fades and an idle blink under way when the
-    /// rest began), plus a millisecond so rounding never leaves an ease a
+    /// faces, the status loops' fades, an idle blink under way when the
+    /// rest began, and the talking until the speech is quiet), plus a millisecond so rounding never leaves an ease a
     /// hair short of its end. After an instant settle, with nothing given
     /// since, it is the settle's own time.
     pub fn settled_at(&self, robot: &Robot) -> Option<f64> {
@@ -1325,8 +1399,11 @@ impl ActorState {
         let cut = rest::cut(&eff, f64::INFINITY);
         let live = |at: f64| !cut.is_some_and(|r| at <= r);
         // The rest in effect began here; the latest settle starts no
-        // earlier.
+        // earlier. A settle waiting for talking to end has not begun.
         let begun = stretches.last()?.start;
+        if !begun.is_finite() {
+            return Some(f64::INFINITY);
+        }
         let mut moving = rest::levels_done(&eff, cut.unwrap_or(f64::NEG_INFINITY));
         for &(at, _) in &self.moods {
             if live(at) {
@@ -1362,6 +1439,7 @@ impl ActorState {
         for end in rest::blink_tails(&open, &stretches, cut) {
             moving = moving.max(end);
         }
+        moving = moving.max(self.speech.still_from());
         let still = cut.map_or(begun, |r| r.max(begun));
         Some(if moving > still {
             moving + STILL_MARGIN

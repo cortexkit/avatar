@@ -6,6 +6,8 @@ mod cases;
 mod rests;
 #[path = "../../examples/robot_pins/scripts.rs"]
 mod scripts;
+#[path = "../../examples/robot_pins/speech.rs"]
+mod speech;
 
 mod actor_state;
 mod builder;
@@ -22,4 +24,6 @@ mod rest;
 mod same_individual;
 mod separation;
 mod skinning;
+mod speaking;
+mod talking;
 mod textures;

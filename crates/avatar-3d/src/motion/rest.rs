@@ -138,8 +138,12 @@ pub(super) struct Change {
     /// When it was given.
     pub at: f64,
     /// When it takes effect: `at` for a wake or an instant settle, else the
-    /// later of `at` and the end of the reactions playing then.
+    /// later of `ready` and the end of the talking that holds `ready`
+    /// ([`super::speech`]), which is infinite while that talking goes on.
     pub start: f64,
+    /// When a settle would take effect but for talking: the later of `at`
+    /// and the end of the reactions playing then; `start` otherwise.
+    pub ready: f64,
     /// The rest settled into; `None` for a wake.
     pub rest: Option<Rest>,
     /// Whether the settle reaches its rest at once.

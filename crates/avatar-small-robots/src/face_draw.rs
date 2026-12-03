@@ -393,12 +393,27 @@ enum Geo {
     Shape(Path),
 }
 
+/// How much wider a round mouth grows as talking opens it fully, as a
+/// share of its own width.
+const TALK_ROUND_WIDEN: f64 = 0.35;
+
 /// The line of a mouth `w` to each side of (x, y), curved by `c` from -1
 /// (a frown) to 1 (a smile); with `open`, a closed shape whose lower lip
-/// hangs below it. A zigzag or a wave opens only while the robot talks, as
-/// no mood opens one: its line stays the upper lip.
+/// hangs below it. `talk` is how far talking opens it
+/// ([`MoodSpec::talking`]), 0 in every mood's own drawing: a talking round
+/// mouth also widens, and a zigzag or a wave, which no mood opens, opens
+/// with its line as the upper lip.
 #[allow(clippy::too_many_arguments)]
-fn mouth_geometry(form: Form, x: f64, y: f64, w: f64, dh: f64, c: f64, open: f64) -> Geo {
+fn mouth_geometry(
+    form: Form,
+    x: f64,
+    y: f64,
+    w: f64,
+    dh: f64,
+    c: f64,
+    open: f64,
+    talk: f64,
+) -> Geo {
     let yc = y - c * dh;
     let ym = y + c * dh;
     let p0 = [x - w, yc];
@@ -413,7 +428,10 @@ fn mouth_geometry(form: Form, x: f64, y: f64, w: f64, dh: f64, c: f64, open: f64
         d.close();
     };
     if form == Form::O {
-        let r = max(2.6, w * 0.5);
+        let mut r = max(2.6, w * 0.5);
+        if talk > 0.0 {
+            r *= 1.0 + TALK_ROUND_WIDEN * talk;
+        }
         return Geo::Ellipse([x, y + dh * 0.2, r, r * (0.75 + 0.5 * open)]);
     }
     if form == Form::Zig {
@@ -425,7 +443,7 @@ fn mouth_geometry(form: Form, x: f64, y: f64, w: f64, dh: f64, c: f64, open: f64
             [x + w / 2.0, y - a],
             [x + w, y + a],
         ];
-        if open > 0.05 {
+        if talk > 0.0 {
             let mut d = Path::new();
             d.move_to(points[0]);
             for p in &points[1..] {
@@ -449,7 +467,7 @@ fn mouth_geometry(form: Form, x: f64, y: f64, w: f64, dh: f64, c: f64, open: f64
                 [x0 + w / 2.0, y + a * 0.3],
             );
         }
-        if open > 0.05 {
+        if talk > 0.0 {
             lower_lip(&mut d, y + a * 0.3);
             return Geo::Shape(d);
         }
@@ -618,7 +636,7 @@ pub(crate) fn mouth(out: &mut Out, ctx: &Ctx, f: &Face, p: &Palette, md: &MoodSp
             return;
         }
         let slot = m.kind == MouthKind::Slot;
-        match mouth_geometry(form, x, y, w, m.dh, c, open) {
+        match mouth_geometry(form, x, y, w, m.dh, c, open, mm.talk) {
             Geo::Ellipse(g) => {
                 let mut e = El::ellipse(g[0], g[1], g[2], g[3])
                     .class("rb-mouth-line")

@@ -85,6 +85,93 @@ pub fn cos(a: f64) -> f64 {
     math::cos(a)
 }
 
+/// The high part of ln 2: its leading bits, with enough trailing zeros that
+/// its product with any whole number up to 2¹¹ is exact.
+const LN2_HI: f64 = f64::from_bits(0x3fe6_2e42_fee0_0000);
+/// ln 2 less [`LN2_HI`].
+const LN2_LO: f64 = f64::from_bits(0x3dea_39ef_3579_3c76);
+
+/// 2 to the power `k`, for `k` from −1074 to 1023, exactly.
+fn pow2(k: i64) -> f64 {
+    if k >= -1022 {
+        f64::from_bits(((k + 1023) as u64) << 52)
+    } else {
+        // A subnormal power of two: its one bit, shifted into place.
+        f64::from_bits(1u64 << (k + 1074))
+    }
+}
+
+/// e to the power `x`, portable: built from the exact arithmetic
+/// operations alone, so it gives the same bits on every platform, within a
+/// few units in the last place of the true value. 0 below −745 and
+/// infinity above 709.
+pub fn exp(x: f64) -> f64 {
+    if x.is_nan() {
+        return x;
+    }
+    if x > 709.0 {
+        return f64::INFINITY;
+    }
+    if x < -745.0 {
+        return 0.0;
+    }
+    // x = k ln 2 + r with |r| at most ln 2 / 2.
+    let k = (x * std::f64::consts::LOG2_E).round();
+    let r = (x - k * LN2_HI) - k * LN2_LO;
+    // e^r by its Taylor series in Horner form; the terms past r¹³ fall
+    // below the last place of the sum.
+    let mut p = 1.0;
+    for n in (1..=13).rev() {
+        p = 1.0 + p * r / f64::from(n);
+    }
+    let k = k as i64;
+    // A power of two below the normal range is reached in two steps, so
+    // each factor stays representable.
+    if k < -1022 {
+        p * pow2(-1022) * pow2(k + 1022)
+    } else {
+        p * pow2(k)
+    }
+}
+
+/// The natural logarithm of `x`, portable as [`exp`] is: NaN below 0, −∞
+/// at 0 and ∞ at ∞.
+pub fn ln(x: f64) -> f64 {
+    if x.is_nan() || x < 0.0 {
+        return f64::NAN;
+    }
+    if x == 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    if x == f64::INFINITY {
+        return x;
+    }
+    // A subnormal is scaled into the normal range first, exactly.
+    let (x, shift) = if x < f64::MIN_POSITIVE {
+        (x * pow2(54), 54)
+    } else {
+        (x, 0)
+    };
+    let bits = x.to_bits();
+    // x = m · 2^e with m from 1 to 2, then from √½ to √2.
+    let mut e = ((bits >> 52) & 0x7ff) as i64 - 1023 - shift;
+    let mut m = f64::from_bits((bits & 0x000f_ffff_ffff_ffff) | 0x3ff0_0000_0000_0000);
+    if m > std::f64::consts::SQRT_2 {
+        m /= 2.0;
+        e += 1;
+    }
+    // ln m = 2 atanh z = 2 (z + z³/3 + z⁵/5 + …) with z = (m − 1)/(m + 1),
+    // at most 0.172 here, so the terms past z²⁵ fall below the last place.
+    let z = (m - 1.0) / (m + 1.0);
+    let z2 = z * z;
+    let mut p = 0.0;
+    for k in (0..=12).rev() {
+        p = 1.0 / f64::from(2 * k + 1) + z2 * p;
+    }
+    let e = e as f64;
+    e * LN2_HI + (e * LN2_LO + 2.0 * z * p)
+}
+
 fn asin(v: f64) -> f64 {
     let v = clamp(v, -1.0, 1.0);
     math::atan2(v, (1.0 - v * v).sqrt())
@@ -324,4 +411,38 @@ pub fn m_apply(m: &M4, p: V3) -> V3 {
 /// The height (y) of the point `p` carried by `m`.
 pub fn m_height(m: &M4, p: V3) -> f64 {
     m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The units in the last place between `a` and `b`, both finite and of
+    /// one sign.
+    fn ulps(a: f64, b: f64) -> u64 {
+        a.to_bits().abs_diff(b.to_bits())
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn exp_and_ln_are_within_a_few_ulps_of_the_maths_library() {
+        let mut worst = (0, 0);
+        for i in 0..=20_000 {
+            // From −700 to 700, unevenly, so every reduction step is met.
+            let u = f64::from(i) / 10_000.0 - 1.0;
+            let x = 700.0 * u * u * u;
+            worst.0 = worst.0.max(ulps(exp(x), x.exp()));
+            let y = exp(x / 7.0) * 1.000_123;
+            worst.1 = worst.1.max(ulps(ln(y), y.ln()));
+        }
+        assert!(worst.0 <= 4 && worst.1 <= 4, "{worst:?}");
+        assert_eq!(exp(0.0), 1.0);
+        assert_eq!(ln(1.0), 0.0);
+        assert_eq!(exp(-800.0), 0.0);
+        assert_eq!(exp(800.0), f64::INFINITY);
+        assert!(ulps(ln(f64::MIN_POSITIVE / 8.0), (f64::MIN_POSITIVE / 8.0).ln()) <= 4);
+        assert!(ulps(exp(-740.0), (-740.0f64).exp()) <= 4);
+        assert_eq!(ln(0.0), f64::NEG_INFINITY);
+        assert!(ln(-1.0).is_nan() && exp(f64::NAN).is_nan());
+    }
 }
