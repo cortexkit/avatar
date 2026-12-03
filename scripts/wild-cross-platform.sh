@@ -29,11 +29,13 @@
 #       the same three platforms. Each prints the labelled SHA-256 digests
 #       of the robots' rest meshes and of their poses in the motion scripts,
 #       then the exact bits of each robot's stage camera, then the digests
-#       of their poses in the rest scripts and the bits of each settle time;
-#       the output must be identical on every platform and equal to the
-#       committed vectors/robots-3d/digests.tsv, poses.tsv, cameras.tsv and
-#       rests.tsv, in that order. The digests leave out texture pixels, which come from the
-#       rasterizer, so they are exact everywhere.
+#       of their poses in the rest scripts and the bits of each settle time,
+#       then the digests of their poses in the speaking script and the bits
+#       of its settle times; the output must be identical on every platform
+#       and equal to the committed vectors/robots-3d/digests.tsv, poses.tsv,
+#       cameras.tsv, rests.tsv and speech.tsv, in that order. The digests
+#       leave out texture pixels, which come from the rasterizer, so they
+#       are exact everywhere.
 set -euo pipefail
 usage() {
     echo "usage: $0 [image [WINDOWS_HASHES [WINDOWS_DUMP]] | robots-3d]" >&2
@@ -113,7 +115,7 @@ if [[ $mode == robots-3d ]]; then
             ' bash "$arch"
     done
     cat vectors/robots-3d/digests.tsv vectors/robots-3d/poses.tsv vectors/robots-3d/cameras.tsv \
-        vectors/robots-3d/rests.tsv | grep -v '^#' >"$run/committed.tsv"
+        vectors/robots-3d/rests.tsv vectors/robots-3d/speech.tsv | grep -v '^#' >"$run/committed.tsv"
     status=0
     for platform in "$host" linux-arm64 linux-amd64; do
         if cmp -s "$run/committed.tsv" "$run/$platform/robots-3d.tsv"; then
