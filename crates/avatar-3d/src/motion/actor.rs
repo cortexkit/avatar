@@ -867,9 +867,10 @@ impl ActorState {
         // A moment is its cause's time plus SWAP_LEAD, rounded, so at the
         // cause's own time the blink may come out a hair above 0. A robot
         // that has rested must draw its still pose exactly on the frame
-        // that wakes it, with whatever that frame also changes, so with
-        // rest changes held the blink starts a nanosecond later. Without
-        // them every pose keeps the value it always had.
+        // that wakes it, with whatever that frame also changes, so when the
+        // robot has any rest changes (`eff` is not empty) the blink starts a
+        // nanosecond later. A robot that never rested keeps every pose it
+        // always had.
         let rise = if eff.is_empty() { 0.0 } else { 1e-9 };
         let mut moments: Vec<f64> = self
             .moods

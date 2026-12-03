@@ -83,6 +83,7 @@ Every host follows the same rules. The header (`crates/avatar-3d-ffi/include/Ava
 - Render calls run on one thread at a time, off the main thread; a second render call made while one runs is refused as busy. A render call's target time (on Apple platforms, the display link's `targetTimestamp`) is the stage's only clock.
 - The stage configures the layer itself: its pixel format, colour space and drawable size. The host only reports its size and scale.
 - Pausing frees the stage's GPU memory without a further call; resuming rebuilds it lazily.
+- A robot with nothing to do is settled: `settle` eases it into a still pose, awake or asleep, and reports `Settled` once every later frame would draw the same, so the host can stop drawing until a command wakes it. `settle_instantly` reaches that pose on the next frame, for hosts honouring the system's Reduce Motion setting. While every robot on view is settled, a gap between frames advances no stage time and counts no dropped frames.
 - Destroying a stage waits only for the robot builds already running, so it blocks for at most about one build.
 
 A robot's meshes and poses use the same exact arithmetic as the 2D generators, and are pinned in `vectors/robots-3d/` (the `robot_pins` example of `avatar-3d` checks them). Frames drawn on a GPU are not byte-identical across devices.
