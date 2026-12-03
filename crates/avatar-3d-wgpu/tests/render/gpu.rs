@@ -85,7 +85,7 @@ fn every_drawn_frame_is_timed_on_the_gpu_when_the_device_has_timestamps() {
     let renderer = Renderer::new().expect("a GPU adapter and device");
     let robot = build(&genomes::corpus()[0]);
     let gpu = renderer.upload(&robot);
-    renderer.finish_uploads().expect("the upload finishes");
+    ok(&renderer, renderer.finish_uploads(), "the upload finishes");
     let actor = Actor::new(&robot, Mood::Neutral);
     let background = Rgb {
         r: 0xee,

@@ -145,6 +145,18 @@ pub struct Scene<'a> {
 /// says why, and the calls that report errors return
 /// [`RenderError::DeviceLost`]. A renderer on a host's device
 /// ([`Renderer::from_device`]) leaves the device's callbacks to the host.
+///
+/// # Renderers per process
+///
+/// A renderer on a device with timestamp queries ([`Renderer::timestamps`])
+/// keeps them in one query set, which on Metal holds one counter sample
+/// buffer for as long as the renderer lives. A process can hold at most 32
+/// of those (measured on an Apple M5 Max), counting any its host made
+/// itself, so at most 32 such renderers live at once. Metal refuses the
+/// next one's buffer and wgpu then loses its device: [`Renderer::new`] and
+/// [`Renderer::for_surface`] report that as [`RenderError::NoDevice`], and
+/// a renderer made with [`Renderer::from_device`] leaves the host's device
+/// lost.
 pub struct Renderer {
     /// The adapter the device came from; `None` on a host's device, which
     /// then cannot configure a surface.
@@ -234,7 +246,11 @@ struct Retired {
 
 /// The timestamp queries that time a drawn frame's scene pass on the GPU.
 struct Timer {
-    /// Two timestamps: the scene pass's start and end.
+    /// Every timestamp query the renderer has, in one set: the first two
+    /// are the scene pass's start and end for [`Submitted::wait`], and
+    /// the frame times' slots take the rest ([`times::FrameTimes`]). On
+    /// Metal each query set takes a counter sample buffer, of which a
+    /// process can hold at most 32, so the renderer makes only one.
     queries: wgpu::QuerySet,
     /// Where the queries resolve to, on the GPU.
     resolve: wgpu::Buffer,
@@ -246,6 +262,11 @@ struct Timer {
 
 /// The bytes of two resolved timestamps.
 const TIMESTAMP_BYTES: u64 = 2 * wgpu::QUERY_SIZE as u64;
+
+/// The timestamp queries [`Submitted::wait`] reads, at the start of the
+/// renderer's query set ([`Timer::queries`]): the scene pass's start and
+/// end.
+const TIMER_QUERIES: u32 = 2;
 
 impl fmt::Debug for Renderer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -437,7 +458,7 @@ impl Submitted<'_> {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame time"),
             });
-        encoder.resolve_query_set(&timer.queries, 0..2, &timer.resolve, 0);
+        encoder.resolve_query_set(&timer.queries, 0..TIMER_QUERIES, &timer.resolve, 0);
         encoder.copy_buffer_to_buffer(&timer.resolve, 0, &timer.readback, 0, TIMESTAMP_BYTES);
         renderer.queue.submit([encoder.finish()]);
         let slice = timer.readback.slice(..);
@@ -548,6 +569,11 @@ pub fn transparent_image_bytes(width: u32, height: u32) -> u64 {
 impl Renderer {
     /// Starts a renderer on the system's preferred high-performance adapter.
     /// The `WGPU_BACKEND` environment variable can pick the backend.
+    ///
+    /// Fails with [`RenderError::NoDevice`], saying why, when the device is
+    /// lost while the renderer starts, as it is when the process already
+    /// holds as many renderers as Metal allows (see "Renderers per
+    /// process" on [`Renderer`]).
     pub fn new() -> Result<Self, RenderError> {
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
@@ -590,8 +616,22 @@ impl Renderer {
         // Popped in the reverse order of pushing, as error scopes nest.
         let refused =
             pollster::block_on(validation.pop()).or_else(|| pollster::block_on(internal.pop()));
+        Self::started(renderer, refused)
+    }
+
+    /// `renderer`, made on a device of its own, unless it failed to start:
+    /// the device refused one of the objects it makes (`refused`), or the
+    /// device was lost while it started.
+    fn started(renderer: Self, refused: Option<wgpu::Error>) -> Result<Self, RenderError> {
         match refused {
             Some(error) => Err(RenderError::Pipeline(error.to_string())),
+            // wgpu reports no error for a call that loses the device, such
+            // as a timestamp query set Metal refuses, so the loss is seen
+            // only through the lost callback `watch` set.
+            None if renderer.device_lost() => Err(RenderError::NoDevice(format!(
+                "the device was lost while the renderer started: {}",
+                renderer.device_lost_reason().unwrap_or_default()
+            ))),
             None => Ok(renderer),
         }
     }
@@ -895,9 +935,9 @@ impl Renderer {
             .contains(wgpu::Features::TIMESTAMP_QUERY)
             .then(|| Timer {
                 queries: device.create_query_set(&wgpu::QuerySetDescriptor {
-                    label: Some("frame time"),
+                    label: Some("frame times"),
                     ty: wgpu::QueryType::Timestamp,
-                    count: 2,
+                    count: TIMER_QUERIES + times::QUERIES,
                 }),
                 resolve: device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("frame time resolve"),
@@ -913,9 +953,14 @@ impl Renderer {
                 }),
                 period: f64::from(queue.get_timestamp_period()),
             });
-        let frame_times = timer
-            .is_some()
-            .then(|| Mutex::new(times::FrameTimes::new(&device, &queue)));
+        let frame_times = timer.as_ref().map(|timer| {
+            Mutex::new(times::FrameTimes::new(
+                &device,
+                &queue,
+                &timer.queries,
+                TIMER_QUERIES,
+            ))
+        });
         Self {
             adapter,
             device,
@@ -1569,9 +1614,13 @@ impl Renderer {
             times.resolve(&mut encoder)
         });
         let slot = frame_times.as_ref().and_then(|times| times.start());
+        // The query set and the first of the two queries the scene pass
+        // writes its start and end to.
         let queries = match purpose {
-            Purpose::Timed => self.timer.as_ref().map(|t| t.queries.clone()),
-            Purpose::Image(_) | Purpose::Shown => slot.as_ref().map(|(_, q)| q.clone()),
+            Purpose::Timed => self.timer.as_ref().map(|t| (t.queries.clone(), 0)),
+            Purpose::Image(_) | Purpose::Shown => {
+                slot.and_then(|(_, first)| self.timer.as_ref().map(|t| (t.queries.clone(), first)))
+            }
         };
 
         for &(offset, buffer, size) in &copies {
@@ -1616,10 +1665,12 @@ impl Renderer {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: queries.as_ref().map(|q| wgpu::RenderPassTimestampWrites {
-                    query_set: q,
-                    beginning_of_pass_write_index: Some(0),
-                    end_of_pass_write_index: Some(1),
+                timestamp_writes: queries.as_ref().map(|(set, first)| {
+                    wgpu::RenderPassTimestampWrites {
+                        query_set: set,
+                        beginning_of_pass_write_index: Some(*first),
+                        end_of_pass_write_index: Some(first + 1),
+                    }
                 }),
                 ..Default::default()
             });
@@ -2143,6 +2194,25 @@ mod tests {
             renderer.device_lost_reason().as_deref(),
             Some("wgpu lost the device (Destroyed)")
         );
+    }
+
+    /// A device lost while the renderer starts fails the start, saying why.
+    /// wgpu reports no error for the call that lost it, as it does when
+    /// Metal refuses the renderer's timestamp queries, so the start looks
+    /// at the loss itself. Here the device is lost on purpose.
+    #[test]
+    #[ignore = "needs a GPU adapter"]
+    fn a_device_lost_while_starting_fails_the_start_with_the_reason() {
+        let renderer = Renderer::new().expect("a GPU adapter and device");
+        renderer.lose_device();
+        match Renderer::started(renderer, None) {
+            Err(RenderError::NoDevice(m)) => assert_eq!(
+                m,
+                "the device was lost while the renderer started: \
+                 destroyed on purpose by Renderer::lose_device"
+            ),
+            other => panic!("expected no device, got {other:?}"),
+        }
     }
 
     /// A device destroyed by [`Renderer::lose_device`] says so, and keeps

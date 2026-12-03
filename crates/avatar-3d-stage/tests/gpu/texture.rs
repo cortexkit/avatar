@@ -12,7 +12,7 @@ use avatar_3d_stage::{
 };
 use avatar_small_robots::Rgb;
 
-use crate::{inline_stage, robot_spec, TICK};
+use crate::{gpu_permit, inline_stage, robot_spec, TICK};
 
 /// The formats a texture stage draws into.
 const FORMATS: [wgpu::TextureFormat; 4] = [
@@ -35,8 +35,9 @@ const BACKDROP: Rgb = Rgb {
 /// A device and queue made as a host makes its own: the default adapter,
 /// or the one the `WGPU_BACKEND` environment variable picks, asked for
 /// timestamp queries where it has them. `None`, said aloud, without an
-/// adapter.
+/// adapter. The test holds a GPU permit from then on ([`gpu_permit`]).
 pub fn host_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+    gpu_permit();
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let adapter =

@@ -27,6 +27,10 @@ use std::sync::Arc;
 /// mapping), so at 60 frames a second nearly every frame is timed.
 const SLOTS: usize = 6;
 
+/// The timestamp queries the slots take: two each, the scene pass's start
+/// and end.
+pub(super) const QUERIES: u32 = 2 * SLOTS as u32;
+
 /// The most times kept for [`FrameTimes::take`]; when nobody takes them,
 /// the oldest go first.
 const KEPT: usize = 240;
@@ -53,8 +57,9 @@ enum State {
 
 /// One frame's timestamps on their way back.
 struct Slot {
-    /// The scene pass's start and end.
-    queries: wgpu::QuerySet,
+    /// The first of the slot's two queries, the scene pass's start; the
+    /// end follows it.
+    first: u32,
     /// Where the queries resolve to, on the GPU.
     resolve: wgpu::Buffer,
     /// The resolved timestamps copied where the CPU can map them.
@@ -69,6 +74,10 @@ struct Slot {
 /// The slots of a device with timestamp queries, and the times read back
 /// from them that nobody has taken yet.
 pub(super) struct FrameTimes {
+    /// The query set the slots' queries are in, shared with the renderer's
+    /// other timestamps: on Metal each query set takes a counter sample
+    /// buffer, and a process can hold at most 32.
+    queries: wgpu::QuerySet,
     slots: Vec<Slot>,
     /// Nanoseconds per timestamp tick.
     period: f64,
@@ -76,15 +85,17 @@ pub(super) struct FrameTimes {
 }
 
 impl FrameTimes {
-    /// Slots on `device`, which must have [`wgpu::Features::TIMESTAMP_QUERY`].
-    pub(super) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let slots = (0..SLOTS)
-            .map(|_| Slot {
-                queries: device.create_query_set(&wgpu::QuerySetDescriptor {
-                    label: Some("frame times"),
-                    ty: wgpu::QueryType::Timestamp,
-                    count: 2,
-                }),
+    /// Slots on `device`, which must have [`wgpu::Features::TIMESTAMP_QUERY`],
+    /// taking the [`QUERIES`] queries of `queries` from `first` on.
+    pub(super) fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        queries: &wgpu::QuerySet,
+        first: u32,
+    ) -> Self {
+        let slots = (0..SLOTS as u32)
+            .map(|i| Slot {
+                first: first + 2 * i,
                 resolve: device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("frame times resolve"),
                     size: TIMESTAMP_BYTES,
@@ -102,6 +113,7 @@ impl FrameTimes {
             })
             .collect();
         Self {
+            queries: queries.clone(),
             slots,
             period: f64::from(queue.get_timestamp_period()),
             times: VecDeque::new(),
@@ -145,7 +157,7 @@ impl FrameTimes {
             .collect();
         for &i in &finished {
             let slot = &self.slots[i];
-            encoder.resolve_query_set(&slot.queries, 0..2, &slot.resolve, 0);
+            encoder.resolve_query_set(&self.queries, slot.first..slot.first + 2, &slot.resolve, 0);
             encoder.copy_buffer_to_buffer(&slot.resolve, 0, &slot.readback, 0, TIMESTAMP_BYTES);
         }
         finished
@@ -182,13 +194,14 @@ impl FrameTimes {
     }
 
     /// A free slot for the frame about to be drawn: its index, and the
-    /// query set the frame's scene pass writes its timestamps to. `None`
-    /// when every slot is busy, and the frame is not timed.
-    pub(super) fn start(&self) -> Option<(usize, wgpu::QuerySet)> {
+    /// first of the two queries in the renderer's query set that the
+    /// frame's scene pass writes its timestamps to. `None` when every slot
+    /// is busy, and the frame is not timed.
+    pub(super) fn start(&self) -> Option<(usize, u32)> {
         self.slots
             .iter()
             .position(|slot| slot.state == State::Free)
-            .map(|i| (i, self.slots[i].queries.clone()))
+            .map(|i| (i, self.slots[i].first))
     }
 
     /// Records that the frame given slot `index` has been submitted, so

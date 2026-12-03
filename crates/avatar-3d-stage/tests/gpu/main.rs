@@ -14,6 +14,7 @@ mod texture;
 mod times;
 
 use std::cell::RefCell;
+use std::sync::{Condvar, Mutex, PoisonError};
 
 use avatar_3d_stage::{
     Alpha, Background, BuildMode, CreatureSpec, DeviceLoss, Event, Image, RenderStatus, Stage,
@@ -45,19 +46,71 @@ pub fn robot_spec(key: &str, index: u64) -> CreatureSpec {
 }
 
 /// A renderer whose frames are read back, or `None`, said aloud, when no
-/// GPU adapter exists.
+/// GPU adapter exists; any other failure to start one fails the test. The
+/// test holds a GPU permit from then on ([`gpu_permit`]).
 pub fn renderer(background: Background, alpha: Alpha) -> Option<WgpuRenderer> {
+    gpu_permit();
     match WgpuRenderer::offscreen(background, alpha) {
         Ok(renderer) => {
             LOSSES.with(|losses| losses.borrow_mut().push(renderer.device_loss()));
             Some(renderer)
         }
-        Err(StageError::NoGraphicsDevice(reason)) => {
+        Err(StageError::NoGraphicsDevice(reason)) if reason.starts_with("no GPU adapter") => {
             eprintln!("skipped: wgpu finds no GPU adapter, not even a software one: {reason}");
             None
         }
         Err(e) => panic!("the renderer: {e}"),
     }
+}
+
+/// The most tests that hold GPU devices at once. Metal lets a process hold
+/// at most 32 counter sample buffers, which back timestamp queries
+/// (measured on an Apple M5 Max: the 33rd renderer is refused, and wgpu
+/// loses its device). Every renderer here has timestamp queries and holds
+/// one buffer for as long as it lives, and no test here holds more than
+/// three renderers at once, so eight tests hold at most 24, whatever the
+/// number of test threads.
+const GPU_TESTS_AT_ONCE: usize = 8;
+
+/// How many tests hold a GPU permit now, and the signal that one let go.
+static GPU_HOLDERS: Mutex<usize> = Mutex::new(0);
+static GPU_FREED: Condvar = Condvar::new();
+
+/// A test's place among the [`GPU_TESTS_AT_ONCE`].
+struct GpuPermit;
+
+impl Drop for GpuPermit {
+    fn drop(&mut self) {
+        *GPU_HOLDERS.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        GPU_FREED.notify_one();
+    }
+}
+
+thread_local! {
+    /// The permit of the test running on this thread, held until the
+    /// thread ends, after the test has dropped its renderers. The test
+    /// harness runs each test on a thread of its own.
+    static GPU_PERMIT: RefCell<Option<GpuPermit>> = const { RefCell::new(None) };
+}
+
+/// Waits, before a test makes its first GPU device, until fewer than
+/// [`GPU_TESTS_AT_ONCE`] other tests hold one, then holds a permit for the
+/// rest of the test. A test that already holds one goes on at once.
+pub fn gpu_permit() {
+    GPU_PERMIT.with(|permit| {
+        let mut permit = permit.borrow_mut();
+        if permit.is_some() {
+            return;
+        }
+        let mut holders = GPU_HOLDERS.lock().unwrap_or_else(PoisonError::into_inner);
+        while *holders >= GPU_TESTS_AT_ONCE {
+            holders = GPU_FREED
+                .wait(holders)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        *holders += 1;
+        *permit = Some(GpuPermit);
+    });
 }
 
 /// A stage over `renderer`, building inline so its frames are the same on
