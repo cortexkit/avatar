@@ -4,9 +4,10 @@
 //! A host gives the voice's level about every 0.1 s while the robot
 //! speaks, and 0 when the speech stops ([`super::ActorState::speak`]). A
 //! level is the voice's linear amplitude, 1 at full scale (0 dBov): the
-//! scale WebRTC's `audioLevel` uses, or the RMS of samples in −1 to 1. Each
-//! level is an event like the others, with the time it is given, so the
-//! smoothed level at any time follows from the events alone:
+//! scale WebRTC's `audioLevel` uses, or the root mean square of samples in
+//! −1 to 1. Each level is an event like the others, with the time it is
+//! given, so the smoothed level at any time follows from the events
+//! alone:
 //!
 //! - each level is read on a loudness scale: linear in decibels, from 0 at
 //!   [`SPEECH_QUIET_DB`] to 1 at [`SPEECH_LOUD_DB`], held to 0 to 1;
@@ -43,7 +44,7 @@ pub const SPEECH_RISE: f64 = 0.05;
 
 /// The envelope's time constant while it falls toward the target, in
 /// seconds.
-pub const SPEECH_FALL: f64 = 0.15;
+pub const SPEECH_FALL: f64 = 0.1;
 
 /// Seconds after the level 0 is given from which the smoothed level is
 /// exactly 0, unless the robot speaks again: a settle waits for them.
@@ -52,16 +53,16 @@ pub const SPEECH_HUSH: f64 = 0.5;
 /// The part of the envelope that moves nothing. Once the target is 0 the
 /// envelope falls below it within [`SPEECH_HUSH`] however loud it was:
 /// it falls from at most 1 by `exp(−(SPEECH_HUSH − SPEECH_RAMP) /
-/// SPEECH_FALL)`, about 0.07.
+/// SPEECH_FALL)`, about 0.02.
 pub const SPEECH_FLOOR: f64 = 0.08;
 
 /// The level, in decibels below full scale, read as silence: quieter
 /// levels move nothing.
-pub const SPEECH_QUIET_DB: f64 = -45.0;
+pub const SPEECH_QUIET_DB: f64 = -40.0;
 
 /// The level, in decibels below full scale, read as the loudest speech:
 /// the mouth opens fully.
-pub const SPEECH_LOUD_DB: f64 = -12.0;
+pub const SPEECH_LOUD_DB: f64 = -8.0;
 
 /// Degrees the head nods forward at a smoothed level of 1, scaled by the
 /// robot's energy.

@@ -251,11 +251,11 @@ public final class Stage: @unchecked Sendable {
 
     /// Gives the level of the voice a creature speaks with: its linear
     /// amplitude from 0 to 1, where 1 is full scale (0 dBov), the scale
-    /// WebRTC's `audioLevel` uses; without WebRTC, the RMS of the samples
-    /// in -1 to 1. Call it about every 100 ms while the creature speaks,
-    /// and with 0 when the speech stops. The level is clamped to 0...1, and
-    /// NaN counts as 0. The stage reads it on a loudness scale (-45 dBov
-    /// silent, -12 dBov the loudest), smooths it, and from that opens the
+    /// WebRTC's `audioLevel` uses; without WebRTC, the root mean square of
+    /// the samples in -1 to 1. Call it about every 100 ms while the
+    /// creature speaks, and with 0 when the speech stops. The level is clamped to 0...1, and
+    /// NaN counts as 0. The stage reads it on a loudness scale (-40 dBov
+    /// silent, -8 dBov the loudest), smooths it, and from that opens the
     /// mouth, nods and tilts the head a little and pulses the status
     /// lights, over idle motion and any status loop and under any reaction.
     /// The mouth shows the opening nearest the smoothed level: the mood's

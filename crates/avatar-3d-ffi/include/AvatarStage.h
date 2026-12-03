@@ -504,23 +504,22 @@ int32_t avatar_stage_play(AvatarStageHandle *stage, const char *key,
 int32_t avatar_stage_settle(AvatarStageHandle *stage, const char *key,
                             uint32_t rest, uint8_t instant);
 
-/* Gives the level of the voice a creature speaks with: its linear
- * amplitude from 0 to 1, where 1.0 is full scale (0 dBov), the scale
- * WebRTC's audioLevel uses; without WebRTC, the RMS of the samples in -1
+/* Gives the level of the voice a creature speaks with: its linear amplitude
+ * from 0 to 1, where 1.0 is full scale (0 dBov), the scale WebRTC's
+ * audioLevel uses; without WebRTC, the root mean square of the samples in -1
  * to 1. Call it about every 100 ms while the creature speaks, and with 0
- * when the speech stops. The level is clamped to 0..1, and NaN counts as
- * 0. The stage reads it on a loudness scale (-45 dBov silent, -12 dBov
- * the loudest), smooths it, and from that opens the mouth, nods and tilts
- * the head a little and pulses the status lights, over idle motion and any
+ * when the speech stops. The level is clamped to 0..1, and NaN counts as 0.
+ * The stage reads it on a loudness scale (-40 dBov silent, -8 dBov the
+ * loudest), smooths it, and from that opens the mouth, nods and tilts the
+ * head a little and pulses the status lights, over idle motion and any
  * status loop and under any reaction. The mouth shows the opening nearest
  * the smoothed level: the mood's own, half open or fully open. The drawn
  * mood's talking faces are made when the creature first talks, at its
- * current texture size, and until they are on the GPU only the head and
- * the lights move. A level above silence wakes a creature at rest (see
- * REST). Never held behind other commands. A level for a key whose robot
- * is not built yet, or not in the cast, is dropped without an event.
- * Returns INVALID_ARGUMENT for a NULL stage or key, or a key that is not
- * UTF-8. */
+ * current texture size, and until they are on the GPU only the head and the
+ * lights move. A level above silence wakes a creature at rest (see REST).
+ * Never held behind other commands. A level for a key whose robot is not
+ * built yet, or not in the cast, is dropped without an event. Returns
+ * INVALID_ARGUMENT for a NULL stage or key, or a key that is not UTF-8. */
 int32_t avatar_stage_set_speaking(AvatarStageHandle *stage, const char *key,
                                   float level);
 

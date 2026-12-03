@@ -5,7 +5,7 @@
 
 use avatar_3d::motion::{
     loudness, pose_bytes, Actor, ActorState, Pose, Rest, StatusLoop, IDLE_BLEND, SPEECH_FALL,
-    SPEECH_FLOOR, SPEECH_HUSH, SPEECH_RAMP, SPEECH_RISE,
+    SPEECH_FLOOR, SPEECH_HUSH, SPEECH_LOUD_DB, SPEECH_QUIET_DB, SPEECH_RAMP, SPEECH_RISE,
 };
 use avatar_3d::robot::{build_with, BuildOptions, Robot};
 use avatar_small_robots::Mood;
@@ -44,7 +44,7 @@ fn the_smoothed_level_is_the_envelope_worked_out_by_hand() {
             SPEECH_FLOOR,
             SPEECH_HUSH
         ),
-        (0.1, 0.05, 0.15, 0.08, 0.5)
+        (0.1, 0.05, 0.1, 0.08, 0.5)
     );
     let robot = robot();
     let mut a = Actor::new(&robot, Mood::Neutral);
@@ -70,11 +70,11 @@ fn the_smoothed_level_is_the_envelope_worked_out_by_hand() {
 
     // At 1.3 the target falls 10 per second to 0 by 1.4. The envelope,
     // still rising, meets it after s* = τ ln(1 + gap / 0.5), then falls
-    // after it with τ = 0.15: its gap tends to −10 · 0.15 = −1.5.
+    // after it with τ = 0.1: its gap tends to −10 · 0.1 = −1.
     let y0 = held(0.2);
     let meet = 0.05 * (1.0 + (1.0 - y0) / 0.5).ln();
     assert!(meet > 0.0 && meet < 0.01);
-    let fall = |s: f64| (1.0 - 10.0 * s) + 1.5 * (1.0 - (-(s - meet) / 0.15).exp());
+    let fall = |s: f64| (1.0 - 10.0 * s) + (1.0 - (-(s - meet) / 0.1).exp());
     near(
         level(1.35),
         level_of(fall(0.05)),
@@ -82,34 +82,39 @@ fn the_smoothed_level_is_the_envelope_worked_out_by_hand() {
     );
     let bottom = fall(0.1);
     near(level(1.4), level_of(bottom), "the fall's ramp end");
-    // Then the target is 0 and the envelope decays as e^(−s/0.15),
+    // Then the target is 0 and the envelope decays as e^(−s/0.1),
     // reaching the floor before the hush ends.
     near(
         level(1.6),
-        level_of(bottom * (-0.2f64 / 0.15).exp()),
+        level_of(bottom * (-0.2f64 / 0.1).exp()),
         "decaying",
     );
-    let silent = 1.4 + 0.15 * (bottom / SPEECH_FLOOR).ln();
+    let silent = 1.4 + 0.1 * (bottom / SPEECH_FLOOR).ln();
     assert!(silent < 1.3 + SPEECH_HUSH);
     assert!(level(silent - 0.001) > 0.0);
     assert_eq!(level(silent + 0.001), 0.0);
     assert_eq!(level(1.3 + SPEECH_HUSH), 0.0);
 
-    // The loudness scale: −45 dBov is silence, −12 dBov the loudest, and
+    // The loudness scale: −40 dBov is silence, −8 dBov the loudest, and
     // linear in decibels between.
+    assert_eq!(
+        (SPEECH_QUIET_DB, SPEECH_LOUD_DB),
+        (-40.0, -8.0),
+        "the constants the values below assume"
+    );
     assert_eq!(loudness(0.0), 0.0);
     assert_eq!(loudness(f64::NAN), 0.0);
     assert_eq!(loudness(2.0), 1.0);
     assert_eq!(loudness(10f64.powf(-50.0 / 20.0)), 0.0);
     near(
-        loudness(10f64.powf(-28.5 / 20.0)),
+        loudness(10f64.powf(-24.0 / 20.0)),
         0.5,
         "half way in decibels",
     );
     near(
-        loudness(10f64.powf(-12.0 / 20.0)),
-        1.0,
-        "the loudest speech",
+        loudness(10f64.powf(-16.0 / 20.0)),
+        0.75,
+        "three quarters of the way",
     );
 }
 

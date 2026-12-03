@@ -520,10 +520,10 @@ impl<R: Renderer> Stage<R> {
 
     /// Gives the level of the voice a creature speaks with: its linear
     /// amplitude from 0 to 1, where 1 is full scale (0 dBov), the scale
-    /// WebRTC's `audioLevel` uses; without WebRTC, the RMS of the samples
-    /// in −1 to 1. A host gives it about every 0.1 s while the creature
-    /// speaks, and 0 when the speech stops. The level is clamped to 0 to
-    /// 1, and NaN counts as 0.
+    /// WebRTC's `audioLevel` uses; without WebRTC, the root mean square of
+    /// the samples in −1 to 1. A host gives it about every 0.1 s while the
+    /// creature speaks, and 0 when the speech stops. The level is clamped
+    /// to 0 to 1, and NaN counts as 0.
     ///
     /// Each level is an event at the frame that takes it
     /// ([`avatar_3d::motion::speech`]): the stage reads it on a loudness
