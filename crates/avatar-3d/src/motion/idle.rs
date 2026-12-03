@@ -89,7 +89,55 @@ impl MotionParams {
         }
         b
     }
+
+    /// The idle blinks at `t` as [`MotionParams::blink`] schedules them,
+    /// each weighed by `weight` of the time it starts: the largest
+    /// `blink_shape(t − start) · weight(start)`. A blink whose weight is 0
+    /// never shows; with every weight 1 it is [`MotionParams::blink`].
+    pub fn blink_weighed(&self, t: f64, weight: impl Fn(f64) -> f64) -> f64 {
+        let p = self.blink_period;
+        let k0 = (t / p).floor() as i64;
+        let mut b: f64 = 0.0;
+        for k in k0 - 1..=k0 + 1 {
+            let tk = k as f64 * p + (hash_unit(self.blink_seed, k) - 0.5) * 0.6 * p;
+            let w = weight(tk);
+            if w > 0.0 {
+                b = b.max(blink_shape(t - tk) * w);
+            }
+            if hash_unit(self.blink_seed, k + 50021) < 0.18 {
+                let w = weight(tk + 0.32);
+                if w > 0.0 {
+                    b = b.max(blink_shape(t - tk - 0.32) * w);
+                }
+            }
+        }
+        b
+    }
+
+    /// The start times of the idle blinks that begin before `t` and are
+    /// still open at `t`: each blink lasts [`BLINK_LENGTH`] seconds.
+    pub fn blinks_open_at(&self, t: f64) -> Vec<f64> {
+        let p = self.blink_period;
+        let k0 = (t / p).floor() as i64;
+        let mut out = Vec::new();
+        for k in k0 - 2..=k0 + 1 {
+            let tk = k as f64 * p + (hash_unit(self.blink_seed, k) - 0.5) * 0.6 * p;
+            let mut starts = vec![tk];
+            if hash_unit(self.blink_seed, k + 50021) < 0.18 {
+                starts.push(tk + 0.32);
+            }
+            out.extend(
+                starts
+                    .into_iter()
+                    .filter(|&s| s < t && s + BLINK_LENGTH > t),
+            );
+        }
+        out
+    }
 }
+
+/// Seconds one idle blink lasts ([`blink_shape`]).
+pub const BLINK_LENGTH: f64 = 0.26;
 
 /// The glance at `x` glance slots: slot `k` looks at a target picked by
 /// hashing `k` (35% of slots look straight ahead) and turns to it from the

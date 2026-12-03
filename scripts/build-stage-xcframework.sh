@@ -203,6 +203,7 @@ static void call_every_function(void) {
     avatar_stage_set_creatures(stage, &spec, 1);
     avatar_stage_set_state(stage, "key", "happy", NULL);
     avatar_stage_play(stage, "key", "hello");
+    avatar_stage_settle(stage, "key", AVATAR_REST_ASLEEP, 0);
     avatar_stage_set_view(stage, AVATAR_VIEW_PLAZA, NULL);
     avatar_stage_orbit(stage, 0.0, 0.0);
     avatar_stage_zoom(stage, 1.0);

@@ -9,7 +9,7 @@
 use std::ffi::c_char;
 use std::ptr;
 
-use avatar_3d::motion::{Reaction, StatusLoop};
+use avatar_3d::motion::{Reaction, Rest, StatusLoop};
 use avatar_3d_stage::{
     CreatureSpec, Event, FrameStats, Image, InvalidArgument, MemoryReport, RenderStatus,
     ScreenAnchor, StageView,
@@ -18,7 +18,7 @@ use avatar_small_robots::Mood;
 
 use super::support::*;
 use crate::outputs::*;
-use crate::values::VIEW_PLAZA;
+use crate::values::{REST_AWAKE, VIEW_PLAZA};
 use crate::*;
 
 /// A stage whose every call panics, and whose drop panics too.
@@ -33,6 +33,12 @@ impl Host for Panicking {
     }
     fn play(&self, _: &str, _: Reaction) {
         panic!("play probe");
+    }
+    fn settle(&self, _: &str, _: Rest) {
+        panic!("settle probe");
+    }
+    fn settle_instantly(&self, _: &str, _: Rest) {
+        panic!("settle_instantly probe");
     }
     fn set_view(&self, _: StageView) {
         panic!("set_view probe");
@@ -101,6 +107,9 @@ fn a_panic_in_any_call_returns_the_panic_status_with_outputs_cleared() {
             PANIC
         );
         assert_eq!(avatar_stage_play(stage, k, reaction.as_ptr()), PANIC);
+        for instant in [0, 1] {
+            assert_eq!(avatar_stage_settle(stage, k, REST_AWAKE, instant), PANIC);
+        }
         assert_eq!(avatar_stage_set_view(stage, VIEW_PLAZA, ptr::null()), PANIC);
         assert_eq!(avatar_stage_orbit(stage, 0.0, 0.0), PANIC);
         assert_eq!(avatar_stage_zoom(stage, 1.0), PANIC);

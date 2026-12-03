@@ -13,6 +13,7 @@ mod memory;
 mod outcomes;
 mod pause;
 mod plaza;
+mod rest;
 mod stats;
 mod support;
 mod threads;

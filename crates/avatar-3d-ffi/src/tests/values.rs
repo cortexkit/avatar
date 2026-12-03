@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::ffi::CStr;
 
-use avatar_3d::motion::{REACTIONS, STATUS_LOOPS};
+use avatar_3d::motion::{Rest, REACTIONS, STATUS_LOOPS};
 use avatar_3d_stage::{Alpha, Background, RenderError, RenderStatus, ANCHOR_NAMES};
 use avatar_small_robots::{Mood, Rgb};
 
@@ -63,16 +63,20 @@ fn the_header_defines_the_values_the_rust_side_uses() {
             ("AVATAR_BACKGROUND_TRANSPARENT", BACKGROUND_TRANSPARENT),
             ("AVATAR_ALPHA_PREMULTIPLIED", ALPHA_PREMULTIPLIED),
             ("AVATAR_ALPHA_STRAIGHT", ALPHA_STRAIGHT),
+            ("AVATAR_REST_AWAKE", REST_AWAKE),
+            ("AVATAR_REST_ASLEEP", REST_ASLEEP),
             ("AVATAR_EVENT_READY", EVENT_READY),
             ("AVATAR_EVENT_SKIPPED", EVENT_SKIPPED),
             ("AVATAR_EVENT_COMMAND_DROPPED", EVENT_COMMAND_DROPPED),
             ("AVATAR_EVENT_OVERFLOW", EVENT_OVERFLOW),
+            ("AVATAR_EVENT_SETTLED", EVENT_SETTLED),
             ("AVATAR_SKIP_UNKNOWN_TYPE", SKIP_UNKNOWN_TYPE),
             ("AVATAR_SKIP_UNKNOWN_VERSION", SKIP_UNKNOWN_VERSION),
             ("AVATAR_SKIP_GENOME_LENGTH", SKIP_GENOME_LENGTH),
             ("AVATAR_SKIP_DUPLICATE_KEY", SKIP_DUPLICATE_KEY),
             ("AVATAR_COMMAND_SET_STATE", COMMAND_SET_STATE),
             ("AVATAR_COMMAND_PLAY", COMMAND_PLAY),
+            ("AVATAR_COMMAND_SETTLE", COMMAND_SETTLE),
         ]
         .into_iter()
         .map(|(name, value)| (name.to_owned(), i64::from(value))),
@@ -126,6 +130,7 @@ fn the_header_declares_exactly_the_exported_functions() {
             avatar_stage_set_state as *const (),
         ),
         ("avatar_stage_play", avatar_stage_play as *const ()),
+        ("avatar_stage_settle", avatar_stage_settle as *const ()),
         ("avatar_stage_set_view", avatar_stage_set_view as *const ()),
         ("avatar_stage_orbit", avatar_stage_orbit as *const ()),
         ("avatar_stage_zoom", avatar_stage_zoom as *const ()),
@@ -246,7 +251,7 @@ fn support_c(text: &str) -> std::ffi::CString {
 }
 
 #[test]
-fn backgrounds_and_alphas_read_only_their_defined_values() {
+fn backgrounds_alphas_and_rests_read_only_their_defined_values() {
     assert_eq!(
         values::background(BACKGROUND_OPAQUE, 1, 2, 3),
         Some(Background::Opaque(Rgb { r: 1, g: 2, b: 3 }))
@@ -262,6 +267,11 @@ fn backgrounds_and_alphas_read_only_their_defined_values() {
     );
     assert_eq!(values::alpha(ALPHA_STRAIGHT), Some(Alpha::Straight));
     assert_eq!(values::alpha(2), None);
+    assert_eq!(values::rest(REST_AWAKE), Some(Rest::Awake));
+    assert_eq!(values::rest(REST_ASLEEP), Some(Rest::Asleep));
+    for other in [0, 3, u32::MAX] {
+        assert_eq!(values::rest(other), None);
+    }
 }
 
 #[test]

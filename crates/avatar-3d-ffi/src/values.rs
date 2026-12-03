@@ -3,7 +3,7 @@
 
 use std::ffi::{c_char, CStr};
 
-use avatar_3d::motion::{Reaction, StatusLoop, REACTIONS, STATUS_LOOPS};
+use avatar_3d::motion::{Reaction, Rest, StatusLoop, REACTIONS, STATUS_LOOPS};
 use avatar_3d_stage::{Alpha, Background};
 use avatar_small_robots::{Mood, Rgb};
 
@@ -18,6 +18,11 @@ pub(crate) const BACKGROUND_TRANSPARENT: u32 = 1;
 /// `AVATAR_ALPHA_PREMULTIPLIED` and `AVATAR_ALPHA_STRAIGHT`.
 pub(crate) const ALPHA_PREMULTIPLIED: u32 = 0;
 pub(crate) const ALPHA_STRAIGHT: u32 = 1;
+
+/// `AVATAR_REST_AWAKE` and `AVATAR_REST_ASLEEP`; an event of another kind
+/// carries 0.
+pub(crate) const REST_AWAKE: u32 = 1;
+pub(crate) const REST_ASLEEP: u32 = 2;
 
 /// A NUL-terminated string the caller passed, or `None` when it is NULL or
 /// not UTF-8.
@@ -81,6 +86,15 @@ pub(crate) fn alpha(kind: u32) -> Option<Alpha> {
     match kind {
         ALPHA_PREMULTIPLIED => Some(Alpha::Premultiplied),
         ALPHA_STRAIGHT => Some(Alpha::Straight),
+        _ => None,
+    }
+}
+
+/// The rest a caller asked for.
+pub(crate) fn rest(kind: u32) -> Option<Rest> {
+    match kind {
+        REST_AWAKE => Some(Rest::Awake),
+        REST_ASLEEP => Some(Rest::Asleep),
         _ => None,
     }
 }

@@ -39,7 +39,7 @@ mod tests;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use avatar_3d::motion::{Reaction, StatusLoop};
+use avatar_3d::motion::{Reaction, Rest, StatusLoop};
 use avatar_3d_stage::{
     CreatureSpec, Event, FrameStats, Image, InvalidArgument, MemoryReport, RenderStatus, Renderer,
     ScreenAnchor, Stage, StageView,
@@ -120,6 +120,8 @@ pub(crate) trait Host: Send + Sync {
     fn set_creatures(&self, specs: &[CreatureSpec]);
     fn set_state(&self, key: &str, mood: Mood, status_loop: Option<StatusLoop>);
     fn play(&self, key: &str, reaction: Reaction);
+    fn settle(&self, key: &str, rest: Rest);
+    fn settle_instantly(&self, key: &str, rest: Rest);
     fn set_view(&self, view: StageView);
     fn orbit(&self, yaw_deg: f64, pitch_deg: f64) -> Result<(), InvalidArgument>;
     fn zoom(&self, zoom: f64) -> Result<(), InvalidArgument>;
@@ -147,6 +149,14 @@ impl<R: Renderer> Host for Stage<R> {
 
     fn play(&self, key: &str, reaction: Reaction) {
         Stage::play(self, key, reaction);
+    }
+
+    fn settle(&self, key: &str, rest: Rest) {
+        Stage::settle(self, key, rest);
+    }
+
+    fn settle_instantly(&self, key: &str, rest: Rest) {
+        Stage::settle_instantly(self, key, rest);
     }
 
     fn set_view(&self, view: StageView) {

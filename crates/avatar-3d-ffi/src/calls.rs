@@ -153,6 +153,39 @@ pub unsafe extern "C" fn avatar_stage_play(
     })
 }
 
+/// Settles a creature, gradually or at once; see `avatar_stage_settle` in
+/// the header.
+///
+/// # Safety
+/// `stage` must be NULL or a live handle; `key` NULL or NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn avatar_stage_settle(
+    stage: *mut AvatarStageHandle,
+    key: *const c_char,
+    rest: u32,
+    instant: u8,
+) -> i32 {
+    boundary("avatar_stage_settle", || {
+        // SAFETY: NULL or a live handle, by the contract.
+        let Some(stage) = (unsafe { host(stage) }) else {
+            return INVALID_ARGUMENT;
+        };
+        // SAFETY: NULL or NUL-terminated, by the contract.
+        let Some(key) = (unsafe { utf8(key) }) else {
+            return INVALID_ARGUMENT;
+        };
+        let Some(rest) = values::rest(rest) else {
+            return INVALID_ARGUMENT;
+        };
+        match instant {
+            0 => stage.settle(key, rest),
+            1 => stage.settle_instantly(key, rest),
+            _ => return INVALID_ARGUMENT,
+        }
+        OK
+    })
+}
+
 /// Chooses the view; see `avatar_stage_set_view` in the header.
 ///
 /// # Safety

@@ -431,6 +431,29 @@ impl Faces {
         false
     }
 
+    /// Applies the drawn-mood rule of a robot resting after an instant
+    /// settle, which shows no blink to hide a switch under: the drawn mood
+    /// becomes the pose's face as soon as its set is resident.
+    pub fn snap(&mut self, pose: &Pose, t: f64) {
+        if pose.face != self.requested {
+            self.requested = pose.face;
+            self.requested_at = t;
+        }
+        if self.drawable(pose.face) {
+            self.drawn = pose.face;
+        }
+    }
+
+    /// Whether the robot's layers stay as they are: no move to a new edge
+    /// is wanted or under way. A target that waits out [`SHRINK_AFTER`] to
+    /// draw them smaller does not count: the smaller layers draw the robot
+    /// no differently at its size, and while everything in view rests,
+    /// stage time, and so that wait, stands still. A robot that holds
+    /// still is drawn the same only once this holds.
+    pub fn steady(&self) -> bool {
+        self.change.is_none() && self.want == self.edge
+    }
+
     /// Updates the edge the layers should have from this frame's target at
     /// `t`: `None` for a robot not drawn, or drawn where no target is worked
     /// out, which keeps its edge. A larger target is wanted at once, and a

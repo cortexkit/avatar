@@ -21,12 +21,12 @@ extern "C" {
  *   run on any thread. It makes the GPU device and pipelines, which takes
  *   up to about 100 ms, so call it on the render thread before starting
  *   the display link, never on the main thread.
- * - Commands (set_creatures, set_state, play, set_view, orbit, zoom,
- *   resize, set_max_fps, tap, pause, resume) and reads (anchors, events,
- *   frame_stats, memory_report) may be called from any thread at any time,
- *   also while a render call runs on another thread. They never wait on a
- *   frame, the GPU, a robot being built or a lock a frame holds; each is
- *   meant to return in well under 1 ms.
+ * - Commands (set_creatures, set_state, play, settle, set_view, orbit,
+ *   zoom, resize, set_max_fps, tap, pause, resume) and reads (anchors,
+ *   events, frame_stats, memory_report) may be called from any thread at
+ *   any time, also while a render call runs on another thread. They never
+ *   wait on a frame, the GPU, a robot being built or a lock a frame holds;
+ *   each is meant to return in well under 1 ms.
  * - Render calls (avatar_stage_render, avatar_stage_render_image) run on
  *   one thread at a time, the host's render thread, driven by its display
  *   link (on the phone, a CADisplayLink on a dedicated thread's run loop,
@@ -82,6 +82,18 @@ extern "C" {
  * next frames upload what the scene needs, and each creature reappears
  * once rebuilt, in its latest mood.
  *
+ * REST
+ *
+ * avatar_stage_settle brings a creature to a pose that no later frame
+ * changes, awake or asleep, and an AVATAR_EVENT_SETTLED event reports the
+ * first frame that holds it. Once every creature in view has settled
+ * (each of the cast in the plaza, the staged one alone otherwise), the
+ * host may stop its display link until its next call that changes the
+ * scene: the frame after the gap advances no stage time and counts no
+ * dropped frames. A later set_state or play wakes the creature, easing
+ * back from the still pose. A robot rebuilt for a key at rest shows the
+ * rest at once and reports it again.
+ *
  * INPUTS AND OUTPUTS
  *
  * Strings are NUL-terminated UTF-8. Byte arrays are a pointer and a
@@ -111,7 +123,8 @@ extern "C" {
  *   none. Any other name returns AVATAR_STAGE_STATUS_INVALID_ARGUMENT.
  * - Reactions: "hello", "ask", "done", "blocked", "poke". Any other name
  *   returns AVATAR_STAGE_STATUS_INVALID_ARGUMENT.
- * - Views, backgrounds and alpha: the uint32_t values defined below.
+ * - Views, backgrounds, alpha and rests: the uint32_t values defined
+ *   below.
  *
  * PANICS
  *
@@ -173,11 +186,18 @@ extern "C" {
 #define AVATAR_ALPHA_PREMULTIPLIED 0u /* sRGB colour times alpha */
 #define AVATAR_ALPHA_STRAIGHT 1u      /* sRGB colour; RGB 0 where alpha is 0 */
 
+/* How a settled creature rests (avatar_stage_settle, AvatarEvent.rest). */
+#define AVATAR_REST_AWAKE 1u  /* still in its mood's posture, eyes open */
+#define AVATAR_REST_ASLEEP 2u /* neutral face, eyes shut, head dropped,
+                               * lights dimmed */
+
 /* AvatarEvent.kind. */
 #define AVATAR_EVENT_READY 1u           /* key's newly built robot first drawn */
 #define AVATAR_EVENT_SKIPPED 2u         /* a set_creatures row was skipped */
-#define AVATAR_EVENT_COMMAND_DROPPED 3u /* a set_state or play was dropped */
+#define AVATAR_EVENT_COMMAND_DROPPED 3u /* a set_state, play or settle was
+                                         * dropped */
 #define AVATAR_EVENT_OVERFLOW 4u        /* events were dropped: queue full */
+#define AVATAR_EVENT_SETTLED 5u         /* key's robot holds its rest still */
 
 /* AvatarEvent.reason, for AVATAR_EVENT_SKIPPED. Rows are checked for their
  * type, then version, then genome length, as AvatarCore checks a stored
@@ -190,6 +210,7 @@ extern "C" {
 /* AvatarEvent.command, for AVATAR_EVENT_COMMAND_DROPPED. */
 #define AVATAR_COMMAND_SET_STATE 1u
 #define AVATAR_COMMAND_PLAY 2u
+#define AVATAR_COMMAND_SETTLE 3u
 
 /* A stage. Opaque; made by a create call, ended by avatar_stage_destroy. */
 typedef struct AvatarStageHandle AvatarStageHandle;
@@ -222,10 +243,12 @@ typedef struct AvatarEvent {
     uint32_t command;  /* AVATAR_COMMAND_*, for a dropped command */
     uint32_t dropped;  /* for an overflow: how many events were dropped,
                         * at most UINT32_MAX */
+    uint32_t rest;     /* AVATAR_REST_*, for a settled robot */
     double time;       /* the target_time of the frame the event belongs to:
-                        * the frame that first drew the robot (ready), or
-                        * whose start applied the command (skipped, dropped);
-                        * 0 for an overflow */
+                        * the frame that first drew the robot (ready) or
+                        * its still pose (settled), or whose start applied
+                        * the command (skipped, dropped); 0 for an
+                        * overflow */
 } AvatarEvent;
 
 /* What avatar_stage_frame_stats reports. Each timing series covers the
@@ -340,6 +363,7 @@ typedef struct AvatarMemoryReport {
 AVATAR_STAGE_LAYOUT(sizeof(AvatarCreatureSpec) == 40, "AvatarCreatureSpec is 40 bytes");
 AVATAR_STAGE_LAYOUT(sizeof(AvatarAnchor) == 32, "AvatarAnchor is 32 bytes");
 AVATAR_STAGE_LAYOUT(sizeof(AvatarEvent) == 40, "AvatarEvent is 40 bytes");
+AVATAR_STAGE_LAYOUT(offsetof(AvatarEvent, rest) == 28, "AvatarEvent.rest at 28");
 AVATAR_STAGE_LAYOUT(offsetof(AvatarEvent, time) == 32, "AvatarEvent.time at 32");
 AVATAR_STAGE_LAYOUT(sizeof(AvatarFrameStats) == 160, "AvatarFrameStats is 160 bytes");
 AVATAR_STAGE_LAYOUT(offsetof(AvatarFrameStats, gpu_memory_bytes) == 120,
@@ -458,6 +482,25 @@ int32_t avatar_stage_set_state(AvatarStageHandle *stage, const char *key,
  * reaction. */
 int32_t avatar_stage_play(AvatarStageHandle *stage, const char *key,
                           const char *reaction);
+
+/* Settles a creature into rest, AVATAR_REST_AWAKE or AVATAR_REST_ASLEEP
+ * (see REST). With instant 0 a reaction playing finishes first, then the
+ * status loop and idle motion fade out and the robot eases into its rest.
+ * With instant 1, for hosts under the system's Reduce Motion setting, the
+ * next frame draws the still pose of the creature's latest mood without a
+ * status loop at once: no blend, no fade, and the face switched without a
+ * blink; typically after set_state(key, mood, NULL). When the face it
+ * rests with (the mood's awake, the neutral face asleep) is not on the GPU
+ * yet, the settle is held as set_state's mood is. Either
+ * way an AVATAR_EVENT_SETTLED event follows once the pose is still. Waits
+ * behind a held set_state or play of the key. For a key in the cast whose
+ * robot is not built yet, the robot starts in the rest; for a key not in
+ * the cast the call is dropped and reported as an
+ * AVATAR_EVENT_COMMAND_DROPPED event. Returns INVALID_ARGUMENT for a NULL
+ * stage or key, a key that is not UTF-8, another rest value, or an instant
+ * other than 0 or 1. */
+int32_t avatar_stage_settle(AvatarStageHandle *stage, const char *key,
+                            uint32_t rest, uint8_t instant);
 
 /* Shows one creature alone (AVATAR_VIEW_STAGE, with its key), or the whole
  * cast (AVATAR_VIEW_PLAZA, which ignores key). A stage view whose key is

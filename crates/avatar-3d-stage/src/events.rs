@@ -3,6 +3,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use avatar_3d::motion::Rest;
 use crossbeam_queue::ArrayQueue;
 
 use crate::spec::SkipReason;
@@ -18,6 +19,8 @@ pub enum CommandKind {
     SetState,
     /// [`crate::Stage::play`].
     Play,
+    /// [`crate::Stage::settle`] or [`crate::Stage::settle_instantly`].
+    Settle,
 }
 
 /// Something the host should know, delivered once by
@@ -25,8 +28,9 @@ pub enum CommandKind {
 ///
 /// `time` is the `target_time` of the frame the event belongs to, on the
 /// host's clock: the frame that first showed the robot for [`Event::Ready`],
-/// and the frame whose commit applied the command for the others. Commands
-/// and events therefore share the one clock the host renders with.
+/// the frame that first drew the still pose for [`Event::Settled`], and the
+/// frame whose commit applied the command for the others. Commands and
+/// events therefore share the one clock the host renders with.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Event {
@@ -58,6 +62,20 @@ pub enum Event {
         /// Which command.
         command: CommandKind,
         /// The `target_time` of the frame that would have applied it.
+        time: f64,
+    },
+    /// The robot of `key` has settled into `rest` and holds a pose that no
+    /// later frame changes, until a command wakes it: once per
+    /// [`crate::Stage::settle`] or [`crate::Stage::settle_instantly`] it
+    /// takes, and again when a rebuilt robot of the key (after a changed
+    /// spec, a resume or a lost device) first holds its rest. A settle
+    /// that a command wakes from before its pose is still reports nothing.
+    Settled {
+        /// The creature's key.
+        key: String,
+        /// The rest it holds.
+        rest: Rest,
+        /// The `target_time` of the first frame that drew the still pose.
         time: f64,
     },
     /// This many events were dropped because the queue was full, oldest

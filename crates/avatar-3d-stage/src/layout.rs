@@ -193,6 +193,20 @@ impl Layouts {
             .map(|(_, offset)| *offset)
     }
 
+    /// Whether the plaza stays as it is on a frame of `width_px` ×
+    /// `height_px` with the robots `eligible` lists: no job runs, and none
+    /// is due, as there are no robots or the latest job laid out this
+    /// aspect and these robots.
+    pub fn steady(&self, width_px: u32, height_px: u32, eligible: &[(String, u64)]) -> bool {
+        let aspect = f64::from(width_px) / f64::from(height_px);
+        self.running.is_none()
+            && (eligible.is_empty()
+                || self
+                    .last
+                    .as_ref()
+                    .is_some_and(|last| last.aspect == aspect && last.robots == eligible))
+    }
+
     /// The plaza's camera on a frame of `aspect`, once a layout is
     /// installed. A layout made for the same aspect keeps its framing at
     /// any size; until a layout for a new aspect lands, the last one is

@@ -6,7 +6,7 @@ use std::sync::atomic::{fence, AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::Instant;
 
-use avatar_3d::motion::{Reaction, StatusLoop};
+use avatar_3d::motion::{Reaction, Rest, StatusLoop};
 use avatar_small_robots::Mood;
 
 use crate::build::{Builder, Builds, RobotBuilder, StageOptions};
@@ -131,7 +131,8 @@ impl std::error::Error for StageError {}
 /// # Threads
 ///
 /// `Stage` is `Send + Sync`. Commands ([`Stage::set_creatures`],
-/// [`Stage::set_state`], [`Stage::play`], [`Stage::set_view`],
+/// [`Stage::set_state`], [`Stage::play`], [`Stage::settle`],
+/// [`Stage::settle_instantly`], [`Stage::set_view`],
 /// [`Stage::orbit`], [`Stage::zoom`], [`Stage::resize`],
 /// [`Stage::set_max_fps`], [`Stage::tap`], [`Stage::pause`],
 /// [`Stage::resume`]) and reads ([`Stage::anchors`], [`Stage::events`],
@@ -157,7 +158,8 @@ impl std::error::Error for StageError {}
 /// `target_time` minus the previous committed frame's, clamped to
 /// 0..max(0.25, 1.5 / max fps) s, or 0..0.25 s uncapped, so motion keeps
 /// step with presentation and a long gap does not jump. A time earlier
-/// than the previous frame's advances nothing.
+/// than the previous frame's advances nothing, and so does the frame after
+/// one that found everything in view at rest (see Rest).
 ///
 /// A command takes effect at the first frame drawn after it: scene
 /// commands at that frame's stage time, each exactly once (a held face
@@ -285,7 +287,8 @@ impl std::error::Error for StageError {}
 ///   held commands.
 /// - **Resident sets.** A robot keeps resident its drawn mood's set (never
 ///   released), its pose's set, the sets of the face changes its actor has
-///   coming, and those its held commands need. Any other set is released
+///   coming, those its held commands need, and while it rests asleep the
+///   set of the face it wakes into. Any other set is released
 ///   once no frame has drawn or needed it for [`crate::RELEASE_AFTER`]
 ///   seconds of stage time.
 /// - **Texture edge.** All of a robot's layers share one edge, a power of
@@ -301,6 +304,26 @@ impl std::error::Error for StageError {}
 ///   dropped. Robots not drawn keep their edge. A key first listed is
 ///   built at the largest edge the latest plaza frame aimed its robots at,
 ///   or [`crate::FIRST_EDGE`] before any plaza frame drew a robot.
+///
+/// # Rest
+///
+/// [`Stage::settle`] and [`Stage::settle_instantly`] bring a creature to
+/// rest ([`avatar_3d::motion::rest`]), and [`Event::Settled`] reports the
+/// first frame its robot holds still: its pose no longer changes, its
+/// drawn face is the one the pose asks for, its layers are steady (a
+/// coming move to smaller layers, which draws it no differently, does not
+/// count), and it has no held command or new build on its way. A robot
+/// resting after an
+/// instant settle switches its drawn mood as soon as the set is drawable,
+/// without waiting for a blink. Any later [`Stage::set_state`] or
+/// [`Stage::play`] of the key wakes it, easing back from the still pose.
+///
+/// When a drawn frame finds everything in view holding still (each key of
+/// the cast in the plaza, with no plaza layout due; the staged key
+/// alone), the host may stop calling render until it gives a command: the
+/// next frame, after any gap, advances no stage time and counts no
+/// dropped frames, so no time passes at rest. A robot that appears for a
+/// key at rest, built for the first time or again, shows its rest at once.
 ///
 /// # Pause
 ///
@@ -450,6 +473,45 @@ impl<R: Renderer> Stage<R> {
         self.scene(SceneCommand::Play {
             key: key.to_owned(),
             reaction,
+        });
+    }
+
+    /// Settles a creature into `rest`, so it comes to hold a pose that no
+    /// later frame changes and the host can stop rendering (see the type's
+    /// Rest section). A reaction playing finishes first; then the status
+    /// loop and the idle layer fade out, and the robot eases into its rest:
+    /// [`Rest::Awake`] holds the mood's posture with the eyes open,
+    /// [`Rest::Asleep`] shuts the eyes on the neutral face
+    /// ([`avatar_3d::motion::ASLEEP_FACE`]), drops the head and dims the
+    /// lights.
+    /// [`Event::Settled`] reports when the pose is still. A later
+    /// [`Stage::set_state`] or [`Stage::play`] wakes it. Held behind any
+    /// held command of the key; for a key whose robot is not built yet, the
+    /// robot starts in the rest; for a key not in the cast, the call is
+    /// dropped and reported as an [`Event::CommandDropped`].
+    pub fn settle(&self, key: &str, rest: Rest) {
+        self.scene(SceneCommand::Settle {
+            key: key.to_owned(),
+            rest,
+            instant: false,
+        });
+    }
+
+    /// Settles a creature into `rest` at once, for hosts under the
+    /// system's reduced-motion setting: the next frame that applies it
+    /// draws the still pose of the creature's latest mood without a status
+    /// loop, with no posture blend, no fade and the face switched without
+    /// a blink, and [`Event::Settled`] follows that frame. A typical call
+    /// follows `set_state(key, mood, None)`. When the face it rests with
+    /// (the latest mood's awake, the neutral face asleep) is not drawable
+    /// yet, the settle is held until it is, for at most
+    /// [`crate::HOLD_AT_MOST`] seconds of stage time, as face commands are.
+    /// Otherwise as [`Stage::settle`].
+    pub fn settle_instantly(&self, key: &str, rest: Rest) {
+        self.scene(SceneCommand::Settle {
+            key: key.to_owned(),
+            rest,
+            instant: true,
         });
     }
 

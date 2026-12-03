@@ -29,6 +29,9 @@ pub(crate) struct Clock {
     /// The latest `target_time` a committed frame carried; `None` before
     /// the first committed frame after creation or resume.
     reference: Option<f64>,
+    /// Set when everything in view holds still, so the next committed
+    /// frame takes no step from the gap before it.
+    resting: bool,
     max_fps: u32,
 }
 
@@ -45,6 +48,17 @@ impl Clock {
     /// Makes the next committed frame the origin again, as after resume.
     pub fn restart(&mut self) {
         self.reference = None;
+        self.resting = false;
+    }
+
+    /// Makes the next committed frame advance no stage time and count no
+    /// dropped frames, however long the gap before it, as [`Clock::restart`]
+    /// does, but keeping the reference the fps cap measures from. The stage
+    /// calls it after a frame in which everything in view holds still,
+    /// when the host may stop calling until something changes: no time
+    /// passes at rest.
+    pub fn rest(&mut self) {
+        self.resting = true;
     }
 
     /// Whether a call at `target_time` may draw: always when uncapped or
@@ -62,7 +76,8 @@ impl Clock {
     /// capped or 0..0.25 uncapped, and the frame becomes the reference. A
     /// time before the reference advances nothing and leaves the reference
     /// where it is, so a host clock that steps back never makes the next
-    /// frame jump.
+    /// frame jump. After [`Clock::rest`] the frame advances nothing and
+    /// counts no dropped frames.
     pub fn commit(&mut self, target_time: f64) -> Tick {
         let Some(reference) = self.reference else {
             self.reference = Some(target_time);
@@ -71,6 +86,13 @@ impl Clock {
                 dropped: 0,
             };
         };
+        if std::mem::take(&mut self.resting) {
+            self.reference = Some(reference.max(target_time));
+            return Tick {
+                step: 0.0,
+                dropped: 0,
+            };
+        }
         let gap = target_time - reference;
         let (period, max_step) = match self.max_fps {
             0 => (UNCAPPED_PERIOD, MAX_STEP),
@@ -118,6 +140,30 @@ mod tests {
         c.set_max_fps(30);
         // max(0.25, 0.05).
         assert_eq!(c.commit(20.0).step, 0.25);
+    }
+
+    #[test]
+    fn a_frame_after_rest_takes_no_step_and_drops_nothing() {
+        let mut c = Clock::default();
+        c.set_max_fps(60);
+        c.commit(0.0);
+        c.commit(1.0 / 60.0);
+        let before = c.time();
+        c.rest();
+        // The cap still measures from the last frame.
+        assert!(!c.due(1.0 / 60.0 + 0.001));
+        let tick = c.commit(10.0);
+        assert_eq!(
+            tick,
+            Tick {
+                step: 0.0,
+                dropped: 0
+            }
+        );
+        assert_eq!(c.time(), before);
+        // The frame after it steps as usual.
+        let next = 10.0 + 1.0 / 60.0;
+        assert_eq!(c.commit(next).step, next - 10.0);
     }
 
     #[test]
