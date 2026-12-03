@@ -13,10 +13,12 @@ pub mod render;
 #[path = "wild.rs"]
 pub mod shape;
 pub mod surface;
+pub mod tog;
 use shape as wild;
 
 use crate::{Effect, GradientStop, Paint, Primitive, RenderTree, StrokeCap, StrokeJoin, Q32};
 pub use genome::{probe_genome, GENOME_LEN};
+pub use tog::Scheme;
 
 #[cfg(test)]
 mod decoder_tests;

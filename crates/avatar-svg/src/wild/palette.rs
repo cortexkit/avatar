@@ -115,13 +115,12 @@ pub fn tone(recipe: usize, h: f64, dir: i32) -> String {
     )
 }
 
-/// The colours of the TOG preview scheme for one creature: the colours of
-/// the recipe nearest the TOG body at the TOG hue, with the body and the part
+/// Wild's colours in the TOG scheme for one creature: the colours of the
+/// recipe nearest the TOG body at the TOG hue, with the body and the part
 /// accent taken from the palette table entry and the cheeks made from the
-/// body. See [`crate::colour_scheme`].
-#[cfg(feature = "experimental-colour-schemes")]
-pub fn resolve_tog(tog: &crate::colour_scheme::TogColour) -> Colors {
-    use crate::colour_scheme::{cheek, CHEEK_ALPHA};
+/// body. See [`super::tog`].
+pub fn resolve_tog(tog: &super::tog::TogColour) -> Colors {
+    use super::tog::{cheek, CHEEK_ALPHA};
     let hex = |c: crate::Rgb| format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b);
     let [h, s, l] = cheek(tog.hue, tog.saturation, tog.lightness);
     Colors {

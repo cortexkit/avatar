@@ -599,6 +599,20 @@ mod tests {
         );
     }
 
+    /// avatar-svg draws its TOG colours from its own copy of this table, so
+    /// that its published package holds it. The copy must be this table.
+    #[test]
+    fn avatar_svg_tog_table_is_palette_base() {
+        for (slot, colours) in PALETTE_BASE.into_iter().enumerate() {
+            let expected = colours.map(|[r, g, b]| Rgb { r, g, b });
+            assert_eq!(
+                avatar_svg::wild::tog::tog_entry(slot),
+                expected,
+                "slot {slot}"
+            );
+        }
+    }
+
     fn independently_map_linear(byte: u8, lo: i64, hi: i64) -> i64 {
         let scaled = i128::from(hi - lo) * i128::from(EASE_LINEAR[byte as usize]);
         let rounded = (scaled + i128::from(Q32_ONE) / 2) / i128::from(Q32_ONE);
