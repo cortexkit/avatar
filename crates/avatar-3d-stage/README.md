@@ -29,3 +29,7 @@ GPU memory from `Stage::memory_report`, in MB (10^6 bytes), the same in every ru
 | `render_to_image` | 192 | 0.44 | 0.07 | 0.47 | 0.98 |
 | `render_to_texture` | 320 | 0.41 | 0.26 | 0.47 | 1.15 |
 | `render_to_image` | 320 | 1.23 | 0.26 | 0.47 | 1.96 |
+
+### Renderers per process
+
+Each `WgpuRenderer` on a device with timestamp queries, which Apple's GPUs have, holds one Metal counter sample buffer for as long as it lives, and Metal lets a process hold at most 32 of them, counting any the host made itself. Measured on 3 December 2026 on the same Apple M5 Max: 32 renderers started and lived at once, and the 33rd was refused. A stage holds one renderer, and two for a moment while it replaces a lost device, so a process can show up to about 30 stages at once. A renderer started beyond the limit fails: `Stage::offscreen` and the surface constructors return `StageError::NoGraphicsDevice` saying the device was lost while the renderer started, and a stage on a host's device leaves that device lost, which the host's own device-lost callback reports.
