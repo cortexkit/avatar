@@ -114,17 +114,17 @@ pub(super) fn detail() -> Ctx {
 }
 
 fn face_primitives(c: &Robot, mood: Mood, blinking: bool) -> Vec<Primitive> {
+    face_primitives_talking(c, mood, blinking, 0.0)
+}
+
+/// The face's primitives with the mouth talking, opened by `open`
+/// ([`crate::mood::MoodSpec::talking`]); at 0 they are the mood's own.
+fn face_primitives_talking(c: &Robot, mood: Mood, blinking: bool, open: f64) -> Vec<Primitive> {
     let mut out = Out::new();
-    let m = c.mood(mood);
-    let blink;
-    let m = if blinking {
-        blink = m.blinking();
-        &blink
-    } else {
-        m
-    };
+    let m = c.mood(mood).talking(c.f.mouth.form, open);
+    let m = if blinking { m.blinking() } else { m };
     out.group("rb-face", &[], |out| {
-        face(out, &detail(), &c.f, &c.p, &c.head, m)
+        face(out, &detail(), &c.f, &c.p, &c.head, &m)
     });
     out.prims
 }
@@ -195,6 +195,23 @@ impl Creature {
         let c = &self.robot;
         Some(Layer::new(
             face_primitives(c, mood, blinking),
+            face_region(c)?,
+        ))
+    }
+
+    /// The face layer of [`Self::face_layer`] while the robot talks, with
+    /// its mouth opened by `open` from 0 to 1 (clamped) over the mood's own
+    /// mouth: at 0 it is exactly the mood's face layer, at 1 the mouth is
+    /// fully open. Only the mouth differs from the mood's own face: the
+    /// eyes, brows and every other mark are drawn as the mood draws them,
+    /// blinking or not, and the layer has the face layer's region. A mouth
+    /// form that cannot open (a progress bar, a zigzag, a wave) is drawn
+    /// in an open form of its family. A stalk robot's eyes are drawn
+    /// with their stalks ([`Self::stalk_eye_layer`]), unchanged.
+    pub fn talking_face_layer(&self, mood: Mood, blinking: bool, open: f64) -> Option<Layer> {
+        let c = &self.robot;
+        Some(Layer::new(
+            face_primitives_talking(c, mood, blinking, open),
             face_region(c)?,
         ))
     }

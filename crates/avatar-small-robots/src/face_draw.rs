@@ -395,7 +395,8 @@ enum Geo {
 
 /// The line of a mouth `w` to each side of (x, y), curved by `c` from -1
 /// (a frown) to 1 (a smile); with `open`, a closed shape whose lower lip
-/// hangs below it.
+/// hangs below it. A zigzag or a wave opens only while the robot talks, as
+/// no mood opens one: its line stays the upper lip.
 #[allow(clippy::too_many_arguments)]
 fn mouth_geometry(form: Form, x: f64, y: f64, w: f64, dh: f64, c: f64, open: f64) -> Geo {
     let yc = y - c * dh;
@@ -403,25 +404,37 @@ fn mouth_geometry(form: Form, x: f64, y: f64, w: f64, dh: f64, c: f64, open: f64
     let p0 = [x - w, yc];
     let p2 = [x + w, yc];
     let ctl = [x, 2.0 * ym - yc];
+    // The lower lip of an open zigzag or wave, from the line's right end
+    // back to its left, hanging `open * dh * 1.5` below the ends at its
+    // middle, as the lower lip of every other open mouth does.
+    let lower_lip = |d: &mut Path, ends: f64| {
+        let low = [x, 2.0 * (ends + open * dh * 1.5) - ends];
+        d.quad_to([x + w, ends], low, [x - w, ends]);
+        d.close();
+    };
     if form == Form::O {
         let r = max(2.6, w * 0.5);
         return Geo::Ellipse([x, y + dh * 0.2, r, r * (0.75 + 0.5 * open)]);
     }
     if form == Form::Zig {
         let a = max(2.0, dh * 0.7);
-        return Geo::Line(
-            line_path(
-                &[
-                    [x - w, y + a],
-                    [x - w / 2.0, y - a],
-                    [x, y + a],
-                    [x + w / 2.0, y - a],
-                    [x + w, y + a],
-                ],
-                false,
-            ),
-            false,
-        );
+        let points = [
+            [x - w, y + a],
+            [x - w / 2.0, y - a],
+            [x, y + a],
+            [x + w / 2.0, y - a],
+            [x + w, y + a],
+        ];
+        if open > 0.05 {
+            let mut d = Path::new();
+            d.move_to(points[0]);
+            for p in &points[1..] {
+                d.line_to(*p);
+            }
+            lower_lip(&mut d, y + a);
+            return Geo::Shape(d);
+        }
+        return Geo::Line(line_path(&points, false), false);
     }
     if form == Form::Wave {
         let a = max(2.0, dh * 0.6);
@@ -435,6 +448,10 @@ fn mouth_geometry(form: Form, x: f64, y: f64, w: f64, dh: f64, c: f64, open: f64
                 [x0 + w / 4.0, y + a * 0.3 + bend * 1.6],
                 [x0 + w / 2.0, y + a * 0.3],
             );
+        }
+        if open > 0.05 {
+            lower_lip(&mut d, y + a * 0.3);
+            return Geo::Shape(d);
         }
         return Geo::Line(d, false);
     }

@@ -596,3 +596,50 @@ fn layout_catalogue_exclusions_follow_decoder_weights_and_overrides() {
         ])
     );
 }
+
+/// The primitives of a layer that are not the mouth's.
+fn without_mouth(layer: &Layer) -> Vec<Primitive> {
+    layer
+        .tree
+        .primitives
+        .iter()
+        .filter(|p| !p.label.starts_with("rb-mouth"))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn talking_faces_change_only_the_mouth_and_every_kind_opens() {
+    use crate::face::MouthKind;
+    let mut kinds = BTreeSet::new();
+    for bytes in corpus().into_iter().chain((0..48).map(sheet_genome)) {
+        let c = decode(&bytes);
+        kinds.insert(c.robot.f.mouth.kind.name());
+        for mood in MOODS {
+            for blinking in [false, true] {
+                let own = c.face_layer(mood, blinking).unwrap();
+                // At 0 the talking face is the mood's own face exactly.
+                assert_eq!(c.talking_face_layer(mood, blinking, 0.0).as_ref(), Some(&own));
+                let half = c.talking_face_layer(mood, blinking, 0.5).unwrap();
+                let full = c.talking_face_layer(mood, blinking, 1.0).unwrap();
+                for talking in [&half, &full] {
+                    assert_eq!(talking.region, own.region);
+                    assert_eq!(without_mouth(talking), without_mouth(&own), "{mood:?}");
+                }
+                // Every mouth opens: each opening draws a mouth unlike the
+                // others, whatever its kind and the mood's form.
+                assert_ne!(half.tree, own.tree, "{mood:?} {:?}", c.robot.f.mouth.kind);
+                assert_ne!(full.tree, half.tree, "{mood:?} {:?}", c.robot.f.mouth.kind);
+            }
+        }
+    }
+    let every: BTreeSet<&str> = [
+        MouthKind::Line,
+        MouthKind::Strip,
+        MouthKind::Slot,
+        MouthKind::Grid,
+    ]
+    .map(MouthKind::name)
+    .into();
+    assert_eq!(kinds, every, "the genomes cover every mouth kind");
+}

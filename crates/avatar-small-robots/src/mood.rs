@@ -4,7 +4,7 @@
 use avatar_svg::Mood;
 
 use crate::face::{BrowKind, Face, Form, MouthKind};
-use crate::kit::{Reader, Status};
+use crate::kit::{lerp, max, Reader, Status};
 
 /// The seven moods, in the order the reference lists them.
 pub const MOODS: [Mood; 7] = [
@@ -213,7 +213,60 @@ pub(crate) struct MoodSpec {
     pub(crate) puff: f64,
 }
 
+/// The `open` a talking mouth reaches at a talking amount of 1, for the
+/// mouths that open as a closed shape below the line of the lips.
+const TALK_OPEN: f64 = 1.3;
+
+/// The `open` a round mouth reaches at a talking amount of 1.
+const TALK_ROUND: f64 = 1.6;
+
+/// The width of the round mouth a progress bar becomes while talking, as
+/// a share of the mouth's own width: the round mouth a working robot with
+/// a pressed mouth already shows.
+const TALK_ROUND_W: f64 = 0.42;
+
 impl MoodSpec {
+    /// The mood with its mouth talking, opened by `amount` (clamped to 0 to
+    /// 1) over the mood's own mouth; `rest` is the face's resting form,
+    /// which the mood's mouth takes when it names none. At 0 it is the mood
+    /// exactly.
+    ///
+    /// A mouth opens toward [`TALK_OPEN`], a round one toward
+    /// [`TALK_ROUND`], from the mood's own opening, so a mood whose mouth
+    /// is already open still opens further. A form whose drawing ignores
+    /// the opening takes an open form of its family: a progress bar becomes
+    /// a round mouth; a zigzag and a wave keep their line as the upper lip,
+    /// with the lower lip hanging below it. Every other part of the mood,
+    /// the eyes included, is unchanged, so only the mouth differs from the
+    /// mood's own face.
+    pub(crate) fn talking(&self, rest: Form, amount: f64) -> Self {
+        let a = amount.clamp(0.0, 1.0);
+        if a.is_nan() || a <= 0.0 {
+            return self.clone();
+        }
+        let own = self.mouth;
+        let mouth = match own.form.unwrap_or(rest) {
+            Form::Bar => MouthSpec {
+                form: Some(Form::O),
+                w: TALK_ROUND_W,
+                open: lerp(0.0, TALK_ROUND, a),
+                ..own
+            },
+            Form::O => MouthSpec {
+                open: lerp(own.open, max(TALK_ROUND, own.open), a),
+                ..own
+            },
+            _ => MouthSpec {
+                open: lerp(own.open, max(TALK_OPEN, own.open), a),
+                ..own
+            },
+        };
+        Self {
+            mouth,
+            ..self.clone()
+        }
+    }
+
     pub(crate) fn blinking(&self) -> Self {
         fn blink(mut eye: EyeSpec) -> EyeSpec {
             eye.closed.get_or_insert(Shut::Line);
