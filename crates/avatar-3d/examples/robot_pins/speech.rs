@@ -30,8 +30,8 @@ pub const SETTLE_AT: f64 = 1.5;
 /// The levels given every 0.1 s from [`SPEAK_FROM`]: syllables rising and
 /// falling between about −36 and −12 dBov, with a breath in the middle.
 pub const LEVELS: [f64; 20] = [
-    0.02, 0.09, 0.21, 0.12, 0.05, 0.16, 0.25, 0.1, 0.03, 0.016, 0.06, 0.19, 0.08, 0.22, 0.14,
-    0.04, 0.11, 0.2, 0.07, 0.03,
+    0.02, 0.09, 0.21, 0.12, 0.05, 0.16, 0.25, 0.1, 0.03, 0.016, 0.06, 0.19, 0.08, 0.22, 0.14, 0.04,
+    0.11, 0.2, 0.07, 0.03,
 ];
 /// The moods the script runs in.
 pub const MOODS_SPOKEN: [Mood; 3] = [Mood::Neutral, Mood::Happy, Mood::Working];

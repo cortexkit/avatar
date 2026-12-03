@@ -37,7 +37,13 @@ fn level_of(y: f64) -> f64 {
 fn the_smoothed_level_is_the_envelope_worked_out_by_hand() {
     // The constants the hand-worked values below assume.
     assert_eq!(
-        (SPEECH_RAMP, SPEECH_RISE, SPEECH_FALL, SPEECH_FLOOR, SPEECH_HUSH),
+        (
+            SPEECH_RAMP,
+            SPEECH_RISE,
+            SPEECH_FALL,
+            SPEECH_FLOOR,
+            SPEECH_HUSH
+        ),
         (0.1, 0.05, 0.15, 0.08, 0.5)
     );
     let robot = robot();
@@ -69,7 +75,11 @@ fn the_smoothed_level_is_the_envelope_worked_out_by_hand() {
     let meet = 0.05 * (1.0 + (1.0 - y0) / 0.5).ln();
     assert!(meet > 0.0 && meet < 0.01);
     let fall = |s: f64| (1.0 - 10.0 * s) + 1.5 * (1.0 - (-(s - meet) / 0.15).exp());
-    near(level(1.35), level_of(fall(0.05)), "falling after the meeting");
+    near(
+        level(1.35),
+        level_of(fall(0.05)),
+        "falling after the meeting",
+    );
     let bottom = fall(0.1);
     near(level(1.4), level_of(bottom), "the fall's ramp end");
     // Then the target is 0 and the envelope decays as e^(−s/0.15),
@@ -91,8 +101,16 @@ fn the_smoothed_level_is_the_envelope_worked_out_by_hand() {
     assert_eq!(loudness(f64::NAN), 0.0);
     assert_eq!(loudness(2.0), 1.0);
     assert_eq!(loudness(10f64.powf(-50.0 / 20.0)), 0.0);
-    near(loudness(10f64.powf(-28.5 / 20.0)), 0.5, "half way in decibels");
-    near(loudness(10f64.powf(-12.0 / 20.0)), 1.0, "the loudest speech");
+    near(
+        loudness(10f64.powf(-28.5 / 20.0)),
+        0.5,
+        "half way in decibels",
+    );
+    near(
+        loudness(10f64.powf(-12.0 / 20.0)),
+        1.0,
+        "the loudest speech",
+    );
 }
 
 /// The times poses are compared at, around and through the script.
@@ -114,7 +132,11 @@ fn poses_with_speech_depend_only_on_the_events_and_the_time() {
         order.reverse();
         order.rotate_left(17);
         for i in order {
-            assert_eq!(bytes(&a.evaluate(sample_times()[i])), forward[i], "{mood:?}");
+            assert_eq!(
+                bytes(&a.evaluate(sample_times()[i])),
+                forward[i],
+                "{mood:?}"
+            );
         }
         // The same events given in another order across their kinds give the
         // same poses: the settle and hello first, then the levels.

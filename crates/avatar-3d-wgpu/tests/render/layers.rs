@@ -152,7 +152,11 @@ fn the_bindings_buffer_gives_each_texture_its_canvas_and_its_layer_or_minus_one(
         .expect("a corpus robot has marks");
     let n = robot.textures.len();
     let slots = texture_slots(&robot);
-    assert_eq!(slots, n + TALK_FACES, "a robot with a face has talking faces");
+    assert_eq!(
+        slots,
+        n + TALK_FACES,
+        "a robot with a face has talking faces"
+    );
     let sad = textures(&robot, |c| {
         matches!(
             c,

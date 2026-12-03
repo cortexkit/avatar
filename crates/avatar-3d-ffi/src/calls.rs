@@ -186,6 +186,31 @@ pub unsafe extern "C" fn avatar_stage_settle(
     })
 }
 
+/// Gives the level of a creature's voice; see `avatar_stage_set_speaking`
+/// in the header.
+///
+/// # Safety
+/// `stage` must be NULL or a live handle; `key` NULL or NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn avatar_stage_set_speaking(
+    stage: *mut AvatarStageHandle,
+    key: *const c_char,
+    level: f32,
+) -> i32 {
+    boundary("avatar_stage_set_speaking", || {
+        // SAFETY: NULL or a live handle, by the contract.
+        let Some(stage) = (unsafe { host(stage) }) else {
+            return INVALID_ARGUMENT;
+        };
+        // SAFETY: NULL or NUL-terminated, by the contract.
+        let Some(key) = (unsafe { utf8(key) }) else {
+            return INVALID_ARGUMENT;
+        };
+        stage.set_speaking(key, level);
+        OK
+    })
+}
+
 /// Chooses the view; see `avatar_stage_set_view` in the header.
 ///
 /// # Safety

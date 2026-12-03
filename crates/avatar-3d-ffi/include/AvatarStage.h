@@ -91,7 +91,9 @@ extern "C" {
  * host may stop its display link until its next call that changes the
  * scene: the frame after the gap advances no stage time and counts no
  * dropped frames. A later set_state or play wakes the creature, easing
- * back from the still pose. A robot rebuilt for a key at rest shows the
+ * back from the still pose, and so does a speaking level above silence;
+ * a settle given while the creature talks waits until the speech has been
+ * 0 for half a second. A robot rebuilt for a key at rest shows the
  * rest at once and reports it again.
  *
  * INPUTS AND OUTPUTS
@@ -501,6 +503,26 @@ int32_t avatar_stage_play(AvatarStageHandle *stage, const char *key,
  * other than 0 or 1. */
 int32_t avatar_stage_settle(AvatarStageHandle *stage, const char *key,
                             uint32_t rest, uint8_t instant);
+
+/* Gives the level of the voice a creature speaks with: its linear
+ * amplitude from 0 to 1, where 1.0 is full scale (0 dBov), the scale
+ * WebRTC's audioLevel uses; without WebRTC, the RMS of the samples in -1
+ * to 1. Call it about every 100 ms while the creature speaks, and with 0
+ * when the speech stops. The level is clamped to 0..1, and NaN counts as
+ * 0. The stage reads it on a loudness scale (-45 dBov silent, -12 dBov
+ * the loudest), smooths it, and from that opens the mouth, nods and tilts
+ * the head a little and pulses the status lights, over idle motion and any
+ * status loop and under any reaction. The mouth shows the opening nearest
+ * the smoothed level: the mood's own, half open or fully open. The drawn
+ * mood's talking faces are made when the creature first talks, at its
+ * current texture size, and until they are on the GPU only the head and
+ * the lights move. A level above silence wakes a creature at rest (see
+ * REST). Never held behind other commands. A level for a key whose robot
+ * is not built yet, or not in the cast, is dropped without an event.
+ * Returns INVALID_ARGUMENT for a NULL stage or key, or a key that is not
+ * UTF-8. */
+int32_t avatar_stage_set_speaking(AvatarStageHandle *stage, const char *key,
+                                  float level);
 
 /* Shows one creature alone (AVATAR_VIEW_STAGE, with its key), or the whole
  * cast (AVATAR_VIEW_PLAZA, which ignores key). A stage view whose key is

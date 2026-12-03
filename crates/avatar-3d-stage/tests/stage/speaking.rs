@@ -99,7 +99,9 @@ fn speaking_wakes_a_settled_robot_and_a_settle_waits_until_it_is_quiet() {
 
     // A level above silence wakes it: the next frames move again.
     let mut woke = false;
-    speak(&mut h, &[0.2, 0.25], |h| woke |= h.item("a").pose != still.pose);
+    speak(&mut h, &[0.2, 0.25], |h| {
+        woke |= h.item("a").pose != still.pose
+    });
     assert!(woke, "speaking wakes the robot");
 
     // A settle given while it talks waits until the speech has been quiet.
@@ -110,7 +112,10 @@ fn speaking_wakes_a_settled_robot_and_a_settle_waits_until_it_is_quiet() {
     let hushed = h.t;
     h.until("settled again", |h| settled(h).len() == 2);
     let at = settled(&h)[1];
-    assert!(at >= hushed + SPEECH_HUSH, "settled at {at}, hushed at {hushed}");
+    assert!(
+        at >= hushed + SPEECH_HUSH,
+        "settled at {at}, hushed at {hushed}"
+    );
     assert_eq!(h.item("a").pose.speech, 0.0);
 }
 

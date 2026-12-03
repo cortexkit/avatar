@@ -619,7 +619,10 @@ fn talking_faces_change_only_the_mouth_and_every_kind_opens() {
             for blinking in [false, true] {
                 let own = c.face_layer(mood, blinking).unwrap();
                 // At 0 the talking face is the mood's own face exactly.
-                assert_eq!(c.talking_face_layer(mood, blinking, 0.0).as_ref(), Some(&own));
+                assert_eq!(
+                    c.talking_face_layer(mood, blinking, 0.0).as_ref(),
+                    Some(&own)
+                );
                 let half = c.talking_face_layer(mood, blinking, 0.5).unwrap();
                 let full = c.talking_face_layer(mood, blinking, 1.0).unwrap();
                 for talking in [&half, &full] {

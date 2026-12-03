@@ -228,13 +228,20 @@ pub fn edge(robot: &Robot) -> u32 {
 /// textures, then its talking faces, which lie where its head face lies
 /// ([`avatar_3d::robot::texture_slots`]).
 pub(crate) fn canvases(robot: &Robot) -> Vec<[f32; 3]> {
-    let canvas = |b: TextureBinding| [b.origin[0], b.origin[1], f64::from(b.extent)].map(|v| v as f32);
+    let canvas =
+        |b: TextureBinding| [b.origin[0], b.origin[1], f64::from(b.extent)].map(|v| v as f32);
     let talking = talk_binding(robot).map_or(0, |_| TALK_FACES);
     robot
         .textures
         .iter()
         .map(|t| canvas(t.binding))
-        .chain(talk_binding(robot).map(canvas).into_iter().cycle().take(talking))
+        .chain(
+            talk_binding(robot)
+                .map(canvas)
+                .into_iter()
+                .cycle()
+                .take(talking),
+        )
         .collect()
 }
 

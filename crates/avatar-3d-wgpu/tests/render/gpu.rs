@@ -209,10 +209,7 @@ fn compacted_layers_draw_as_every_layer_resident_does() {
     let mut owned = robot.clone();
     let mut gpu = renderer.upload_consuming(&mut owned);
     assert!(owned.textures.iter().all(|t| t.pixels.is_none()));
-    assert_eq!(
-        gpu.residency(),
-        &own_layers(&robot, TEXTURE_PX)
-    );
+    assert_eq!(gpu.residency(), &own_layers(&robot, TEXTURE_PX));
     assert_eq!(gpu.texture_bytes, all.texture_bytes);
 
     // Keeping one mood's faces with the marks and chest copies them on the

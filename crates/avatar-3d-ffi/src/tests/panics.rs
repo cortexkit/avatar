@@ -40,6 +40,9 @@ impl Host for Panicking {
     fn settle_instantly(&self, _: &str, _: Rest) {
         panic!("settle_instantly probe");
     }
+    fn set_speaking(&self, _: &str, _: f32) {
+        panic!("set_speaking probe");
+    }
     fn set_view(&self, _: StageView) {
         panic!("set_view probe");
     }
@@ -110,6 +113,7 @@ fn a_panic_in_any_call_returns_the_panic_status_with_outputs_cleared() {
         for instant in [0, 1] {
             assert_eq!(avatar_stage_settle(stage, k, REST_AWAKE, instant), PANIC);
         }
+        assert_eq!(avatar_stage_set_speaking(stage, k, 0.5), PANIC);
         assert_eq!(avatar_stage_set_view(stage, VIEW_PLAZA, ptr::null()), PANIC);
         assert_eq!(avatar_stage_orbit(stage, 0.0, 0.0), PANIC);
         assert_eq!(avatar_stage_zoom(stage, 1.0), PANIC);

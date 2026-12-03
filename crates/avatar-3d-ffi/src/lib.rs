@@ -122,6 +122,7 @@ pub(crate) trait Host: Send + Sync {
     fn play(&self, key: &str, reaction: Reaction);
     fn settle(&self, key: &str, rest: Rest);
     fn settle_instantly(&self, key: &str, rest: Rest);
+    fn set_speaking(&self, key: &str, level: f32);
     fn set_view(&self, view: StageView);
     fn orbit(&self, yaw_deg: f64, pitch_deg: f64) -> Result<(), InvalidArgument>;
     fn zoom(&self, zoom: f64) -> Result<(), InvalidArgument>;
@@ -157,6 +158,10 @@ impl<R: Renderer> Host for Stage<R> {
 
     fn settle_instantly(&self, key: &str, rest: Rest) {
         Stage::settle_instantly(self, key, rest);
+    }
+
+    fn set_speaking(&self, key: &str, level: f32) {
+        Stage::set_speaking(self, key, level);
     }
 
     fn set_view(&self, view: StageView) {

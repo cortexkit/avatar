@@ -24,8 +24,9 @@ import QuartzCore
 ///   pipelines, which takes up to about 100 ms, so on the phone make it on
 ///   the render thread before starting the display link, never on the main
 ///   thread.
-/// - Commands (`setCreatures`, `setState`, `play`, `settle`, `setView`,
-///   `orbit`, `zoom`, `resize`, `setMaxFps`, `tap`, `pause`, `resume`) and
+/// - Commands (`setCreatures`, `setState`, `play`, `settle`, `setSpeaking`,
+///   `setView`, `orbit`, `zoom`, `resize`, `setMaxFps`, `tap`, `pause`,
+///   `resume`) and
 ///   reads (`anchors`, `events`, `frameStats`, `memoryReport`) may be
 ///   called from any thread at any time, also while a render call runs on
 ///   another thread. They never wait on a frame, the GPU, a robot being
@@ -233,8 +234,9 @@ public final class Stage: @unchecked Sendable {
     /// yet, the settle is held as `setState`'s mood is.
     /// `StageEvent.settled` follows once the pose is still. A later
     /// `setState` or `play` wakes the creature, easing back from the still
-    /// pose. For a key in the cast whose robot is not built yet, the robot
-    /// starts in the rest; for a key not in the cast the call is dropped
+    /// pose, and so does a `setSpeaking` level above silence. For a key in
+    /// the cast whose robot is not built yet, the robot starts in the
+    /// rest; for a key not in the cast the call is dropped
     /// and reported as `StageEvent.commandDropped`. Throws
     /// `invalidArgument` for a key holding a NUL byte.
     public func settle(_ key: String, rest: Rest, instantly: Bool = false) throws {
@@ -245,6 +247,29 @@ public final class Stage: @unchecked Sendable {
         case .asleep: cRest = UInt32(AVATAR_REST_ASLEEP)
         }
         try checkStageStatus(avatar_stage_settle(handle, key, cRest, instantly ? 1 : 0))
+    }
+
+    /// Gives the level of the voice a creature speaks with: its linear
+    /// amplitude from 0 to 1, where 1 is full scale (0 dBov), the scale
+    /// WebRTC's `audioLevel` uses; without WebRTC, the RMS of the samples
+    /// in -1 to 1. Call it about every 100 ms while the creature speaks,
+    /// and with 0 when the speech stops. The level is clamped to 0...1, and
+    /// NaN counts as 0. The stage reads it on a loudness scale (-45 dBov
+    /// silent, -12 dBov the loudest), smooths it, and from that opens the
+    /// mouth, nods and tilts the head a little and pulses the status
+    /// lights, over idle motion and any status loop and under any reaction.
+    /// The mouth shows the opening nearest the smoothed level: the mood's
+    /// own, half open or fully open. The drawn mood's talking faces are
+    /// made when the creature first talks, and until they are on the GPU
+    /// only the head and the lights move. A level above silence wakes a
+    /// creature at rest; a `settle` given while it talks waits until the
+    /// speech has been 0 for half a second. Never held behind other
+    /// commands. A level for a key whose robot is not built yet, or not in
+    /// the cast, is dropped without an event. Throws `invalidArgument` for a
+    /// key holding a NUL byte.
+    public func setSpeaking(_ key: String, level: Float) throws {
+        try refuseNul(key)
+        try checkStageStatus(avatar_stage_set_speaking(handle, key, level))
     }
 
     /// Shows one creature alone or the whole cast (see `StageView`). Orbit

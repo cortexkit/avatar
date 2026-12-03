@@ -131,6 +131,10 @@ fn the_header_declares_exactly_the_exported_functions() {
         ),
         ("avatar_stage_play", avatar_stage_play as *const ()),
         ("avatar_stage_settle", avatar_stage_settle as *const ()),
+        (
+            "avatar_stage_set_speaking",
+            avatar_stage_set_speaking as *const (),
+        ),
         ("avatar_stage_set_view", avatar_stage_set_view as *const ()),
         ("avatar_stage_orbit", avatar_stage_orbit as *const ()),
         ("avatar_stage_zoom", avatar_stage_zoom as *const ()),

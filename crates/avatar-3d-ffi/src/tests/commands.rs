@@ -48,6 +48,10 @@ fn every_call_refuses_a_null_stage() {
             INVALID_ARGUMENT
         );
         assert_eq!(
+            avatar_stage_set_speaking(stage, key.as_ptr(), 0.5),
+            INVALID_ARGUMENT
+        );
+        assert_eq!(
             avatar_stage_set_view(stage, VIEW_PLAZA, ptr::null()),
             INVALID_ARGUMENT
         );
@@ -361,6 +365,23 @@ fn settle_reads_rests_and_drops_unknown_keys() {
             }
         );
     }
+}
+
+#[test]
+fn set_speaking_refuses_a_null_or_unreadable_key_and_drops_unknown_keys_quietly() {
+    let mut f = Fixture::new(Target::Image);
+    let (stage, key) = (f.stage, c("nobody"));
+    let call =
+        |key: *const c_char, level: f32| unsafe { avatar_stage_set_speaking(stage, key, level) };
+    assert_eq!(call(ptr::null(), 0.5), INVALID_ARGUMENT);
+    assert_eq!(call(not_utf8(), 0.5), INVALID_ARGUMENT);
+    // Any level is taken, clamped to 0..1 with NaN read as 0, and a key
+    // not in the cast drops it without an event.
+    for level in [0.0, 0.3, 1.0, 7.0, -2.0, f32::NAN, f32::INFINITY] {
+        assert_eq!(call(key.as_ptr(), level), OK, "{level}");
+    }
+    assert_eq!(f.frame(), OK);
+    assert_eq!(f.events(), []);
 }
 
 #[test]

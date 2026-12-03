@@ -230,10 +230,10 @@ const TALK_ROUND: f64 = 1.6;
 const TALK_ROUND_W: f64 = 0.42;
 
 impl MoodSpec {
-    /// The mood with its mouth talking, opened by `amount` (clamped to 0 to
-    /// 1) over the mood's own mouth; `rest` is the face's resting form,
-    /// which the mood's mouth takes when it names none. At 0 it is the mood
-    /// exactly.
+    /// The mood with its mouth talking, opened by `amount` over the mood's
+    /// own mouth, from 0 to 1 (clamped, with NaN read as 0); `rest` is the
+    /// face's resting form, which the mood's mouth takes when it names
+    /// none. At 0 it is the mood exactly.
     ///
     /// A mouth opens toward [`TALK_OPEN`], a round one toward
     /// [`TALK_ROUND`], from the mood's own opening, so a mood whose mouth

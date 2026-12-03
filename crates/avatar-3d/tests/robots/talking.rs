@@ -19,7 +19,10 @@ const PX: u32 = 128;
 /// What a genome's face is made of: its mouth kind and its face kind.
 fn kinds(genome: &[u8; GENOME_LEN]) -> [String; 2] {
     let c = decode(genome);
-    [format!("mouth {}", c.mouth.name()), format!("face {:?}", c.face)]
+    [
+        format!("mouth {}", c.mouth.name()),
+        format!("face {:?}", c.face),
+    ]
 }
 
 /// The corpus genomes, then coverage genomes until every mouth kind and
@@ -44,9 +47,12 @@ fn genomes() -> Vec<(String, Genome)> {
         wanted.contains(k) && seen.get(k).copied().unwrap_or(0) < 2
     };
     let mut out = Vec::new();
-    let mut candidates = cases::corpus().into_iter().chain(
-        (0..4000).map(|i| (format!("coverage-{i}"), cases::random_genome(cases::COVERAGE_SEED, i))),
-    );
+    let mut candidates = cases::corpus().into_iter().chain((0..4000).map(|i| {
+        (
+            format!("coverage-{i}"),
+            cases::random_genome(cases::COVERAGE_SEED, i),
+        )
+    }));
     while wanted.iter().any(|k| short(&seen, k)) {
         let (id, genome) = candidates
             .next()
