@@ -53,3 +53,44 @@ fn a_lost_device_is_reported_and_every_creature_is_rebuilt_on_a_new_one() {
         assert!(memory.layers.current > 0 && memory.meshes.current > 0);
     }
 }
+
+/// A device lost while a robot uploads, as a driver can lose it at any
+/// moment, fails that render call with a lost device rather than a panic,
+/// and the next calls make a new device and rebuild every creature on it,
+/// the ones already drawn included.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn a_device_lost_during_an_upload_is_reported_and_every_creature_is_rebuilt() {
+    let Some(renderer) = renderer(Background::Transparent, Alpha::Straight) else {
+        return;
+    };
+    let loss = renderer.device_loss();
+    let stage = inline_stage(renderer, 160, 120);
+    stage.set_creatures(&[robot_spec("a", 1)]);
+    let mut t = 10.0;
+    until_ready(&stage, &["a"], &mut t, TICK);
+
+    loss.before_upload();
+    stage.set_creatures(&[robot_spec("a", 1), robot_spec("b", 2)]);
+    // Frames draw until b is built and its upload meets the lost device.
+    let mut frames = 0;
+    let lost = loop {
+        t += TICK;
+        frames += 1;
+        match status(stage.render_to_image(t)) {
+            Ok(()) if frames < 2000 => {}
+            result => break result,
+        }
+    };
+    assert_eq!(lost, Err(RenderStatus::DeviceLost), "after {frames} frames");
+    assert!(
+        !stage
+            .events()
+            .iter()
+            .any(|e| matches!(e, Event::Ready { .. })),
+        "no robot is ready on a frame that failed"
+    );
+    let image = until_ready(&stage, &["a", "b"], &mut t, TICK);
+    let drawn = image.pixels.chunks(4).filter(|p| p[3] > 0).count();
+    assert!(drawn > 100, "the robots are drawn again after the loss");
+}

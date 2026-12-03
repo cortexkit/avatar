@@ -12,7 +12,9 @@ use avatar_3d::robot::{
 };
 use avatar_3d_wgpu::layers::{layer_bytes, Residency};
 use avatar_3d_wgpu::view::View;
-use avatar_3d_wgpu::{frame, Alpha, Background, GpuRobot, Image, Item, Renderer, Scene};
+use avatar_3d_wgpu::{
+    frame, Alpha, Background, GpuRobot, Image, Item, RenderError, Renderer, Scene,
+};
 use avatar_small_robots::{Mood, Rgb, GENOME_LEN};
 
 use crate::genomes;
@@ -511,4 +513,46 @@ fn straight_read_back_matches_premultiplied() {
         }
     }
     assert!(partly > 100, "{partly} partly covered pixels");
+}
+
+/// A device can be lost at any moment: a driver reset, the system taking
+/// the GPU back, or memory running out. A robot uploaded after the device
+/// is lost, and the frames drawn after that, report the loss instead of
+/// panicking, so the caller can make a new renderer and upload again.
+/// wgpu fails every call on a lost device without an error, so a buffer
+/// made there cannot even be mapped to be filled.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn uploads_and_frames_after_the_device_is_lost_report_the_loss() {
+    let renderer = Renderer::new().expect("a GPU adapter and device");
+    let mut robot = build(&genomes::corpus()[0]);
+    renderer.lose_device();
+    let gpu = renderer.upload(&robot);
+    let consumed = renderer.upload_consuming(&mut robot);
+    assert!(renderer.device_lost());
+    let pose = Actor::new(&robot, Mood::Neutral).evaluate(0.0);
+    for background in [Background::Transparent, Background::Opaque(Rgb { r: 0, g: 0, b: 0 })] {
+        for uploaded in [&gpu, &consumed] {
+            let scene = Scene {
+                view: View::from(&robot.camera()),
+                width: 96,
+                height: 96,
+                background,
+                shadows: true,
+                items: &[Item {
+                    robot: &robot,
+                    gpu: uploaded,
+                    pose: &pose,
+                    offset: [0.0; 3],
+                }],
+            };
+            assert_eq!(renderer.render(&scene), Err(RenderError::DeviceLost));
+            assert_eq!(
+                renderer.submit_as(&scene, Alpha::Straight),
+                Err(RenderError::DeviceLost)
+            );
+            assert_eq!(renderer.draw(&scene).wait(), Err(RenderError::DeviceLost));
+        }
+    }
+    assert_eq!(renderer.finish_uploads(), Err(RenderError::DeviceLost));
 }

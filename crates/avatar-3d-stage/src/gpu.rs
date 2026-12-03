@@ -96,6 +96,7 @@ impl Held {
 const LOSE_NEVER: u8 = 0;
 const LOSE_BEFORE_BEGIN: u8 = 1;
 const LOSE_AFTER_SUBMIT: u8 = 2;
+const LOSE_BEFORE_UPLOAD: u8 = 3;
 
 /// Makes a [`WgpuRenderer`] lose its device on purpose, once, so a test
 /// can see how the stage recovers. Not for use outside tests.
@@ -114,6 +115,13 @@ impl DeviceLoss {
     /// is presented or read back.
     pub fn after_submit(&self) {
         self.0.store(LOSE_AFTER_SUBMIT, Ordering::SeqCst);
+    }
+
+    /// Loses the device as the next robot upload starts, after the
+    /// renderer has checked that the device is still there, as a driver
+    /// can lose it at any moment.
+    pub fn before_upload(&self) {
+        self.0.store(LOSE_BEFORE_UPLOAD, Ordering::SeqCst);
     }
 
     /// Whether the loss is set for `step`; clears it if so.
@@ -504,6 +512,11 @@ impl Renderer for WgpuRenderer {
         robot: &mut Robot,
     ) -> Result<WgpuRobot, Failure> {
         self.alive()?;
+        if self.loss.take(LOSE_BEFORE_UPLOAD) {
+            self.gpu.lose_device();
+        }
+        // A device lost during the upload leaves the robot unusable; the
+        // check after it reports the loss.
         let gpu = self.gpu.upload_consuming(robot);
         self.alive()?;
         self.held.add(&gpu);

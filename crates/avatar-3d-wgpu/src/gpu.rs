@@ -15,7 +15,6 @@ use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use avatar_3d::motion::Pose;
 use avatar_3d::robot::{texture_slots, Robot};
 use avatar_small_robots::Rgb;
-use wgpu::util::DeviceExt;
 
 use crate::colour::{dark_ratio, linear};
 use crate::frame::{self, Shadow};
@@ -1094,16 +1093,13 @@ impl Renderer {
     fn upload_with(&self, robot: &Robot, residency: Residency, texture: wgpu::Texture) -> GpuRobot {
         let (vertices, indices) = vertex_data(robot);
         let device = &self.device;
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("robot vertices"),
-            contents: &vertices,
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("robot indices"),
-            contents: &bytes_u32(&indices),
-            usage: wgpu::BufferUsages::INDEX,
-        });
+        let vertex_buffer =
+            self.buffer_with("robot vertices", wgpu::BufferUsages::VERTEX, &vertices);
+        let index_buffer = self.buffer_with(
+            "robot indices",
+            wgpu::BufferUsages::INDEX,
+            &bytes_u32(&indices),
+        );
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("robot uniform"),
             size: 80,
@@ -1124,11 +1120,11 @@ impl Renderer {
         });
         let canvases = layers::canvases(robot);
         // Rewritten when the resident set changes ([`Renderer::restock`]).
-        let bindings = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("robot texture bindings"),
-            contents: &layers::canvas_data(&canvases, &residency),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        });
+        let bindings = self.buffer_with(
+            "robot texture bindings",
+            wgpu::BufferUsages::STORAGE,
+            &layers::canvas_data(&canvases, &residency),
+        );
         let group = self.robot_group([&uniform, &joints, &materials, &bindings], &texture);
         GpuRobot {
             index_count: indices.len() as u32,
@@ -1150,6 +1146,36 @@ impl Renderer {
             texture,
             residency,
         }
+    }
+
+    /// A buffer holding `contents`, sized as wgpu's `create_buffer_init`
+    /// sizes one: whole 4-byte words, padded with zeros, or no bytes for no
+    /// contents. It can be written to, and the contents reach it through
+    /// the queue, with the next submission, rather than through a mapping:
+    /// on a lost device wgpu makes a buffer that cannot be used, without
+    /// reporting an error, and asking for its mapping panics, while a
+    /// queue write there is dropped as every call on a lost device is. The
+    /// loss is then reported by [`Renderer::device_lost`] and the next
+    /// frame.
+    fn buffer_with(&self, label: &str, usage: wgpu::BufferUsages, contents: &[u8]) -> wgpu::Buffer {
+        let size = (contents.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size,
+            usage: usage | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        if size > 0 {
+            let data = if contents.len() as u64 == size {
+                Cow::Borrowed(contents)
+            } else {
+                let mut padded = contents.to_vec();
+                padded.resize(size as usize, 0);
+                Cow::Owned(padded)
+            };
+            self.queue.write_buffer(&buffer, 0, &data);
+        }
+        buffer
     }
 
     /// A robot's bind group over its uniform, joints, materials and
@@ -1464,10 +1490,15 @@ impl Renderer {
         let size = wgpu::BufferSize::new(upload.len() as u64).expect("the camera's bytes");
         let (upload_buffer, base) = {
             let slice = belt.allocate(size, UPLOAD_ALIGNMENT);
-            slice
-                .get_mapped_range_mut()
-                .expect("a staging belt slice is mapped")
-                .copy_from_slice(&upload);
+            // The belt hands out buffers mapped for writing, made mapped or
+            // mapped again once the GPU has copied out of them. A buffer
+            // made on a lost device, or one whose mapping failed because
+            // the device was lost, has no mapping, and the frame is not
+            // drawn: the call reports the loss ([`Renderer::device_lost`],
+            // and the read back or wait that follows).
+            if let Ok(mut mapped) = slice.get_mapped_range_mut() {
+                mapped.copy_from_slice(&upload);
+            }
             (slice.buffer().clone(), slice.offset())
         };
 
