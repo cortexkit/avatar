@@ -3,7 +3,7 @@
 //!
 //! A host gives the voice's level about every 0.1 s while the robot
 //! speaks, and 0 when the speech stops ([`super::ActorState::speak`]). A
-//! level is the voice's linear amplitude, 1 at full scale (0 dBov): the
+//! level is the voice's linear amplitude, 1 at full scale (0 dBov, decibels relative to full scale): the
 //! scale WebRTC's `audioLevel` uses, or the root mean square of samples in
 //! −1 to 1. Each level is an event like the others, with the time it is
 //! given, so the smoothed level at any time follows from the events

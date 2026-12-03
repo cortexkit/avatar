@@ -84,6 +84,7 @@ Every host follows the same rules. The header (`crates/avatar-3d-ffi/include/Ava
 - The stage configures the layer itself: its pixel format, colour space and drawable size. The host only reports its size and scale.
 - Pausing frees the stage's GPU memory without a further call; resuming rebuilds it lazily.
 - A robot with nothing to do is settled: `settle` eases it into a still pose, awake or asleep, and reports `Settled` once every later frame would draw the same, so the host can stop drawing until a command wakes it. `settle_instantly` reaches that pose on the next frame, for hosts honouring the system's Reduce Motion setting. While every robot on view is settled, a gap between frames advances no stage time and counts no dropped frames.
+- A robot talks while the host passes `set_speaking` the voice's audio level, about every 100 ms: linear amplitude with 1.0 at full scale, the scale of WebRTC's `audioLevel`. The stage maps it through one loudness curve, smooths it, opens the mouth in steps and nods the head with it. Speaking wakes a settled robot, and a settle waits until the voice has been quiet for half a second.
 - Destroying a stage waits only for the robot builds already running, so it blocks for at most about one build.
 
 A robot's meshes and poses use the same exact arithmetic as the 2D generators, and are pinned in `vectors/robots-3d/` (the `robot_pins` example of `avatar-3d` checks them). Frames drawn on a GPU are not byte-identical across devices.

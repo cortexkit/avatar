@@ -519,7 +519,7 @@ impl<R: Renderer> Stage<R> {
     }
 
     /// Gives the level of the voice a creature speaks with: its linear
-    /// amplitude from 0 to 1, where 1 is full scale (0 dBov), the scale
+    /// amplitude from 0 to 1, where 1 is full scale (0 dBov, decibels relative to full scale), the scale
     /// WebRTC's `audioLevel` uses; without WebRTC, the root mean square of
     /// the samples in −1 to 1. A host gives it about every 0.1 s while the
     /// creature speaks, and 0 when the speech stops. The level is clamped

@@ -224,8 +224,9 @@ pub(crate) struct Faces {
     talk_used: f64,
     /// Talking faces asked of a worker and not landed yet, with their edge.
     talk_in_flight: Option<(Mood, u32)>,
-    /// Talking faces landed at the current edge, by talk index, installed
-    /// at the next frame's start.
+    /// Talking faces landed at the current edge, installed at the next
+    /// frame's start. They are ordered by [`avatar_3d::talk_index`]: one per
+    /// mouth opening, each with the eyes open and blinking.
     talk_landed: Option<(Mood, Pixels)>,
     /// Cancels the robot's work still queued once it is retired.
     pub cancel: Arc<AtomicBool>,

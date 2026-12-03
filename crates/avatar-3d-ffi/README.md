@@ -75,7 +75,7 @@ a module map at the top of `Headers/`, so the nesting lets the app link both.
   does a speaking level above silence.
 - `avatar_stage_set_speaking` gives the level of the voice a creature speaks
   with, about every 100 ms while it speaks and 0 when it stops: its linear
-  amplitude from 0 to 1, 1.0 at full scale (0 dBov), as WebRTC's
+  amplitude from 0 to 1, 1.0 at full scale (0 dBov, decibels relative to full scale), as WebRTC's
   `audioLevel` gives it, or the root mean square of samples in -1 to 1;
   clamped, with NaN read as 0. The stage reads it on a loudness scale from
   -40 dBov (silent) to -8 dBov (loudest) and smooths it; the creature opens

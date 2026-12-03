@@ -505,7 +505,8 @@ int32_t avatar_stage_settle(AvatarStageHandle *stage, const char *key,
                             uint32_t rest, uint8_t instant);
 
 /* Gives the level of the voice a creature speaks with: its linear amplitude
- * from 0 to 1, where 1.0 is full scale (0 dBov), the scale WebRTC's
+ * from 0 to 1, where 1.0 is full scale (0 dBov, decibels relative to full
+ * scale), the scale WebRTC's
  * audioLevel uses; without WebRTC, the root mean square of the samples in -1
  * to 1. Call it about every 100 ms while the creature speaks, and with 0
  * when the speech stops. The level is clamped to 0..1, and NaN counts as 0.
