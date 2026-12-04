@@ -18,7 +18,7 @@ final class EmbeddedCoreTypeCatalogueTests: XCTestCase {
             versions: [1, 2]),
         AvatarTypeInfo(
             wire: "creature.knitted-toys", label: "Knitted toys", currentVersion: 1,
-            versions: [1]),
+            versions: [1, 2]),
         AvatarTypeInfo(
             wire: "creature.small-robots", label: "Small robots", currentVersion: 1,
             versions: [1]),

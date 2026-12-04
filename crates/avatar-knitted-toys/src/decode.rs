@@ -34,6 +34,8 @@
 //! Bytes 256 to 1023 are kept for traits only a 3D toy would show and are
 //! never read.
 
+use avatar_svg::wild::tog::TogColour;
+
 use crate::dna::Reader;
 use crate::geom::PI;
 
@@ -281,11 +283,14 @@ pub struct Temper {
 pub struct Traits {
     pub tone: &'static str,
     pub hue_wild: f64,
-    /// The TOG preview scheme's colours, when the genome was decoded in that
-    /// scheme; `tone` and `hue_wild` then already hold its nearest recipe and
-    /// hue (see avatar_svg::colour_scheme).
-    #[cfg(feature = "experimental-colour-schemes")]
-    pub tog: Option<avatar_svg::colour_scheme::TogColour>,
+    /// The TOG colours the toy is drawn in, or `None` for today's colours.
+    /// When set, `tone` and `hue_wild` already hold the TOG body's nearest
+    /// recipe and hue, and the main yarn takes the body's saturation and
+    /// lightness (see `avatar_svg::wild::tog`). [`decode`] reads version 1,
+    /// which draws today's colours, so it leaves this `None`; only the
+    /// colour-scheme preview, with the `experimental-colour-schemes`
+    /// feature, can set it there.
+    pub tog: Option<TogColour>,
     pub accent_family: u32,
     pub plan: &'static str,
     pub stacked: bool,
@@ -399,9 +404,31 @@ fn decode_piece(r: &Reader, base: usize, plan: &Plan, role: &str) -> PieceGenes 
     }
 }
 
-/// Reads a toy's traits. Only the traits a toy keeps read their details, so
-/// a trait that is not drawn leaves its bytes unread.
+/// Reads a toy's traits, as version 1 draws them: in today's colours,
+/// whatever bytes 16,000 to 16,002 hold. Only the traits a toy keeps read
+/// their details, so a trait that is not drawn leaves its bytes unread.
 pub fn decode(bytes: &[u8; 16_384]) -> Traits {
+    decode_in(bytes, version_1_tog(bytes))
+}
+
+/// The TOG colours version 1 draws in: none, so today's colours. With the
+/// `experimental-colour-schemes` feature, the colour-scheme preview can ask
+/// for the TOG colours instead, through its per-thread setting (see
+/// `avatar_svg::colour_scheme`).
+#[cfg(feature = "experimental-colour-schemes")]
+fn version_1_tog(bytes: &[u8; 16_384]) -> Option<TogColour> {
+    avatar_svg::colour_scheme::tog_colour(bytes[161], bytes[162])
+}
+
+/// The TOG colours version 1 draws in: none, so today's colours.
+#[cfg(not(feature = "experimental-colour-schemes"))]
+fn version_1_tog(_bytes: &[u8; 16_384]) -> Option<TogColour> {
+    None
+}
+
+/// Reads a toy's traits, with its yarns dyed in the TOG colours `tog` when
+/// it is set and in today's colours when it is `None`.
+pub(crate) fn decode_in(bytes: &[u8; 16_384], tog: Option<TogColour>) -> Traits {
     let r = Reader::new(bytes);
 
     // Colour, as creature.wild reads it.
@@ -413,9 +440,8 @@ pub fn decode(bytes: &[u8; 16_384]) -> Traits {
         _ => "dark",
     };
     let hue_wild = (f64::from(r.u(161, 8)) / 255.0 + f64::from(r.u(162, 8)) / 65535.0) * 360.0;
-    #[cfg(feature = "experimental-colour-schemes")]
-    let tog = avatar_svg::colour_scheme::tog_colour(r.u(161, 8) as u8, r.u(162, 8) as u8);
-    #[cfg(feature = "experimental-colour-schemes")]
+    // The TOG colours swap in the recipe nearest their body colour and that
+    // colour's hue (see avatar_svg::wild::tog).
     let (tone, hue_wild) = match tog {
         Some(tog) => (
             match tog.recipe {
@@ -927,7 +953,6 @@ pub fn decode(bytes: &[u8; 16_384]) -> Traits {
     Traits {
         tone,
         hue_wild,
-        #[cfg(feature = "experimental-colour-schemes")]
         tog,
         accent_family,
         plan: plan_name,
