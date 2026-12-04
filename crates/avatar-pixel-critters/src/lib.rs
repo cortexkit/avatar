@@ -42,6 +42,14 @@
 //! table. A stored row names its version, and each version keeps drawing
 //! what it drew when it shipped.
 //!
+//! # The grid view
+//!
+//! [`Creature::grid`] gives a decoded creature at rest as the cells of its
+//! neutral sprite, with the part each cell belongs to, every part's whole
+//! mask, each mood's pose and each mood's face drawn on its own ([`Grid`]):
+//! what a 3D creature is built from. It changes nothing the trees draw.
+//! [`decode_v2`] reads the creature version 2 draws, for its grid.
+//!
 //! ```
 //! use avatar_pixel_critters::{render_tree, GENOME_LEN};
 //! use avatar_svg::Mood;
@@ -61,6 +69,7 @@ mod palette;
 mod pattern;
 mod render;
 mod sprite;
+mod view;
 
 use avatar_svg::wild::tog::TogColour;
 use avatar_svg::wild::Scheme;
@@ -74,6 +83,11 @@ pub use genes::{
 pub use grid::Corner;
 pub use palette::Palette;
 pub use render::placed_svg;
+pub use sprite::{Car, Pose};
+pub use view::{
+    Cell, CellRole, FaceCell, FaceFeature, FaceLayer, Grid, GridPart, Level, PartKind, Ramp, Side,
+    Slot, TALK_STEPS,
+};
 
 /// The avatar type this crate draws.
 pub const TYPE: &str = "creature.pixel-critters";
@@ -110,6 +124,17 @@ pub struct DrawnFace {
 /// colours, whatever bytes 16,000 to 16,002 hold.
 pub fn decode(genome: &[u8; GENOME_LEN]) -> Creature {
     decode_in(genome, None)
+}
+
+/// Reads a genome's genes and colours, as version 2 draws them: in the
+/// colours bit 0 of byte 16,002 picks ([`render_tree_v2`] describes them).
+/// With the bit clear the creature is the one [`decode`] reads.
+pub fn decode_v2(genome: &[u8; GENOME_LEN]) -> Creature {
+    let tog = match Scheme::of_genome(genome) {
+        Scheme::Today => None,
+        Scheme::Tog => Some(TogColour::from_hue_bytes(genome[161], genome[162])),
+    };
+    decode_in(genome, tog)
 }
 
 /// Reads a genome's genes and colours, with the palette built round the TOG
@@ -158,6 +183,16 @@ impl Creature {
             mouth: face.mouth.kind,
         }
     }
+
+    /// The creature at rest as a grid of cells, for building it in 3D: the
+    /// neutral sprite's cells with their parts, every part's whole mask,
+    /// each mood's pose, and each mood's face drawn on its own.
+    pub fn grid(&self) -> Grid {
+        let mut memo = self.memo();
+        let fit = fit::fit(&mut memo, None);
+        let sprite = render::finish(&mut memo, &fit, Mood::Neutral);
+        Grid::new(self, &fit, sprite)
+    }
 }
 
 /// Draws a stored genome in one mood, as version 1 draws it: in today's
@@ -179,9 +214,5 @@ pub fn render_tree(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
 /// other bit of bytes 16,000 to 16,002 changes the tree. The arguments mean
 /// what they mean for [`render_tree`].
 pub fn render_tree_v2(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
-    let tog = match Scheme::of_genome(genome) {
-        Scheme::Today => None,
-        Scheme::Tog => Some(TogColour::from_hue_bytes(genome[161], genome[162])),
-    };
-    decode_in(genome, tog).render_tree(mood)
+    decode_v2(genome).render_tree(mood)
 }

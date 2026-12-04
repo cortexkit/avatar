@@ -153,7 +153,7 @@ fn rects_of(list: &[(i32, i32, u8)]) -> Vec<Rect> {
 }
 
 /// The order groups are drawn in, back to front.
-const GROUP_ORDER: [&str; 20] = [
+pub(crate) const GROUP_ORDER: [&str; 20] = [
     "tail",
     "wings",
     "legs",
@@ -255,7 +255,7 @@ pub(crate) fn tree_of(sprite: &Sprite, palette: &Palette) -> RenderTree {
 /// The colour of a table entry. The empty entry only reaches a layer when
 /// a lid is drawn over a cell the body does not cover; the reference then
 /// writes the fill `null`, which resvg cannot parse and draws as black.
-fn cell_colour(palette: &Palette, col: u8) -> Rgb {
+pub(crate) fn cell_colour(palette: &Palette, col: u8) -> Rgb {
     palette.colour(col).unwrap_or(Rgb { r: 0, g: 0, b: 0 })
 }
 

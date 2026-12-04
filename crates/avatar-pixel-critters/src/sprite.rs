@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::body;
 use crate::compose::{compose, Comp};
-use crate::face::{build_eye_mounts, draw_face, face_carry, face_layout, face_shift, Face};
+use crate::face::{
+    build_eye_mounts, draw_face, face_carry, face_layout, face_shift, Face, FaceDraw,
+};
 use crate::fit::draw_marks;
 use crate::genes::{CoatKind, EyePlan, Genes, LegKind, Plan, SideKind};
 use crate::grid::{clamp, lobe, rndi, Corner, Mask, CH, CW, GY};
@@ -98,24 +100,46 @@ pub(crate) fn mood_index(mood: Mood) -> usize {
     }
 }
 
-/// How a limb or the ears are carried.
+/// How a limb or the ears are carried in a pose (their carriage). Each part
+/// has drawings for only some of these values and draws any other value as
+/// at rest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Car {
+pub enum Car {
+    /// As the creature stands at rest.
     Rest,
+    /// Raised: ears pricked, arms and wings up, the tail held high.
     Up,
+    /// Ears turned, one higher than the other.
     Cocked,
+    /// Ears laid back.
     Back,
+    /// Ears hanging down.
     Droop,
+    /// Arms held in front of the body.
     Front,
+    /// One arm half raised, on the creature's own side, and the other at
+    /// rest.
     One,
+    /// Arms folded across the body.
     Crossed,
+    /// Arms hanging limp.
     Limp,
+    /// An arm half raised: the raised arm of [`Car::One`], or arms held in
+    /// front where there is no torso to hold them in front of.
     Half,
+    /// Arms held out to the side: crossed arms where there is no torso to
+    /// cross them over, or on a creature that does not cross its arms
+    /// ([`crate::Temper::crossed`]).
     Out,
+    /// The tail flicked to one side.
     Flick,
+    /// The tail bristling.
     Bristle,
+    /// The tail hanging down.
     Down,
+    /// Wings spread wide.
     Spread,
+    /// Wings folded against the body.
     Fold,
 }
 
@@ -123,17 +147,31 @@ pub(crate) enum Car {
 /// `widen` adds columns, `hop` lifts everything, `tilt` moves the head (or
 /// the face, on a body of one lobe) sideways, and the carriages say how ears,
 /// arms, tail and wings are held.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Pose {
-    pub(crate) stretch: i32,
-    pub(crate) widen: i32,
-    pub(crate) hop: i32,
-    pub(crate) tilt: i32,
-    pub(crate) ears: Car,
-    pub(crate) arms: Car,
-    pub(crate) tail: Car,
-    pub(crate) wings: Car,
-    pub(crate) look: Option<(i32, i32)>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pose {
+    /// Rows added to the body (negative: taken away).
+    pub stretch: i32,
+    /// Columns added to each side of the body, 0 or 1.
+    pub widen: i32,
+    /// Whether the creature leaves the ground, 0 or 1. The drawing lifts it
+    /// by this many rows and one more for the hopping kind
+    /// ([`crate::Temper::hop`]).
+    pub hop: i32,
+    /// Which way the head leans (on a body of one lobe, the face moves),
+    /// -1, 0 or 1, before it is turned to the creature's own side
+    /// ([`crate::Temper::side`]).
+    pub tilt: i32,
+    /// How the ears, horns or antennae are held.
+    pub ears: Car,
+    /// How the arms are held.
+    pub arms: Car,
+    /// How the tail is held.
+    pub tail: Car,
+    /// How the wings are held.
+    pub wings: Car,
+    /// Where the face glances, as cells (across, down) before the across
+    /// part is turned to the creature's own side; `None` looks ahead.
+    pub look: Option<(i32, i32)>,
 }
 
 pub(crate) fn pose_of(mood: Mood) -> Pose {
@@ -471,6 +509,7 @@ pub(crate) struct Memo<'a> {
 }
 
 /// What the builders share while one sprite is made.
+#[derive(Clone)]
 pub(crate) struct Ctx<'a> {
     pub(crate) g: &'a Genes,
     pub(crate) p: &'a Palette,
@@ -602,17 +641,10 @@ fn shift_part(p: &mut Part, dx: i32) {
     }
 }
 
-/// One creature in one mood, on the working canvas. With a frame the mood
-/// marks are placed too; the fit builds without one. `ease` is a set of
-/// bits: 1 puts arms, wings and tail back at rest; 2 gives up the stretch,
-/// the hop and the spread; 4 rests the ears and the head.
-pub(crate) fn build_sprite<'a>(
-    memo: &mut Memo<'a>,
-    mood: Mood,
-    lim: Lim,
-    win: Option<Win>,
-    ease: u32,
-) -> Built<'a> {
+/// The pose a mood takes with the fit's `ease` bits applied: 1 puts arms,
+/// wings and tail back at rest; 2 gives up the stretch, the hop and the
+/// spread; 4 rests the ears and the head.
+pub(crate) fn eased_pose(mood: Mood, ease: u32) -> Pose {
     let mut pose = pose_of(mood);
     if ease & 1 != 0 {
         pose.arms = Car::Rest;
@@ -628,6 +660,20 @@ pub(crate) fn build_sprite<'a>(
         pose.ears = Car::Rest;
         pose.tilt = 0;
     }
+    pose
+}
+
+/// One creature in one mood, on the working canvas. With a frame the mood
+/// marks are placed too; the fit builds without one. `ease` is the set of
+/// bits [`eased_pose`] reads.
+pub(crate) fn build_sprite<'a>(
+    memo: &mut Memo<'a>,
+    mood: Mood,
+    lim: Lim,
+    win: Option<Win>,
+    ease: u32,
+) -> Built<'a> {
+    let pose = eased_pose(mood, ease);
     let mut ctx = Ctx {
         g: memo.genes,
         p: memo.palette,
@@ -681,7 +727,7 @@ pub(crate) fn build_sprite<'a>(
         }
     }
     let comp = compose(&ctx.parts);
-    draw_face(&mut ctx, &comp);
+    draw_face(&mut ctx, &comp, FaceDraw::default());
     if win.is_some() {
         draw_marks(&mut ctx, &comp, memo.anger);
     }
