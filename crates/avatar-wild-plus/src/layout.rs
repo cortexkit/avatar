@@ -24,8 +24,9 @@
 //! and pivot it gives, and its drawings carry it as their only transform.
 //!
 //! What the drawing draws is given as the drawing writes it: points to a
-//! tenth of a unit, radii and widths to a hundredth. The body plan's masses
-//! are welded into the outline rather than drawn, and are given exactly.
+//! tenth of a unit, radii and widths to a hundredth. The body plan's
+//! masses, which are welded into the outline rather than drawn, and the
+//! stalk eyes' centres and radii are given exactly.
 //!
 //! # Moods
 //!
@@ -228,9 +229,8 @@ pub enum OutlineStep {
 }
 
 /// The closed body outline as the drawing draws it: the head and the body
-/// plan's masses with the welded limbs and crests, mirror-symmetric about
-/// [`Layout::axis_x`] apart from the small wobble of its coat, which is
-/// mirrored too.
+/// plan's masses with the welded limbs and crests, its coat's wobble
+/// included, mirror-symmetric about [`Layout::axis_x`].
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct BodyOutline {

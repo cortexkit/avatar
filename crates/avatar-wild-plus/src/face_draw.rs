@@ -838,7 +838,7 @@ pub fn face_prims_with(c: &Built, mood: Mood, how: FaceDraw) -> FaceOut {
 /// mouth stays round and grows about its upper edge. Every other mouth
 /// becomes the open mouth its plan draws in the happy mood, a beak opens
 /// its gape, and each step opens further than the one before, so the last
-/// step is always more open than any mood's own mouth: the open happy
+/// step is always more open than the mood's own mouth: the open happy
 /// mouth is opened past its own depth, and a closed mouth opens from
 /// none. The teeth, tusks and fangs that go with the open happy mouth go
 /// with the talking one.

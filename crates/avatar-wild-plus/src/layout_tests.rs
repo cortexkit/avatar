@@ -3,6 +3,8 @@
 //! shipped tree; its face drawings blink and talk only where they should;
 //! and its face canvas holds every face drawing.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use avatar_svg::wild::render::prepend_transform;
 use avatar_svg::wild::GENOME_LEN;
 use avatar_svg::{
@@ -334,7 +336,8 @@ fn labelled(primitive: &Primitive, labels: &[&str]) -> bool {
 
 /// How far apart two drawn values may lie, in tree units, for floating
 /// point rounding in composing two equal chains of transforms in different
-/// orders. Any real difference the drawing could make is at least ten.
+/// orders: far below the tenth of a unit (ten tree units) the drawing
+/// writes its points to.
 const EPS: f64 = 1e-3;
 
 /// The structure of `shape` and the values it is drawn at once `map` is
@@ -550,8 +553,8 @@ fn all_layers(layout: &Layout) -> Vec<(String, RenderTree)> {
 /// shipped trees draw them.
 #[test]
 fn mood_adjuncts_are_in_no_layer() {
-    let mut drawn = 0;
-    for case in cases().iter().take(3) {
+    let drawn = AtomicUsize::new(0);
+    each_case(|case| {
         let layout = case.layout();
         for (name, layer) in all_layers(&layout) {
             for primitive in &layer.primitives {
@@ -564,21 +567,23 @@ fn mood_adjuncts_are_in_no_layer() {
             }
         }
         for mood in MOODS {
-            drawn += case
+            let adjuncts = case
                 .tree(mood)
                 .primitives
                 .iter()
                 .filter(|p| labelled(p, &ADJUNCTS))
                 .count();
+            drawn.fetch_add(adjuncts, Ordering::Relaxed);
         }
-    }
-    assert!(drawn > 0, "the shipped trees draw adjuncts");
+    });
+    assert!(drawn.into_inner() > 0, "the shipped trees draw adjuncts");
 }
 
 /// What the face paints on the skin is drawn in the front surface layers
 /// alone, and the happy blush glows: drawn larger than the neutral one.
 #[test]
 fn skin_paint_is_only_in_the_front_surface_and_the_happy_blush_glows() {
+    let glowing = AtomicUsize::new(0);
     each_case(|case| {
         let layout = case.layout();
         for (name, layer) in all_layers(&layout) {
@@ -609,9 +614,11 @@ fn skin_paint_is_only_in_the_front_surface_and_the_happy_blush_glows() {
                 (&n.shape, &h.shape)
             {
                 assert!(hx > rx && hy > ry, "{}: the happy blush glows", case.name);
+                glowing.fetch_add(1, Ordering::Relaxed);
             }
         }
     });
+    assert!(glowing.into_inner() > 0, "no case has a blush that glows");
 }
 
 /// A blink shuts every open eye and changes nothing but the eyes and their
