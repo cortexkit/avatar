@@ -337,7 +337,9 @@ fn a_wild_creature_alone_is_framed_once_its_build_lands() {
     let stage = Stage::new(renderer, 288, 288, 1.0, options).expect("a valid scale");
     let mut t = 10.0;
     let mut entries = Vec::new();
-    let mut longest_call = Duration::ZERO;
+    // The longest render call, with the creature being waited for and how
+    // many calls into the wait it came.
+    let mut longest = (Duration::ZERO, 0, 0);
     for seed in 0..ENTERING {
         let key = format!("w{seed}");
         let entered = Instant::now();
@@ -348,12 +350,14 @@ fn a_wild_creature_alone_is_framed_once_its_build_lands() {
         )]);
         stage.set_view(StageView::Stage { key: key.clone() });
         let mut framed = None;
-        for _ in 0..100_000 {
+        for call_index in 0..100_000 {
             t += TICK;
             let call = Instant::now();
             drawn(stage.render_to_image(t));
             let took = call.elapsed();
-            longest_call = longest_call.max(took);
+            if took > longest.0 {
+                longest = (took, seed, call_index);
+            }
             if stage
                 .events()
                 .iter()
@@ -377,9 +381,12 @@ fn a_wild_creature_alone_is_framed_once_its_build_lands() {
     entries.sort_unstable();
     eprintln!(
         "{ENTERING} Wild creatures entering alone: median {:.1} ms, worst {:.1} ms to the first \
-         framed frame; the longest render call meanwhile took {:.2} ms",
+         framed frame; the longest render call meanwhile took {:.2} ms, call {} of the wait \
+         for probe/{}",
         entries[entries.len() / 2].as_secs_f64() * 1e3,
         entries[entries.len() - 1].as_secs_f64() * 1e3,
-        longest_call.as_secs_f64() * 1e3
+        longest.0.as_secs_f64() * 1e3,
+        longest.2,
+        longest.1
     );
 }
