@@ -18,3 +18,4 @@ mod speaking;
 mod stats;
 mod support;
 mod threads;
+mod wild;

@@ -12,8 +12,10 @@ use avatar_3d_stage::fake::{FakeControl, FakeFrame, FakeItem, FakeRenderer};
 use avatar_3d_stage::{
     BuildMode, BuildRequest, Builder, CreatureSpec, Event, FaceRequest, Footprint, JobInfo,
     LayersRequest, LayoutRequest, Plaza, RenderStatus, Stage, StageOptions, Target, Work,
+    SMALL_ROBOTS, SMALL_ROBOTS_VERSION, WILD,
 };
 use avatar_small_robots::{Mood, GENOME_LEN};
+use avatar_svg::wild::Generation;
 
 /// How long a test waits for a build or a frame before it fails.
 pub const WAIT: Duration = Duration::from_secs(60);
@@ -52,26 +54,50 @@ pub fn spec(key: &str, seed: u32) -> CreatureSpec {
 
 /// The untextured robot a genome builds, built once per genome.
 pub fn robot(genome: &[u8]) -> Model {
-    (*cached(genome)).clone()
+    model(SMALL_ROBOTS, SMALL_ROBOTS_VERSION, genome)
 }
 
-fn cached(genome: &[u8]) -> Arc<Model> {
-    static CACHE: OnceLock<Mutex<HashMap<Vec<u8>, Arc<Model>>>> = OnceLock::new();
+/// The untextured creature a genome builds as `avatar_type` at
+/// `avatar_version`, built once per type, version and genome: a small
+/// robot, or a Wild creature at version 3.
+pub fn model(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Model {
+    (*cached(avatar_type, avatar_version, genome)).clone()
+}
+
+fn cached(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Arc<Model> {
+    type Cache = HashMap<(String, u32, Vec<u8>), Arc<Model>>;
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     let lock = || cache.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(robot) = lock().get(genome) {
-        return Arc::clone(robot);
+    let id = (avatar_type.to_owned(), avatar_version, genome.to_vec());
+    if let Some(model) = lock().get(&id) {
+        return Arc::clone(model);
     }
     let genome_array: &[u8; GENOME_LEN] = genome.try_into().expect("a full genome");
-    let robot = Arc::new(build_with(genome_array, BuildOptions::untextured()));
-    Arc::clone(lock().entry(genome.to_vec()).or_insert(robot))
+    let model = Arc::new(match (avatar_type, avatar_version) {
+        (SMALL_ROBOTS, SMALL_ROBOTS_VERSION) => {
+            build_with(genome_array, BuildOptions::untextured())
+        }
+        (WILD, 3) => {
+            avatar_3d::wild::build_with(genome_array, Generation::V3, BuildOptions::untextured())
+                .expect("the Wild creature builds")
+        }
+        other => panic!("the tests build no {other:?} creature"),
+    });
+    Arc::clone(lock().entry(id).or_insert(model))
 }
 
 /// Works out the reach box of the robot `genome` builds once, so the
 /// robots the test builder makes from it carry it, as the stage's own
 /// builder's robots do, and the frame thread never works it out.
 pub fn warm_reach(genome: &[u8]) {
-    let _ = cached(genome).reach();
+    let _ = cached(SMALL_ROBOTS, SMALL_ROBOTS_VERSION, genome).reach();
+}
+
+/// Works out the reach box of the creature of this type, version and
+/// genome once, as [`warm_reach`] does a robot's.
+pub fn warm_reach_of(avatar_type: &str, avatar_version: u32, genome: &[u8]) {
+    let _ = cached(avatar_type, avatar_version, genome).reach();
 }
 
 /// The mood of a face or stalk-eye binding; `None` for marks and chests.
@@ -95,19 +121,19 @@ pub fn stand_in_pixels(robot: &Model, moods: MoodSet, px: u32) -> Vec<(usize, Ve
         .collect()
 }
 
-/// The robot a genome builds with stand-in pixels at `px` for its marks,
-/// its chest and the face sets (head face and stalk eyes) of `moods`, as a
-/// build rasterizing those moods at that edge has.
-pub fn textured(genome: &[u8], moods: MoodSet, px: u32) -> Model {
-    let mut robot = robot(genome);
-    let pixels = stand_in_pixels(&robot, moods, px);
-    for texture in &mut robot.textures {
+/// `model` with stand-in pixels at `px` for its shaded layers and the face
+/// sets of `moods`, as a build rasterizing those moods at that edge has:
+/// on a robot its marks, its chest and the head face and stalk eyes of
+/// those moods.
+pub fn textured_model(mut model: Model, moods: MoodSet, px: u32) -> Model {
+    let pixels = stand_in_pixels(&model, moods, px);
+    for texture in &mut model.textures {
         texture.px = px;
     }
     for (i, p) in pixels {
-        robot.textures[i].pixels = Some(p);
+        model.textures[i].pixels = Some(p);
     }
-    robot
+    model
 }
 
 /// The pose a fresh actor in `mood`, with `status_loop` started at `t0`,
@@ -317,9 +343,10 @@ impl Builder for TestBuilder {
         }
         // As the stage's own builder does, so no frame works the reach box
         // out.
-        warm_reach(request.genome);
-        textured(
-            request.genome,
+        let (avatar_type, avatar_version) = (request.avatar_type, request.avatar_version);
+        warm_reach_of(avatar_type, avatar_version, request.genome);
+        textured_model(
+            model(avatar_type, avatar_version, request.genome),
             MoodSet::NONE.with(request.mood),
             request.texture_px,
         )
@@ -367,7 +394,7 @@ impl Builder for TestBuilder {
             work,
             request.texture_px,
             || {
-                let robot = robot(request.genome);
+                let robot = model(request.avatar_type, request.avatar_version, request.genome);
                 stand_in_pixels(&robot, MoodSet::NONE.with(request.mood), request.texture_px)
                     .into_iter()
                     .filter(|(i, _)| binding_mood(robot.textures[*i].binding.content).is_some())
@@ -384,7 +411,10 @@ impl Builder for TestBuilder {
             (request.avatar_type, request.avatar_version),
             work,
             request.texture_px,
-            || stand_in_pixels(&robot(request.genome), request.moods, request.texture_px),
+            || {
+                let robot = model(request.avatar_type, request.avatar_version, request.genome);
+                stand_in_pixels(&robot, request.moods, request.texture_px)
+            },
         )
     }
 
@@ -398,8 +428,14 @@ impl Builder for TestBuilder {
             work,
             request.texture_px,
             || {
-                let robot = robot(request.genome);
-                let count = texture_slots(&robot) - robot.textures.len();
+                let robot = model(request.avatar_type, request.avatar_version, request.genome);
+                // As the stage's own builder, none for a face without a
+                // mouth.
+                let count = if robot.motion.talks {
+                    texture_slots(&robot) - robot.textures.len()
+                } else {
+                    0
+                };
                 (0..count).map(|k| (k, vec![0; 4 * px * px])).collect()
             },
         )

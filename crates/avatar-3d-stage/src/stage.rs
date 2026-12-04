@@ -685,6 +685,17 @@ impl<R: Renderer> Stage<R> {
         Some(key)
     }
 
+    /// The key [`Stage::tap`] would return at `(x, y)`, without queueing a
+    /// poke. For tests, which tap whole frames pixel by pixel without
+    /// moving the creatures they tap.
+    #[doc(hidden)]
+    pub fn hit(&self, x: f64, y: f64) -> Option<String> {
+        if self.shared.paused.load(Ordering::SeqCst) {
+            return None;
+        }
+        Some(self.shared.snapshot.load().screen.tap(x, y)?.to_owned())
+    }
+
     /// The keys of the creatures [`Stage::tap`] can hit in the latest
     /// presented or read-back frame, in draw order: those with a part
     /// outline on screen. For tests, which check that it names the
