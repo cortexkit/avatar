@@ -55,9 +55,11 @@
 #       version 1 and at version 2 with bit 0 of byte 16,002 set, all built
 #       without textures, then for each of those models the digests of its
 #       mesh, of its skeleton, anchors and layout parts and of its
-#       materials, its triangle count and its number of parts; the output
-#       must be identical on every platform and equal to the committed
-#       vectors/wild-plus-3d/meshes.tsv and models.tsv, in that order.
+#       materials, its triangle count and its number of parts, then the
+#       digests of the corpus rows' poses at version 1 in every mood and
+#       motion script; the output must be identical on every platform and
+#       equal to the committed vectors/wild-plus-3d/meshes.tsv, models.tsv
+#       and poses.tsv, in that order.
 #   scripts/wild-cross-platform.sh pixel-critters-3d
 #       Run the 3D Pixel critters pins example (crates/avatar-3d,
 #       pixel_critters_pins) on the same three platforms. Each prints the
@@ -69,9 +71,11 @@
 #       then for each of those models the digests of its mesh, of its
 #       skeleton, anchors, grounded parts and grid parts and of its
 #       materials with their flat colours, its triangle count and its
-#       number of parts; the output must be identical on every platform and
-#       equal to the committed vectors/pixel-critters-3d/meshes.tsv and
-#       models.tsv, in that order.
+#       number of parts, then the digests of the corpus rows' poses at
+#       version 1 in every mood and motion script; the output must be
+#       identical on every platform and equal to the committed
+#       vectors/pixel-critters-3d/meshes.tsv, models.tsv and poses.tsv, in
+#       that order.
 set -euo pipefail
 usage() {
     echo "usage: $0 [image [WINDOWS_HASHES [WINDOWS_DUMP]] | robots-3d | wild-3d | wild-plus-3d | pixel-critters-3d]" >&2
@@ -132,8 +136,9 @@ if [[ $mode == robots-3d || $mode == wild-3d || $mode == wild-plus-3d || $mode =
     # cameras, then rest poses, and each robot's triangle count and texture
     # bytes; for wild_pins, the grid cell size, the mesh digests, the model
     # digests and the pose digests, and each body's and its tubes' triangle
-    # counts; for wild_plus_pins and pixel_critters_pins, the mesh digests
-    # and the model digests, and each model's triangle and part counts.
+    # counts; for wild_plus_pins and pixel_critters_pins, the mesh digests,
+    # the model digests and the pose digests, and each model's triangle and
+    # part counts.
     if [[ $mode == robots-3d ]]; then
         example=robot_pins
         pins=(vectors/robots-3d/digests.tsv vectors/robots-3d/poses.tsv vectors/robots-3d/cameras.tsv
@@ -145,11 +150,13 @@ if [[ $mode == robots-3d || $mode == wild-3d || $mode == wild-plus-3d || $mode =
         what="3D Wild"
     elif [[ $mode == wild-plus-3d ]]; then
         example=wild_plus_pins
-        pins=(vectors/wild-plus-3d/meshes.tsv vectors/wild-plus-3d/models.tsv)
+        pins=(vectors/wild-plus-3d/meshes.tsv vectors/wild-plus-3d/models.tsv
+            vectors/wild-plus-3d/poses.tsv)
         what="3D Wild++"
     else
         example=pixel_critters_pins
-        pins=(vectors/pixel-critters-3d/meshes.tsv vectors/pixel-critters-3d/models.tsv)
+        pins=(vectors/pixel-critters-3d/meshes.tsv vectors/pixel-critters-3d/models.tsv
+            vectors/pixel-critters-3d/poses.tsv)
         what="3D Pixel critters"
     fi
     host="macos-$(uname -m)"

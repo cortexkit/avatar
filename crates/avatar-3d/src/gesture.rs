@@ -218,13 +218,22 @@ impl Gestures<'_> {
         self.turn_class(Class::Side, &k, mode, hands)
     }
 
-    /// Every tail wagged about y by additive keys `(t, a)` degrees.
+    /// Every tail wagged about y by additive keys `(t, a)` degrees, on its
+    /// middle bone, so a tail of three bones keeps its root against the
+    /// body and swings its end.
     fn wag(&self, k: &[(f64, f64)]) -> Vec<Track> {
         let keys: Vec<(f64, V3)> = k.iter().map(|&(t, a)| (t, [0.0, a, 0.0])).collect();
         self.limbs
             .iter()
             .filter(|l| l.class == Class::Tail)
-            .map(|l| track(l.bones[0], TrackPath::Rotation, Mode::Add, &keys))
+            .map(|l| {
+                track(
+                    l.bones[l.bones.len() / 2],
+                    TrackPath::Rotation,
+                    Mode::Add,
+                    &keys,
+                )
+            })
             .collect()
     }
 

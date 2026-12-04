@@ -19,7 +19,8 @@
 //!   width: `sy = 1 + stretch / H` and `sx = 1 + 2 · widen / W`, H the
 //!   rows from the floor to the top of the lobe the critter stands on and
 //!   W that lobe's widest row (widen adds a column each side), with depth
-//!   scaled as width; a head on that lobe takes the inverse scale, so it
+//!   scaled as width, each factor capped as the floor rule caps it
+//!   ([`SQUASH_CAP`]); a head on that lobe takes the inverse scale, so it
 //!   rides up unstretched as the sprite's does;
 //! - tilt rolls `head` (on a critter of one lobe, `body`) so the head's top
 //!   moves `tilt · temper.side` cells sideways;
@@ -50,10 +51,13 @@
 //! front comes [`FLUSH_FORWARD`] voxels forward as it turns, so it draws
 //! over its host rather than through it, and a part with no joint cap turns
 //! at most [`CAPLESS_TURN`] degrees, so the wedge it opens stays a sliver.
-//! The floor rule is the planted one with the critter carried rigidly: a
-//! limb that would cross the floor turns up, and a pose that still crosses
-//! it rises by the root until its lowest voxel is on the floor
-//! ([`crate::motion::PlantedFloor::rise`]).
+//! The floor rule is the planted one with the critter carried rigidly
+//! ([`crate::motion::PlantedFloor::rise`]): the root sets the critter down
+//! on what it stands on, so it rocks on its base, stands on what is left
+//! when a pose lifts a part it stood on, and leaves the floor only in a
+//! hop; an arm, wing, tail or part on top that a pose swings below the
+//! floor turns back up rather than lifting it; the legs, feet and
+//! tentacles it stands on follow its trunk.
 
 use avatar_pixel_critters::{Car, PartKind, Pose, GENOME_LEN};
 use avatar_small_robots::layout::Status;
@@ -170,6 +174,19 @@ pub(super) struct RigPart {
 }
 
 impl RigPart {
+    /// Whether the critter stands on it: a leg, a foot or a tentacle under
+    /// the body.
+    fn stands(&self) -> bool {
+        matches!(
+            self.kind,
+            PartKind::Foot
+                | PartKind::Leg
+                | PartKind::ForeLeg
+                | PartKind::HindLeg
+                | PartKind::Tentacle
+        )
+    }
+
     /// The sign of a turn about +z that raises it: out and up on its own
     /// side for an arm or a wing; toward straight up, by which way it
     /// points at rest, for anything else.
@@ -342,10 +359,13 @@ pub(super) fn motion(rig: &Rig) -> Motion {
         .zip(&rig.poses)
         .map(|(&mood, pose)| mood_pose(rig, mood, pose))
         .collect();
+    // Legs, feet and the tentacles under a body follow the trunk to the
+    // floor and rise with it; only a part a turn may swing toward the floor
+    // is turned back up.
     let chains = rig
         .moving
         .iter()
-        .filter(|p| rig.bones[p.bone].joint != p.tip)
+        .filter(|p| !p.stands() && rig.bones[p.bone].joint != p.tip)
         .map(|p| Chain::new(rig.parts, rig.bones, vec![p.bone], p.tip))
         .collect();
     let contacts = rig
@@ -371,7 +391,8 @@ pub(super) fn motion(rig: &Rig) -> Motion {
         arms: Vec::new(),
         exhaust: None,
         floor: FloorRule::Planted(
-            PlantedFloor::new(rig.parts, rig.bones, rig.body, SQUASH_CAP, chains).rigid(contacts),
+            PlantedFloor::new(rig.parts, rig.bones, rig.body, SQUASH_CAP, chains)
+                .rigid(rig.parts, rig.bones, contacts),
         ),
         face: rig.face,
         talks: rig.face,
@@ -460,8 +481,11 @@ fn hop(rig: &Rig, rows: f64) -> Clip {
 /// documentation.
 fn mood_pose(rig: &Rig, mood: Mood, pose: &Pose) -> MoodPose {
     let mut offsets = Vec::new();
-    let sy = 1.0 + f64::from(pose.stretch) / rig.trunk[0];
-    let sx = 1.0 + 2.0 * f64::from(pose.widen) / rig.trunk[1];
+    // Capped here as the floor rule caps the trunk's scale, so the head's
+    // inverse scale undoes exactly what the trunk takes.
+    let cap = |s: f64| s.clamp(1.0 - SQUASH_CAP, 1.0 + SQUASH_CAP);
+    let sy = cap(1.0 + f64::from(pose.stretch) / rig.trunk[0]);
+    let sx = cap(1.0 + 2.0 * f64::from(pose.widen) / rig.trunk[1]);
     if sx != 1.0 || sy != 1.0 {
         offsets.push(BoneOffset {
             bone: rig.body,

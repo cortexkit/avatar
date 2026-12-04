@@ -7,10 +7,15 @@
 #[path = "../../examples/pixel_critters_pins/pins.rs"]
 mod pinned;
 
+/// The motion scripts the pose pins run, shared with the pins examples.
+#[path = "../../examples/shared/scripts.rs"]
+mod scripts;
+
 mod caps;
 mod colours;
 mod contact;
 mod depth_bytes;
+mod motion;
 mod pins;
 mod report;
 mod rig;

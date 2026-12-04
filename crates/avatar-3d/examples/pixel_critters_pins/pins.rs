@@ -58,6 +58,20 @@ of parts. Written only by \
 /// How many probe genomes, from seed 0, are pinned beside the corpus.
 pub const PROBES: u64 = 64;
 
+/// The pose pins file, relative to the repository's `vectors/`.
+pub const POSE_PINS: &str = "pixel-critters-3d/poses.tsv";
+
+/// The pose pins file's comment lines.
+pub const POSE_HEADER: &str = "# Pose digests of the Pixel critters corpus rows at version 1, \
+built without textures, in every mood and motion script\n# \
+(crates/avatar-3d/examples/shared/scripts.rs) at its pinned times. Written only by \
+`cargo run -p cortexkit-avatar-3d --example pixel_critters_pins -- --write`.";
+
+/// Whether a pinned case's poses are pinned too: a corpus row at version 1.
+pub fn posed(label: &str) -> bool {
+    label.starts_with("corpus/") && label.ends_with("/V1")
+}
+
 /// How many probe genomes, from seed 0, an eye fixture is looked for in.
 pub const FIXTURE_SEARCH: u64 = 10_000;
 

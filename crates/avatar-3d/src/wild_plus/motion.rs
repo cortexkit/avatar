@@ -38,7 +38,8 @@
 //! # Idle and floor
 //!
 //! The body breathes and shifts its weight, the head glances, the ears and
-//! side limbs sway on their root bones and the tail sways about y. The
+//! side limbs sway on their root bones and the tail sways about y on its
+//! middle bone. The
 //! floor rule is the planted one ([`crate::motion::planted`]), with a chain
 //! for every part with bones.
 
@@ -232,7 +233,7 @@ pub(super) fn motion(rig: &Rig) -> Motion {
 
 /// The idle: breathing and the weight shift on `body`, glances on `head`,
 /// the ears and side limbs swaying about z on their root bones and the
-/// tail about y.
+/// tail about y on its middle bone.
 fn idle(rig: &Rig, g: f64) -> Idle {
     let mut extra = Vec::new();
     let sways = [
@@ -257,7 +258,7 @@ fn idle(rig: &Rig, g: f64) -> Idle {
     }
     for c in rig.chains.iter().filter(|c| c.role == Role::Tail) {
         extra.push(IdleExtra {
-            bone: c.bones[0],
+            bone: c.bones[c.bones.len() / 2],
             path: TrackPath::Rotation,
             amp: [0.0, 4.0, 0.0],
             period: 2.9,
