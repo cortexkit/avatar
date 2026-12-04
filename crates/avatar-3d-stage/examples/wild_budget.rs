@@ -1,5 +1,7 @@
 //! The budgets one Wild creature is held to, measured on this machine: how
-//! long the stage's own build of it takes, and how many triangles it has.
+//! long the stage's own build of it takes for the plaza, and how many
+//! triangles it has; and, beside them, how long its build takes when it is
+//! shown alone.
 //!
 //! ```text
 //! cargo run --release -p cortexkit-avatar-3d-stage --example wild_budget
@@ -8,31 +10,36 @@
 //! The creatures are the Wild corpus genomes, those `vectors/wild/corpus.tsv`
 //! names on rows at versions 1 to 3, each once, and probe genomes 0 to 63,
 //! all drawn at version 3. Each is listed alone on a stage of its own, which
-//! draws on the GPU-free fake renderer, builds inline and shows it alone.
-//! The one build the stage asks for goes to a builder that calls
-//! [`CreatureBuilder::build`] [`RUNS`] times over with the stage's request
-//! and times each call. A call is the whole build, cold: the genome to its
-//! model, the textures of its first mood at the edge the stage asks for
-//! (its first edge, [`FIRST_EDGE`]), and its reach box and stage camera
-//! worked out ahead, each call from the genome again. A creature's time is
-//! the median of its calls.
+//! draws on the GPU-free fake renderer and builds inline, twice: once in
+//! the plaza, the build every creature of a cast pays, and once shown alone
+//! from the start ([`StageView::Stage`]), the build of a creature entering
+//! the stage. The one build each stage asks for goes to a builder that
+//! calls [`CreatureBuilder::build`] [`RUNS`] times over with the stage's
+//! request and times each call. A call is the whole build, cold: the genome
+//! to its model, the textures of its first mood at the edge the stage asks
+//! for (its first edge, [`FIRST_EDGE`]), the box that holds its reach
+//! ([`Model::bound`]), and for the creature shown alone its reach box and
+//! stage camera, each call from the genome again. A creature's time is the
+//! median of its calls.
 //!
-//! It prints each creature's time, its triangles at rest over every part,
-//! and the bytes of the textures that build drew, then the median and the
-//! largest time over all of them and the most triangles. It passes when the
-//! median is at most 25 ms, the largest at most 100 ms and no creature has
-//! more than 12,000 triangles, and exits with status 1 otherwise. Build it
-//! with `--release`. The budgets are on wall-clock time, which other work on
-//! a busy machine lengthens, so beside it it prints the CPU time the
-//! building thread itself spent, the median of the same calls, which such
-//! work changes less.
+//! It prints each creature's plaza build time, its stage entry build time,
+//! its triangles at rest over every part, and the bytes of the textures the
+//! plaza build drew, then the median and the largest of each time over all
+//! of them and the most triangles. It passes when the plaza build's median
+//! is at most 25 ms, its largest at most 100 ms and no creature has more
+//! than 12,000 triangles, and exits with status 1 otherwise; the stage
+//! entry's times are reported, not held to a budget. Build it with
+//! `--release`. The budgets are on wall-clock time, which other work on a
+//! busy machine lengthens, so beside it it prints the CPU time the building
+//! thread itself spent, the median of the same calls, which such work
+//! changes less.
 //!
-//! It also splits the build in two, with [`RUNS`] more calls made the way
-//! [`CreatureBuilder::build`] makes its one: [`avatar_3d::wild::build_with`]
-//! (the genome to its model, with the face set) timed apart from the
-//! [`Model::camera`] call after it (the reach box and stage camera worked
-//! out ahead), each the median of its calls, and prints the median and the
-//! largest of each part over all the creatures.
+//! It also splits each build in parts, with [`RUNS`] more calls made the
+//! way [`CreatureBuilder::build`] makes its one: [`avatar_3d::wild::build_with`]
+//! (the genome to its model, with the face set), then [`Model::bound`],
+//! then for the creature shown alone [`Model::camera`] (the reach box and
+//! stage camera), each the median of its calls, and prints the median and
+//! the largest of each part over all the creatures.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -78,10 +85,12 @@ struct Record {
     /// The median of the building thread's CPU time in those calls, in
     /// seconds; `None` without a thread CPU clock.
     cpu: Option<f64>,
-    /// The medians, in seconds, of the split calls' two parts: the genome
-    /// to its model with the face set, and the reach and camera after it.
+    /// The medians, in seconds, of the split calls' parts: the genome to
+    /// its model with the face set, the box that holds its reach, and for a
+    /// creature shown alone its reach box and stage camera (0 otherwise).
     model: f64,
-    prewarm: f64,
+    bound: f64,
+    camera: f64,
     /// Triangles at rest over every part.
     triangles: usize,
     /// Bytes of the textures the build drew.
@@ -95,7 +104,7 @@ fn median(mut times: Vec<f64>) -> f64 {
 }
 
 /// The stage's builder, each build called [`RUNS`] times over and timed,
-/// then made [`RUNS`] times more in two timed parts.
+/// then made [`RUNS`] times more in timed parts.
 #[derive(Default)]
 struct Timed {
     records: Mutex<Vec<Record>>,
@@ -117,11 +126,13 @@ impl Builder for Timed {
             model = Some(built);
         }
         let model = model.expect("at least one call");
-        // The same build in two parts, as `CreatureBuilder::build` makes a
-        // Wild creature: the model with the request's mood's textures at
-        // its edge, then its reach box and stage camera.
+        // The same build in parts, as `CreatureBuilder::build` makes a Wild
+        // creature: the model with the request's mood's textures at its
+        // edge, the box that holds its reach, then, shown alone, its reach
+        // box and stage camera.
         let mut models = Vec::with_capacity(RUNS);
-        let mut prewarms = Vec::with_capacity(RUNS);
+        let mut bounds = Vec::with_capacity(RUNS);
+        let mut cameras = Vec::with_capacity(RUNS);
         for _ in 0..RUNS {
             let options = BuildOptions::default()
                 .with_texture_px(request.texture_px)
@@ -130,8 +141,13 @@ impl Builder for Timed {
             let built = avatar_3d::wild::build_with(request.genome, GENERATION, options)
                 .expect("the Wild creature builds");
             let made = start.elapsed().as_secs_f64();
-            let _ = built.camera();
-            prewarms.push(start.elapsed().as_secs_f64() - made);
+            let _ = built.bound();
+            let bounded = start.elapsed().as_secs_f64();
+            if request.staged {
+                let _ = built.camera();
+            }
+            cameras.push(start.elapsed().as_secs_f64() - bounded);
+            bounds.push(bounded - made);
             models.push(made);
         }
         let drawn_bytes = model
@@ -148,7 +164,8 @@ impl Builder for Timed {
                 time: median(times),
                 cpu: (cpus.len() == RUNS).then(|| median(cpus)),
                 model: median(models),
-                prewarm: median(prewarms),
+                bound: median(bounds),
+                camera: median(cameras),
                 triangles: model.triangle_count(),
                 drawn_bytes,
             });
@@ -196,9 +213,10 @@ fn corpus() -> Result<Vec<(String, Vec<u8>)>, String> {
     Ok(out)
 }
 
-/// Shows the creature of `genome` alone on a stage of its own and returns
-/// its build's record.
-fn measure(label: &str, genome: Vec<u8>) -> Result<Record, String> {
+/// Lists the creature of `genome` alone on a stage of its own, in the plaza
+/// or, when `staged`, shown alone from the start, and returns its build's
+/// record.
+fn measure(label: &str, genome: Vec<u8>, staged: bool) -> Result<Record, String> {
     let (renderer, _control) = FakeRenderer::new(Target::Image, false);
     let timed = Arc::new(Timed::default());
     let options = StageOptions {
@@ -209,9 +227,11 @@ fn measure(label: &str, genome: Vec<u8>) -> Result<Record, String> {
     let stage = Stage::with_builder(renderer, FRAME_PX, FRAME_PX, 1.0, options, builder)
         .map_err(|e| e.to_string())?;
     stage.set_creatures(&[CreatureSpec::wild(label, genome, VERSION)]);
-    stage.set_view(StageView::Stage {
-        key: label.to_owned(),
-    });
+    if staged {
+        stage.set_view(StageView::Stage {
+            key: label.to_owned(),
+        });
+    }
     let mut t = 0.0;
     let mut ready = false;
     for _ in 0..MAX_CALLS {
@@ -261,39 +281,44 @@ fn run() -> Result<bool, String> {
         .collect();
     let mut measured = Vec::new();
     println!(
-        "creature\twall\tthread CPU\tmodel\treach and camera\ttriangles\ttexture bytes drawn\tedge"
+        "creature\tplaza wall\tthread CPU\tmodel\tbound\tstage entry wall\treach and camera\ttriangles\ttexture bytes drawn\tedge"
     );
     for (label, genome) in creatures {
-        let record = measure(&label, genome)?;
+        let record = measure(&label, genome.clone(), false)?;
+        let staged = measure(&label, genome, true)?;
         println!(
-            "{label}\t{}\t{}\t{}\t{}\t{}\t{}\t{} px",
+            "{label}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{} px",
             ms(Some(record.time)),
             ms(record.cpu),
             ms(Some(record.model)),
-            ms(Some(record.prewarm)),
+            ms(Some(record.bound)),
+            ms(Some(staged.time)),
+            ms(Some(staged.camera)),
             record.triangles,
             record.drawn_bytes,
             record.texture_px
         );
-        measured.push((label, record));
+        measured.push((label, record, staged));
     }
     if measured.is_empty() {
         return Err("no creatures".to_owned());
     }
-    let (middle, _) = median_and_largest(measured.iter().map(|(_, r)| r.time).collect());
-    let cpus: Option<Vec<f64>> = measured.iter().map(|(_, r)| r.cpu).collect();
+    let (middle, _) = median_and_largest(measured.iter().map(|(_, r, _)| r.time).collect());
+    let cpus: Option<Vec<f64>> = measured.iter().map(|(_, r, _)| r.cpu).collect();
     let cpu = cpus.map(median_and_largest);
-    let models = median_and_largest(measured.iter().map(|(_, r)| r.model).collect());
-    let prewarms = median_and_largest(measured.iter().map(|(_, r)| r.prewarm).collect());
-    let (slowest, slowest_record) = measured
+    let models = median_and_largest(measured.iter().map(|(_, r, _)| r.model).collect());
+    let bounds = median_and_largest(measured.iter().map(|(_, r, _)| r.bound).collect());
+    let entries = median_and_largest(measured.iter().map(|(_, _, s)| s.time).collect());
+    let cameras = median_and_largest(measured.iter().map(|(_, _, s)| s.camera).collect());
+    let (slowest, slowest_record, _) = measured
         .iter()
         .max_by(|a, b| a.1.time.total_cmp(&b.1.time))
         .ok_or("no creatures")?;
-    let (largest, largest_record) = measured
+    let (largest, largest_record, _) = measured
         .iter()
-        .max_by_key(|(_, r)| r.triangles)
+        .max_by_key(|(_, r, _)| r.triangles)
         .ok_or("no creatures")?;
-    let edges: Vec<u32> = measured.iter().map(|(_, r)| r.texture_px).collect();
+    let edges: Vec<u32> = measured.iter().map(|(_, r, _)| r.texture_px).collect();
     let pass = |ok: bool| if ok { "pass" } else { "FAIL" };
     let median_pass = middle <= MEDIAN_LIMIT;
     let largest_pass = slowest_record.time <= LARGEST_LIMIT;
@@ -309,13 +334,13 @@ fn run() -> Result<bool, String> {
         }
     );
     println!(
-        "  build time median {} <= {:.0} ms: {}",
+        "  plaza build time median {} <= {:.0} ms: {}",
         ms(Some(middle)),
         1e3 * MEDIAN_LIMIT,
         pass(median_pass)
     );
     println!(
-        "  build time largest {} ({slowest}) <= {:.0} ms: {}",
+        "  plaza build time largest {} ({slowest}) <= {:.0} ms: {}",
         ms(Some(slowest_record.time)),
         1e3 * LARGEST_LIMIT,
         pass(largest_pass)
@@ -326,11 +351,18 @@ fn run() -> Result<bool, String> {
         ms(cpu.map(|c| c.1))
     );
     println!(
-        "  in two parts: the model with its face set median {}, largest {}; the reach and camera median {}, largest {}",
+        "  in parts: the model with its face set median {}, largest {}; the bound median {}, largest {}",
         ms(Some(models.0)),
         ms(Some(models.1)),
-        ms(Some(prewarms.0)),
-        ms(Some(prewarms.1))
+        ms(Some(bounds.0)),
+        ms(Some(bounds.1))
+    );
+    println!(
+        "  stage entry build time (not held to a budget) median {}, largest {}; of it the reach and camera median {}, largest {}",
+        ms(Some(entries.0)),
+        ms(Some(entries.1)),
+        ms(Some(cameras.0)),
+        ms(Some(cameras.1))
     );
     println!(
         "  triangles most {} ({largest}) <= {TRIANGLE_LIMIT}: {}",

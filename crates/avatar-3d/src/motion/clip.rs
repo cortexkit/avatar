@@ -83,31 +83,37 @@ impl Track {
         out
     }
 
-    /// A bound on each component's magnitude at every time, looping or
-    /// not: no value [`Track::sample`] gives is larger. Between two keys the
-    /// curve is `h00·v0 + h01·v1 + h10·h·m0 + h11·h·m1`, where `h00 + h01 =
-    /// 1` with both from 0 to 1 and `|h10|` and `|h11|` are at most 4/27,
-    /// so it stays within the larger key's magnitude plus 4/27 of the
-    /// span `h` times the two slopes' magnitudes. Before the first key and
-    /// after the last the curve holds a key.
-    pub fn magnitude(&self, looping: bool, duration: f64) -> V3 {
+    /// The range of each component at every time, looping or not: no value
+    /// [`Track::sample`] gives lies outside it. Between two keys the curve
+    /// is `h00·v0 + h01·v1 + h10·h·m0 + h11·h·m1`, where `h00 + h01 = 1`
+    /// with both from 0 to 1, `h10` is from 0 to 4/27 and `h11` from −4/27
+    /// to 0, so it stays between the two keys, widened by 4/27 of the span
+    /// `h` times the slopes that pull it past them: a rising start or a
+    /// falling end above, the opposite below. Before the first key and after
+    /// the last the curve holds a key. Returns the least, then the greatest
+    /// value of each component.
+    pub fn range(&self, looping: bool, duration: f64) -> [V3; 2] {
         let n = self.times.len();
-        let mut out = [0.0_f64; 3];
-        for (c, m) in out.iter_mut().enumerate() {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for c in 0..3 {
             let time = |i: usize| self.times[i];
             let value = |i: usize| self.values[i][c];
             for i in 0..n {
-                *m = m.max(value(i).abs());
+                lo[c] = lo[c].min(value(i));
+                hi[c] = hi[c].max(value(i));
             }
             for i in 0..n.saturating_sub(1) {
                 let h = time(i + 1) - time(i);
-                let slopes = slope(n, &time, &value, i, looping, duration).abs()
-                    + slope(n, &time, &value, i + 1, looping, duration).abs();
-                let reach = value(i).abs().max(value(i + 1).abs()) + 4.0 / 27.0 * h * slopes;
-                *m = m.max(reach);
+                let m0 = slope(n, &time, &value, i, looping, duration);
+                let m1 = slope(n, &time, &value, i + 1, looping, duration);
+                let (a, b) = (value(i), value(i + 1));
+                let k = 4.0 / 27.0 * h;
+                lo[c] = lo[c].min(a.min(b) - k * ((-m0).max(0.0) + m1.max(0.0)));
+                hi[c] = hi[c].max(a.max(b) + k * (m0.max(0.0) + (-m1).max(0.0)));
             }
         }
-        out
+        [lo, hi]
     }
 }
 

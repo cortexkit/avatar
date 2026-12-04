@@ -1,7 +1,10 @@
 //! A box that holds the reach box ([`super::Model::reach`]) without posing
 //! the model: worked out from the rest skeleton, the rest vertices and the
 //! largest turn, offset and scale the motion can give each bone, in a
-//! fraction of a millisecond where the reach box takes tens.
+//! fraction of a millisecond where the reach box takes tens. It is proven
+//! to hold the reach box but loose, a few model units larger on each side,
+//! as it lets every bone turn its whole allowed angle about any axis; the
+//! stage reads it only to size a plaza creature's layers.
 //!
 //! # Why it holds every sampled pose
 //!
@@ -10,22 +13,22 @@
 //! (`crate::motion::actor`). For the motions the reach box samples (from
 //! rest in a mood: its posture blended with at most one other mood's, at
 //! most one status loop, at most one reaction, idle off, then the floor
-//! rule) this module bounds, per bone, the rotation angle `θ`, each
-//! component of the translation, and the range `[lo, hi]` of the scale
-//! factors:
+//! rule) this module bounds, per bone, the rotation angle `θ`, the least
+//! and greatest value of each component of the translation, and the range
+//! `[lo, hi]` of the scale factors:
 //!
 //! - a posture scales each mood's Euler angles, translation and scale
 //!   offsets by its weight, the weights being from 0 to 1 and summing to
-//!   1, so it adds at most the largest mood's angles and translation, and
-//!   scales by `1 − A` to `1 / (1 − A)`, `A` the largest mood's scale
-//!   offset;
-//! - an additive track adds at most its curve's magnitude
-//!   ([`crate::motion::Track::magnitude`]) times a weight of at most 1;
+//!   1, so it adds at most the largest mood's angles, a translation within
+//!   the moods' own, and scales by `1 − A` to `1 / (1 − A)`, `A` the
+//!   largest mood's scale offset;
+//! - an additive track adds at most its curve's range
+//!   ([`crate::motion::Track::range`]) times a weight from 0 to 1;
 //!   rotations compose, so their angles add (the angle of an XYZ Euler
 //!   rotation is at most the sum of its three angles);
 //! - a set track blends toward its target, which keeps the angle within
 //!   the larger of the two while both are below a quarter turn, each
-//!   translation component within the larger and the scale within both
+//!   translation component within both ranges and the scale within both
 //!   ranges;
 //! - the small robots' floor rule turns an arm forward by at most 0.6 of
 //!   a half turn, sets the exhaust's scale from 0 to the largest thrust and
@@ -45,9 +48,10 @@
 //! `L` the linear part of its model-space matrix and `o` its rest offset
 //! from its parent `p`:
 //!
-//! - `P − j` lies within the root's translation bounds, per axis, plus a
+//! - `P − j` lies within the root's translation range, per axis, plus a
 //!   ball of radius `e`, with `e = 0` at the root and `e_p + δ_p·|o| +
-//!   Λ_p·|t|` below it;
+//!   Λ_p·|t|` below it, `|t|` the length of the bone's largest translation
+//!   component magnitudes;
 //! - `‖L − I‖ ≤ δ`, with `δ = d` at the root and `δ_p·n + d` below it,
 //!   where `n = max(hi, −lo)` bounds `‖R·S‖` and `d = max(1 − lo, hi − 1)
 //!   + min(θ, 2)` bounds `‖R·S − I‖`;
@@ -55,9 +59,9 @@
 //!
 //! A vertex at rest at `y` that bone `b` carries rigidly is posed at
 //! `P_b + L_b·(y − j_b)`, which on each axis lies within the root's
-//! translation bound plus `e_b + δ_b·|y − j_b|` of `y`; a skinned one,
-//! posed at `Σ w_k·(P_k + L_k·(y − j_k))`, within `Σ |w_k|` times that
-//! root bound plus `Σ |w_k|·(e_k + δ_k·|y − j_k|) + |Σ w_k − 1|·|y|`. The
+//! translation range plus `e_b + δ_b·|y − j_b|` of `y`; a skinned one,
+//! posed at `Σ w_k·(P_k + L_k·(y − j_k))`, within `Σ w_k` times that
+//! root range plus `Σ |w_k|·(e_k + δ_k·|y − j_k|) + |Σ w_k − 1|·|y|`. The
 //! box holds every vertex grown by that distance, which holds it in every
 //! pose the reach box samples. A planted creature's root keeps its height;
 //! a small robot's rises by at most how far the box goes below the floor,
@@ -65,17 +69,18 @@
 
 use super::camera::Bounds;
 use super::{Model, Skin};
-use crate::motion::math::DEG;
+use crate::motion::math::{DEG, V3};
 use crate::motion::planted::{CHAIN_TURN, FLOOR_GIVE};
 use crate::motion::{Clip, FloorRule, Mode, TrackPath};
 
 /// What a bone's slot can hold: the largest rotation angle in radians,
-/// the largest magnitude of each translation component, and the range of
-/// every scale factor.
+/// the least and the greatest value of each translation component (the
+/// least at most 0, the greatest at least 0), and the range of every scale
+/// factor.
 #[derive(Clone, Copy, Debug)]
 struct Limit {
     angle: f64,
-    shift: [f64; 3],
+    shift: [V3; 2],
     lo: f64,
     hi: f64,
 }
@@ -83,7 +88,7 @@ struct Limit {
 impl Limit {
     const REST: Self = Self {
         angle: 0.0,
-        shift: [0.0; 3],
+        shift: [[0.0; 3]; 2],
         lo: 1.0,
         hi: 1.0,
     };
@@ -103,37 +108,51 @@ impl Limit {
 }
 
 /// What one layer gives a bone at most: the sum of its rotations' angles,
-/// the sum of its translations' magnitudes per component, and the sum of
-/// its scale offsets' largest magnitudes.
+/// the least and the greatest sum of its translations per component (the
+/// least at most 0, the greatest at least 0, as a weight of 0 gives none),
+/// and the sum of its scale offsets' largest magnitudes.
 #[derive(Clone, Copy, Debug, Default)]
 struct Layer {
     angle: f64,
-    shift: [f64; 3],
+    shift: [V3; 2],
     scale: f64,
 }
 
 impl Layer {
     /// The larger of two layers' limits, one by one.
     fn max(self, other: Self) -> Self {
+        let [lo, hi] = self.shift;
+        let [other_lo, other_hi] = other.shift;
         Self {
             angle: self.angle.max(other.angle),
-            shift: [0, 1, 2].map(|k| self.shift[k].max(other.shift[k])),
+            shift: [
+                [0, 1, 2].map(|k| lo[k].min(other_lo[k])),
+                [0, 1, 2].map(|k| hi[k].max(other_hi[k])),
+            ],
             scale: self.scale.max(other.scale),
         }
     }
 }
 
-/// What one clip's tracks of `mode` give each bone at most.
+/// The largest magnitude of each component of a range.
+fn magnitude([lo, hi]: [V3; 2]) -> V3 {
+    [0, 1, 2].map(|k| lo[k].abs().max(hi[k].abs()))
+}
+
+/// What one clip's tracks of `mode` give each bone at most, each scaled by
+/// a weight from 0 to 1.
 fn clip_layers(clip: &Clip, mode: Mode, bones: usize) -> Vec<Layer> {
     let mut out = vec![Layer::default(); bones];
     for track in clip.tracks.iter().filter(|t| t.mode == mode) {
-        let m = track.magnitude(clip.looping, clip.duration);
+        let range = track.range(clip.looping, clip.duration);
+        let m = magnitude(range);
         let layer = &mut out[track.bone];
         match track.path {
             TrackPath::Rotation => layer.angle += m[0] + m[1] + m[2],
             TrackPath::Translation => {
                 for k in 0..3 {
-                    layer.shift[k] += m[k];
+                    layer.shift[0][k] += range[0][k].min(0.0);
+                    layer.shift[1][k] += range[1][k].max(0.0);
                 }
             }
             TrackPath::Scale => layer.scale += m[0].max(m[1]).max(m[2]),
@@ -179,7 +198,7 @@ fn slot_limits(model: &Model) -> Option<Vec<Limit>> {
             }
         }
         for b in 0..n {
-            layers[b].shift = shift[b].map(f64::abs);
+            layers[b].shift = [shift[b].map(|v| v.min(0.0)), shift[b].map(|v| v.max(0.0))];
             posture[b] = posture[b].max(layers[b]);
         }
     }
@@ -190,7 +209,8 @@ fn slot_limits(model: &Model) -> Option<Vec<Limit>> {
         for layer in [posture[b], loops[b], added[b]] {
             limit.angle += layer.angle;
             for k in 0..3 {
-                limit.shift[k] += layer.shift[k];
+                limit.shift[0][k] += layer.shift[0][k];
+                limit.shift[1][k] += layer.shift[1][k];
             }
             limit.scaled(layer.scale)?;
         }
@@ -200,7 +220,8 @@ fn slot_limits(model: &Model) -> Option<Vec<Limit>> {
     let quarter = 0.5 * std::f64::consts::PI;
     for clip in &motion.reactions {
         for track in clip.tracks.iter().filter(|t| t.mode == Mode::Set) {
-            let m = track.magnitude(clip.looping, clip.duration);
+            let range = track.range(clip.looping, clip.duration);
+            let m = magnitude(range);
             let limit = &mut limits[track.bone];
             match track.path {
                 TrackPath::Rotation => {
@@ -213,7 +234,8 @@ fn slot_limits(model: &Model) -> Option<Vec<Limit>> {
                 }
                 TrackPath::Translation => {
                     for k in 0..3 {
-                        limit.shift[k] = limit.shift[k].max(m[k]);
+                        limit.shift[0][k] = limit.shift[0][k].min(range[0][k]);
+                        limit.shift[1][k] = limit.shift[1][k].max(range[1][k]);
                     }
                 }
                 TrackPath::Scale => {
@@ -248,9 +270,9 @@ fn slot_limits(model: &Model) -> Option<Vec<Limit>> {
 /// How far each bone's posed joint and linear part may stray from rest;
 /// see the module documentation.
 struct Strays {
-    /// The root's translation bound on each axis, which every bone's posed
-    /// joint carries unturned.
-    root: [f64; 3],
+    /// The least and the greatest root translation on each axis, which
+    /// every bone's posed joint carries unturned.
+    root: [V3; 2],
     /// Per bone: `e`, `δ` and `Λ`.
     joint: Vec<f64>,
     linear: Vec<f64>,
@@ -261,7 +283,7 @@ struct Strays {
 fn strays(model: &Model, limits: &[Limit]) -> Option<Strays> {
     let bones = &model.bones;
     let mut out = Strays {
-        root: [0.0; 3],
+        root: [[0.0; 3]; 2],
         joint: vec![0.0; bones.len()],
         linear: vec![0.0; bones.len()],
     };
@@ -278,7 +300,8 @@ fn strays(model: &Model, limits: &[Limit]) -> Option<Strays> {
             }
             Some(p) if p < b => {
                 let o = length([0, 1, 2].map(|k| bone.joint[k] - bones[p].joint[k]));
-                out.joint[b] = out.joint[p] + out.linear[p] * o + size[p] * length(l.shift);
+                let shift = length(magnitude(l.shift));
+                out.joint[b] = out.joint[p] + out.linear[p] * o + size[p] * shift;
                 out.linear[b] = out.linear[p] * n + d;
                 size[b] = size[p] * n;
             }
@@ -288,10 +311,11 @@ fn strays(model: &Model, limits: &[Limit]) -> Option<Strays> {
     Some(out)
 }
 
-/// Each vertex's rest position, how far it may stray on each axis, and
-/// whether `bone` moves it, for every bone: what [`bound`] grows its box
-/// by and checks the chains with.
-fn vertices(model: &Model, s: &Strays, mut each: impl FnMut([f64; 3], [f64; 3], &dyn Fn(usize) -> bool)) {
+/// Each vertex's rest position, how far it may stray down and up each axis
+/// (as offsets from its rest position, the first at most 0), and whether
+/// a given bone moves it: what [`bound`] grows its box by and checks the
+/// chains with.
+fn vertices(model: &Model, s: &Strays, mut each: impl FnMut(V3, [V3; 2], &dyn Fn(usize) -> bool)) {
     let bones = &model.bones;
     let away = |b: usize, y: [f64; 3]| {
         let j = bones[b].joint;
@@ -302,21 +326,35 @@ fn vertices(model: &Model, s: &Strays, mut each: impl FnMut([f64; 3], [f64; 3], 
             match &part.skin {
                 Skin::Rigid { bone } => {
                     let r = away(*bone, *y);
-                    each(*y, s.root.map(|v| v + r), &|b| b == *bone);
+                    let [lo, hi] = s.root;
+                    each(*y, [lo.map(|v| v - r), hi.map(|v| v + r)], &|b| b == *bone);
                 }
                 Skin::Skinned { joints, weights } => {
                     let (js, ws) = (joints[i], weights[i]);
-                    let (mut r, mut sum, mut total) = (0.0, 0.0, 0.0);
+                    let (mut r, mut sum) = (0.0, 0.0);
                     for k in 0..4 {
                         if ws[k] != 0.0 {
                             r += ws[k].abs() * away(js[k] as usize, *y);
-                            total += ws[k].abs();
                             sum += ws[k];
                         }
                     }
                     let r = r + (sum - 1.0).abs() * length(*y);
+                    // The root's translation, carried by weights summing to
+                    // `sum`.
+                    let [lo, hi] = s.root;
+                    let carried = |k: usize| {
+                        let (a, b) = (sum * lo[k], sum * hi[k]);
+                        (a.min(b), a.max(b))
+                    };
                     let moved = |b: usize| (0..4).any(|k| ws[k] != 0.0 && js[k] as usize == b);
-                    each(*y, s.root.map(|v| total * v + r), &moved);
+                    each(
+                        *y,
+                        [
+                            [0, 1, 2].map(|k| carried(k).0 - r),
+                            [0, 1, 2].map(|k| carried(k).1 + r),
+                        ],
+                        &moved,
+                    );
                 }
             }
         }
@@ -344,14 +382,14 @@ pub(super) fn bound(model: &Model) -> Option<Bounds> {
         let mut lo = [f64::INFINITY; 3];
         let mut hi = [f64::NEG_INFINITY; 3];
         let mut lowest = vec![f64::INFINITY; chains.len()];
-        vertices(model, &s, |y, r, moved| {
+        vertices(model, &s, |y, [down, up], moved| {
             for k in 0..3 {
-                lo[k] = lo[k].min(y[k] - r[k]);
-                hi[k] = hi[k].max(y[k] + r[k]);
+                lo[k] = lo[k].min(y[k] + down[k]);
+                hi[k] = hi[k].max(y[k] + up[k]);
             }
             for (c, chain) in chains.iter().enumerate() {
                 if !turned[c] && chain.bones.iter().any(|b| moved(*b)) {
-                    lowest[c] = lowest[c].min(y[1] - r[1]);
+                    lowest[c] = lowest[c].min(y[1] + down[1]);
                 }
             }
         });
