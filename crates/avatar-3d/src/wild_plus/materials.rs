@@ -8,8 +8,9 @@ use crate::model::{Emission, Finish, Material};
 
 /// The palette recipe version 1 draws a genome in, from byte 160 as the 2D
 /// type reads it: 0 pastel, 2 vivid, 4 muted or 3 dark. The gloss range is
-/// taken from it at both versions, so the TOG colours of version 2, which
-/// swap in another recipe for the colours, never change the gloss.
+/// taken from it at both versions, so version 2's curated-palette colours
+/// (`Scheme::Tog`), which swap in another recipe for the colours, never
+/// change the gloss.
 pub fn recipe(genome: &[u8; GENOME_LEN]) -> usize {
     match genome[160] % 8 {
         0..=2 => 0,

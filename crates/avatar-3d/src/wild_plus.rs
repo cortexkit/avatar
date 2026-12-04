@@ -182,7 +182,7 @@ impl From<MeshError> for WildPlusError {
 pub struct WildPlusExtension {
     /// The version the creature is drawn at.
     pub version: Version,
-    /// Whether it is drawn in the TOG colours
+    /// Whether it is drawn in the curated-palette (TOG) colours
     /// ([`avatar_svg::wild::Scheme::Tog`]: version 2 with bit 0 of byte
     /// 16,002 set).
     pub tog: bool,
