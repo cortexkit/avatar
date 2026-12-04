@@ -95,10 +95,23 @@ pub fn decode_extremities(bytes: &[u8]) -> Vec<Extremity> {
     out
 }
 
-/// Sampled closed outline of one extremity capsule in ring coordinates
+/// The spine of one extremity capsule in ring coordinates, root to tip, and
+/// the capsule's half-width at each spine point, as
+/// [`extremity_outline`] offsets them.
+pub struct ExtremitySpine {
+    /// Fifteen points from the root, inside the body, to the tip.
+    pub spine: Vec<(f64, f64)>,
+    /// The half-width at each spine point, tapering from `base_w` at the
+    /// root to `base_w` times the taper at the tip.
+    pub half_widths: Vec<f64>,
+    /// The half-width at the root.
+    pub base_w: f64,
+}
+
+/// The spine and half-widths of one extremity capsule in ring coordinates
 /// (unit-cell frame, before the body's normalize step — caller transforms).
 /// `ring_r` is the body radius at the anchor angle.
-pub fn extremity_outline(e: &Extremity, ring_r: f64, mean_r: f64, mirror: bool) -> Vec<(f64, f64)> {
+pub fn extremity_spine(e: &Extremity, ring_r: f64, mean_r: f64, mirror: bool) -> ExtremitySpine {
     let theta = if mirror {
         std::f64::consts::PI - e.theta
     } else {
@@ -140,11 +153,33 @@ pub fn extremity_outline(e: &Extremity, ring_r: f64, mean_r: f64, mirror: bool) 
     } else {
         e.width * mean_r
     };
+    let half_widths = (0..=steps)
+        .map(|i| {
+            let t = i as f64 / steps as f64;
+            base_w * (1.0 - (1.0 - e.taper) * t)
+        })
+        .collect();
+    ExtremitySpine {
+        spine,
+        half_widths,
+        base_w,
+    }
+}
+
+/// Sampled closed outline of one extremity capsule in ring coordinates
+/// (unit-cell frame, before the body's normalize step — caller transforms).
+/// `ring_r` is the body radius at the anchor angle.
+pub fn extremity_outline(e: &Extremity, ring_r: f64, mean_r: f64, mirror: bool) -> Vec<(f64, f64)> {
+    let ExtremitySpine {
+        spine,
+        half_widths,
+        base_w,
+    } = extremity_spine(e, ring_r, mean_r, mirror);
+    let steps = spine.len() - 1;
     let mut left = Vec::with_capacity(steps + 1);
     let mut right = Vec::with_capacity(steps + 1);
     for (i, &(x, y)) in spine.iter().enumerate() {
-        let t = i as f64 / steps as f64;
-        let w = base_w * (1.0 - (1.0 - e.taper) * t);
+        let w = half_widths[i];
         // Perpendicular from local direction: estimate from neighbors.
         let (dx, dy) = if i == 0 {
             let n = spine[1];
@@ -186,7 +221,7 @@ pub struct RawBody {
 
 /// Exact per-coordinate cubic extremes: roots of the derivative quadratic
 /// inside (0,1), evaluated. Returns candidate values including endpoints.
-fn cubic_extremes(p0: f64, c1: f64, c2: f64, p3: f64) -> [f64; 4] {
+pub(crate) fn cubic_extremes(p0: f64, c1: f64, c2: f64, p3: f64) -> [f64; 4] {
     let a = p3 - 3.0 * c2 + 3.0 * c1 - p0;
     let b = 2.0 * (c2 - 2.0 * c1 + p0);
     let c = c1 - p0;

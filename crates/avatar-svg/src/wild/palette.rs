@@ -4,6 +4,7 @@
 //! belly, part accent, blush). The palette region selects the recipe and hue.
 
 /// Resolved colors for one creature.
+#[derive(Clone, Debug)]
 pub struct Colors {
     pub body: String,
     pub outline: String,
