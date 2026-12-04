@@ -33,7 +33,9 @@ fn robot(seed: u64) -> Model {
 }
 
 /// Wild creatures with ears, welded side arms, lobe arms and no hand for
-/// hands, and one more; then three small robots.
+/// hands (probe genomes 0, 1, 2 and 4) and probe genome 10, whose one-box
+/// trunk claimed 1.6 times its silhouette in the plaza; then three small
+/// robots.
 fn cast() -> Vec<Model> {
     let mut models: Vec<Model> = [0, 1, 2, 4, 10].map(wild).into();
     models.extend([100, 101, 102].map(robot));
