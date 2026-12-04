@@ -2,8 +2,9 @@
 //! robot tests: the corpus genomes, the coverage genomes and the digests
 //! of their rest meshes, and the bits of their stage cameras.
 //!
-//! The corpus genomes are the 12 of `vectors/small-robots/corpus.tsv`, each
-//! read from `vectors/wild/<project_id>.hex`. The coverage genomes are the
+//! The corpus genomes are the 12 version 1 rows of
+//! `vectors/small-robots/corpus.tsv`, each read from
+//! `vectors/wild/<project_id>.hex`. The coverage genomes are the
 //! fewest leading genomes of [`COVERAGE_SEED`], derived as the
 //! `random_sheet` example derives its genomes, such that the corpus and
 //! they together show every catalogue value the 2D layout marks reachable.
@@ -38,21 +39,32 @@ pub fn vectors() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors")
 }
 
-/// The corpus genomes in `corpus.tsv` order, with their project ids.
+/// The version of the small robots the 3D robots are built from. The 3D
+/// stage draws only this version, so the corpus rows of any later version
+/// describe 2D drawings the 3D robots never show.
+const CORPUS_VERSION: u32 = 1;
+
+/// The corpus genomes of the version 1 rows, in `corpus.tsv` order, with
+/// their project ids.
 pub fn corpus() -> Vec<(String, Genome)> {
     let list = vectors().join("small-robots/corpus.tsv");
     let text = fs::read_to_string(&list).unwrap_or_else(|e| panic!("read {}: {e}", list.display()));
     text.lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
-        .map(|line| {
-            let id = line
-                .split('\t')
-                .next()
-                .expect("a corpus row starts with its id");
-            (
-                id.to_owned(),
-                read_genome(&vectors().join(format!("wild/{id}.hex"))),
-            )
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let [id, _moods, version] = fields[..] else {
+                panic!("a corpus row is not project_id, moods and version: {line:?}")
+            };
+            let version: u32 = version
+                .parse()
+                .unwrap_or_else(|e| panic!("a corpus row's version {version:?}: {e}"));
+            (version == CORPUS_VERSION).then(|| {
+                (
+                    id.to_owned(),
+                    read_genome(&vectors().join(format!("wild/{id}.hex"))),
+                )
+            })
         })
         .collect()
 }

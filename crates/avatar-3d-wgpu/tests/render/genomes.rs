@@ -12,13 +12,28 @@ fn vectors() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors")
 }
 
-/// The corpus genomes in `corpus.tsv` order, each read from
-/// `vectors/wild/<project_id>.hex`.
+/// The version of the small robots the 3D robots are built from. The 3D
+/// stage draws only this version, so the corpus rows of any later version
+/// describe 2D drawings the 3D robots never show.
+const CORPUS_VERSION: u32 = 1;
+
+/// The corpus genomes of the version 1 rows, in `corpus.tsv` order, each
+/// read from `vectors/wild/<project_id>.hex`.
 pub fn corpus() -> Vec<Genome> {
     let list = vectors().join("small-robots/corpus.tsv");
     let text = fs::read_to_string(&list).unwrap_or_else(|e| panic!("read {}: {e}", list.display()));
     text.lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .filter(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let [_id, _moods, version] = fields[..] else {
+                panic!("a corpus row is not project_id, moods and version: {line:?}")
+            };
+            let version: u32 = version
+                .parse()
+                .unwrap_or_else(|e| panic!("a corpus row's version {version:?}: {e}"));
+            version == CORPUS_VERSION
+        })
         .map(|line| {
             let id = line
                 .split('\t')

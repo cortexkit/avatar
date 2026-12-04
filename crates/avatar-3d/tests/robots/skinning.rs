@@ -174,8 +174,8 @@ fn the_stage_camera_is_the_three_quarter_view() {
     assert!(close(d.map(|v| v / l), [s11 * c12, s12, c11 * c12]));
 }
 
-/// The stage camera of the first corpus genome, wild-port-0005 in
-/// `vectors/small-robots/corpus.tsv`.
+/// The stage camera of the first corpus genome, wild-port-0005, the first
+/// version 1 row of `vectors/small-robots/corpus.tsv`.
 const PINNED_EYE: V3 = [1.8849265912048008, 3.4131230571087903, 9.78639321055582];
 const PINNED_TARGET: V3 = [-0.017355546406308653, 1.2940272057890838, 0.0];
 
