@@ -601,6 +601,12 @@ const FLIP_SUFFIX: &str = "-flip";
 /// in: today's colours when it is 0, the TOG colours when it is 1.
 const SCHEME_BIT_BYTE: usize = 16_002;
 
+/// Whether wild version 4 draws a genome in the TOG colours: bit 0 of
+/// [`SCHEME_BIT_BYTE`] is 1. When it is 0, version 4 draws today's colours.
+pub(super) fn picks_tog_colours(genome: &[u8]) -> bool {
+    genome[SCHEME_BIT_BYTE] & 1 == 1
+}
+
 /// The committed genome of a corpus id. A plain id names the genome the
 /// registered seat derivation gives it. An id `<id>-flip` names a derived
 /// genome: the registered derivation of `<id>` with bit 0 of byte 16,002

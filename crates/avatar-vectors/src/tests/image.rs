@@ -23,7 +23,9 @@ use avatar::{
 use avatar_raster::rasterize_tree;
 use serde::Serialize;
 
-use super::wild::{frozen_vectors, genome_path, parse_corpus, read_genome, WildVector};
+use super::wild::{
+    frozen_vectors, genome_path, parse_corpus, picks_tog_colours, read_genome, WildVector,
+};
 use super::*;
 
 const IMAGE_DIRECTORY: &str = "image";
@@ -51,7 +53,8 @@ const NEWER_TYPES: [&str; 6] = [
 /// The newer types whose reference draws a ground shadow under the creature.
 /// Pixel critters and drawn heads draw none.
 const GROUND_SHADOW_TYPES: [&str; 4] = [WILD_PLUS, SPROUTS, KNITTED_TOYS, SMALL_ROBOTS];
-/// Version 1 is the only version of each newer type.
+/// The version of each newer type whose corpus rows all get images, and
+/// whose options genome gets every combination of options.
 const NEWER_TYPE_VERSION: u32 = 1;
 /// The corpus genome each newer type draws under every combination of
 /// options. It is the corpus row whose trees are committed in every mood.
@@ -111,8 +114,9 @@ impl Cell {
     }
 
     /// A newer type's neutral image of one genome from its corpus, minted
-    /// from the type's own golden tree. The genome is the wild genome the
-    /// corpus row names.
+    /// from the type's own golden tree at the row's version. The genome is
+    /// the wild genome the corpus row names. The type's trees are named as
+    /// wild's are: no version infix at version 1, `__v<N>__` after it.
     fn newer_type(avatar_type: &'static str, row: &WildVector, options: ImageOptions) -> Self {
         let mood = Mood::Neutral;
         Self {
@@ -124,10 +128,9 @@ impl Cell {
             options,
             genome_hex: relative_to_corpus(&genome_path(&row.project_id)),
             tree: format!(
-                "{}/tree/{}__{}.json",
+                "{}/tree/{}",
                 stem(avatar_type),
-                row.project_id,
-                mood_name(mood)
+                row.tree_name(mood_name(mood))
             ),
         }
     }
@@ -307,20 +310,19 @@ fn matrix() -> Vec<Cell> {
     });
 
     // Each newer type: its twelve corpus genomes at version 1, neutral, then
-    // one of them in neutral under every combination of options.
+    // one of them in neutral under every combination of options. Rows at a
+    // later version are left out here.
     for avatar_type in NEWER_TYPES {
-        let rows = newer_type_corpus(avatar_type);
+        let rows = newer_type_corpus(avatar_type)
+            .into_iter()
+            .filter(|row| row.version == NEWER_TYPE_VERSION)
+            .collect::<Vec<_>>();
         assert_eq!(
             rows.len(),
             12,
-            "the {avatar_type} corpus has twelve genomes"
+            "the {avatar_type} corpus has twelve genomes at version {NEWER_TYPE_VERSION}"
         );
         for row in &rows {
-            assert_eq!(
-                row.version, NEWER_TYPE_VERSION,
-                "{avatar_type} {}: corpus version",
-                row.project_id
-            );
             assert!(row.moods.iter().any(|mood| mood == "neutral"));
             cells.push(Cell::newer_type(avatar_type, row, default));
         }
@@ -331,6 +333,24 @@ fn matrix() -> Vec<Cell> {
         for options in every_option_combination() {
             cells.push(Cell::newer_type(avatar_type, options_row, options));
         }
+    }
+
+    // Wild version 4, appended after every earlier cell: neutral, at one
+    // size, for each of its corpus genomes whose committed bytes pick the
+    // TOG colours. A genome that picks today's colours draws version 3's
+    // tree at version 4, so it needs no image of its own.
+    let version_4 = corpus
+        .iter()
+        .filter(|row| row.version == 4 && picks_tog_colours(&read_genome(&row.project_id)))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        version_4.len(),
+        12,
+        "twelve wild genomes at version 4 pick the TOG colours"
+    );
+    for row in version_4 {
+        assert!(row.moods.iter().any(|mood| mood == "neutral"));
+        cells.push(Cell::wild(row, Mood::Neutral, CASE_SIZE_PX, default));
     }
 
     // A key listed twice, such as version 2 neutral with the default
@@ -575,10 +595,11 @@ fn image_manifest_lists_the_matrix_and_the_directory_holds_exactly_it() {
     let cells = matrix();
     // Wild: 12 genomes at 3 sizes, 7 moods, 3 more option combinations, and
     // one genome at versions 2 and 3; then 1 classic; then for each newer
-    // type 12 genomes and 3 more option combinations.
+    // type 12 genomes and 3 more option combinations; then 12 wild genomes
+    // at version 4.
     assert_eq!(
         cells.len(),
-        36 + 7 + 3 + 2 + 1 + NEWER_TYPES.len() * (12 + 3)
+        36 + 7 + 3 + 2 + 1 + NEWER_TYPES.len() * (12 + 3) + 12
     );
     let keys = cells
         .iter()
@@ -611,6 +632,99 @@ fn image_manifest_lists_the_matrix_and_the_directory_holds_exactly_it() {
                 cell.label()
             );
         }
+    }
+}
+
+/// The file names of the images the manifest listed before wild version 4's
+/// images were added. The file's header says how a name spells out its key.
+const IMAGE_FILES_BEFORE_WILD_VERSION_4: &str =
+    include_str!("image_files_before_wild_version_4.txt");
+
+/// The key and file of one entry in the committed image manifest. Its other
+/// fields are not read.
+#[derive(Deserialize)]
+struct CommittedEntry {
+    #[serde(rename = "type")]
+    avatar_type: String,
+    genome: String,
+    version: u32,
+    mood: String,
+    size_px: u32,
+    ground_shadow: String,
+    alpha: String,
+    file: String,
+}
+
+#[derive(Deserialize)]
+struct CommittedManifest {
+    entries: Vec<CommittedEntry>,
+}
+
+/// Adding images never drops or changes an earlier one. Every image the
+/// manifest listed before wild version 4's images were added is still
+/// listed under the key its file name spells out, and its file is still in
+/// `vectors/image`.
+#[test]
+fn every_image_listed_before_wild_version_4_keeps_its_key_and_file() {
+    if update_golden_enabled() {
+        return;
+    }
+    let bytes = fs::read(image_manifest_path()).expect("read vectors/image/manifest.json");
+    let manifest: CommittedManifest =
+        serde_json::from_slice(&bytes).expect("parse vectors/image/manifest.json");
+    let earlier = IMAGE_FILES_BEFORE_WILD_VERSION_4
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        earlier.len(),
+        139,
+        "the manifest listed 139 images before wild version 4's"
+    );
+    for file in earlier {
+        let entry = manifest
+            .entries
+            .iter()
+            .find(|entry| entry.file == file)
+            .unwrap_or_else(|| panic!("vectors/image/manifest.json no longer lists {file}"));
+        let fields = file
+            .strip_suffix(".png")
+            .unwrap_or_else(|| panic!("{file} is not a PNG name"))
+            .split("__")
+            .collect::<Vec<_>>();
+        let [stem, genome, version, mood, size_px, ground_shadow, alpha] = fields[..] else {
+            panic!("{file} does not spell out a manifest key")
+        };
+        let number = |field: Option<&str>| -> u32 {
+            field
+                .and_then(|digits| digits.parse().ok())
+                .unwrap_or_else(|| panic!("{file} does not spell out a manifest key"))
+        };
+        assert_eq!(
+            (
+                entry.avatar_type.clone(),
+                entry.genome.as_str(),
+                entry.version,
+                entry.mood.as_str(),
+                entry.size_px,
+                entry.ground_shadow.as_str(),
+                entry.alpha.as_str(),
+            ),
+            (
+                format!("creature.{stem}"),
+                genome,
+                number(version.strip_prefix('v')),
+                mood,
+                number(size_px.strip_suffix("px")),
+                ground_shadow,
+                alpha,
+            ),
+            "vectors/image/manifest.json lists {file} under another key"
+        );
+        assert!(
+            image_root().join(file).is_file(),
+            "vectors/{IMAGE_DIRECTORY}/{file} is missing"
+        );
     }
 }
 
