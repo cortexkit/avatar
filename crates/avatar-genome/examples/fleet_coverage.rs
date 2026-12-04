@@ -172,8 +172,35 @@ fn covered(genomes: &[Genome]) -> Vec<(&'static str, BTreeSet<i64>)> {
     axes
 }
 
+/// What `--help` prints: the usage and every option, one per line.
+const HELP: &str = "\
+usage: fleet_coverage <genome-manifest.json> [--mint-cover]
+       fleet_coverage --population [N]
+
+arguments:
+  <genome-manifest.json>  a genome manifest from avatar-export --mint-genomes, or any array of records with avatar_genome
+options:
+  --mint-cover            when the fleet reaches values the corpus misses, write covering vectors into vectors/dna/
+  --population [N]        measure N derived genomes instead of a manifest (default 1000)
+  -h, --help              print this help and exit
+";
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // Help wins wherever it appears; any other option is refused by name
+    // rather than ignored.
+    if args.iter().skip(1).any(|a| a == "--help" || a == "-h") {
+        print!("{HELP}");
+        return;
+    }
+    if let Some(unknown) = args
+        .iter()
+        .skip(1)
+        .find(|a| a.starts_with('-') && !matches!(a.as_str(), "--population" | "--mint-cover"))
+    {
+        eprint!("fleet_coverage: unknown option {unknown}\n\n{HELP}");
+        std::process::exit(2);
+    }
 
     // A synthetic population stands in for the fleet when no manifest is
     // at hand. Fleet genomes are blake3 output over opaque ids, so uniform

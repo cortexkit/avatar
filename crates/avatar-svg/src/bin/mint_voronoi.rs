@@ -78,10 +78,7 @@ fn parse_args(args: &[OsString]) -> Result<Command, String> {
     match args {
         [source] => Ok(Command::Mint(PathBuf::from(source))),
         [] => Err("missing the path to voronoiPatterns.ts".to_owned()),
-        [_, extra, ..] => Err(format!(
-            "unexpected argument {:?}",
-            extra.to_string_lossy()
-        )),
+        [_, extra, ..] => Err(format!("unexpected argument {:?}", extra.to_string_lossy())),
     }
 }
 
@@ -182,9 +179,8 @@ mod tests {
 
     #[test]
     fn help_wins_anywhere_and_unknown_options_are_named() {
-        let parse = |words: &[&str]| {
-            parse_args(&words.iter().map(OsString::from).collect::<Vec<_>>())
-        };
+        let parse =
+            |words: &[&str]| parse_args(&words.iter().map(OsString::from).collect::<Vec<_>>());
         assert_eq!(parse(&["--help"]), Ok(Command::Help));
         assert_eq!(parse(&["-h"]), Ok(Command::Help));
         assert_eq!(parse(&["voronoiPatterns.ts", "-h"]), Ok(Command::Help));
@@ -198,8 +194,6 @@ mod tests {
             .unwrap_err()
             .contains("\"--bogus\""));
         assert!(parse(&[]).is_err());
-        assert!(parse(&["a.ts", "b.ts"])
-            .unwrap_err()
-            .contains("\"b.ts\""));
+        assert!(parse(&["a.ts", "b.ts"]).unwrap_err().contains("\"b.ts\""));
     }
 }

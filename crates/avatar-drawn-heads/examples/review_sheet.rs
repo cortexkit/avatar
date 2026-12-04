@@ -39,6 +39,17 @@ fn fail(message: &str) -> ! {
     process::exit(2)
 }
 
+/// What `--help` prints: the usage and every option, one per line.
+const HELP: &str = "\
+usage: review_sheet --manifest BASE --out SHEET.png [--px PX]
+
+options:
+  --manifest BASE  the fidelity base manifest holding the genomes
+  --out SHEET.png  where to write the sheet
+  --px PX          each tile's edge in pixels (default 200)
+  -h, --help       print this help and exit
+";
+
 fn genome_of(hex: &str) -> [u8; GENOME_LEN] {
     let mut out = [0u8; GENOME_LEN];
     for (i, byte) in out.iter_mut().enumerate() {
@@ -50,10 +61,20 @@ fn genome_of(hex: &str) -> [u8; GENOME_LEN] {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Help wins wherever it appears, even where a flag expects its value.
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print!("{HELP}");
+        return;
+    }
     let mut manifest = None;
     let mut out = None;
     let mut px: usize = 200;
     for pair in args.chunks(2) {
+        // Checked before its value, so an unknown flag at the end is named as
+        // unknown rather than as missing its value.
+        if !matches!(pair[0].as_str(), "--manifest" | "--out" | "--px") {
+            fail(&format!("unknown flag {}", pair[0]));
+        }
         let [flag, value] = pair else {
             fail("every flag needs a value")
         };
@@ -61,7 +82,7 @@ fn main() {
             "--manifest" => manifest = Some(PathBuf::from(value)),
             "--out" => out = Some(PathBuf::from(value)),
             "--px" => px = value.parse().unwrap_or_else(|_| fail("--px is a number")),
-            other => fail(&format!("unknown flag {other}")),
+            _ => unreachable!("the flag was checked above"),
         }
     }
     let manifest = manifest.unwrap_or_else(|| fail("--manifest is required"));

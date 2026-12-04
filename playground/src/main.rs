@@ -262,8 +262,57 @@ fn run_fixtures(start_seed: u64, count: usize, out_dir: &std::path::Path) {
     }
 }
 
+/// What `--help` prints: the usage and every mode, one per line.
+const HELP: &str = "\
+usage: grid [MODE]
+
+With no mode, writes the grid 10 sheets: grid10.svg, grid10-moods.svg and grid10-strip.svg.
+
+modes:
+  --fixtures START COUNT DIR  write render-tree JSON for COUNT seeds from START into DIR, the first in every mood
+  --fit [START] [COUNT]       measure what curve fitting would save on real contours (default 5000 8)
+  --check [N]                 check face placement against the body outline over N seeds (default 200)
+  --dna                       report the genome bytes the decoder consumes per creature
+  --domspread [START] [N]     draw the same seeds at pinned and at decoded domestication (default 5000 12)
+  --review [START] [N]        a contact sheet at 400 px cells (default 5000 40)
+  --bench [SEED] [COUNT]      measure the cost of building render trees (default 5000 30)
+  --probe [SEED]              one line of derived geometry for a seed, to compare with the browser lab (default 4000)
+  --icons [START] [N]         a legibility strip at 28, 36 and 48 px (default 5000 12)
+  --moods [SEED ...]          up to 5 seeds in all 7 moods (default 5000 5003 5009 5011)
+  --inspect [SEED]            the outline and face placement of one seed (default 4000)
+  -h, --help                  print this help and exit
+";
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // Help wins wherever it appears; any other option is refused by name
+    // rather than ignored. Mode values are numbers or a directory, so only
+    // arguments starting with '-' are checked.
+    if args.iter().skip(1).any(|a| a == "--help" || a == "-h") {
+        print!("{HELP}");
+        return;
+    }
+    const MODES: [&str; 11] = [
+        "--fixtures",
+        "--fit",
+        "--check",
+        "--dna",
+        "--domspread",
+        "--review",
+        "--bench",
+        "--probe",
+        "--icons",
+        "--moods",
+        "--inspect",
+    ];
+    if let Some(unknown) = args
+        .iter()
+        .skip(1)
+        .find(|a| a.starts_with('-') && !MODES.contains(&a.as_str()))
+    {
+        eprint!("grid: unknown option {unknown}\n\n{HELP}");
+        std::process::exit(2);
+    }
     if let Some(i) = args.iter().position(|argument| argument == "--fixtures") {
         let usage = "--fixtures <start-seed> <count> <out-dir>";
         let start_seed = args

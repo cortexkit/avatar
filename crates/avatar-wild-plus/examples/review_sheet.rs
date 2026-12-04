@@ -33,6 +33,17 @@ const MOODS: [Mood; 7] = [
     Mood::Sleepy,
 ];
 const COLUMNS: usize = 8;
+/// What `--help` prints: the usage and every option, one per line.
+const HELP: &str = "\
+usage: review_sheet --manifest FILE --out PNG [--tile PX] [--mood-genomes NAME,NAME,...]
+
+options:
+  --manifest FILE               the fidelity base manifest holding the genomes
+  --out PNG                     where to write the sheet
+  --tile PX                     each tile's edge in pixels (default 256)
+  --mood-genomes NAME,NAME,...  the genomes drawn in every mood (default fleet-00,fleet-01,fleet-02,random-00,random-01,random-02)
+  -h, --help                    print this help and exit
+";
 
 fn genome(hex: &str) -> Result<[u8; GENOME_LEN], String> {
     if hex.len() != 2 * GENOME_LEN || !hex.is_ascii() {
@@ -210,6 +221,14 @@ fn run() -> Result<String, String> {
 }
 
 fn main() -> ExitCode {
+    // Help wins wherever it appears, even where a flag expects its value.
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--help" || arg == "-h")
+    {
+        print!("{HELP}");
+        return ExitCode::SUCCESS;
+    }
     match run() {
         Ok(summary) => {
             println!("{summary}");

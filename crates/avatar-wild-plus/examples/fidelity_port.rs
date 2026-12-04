@@ -22,6 +22,17 @@ use avatar_wild_plus::{
 };
 use serde_json::{json, Map, Value};
 
+/// What `--help` prints: the usage and every option, one per line.
+const HELP: &str = "\
+usage: fidelity_port --manifest FILE --out DIR [--size PX]
+
+options:
+  --manifest FILE  the fidelity case manifest
+  --out DIR        where to write each case's .svg and .choices.json
+  --size PX        the size the drawing is shown at; this type draws the same tree at every size
+  -h, --help       print this help and exit
+";
+
 /// The notes the body builder writes for each plan, by plan index. Plan 0,
 /// the blob, writes none.
 fn body_notes(plan: usize) -> Vec<String> {
@@ -272,6 +283,14 @@ fn run() -> Result<usize, String> {
 }
 
 fn main() -> ExitCode {
+    // Help wins wherever it appears, even where a flag expects its value.
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--help" || arg == "-h")
+    {
+        print!("{HELP}");
+        return ExitCode::SUCCESS;
+    }
     match run() {
         Ok(n) => {
             println!("wrote {n} cases");

@@ -21,6 +21,13 @@ use avatar_svg::{serialize_tree, Mood};
 use serde_json::{json, Map, Value};
 
 const USAGE: &str = "usage: fidelity_port --manifest FILE --out DIR [--size PX]";
+/// What `--help` prints after the usage: every option, one per line.
+const OPTIONS: &str = "\
+options:
+  --manifest FILE  the fidelity case manifest
+  --out DIR        where to write each case's .svg and .choices.json
+  --size PX        draw each toy for this many pixels, 1 to 2048 (default 256)
+  -h, --help       print this help and exit";
 
 fn mood(name: &str) -> Option<Mood> {
     Some(match name {
@@ -183,6 +190,14 @@ fn run() -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    // Help wins wherever it appears, even where a flag expects its value.
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--help" || arg == "-h")
+    {
+        println!("{USAGE}\n\n{OPTIONS}");
+        return ExitCode::SUCCESS;
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {

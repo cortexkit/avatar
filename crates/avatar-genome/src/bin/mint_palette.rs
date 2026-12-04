@@ -101,10 +101,7 @@ fn parse_args(args: &[OsString]) -> Result<Command, String> {
     match args {
         [source] => Ok(Command::Mint(PathBuf::from(source))),
         [] => Err("missing the path to svgConfig.json".to_owned()),
-        [_, extra, ..] => Err(format!(
-            "unexpected argument {:?}",
-            extra.to_string_lossy()
-        )),
+        [_, extra, ..] => Err(format!("unexpected argument {:?}", extra.to_string_lossy())),
     }
 }
 
@@ -186,9 +183,8 @@ mod tests {
 
     #[test]
     fn help_wins_anywhere_and_unknown_options_are_named() {
-        let parse = |words: &[&str]| {
-            parse_args(&words.iter().map(OsString::from).collect::<Vec<_>>())
-        };
+        let parse =
+            |words: &[&str]| parse_args(&words.iter().map(OsString::from).collect::<Vec<_>>());
         assert_eq!(parse(&["--help"]), Ok(Command::Help));
         assert_eq!(parse(&["-h"]), Ok(Command::Help));
         assert_eq!(parse(&["svgConfig.json", "-h"]), Ok(Command::Help));
