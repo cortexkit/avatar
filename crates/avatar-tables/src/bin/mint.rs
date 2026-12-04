@@ -16,21 +16,60 @@ const EASING_SAMPLES: usize = 256;
 const Q30_ONE: u64 = 1 << 30;
 const Q32_ONE: u64 = 1 << 32;
 
+const USAGE: &str = "\
+usage: mint [--check]
+       mint --help
+
+Regenerates src/generated/tables.rs, the committed numeric tables.
+
+options:
+  --check     write nothing; exit 1 unless the committed file is what the mint produces
+  -h, --help  print this help and exit
+";
+
+/// What the command line asks for.
+#[derive(Debug, PartialEq)]
+enum Mode {
+    Write,
+    Check,
+    Help,
+}
+
+/// Reads the command line. Help wins wherever it appears, and any argument
+/// other than a single `--check` is refused by name.
+fn parse_args(args: &[String]) -> Result<Mode, String> {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        return Ok(Mode::Help);
+    }
+    match args {
+        [] => Ok(Mode::Write),
+        [flag] if flag == "--check" => Ok(Mode::Check),
+        _ => Err(match args.iter().find(|arg| *arg != "--check") {
+            Some(unknown) => format!("unknown option {unknown:?}"),
+            None => "--check passed more than once".to_owned(),
+        }),
+    }
+}
+
 fn main() {
-    let output = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/generated/tables.rs");
-    let source = mint_source();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.as_slice() {
-        [] => {
-            fs::write(&output, source).expect("write generated table source");
+    let mode = parse_args(&args).unwrap_or_else(|error| {
+        eprint!("mint: {error}\n\n{USAGE}");
+        std::process::exit(2);
+    });
+    let output = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/generated/tables.rs");
+    match mode {
+        Mode::Help => print!("{USAGE}"),
+        Mode::Write => {
+            fs::write(&output, mint_source()).expect("write generated table source");
             println!("wrote {}", output.display());
         }
         // The repository gate checks without writing: its build-server jobs
         // cannot change tracked files, and a check should leave the tree it
         // inspects untouched.
-        [flag] if flag == "--check" => {
+        Mode::Check => {
             let committed = fs::read_to_string(&output).expect("read generated table source");
-            if committed != source {
+            if committed != mint_source() {
                 eprintln!(
                     "{} differs from what the mint produces; regenerate it with \
                      `cargo run -p cortexkit-avatar-tables --bin mint` and commit the result",
@@ -39,10 +78,6 @@ fn main() {
                 std::process::exit(1);
             }
             println!("{} matches the mint", output.display());
-        }
-        _ => {
-            eprintln!("usage: mint [--check]");
-            std::process::exit(2);
         }
     }
 }
@@ -122,4 +157,26 @@ fn write_table<T: Display>(source: &mut String, name: &str, type_name: &str, val
         writeln!(source).unwrap();
     }
     writeln!(source, "];").unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn help_wins_anywhere_and_unknown_options_are_named() {
+        let parse =
+            |words: &[&str]| parse_args(&words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>());
+        assert_eq!(parse(&[]), Ok(Mode::Write));
+        assert_eq!(parse(&["--check"]), Ok(Mode::Check));
+        assert_eq!(parse(&["--help"]), Ok(Mode::Help));
+        assert_eq!(parse(&["-h"]), Ok(Mode::Help));
+        assert_eq!(parse(&["--check", "-h"]), Ok(Mode::Help));
+        assert_eq!(parse(&["--bogus", "--help"]), Ok(Mode::Help));
+        assert!(parse(&["--bogus"]).unwrap_err().contains("\"--bogus\""));
+        assert!(parse(&["--check", "--bogus"])
+            .unwrap_err()
+            .contains("\"--bogus\""));
+        assert!(parse(&["--check", "--check"]).is_err());
+    }
 }
