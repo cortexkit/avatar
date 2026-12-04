@@ -1,6 +1,7 @@
 //! The face: where the eyes and the mouth go, and how each mood draws them.
 
 use avatar_svg::Mood;
+use std::collections::BTreeMap;
 
 use crate::compose::Comp;
 use crate::genes::{
@@ -1204,6 +1205,57 @@ pub(crate) fn mouth_cells(
     out
 }
 
+/// An open mouth's `cells` opened `rows` rows deeper, for talking: its
+/// bottom row (the tongue, or a beak's lower edge) moves `rows` rows down,
+/// and the rows it leaves are the inside of the mouth, as wide as the row
+/// above the bottom one. A shape of one row keeps it and grows below it.
+fn deepen(cells: Vec<(i32, i32, Role)>, rows: i32) -> Vec<(i32, i32, Role)> {
+    let Some(bottom) = cells.iter().map(|c| c.1).max() else {
+        return cells;
+    };
+    let (above, first) = if bottom > 0 {
+        (bottom - 1, bottom)
+    } else {
+        (0, 1)
+    };
+    let mut across: Vec<i32> = cells.iter().filter(|c| c.1 == above).map(|c| c.0).collect();
+    across.sort_unstable();
+    across.dedup();
+    let mut out: Vec<(i32, i32, Role)> = cells
+        .into_iter()
+        .map(|(x, y, role)| {
+            if bottom > 0 && y == bottom {
+                (x, y + rows, role)
+            } else {
+                (x, y, role)
+            }
+        })
+        .collect();
+    for y in first..first + rows {
+        out.extend(across.iter().map(|&x| (x, y, Role::MouthIn)));
+    }
+    out
+}
+
+/// A mouth's `cells` (centred between the columns -1 and 0) made `out`
+/// cells wider on each side: each half moves out, and the two middle
+/// columns repeat across the gap.
+fn widen(cells: Vec<(i32, i32, Role)>, out: i32) -> Vec<(i32, i32, Role)> {
+    if out == 0 {
+        return cells;
+    }
+    let mut wide = Vec::with_capacity(cells.len());
+    for (x, y, role) in cells {
+        wide.push((if x < 0 { x - out } else { x + out }, y, role));
+        if x == -1 {
+            wide.extend((-out..0).map(|gx| (gx, y, role)));
+        } else if x == 0 {
+            wide.extend((0..out).map(|gx| (gx, y, role)));
+        }
+    }
+    wide
+}
+
 /// A brow over one eye, before the pair is checked.
 struct BrowCells {
     name: String,
@@ -1233,9 +1285,28 @@ fn role_colour(cell: u8) -> u8 {
     }
 }
 
+/// What a face drawing adds to what its mood asks for. The sprite draws
+/// the default; the grid view's face layers draw the others.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct FaceDraw {
+    /// Every eye the mood draws open is drawn shut as the sleepy mood shuts
+    /// it, in the box the open eye is drawn in. Eyes the mood already shuts
+    /// stay as they are.
+    pub(crate) blink: bool,
+    /// The talking step: 0 draws the mood's own mouth. Each step opens the
+    /// mouth's open shape a row deeper ([`deepen`]), or a cell wider on
+    /// each side ([`widen`]) where the deeper row would not show on the
+    /// head's skin.
+    pub(crate) talk: u8,
+    /// The face is the neutral sprite's finished face, whose dark eyes have
+    /// already taken their final width, so they are not narrowed again.
+    pub(crate) settled: bool,
+}
+
 /// Draws the face of this mood over the composed body: eyes, lids, brows,
-/// cheeks, nose and mouth, and a tear.
-pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp) {
+/// cheeks, nose and mouth, and a tear. `how` says whether the eyes blink
+/// and how far the mouth opens for talking.
+pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
     let g = ctx.g;
     let f = &g.face;
     let t = &g.temper;
@@ -1275,7 +1346,7 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp) {
             });
         }
     };
-    if ctx.mood == Mood::Neutral {
+    if ctx.mood == Mood::Neutral && !how.settled {
         narrow_dark_eyes(ctx, &on_skin);
     }
     let face = ctx.f.clone();
@@ -1575,7 +1646,11 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp) {
         }
         // ---- lids ----
         let lid_name = format!("lid{sfx}");
-        if let Some(shut) = spec.shut {
+        // A blink shuts an open eye where it stands, as sleep shuts it.
+        let shut = spec
+            .shut
+            .or(if how.blink { Some(Shut::Sleep) } else { None });
+        if let Some(shut) = shut {
             for j in 0..h {
                 for i in 0..w {
                     if grid[j as usize][i as usize] != EMPTY {
@@ -1845,12 +1920,42 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp) {
     } else {
         spec.mouth
     };
+    // A talking mouth takes its open shape: the mood's own when it is open,
+    // the open mouth of its kind otherwise.
+    let form = if how.talk > 0 && !matches!(form, Form::Open | Form::O) {
+        Form::Open
+    } else {
+        form
+    };
     let wide = if near && matches!(form, Form::Open | Form::Grit | Form::O) {
         m.w.min(4)
     } else {
         m.w
     };
     let mut cells = mouth_cells(m.kind, form, wide, t.side, snaggle);
+    if how.talk > 0 {
+        // Each talking step opens the mouth a row deeper; where that row
+        // would not show on the head's skin, a cell wider on each side.
+        // What shows is compared cell by cell, the last cell drawn at a
+        // place being the one seen.
+        let shown = |cells: &[(i32, i32, Role)]| -> BTreeMap<(i32, i32), Role> {
+            cells
+                .iter()
+                .filter(|&&(dx, dy, _)| on_skin(AX + dx + m.dx, m.y + dy))
+                .map(|&(dx, dy, role)| ((dx, dy), role))
+                .collect()
+        };
+        let open = |down: i32, out: i32| widen(deepen(cells.clone(), down), out);
+        let (mut down, mut out) = (0, 0);
+        for _ in 0..how.talk {
+            if shown(&open(down + 1, out)) != shown(&open(down, out)) {
+                down += 1;
+            } else {
+                out += 1;
+            }
+        }
+        cells = open(down, out);
+    }
     // A blep: the tip of the tongue shows under a mouth at rest.
     if f.quirk == Quirk::Blep
         && form == Form::Rest
