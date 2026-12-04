@@ -14,7 +14,8 @@
 //! - `wild-faces-<creature>`: [`FACE_CREATURES`] in the seven moods, then
 //!   neutral blinking, at [`BIG`] px;
 //! - `wild-talking`: the first three probe creatures with a talking mouth,
-//!   with the mouth closed, half and fully open (2D talking steps 2 and 3),
+//!   with the mouth closed, half and fully open (the 2D face layer's
+//!   talking steps 2 and 3; step 1 is too small to read at stage size),
 //!   at [`BIG`] px;
 //! - `wild-forehead`: [`FOREHEAD_CREATURES`] from the side and the
 //!   three-quarter view, at [`BIG`] px;
@@ -88,7 +89,7 @@ const EXCEPTIONS: [&str; 23] = [
 ];
 
 /// The corpus genomes of the rows at versions 1 to 3, each once, with
-/// their ids, as the Wild pins read them.
+/// their ids, read from `vectors/wild/corpus.tsv`.
 fn corpus() -> Vec<(String, Box<[u8; GENOME_LEN]>)> {
     let vectors = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors");
     let text = fs::read_to_string(vectors.join("wild/corpus.tsv")).expect("read the Wild corpus");

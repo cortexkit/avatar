@@ -15,7 +15,8 @@
 //! viewer, becomes the model point `SCALE · (x − 120, cut − y, z)`
 //! ([`to_model`]), where `cut` is the canvas y of the ground cut
 //! ([`ground_cut`]) and 120 the mirror axis. [`SCALE`] was chosen so the
-//! median rest height of the Wild corpus creatures is within 5% of the
+//! median rest height of the Wild corpus creatures
+//! (`vectors/wild/corpus.tsv`) is within 5% of the
 //! median of the robots the same genomes build. Every part's projection
 //! coordinates are canvas units, y down, so the 2D drawings lie on the
 //! body exactly where they lie on the canvas.

@@ -7,8 +7,9 @@ use avatar_3d::wild::{self, Depth, AXIS};
 use crate::support::{cases, layout, model};
 
 /// The cases whose body breaks the smoothness rules, each with how many of
-/// its triangles break them, which it may not exceed. They await the
-/// head's visual review.
+/// its triangles break them, which it may not exceed.
+/// They await a visual check of these creatures on the Wild review sheets
+/// (`review_sheets --wild` in `avatar-3d-wgpu`).
 const BODY_EXCEPTIONS: &[(&str, usize)] = &[
     ("corpus/wild-port-0031", 32),
     ("corpus/wild-port-0077", 34),

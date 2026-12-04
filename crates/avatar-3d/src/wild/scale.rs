@@ -5,7 +5,8 @@
 //!
 //! The body's height field makes a strip deeper, for its width, than a
 //! round body of the same depth setting, so a welded limb comes out deeper
-//! front to back than it is wide: up to about twice as deep on the corpus.
+//! front to back than it is wide: up to about twice as deep over the Wild
+//! corpus (`vectors/wild/corpus.tsv`) and probe genomes 0 to 63.
 //! For each welded limb whose spine leaves the trunk, the scale takes the
 //! smallest factor that brings the field's depth front to back down to
 //! [`TARGET`] times the limb's full width at the spine points of the
@@ -61,7 +62,8 @@ pub const SIDE_IN: f64 = 1.5;
 pub const SIDE_OUT: f64 = 2.5;
 
 /// The smallest factor a welded limb's depth is scaled by: the field makes
-/// a limb at most about twice as deep as wide on the corpus, which needs
+/// a limb at most about twice as deep as wide over the Wild corpus and probe
+/// genomes, which needs
 /// about 0.48, and a stronger squeeze would fold the surface where the
 /// limb meets the trunk.
 pub const LEAST_FACTOR: f64 = 0.4;

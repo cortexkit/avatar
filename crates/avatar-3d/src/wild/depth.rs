@@ -74,10 +74,17 @@ mod tests {
             (low.front, low.back, low.thickness, low.lean, low.gloss),
             (0.78, 0.84, 0.62, -0.05, 0.0)
         );
-        assert_eq!(
-            (high.front, high.back, high.thickness, high.lean, high.gloss),
-            (0.98, 1.04, 1.0, 0.10, 1.0)
-        );
+        // The formula reaches each range's top to within rounding: 0.78 +
+        // 0.2 is not exactly 0.98 in binary floating point.
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-12;
+        let tops = [
+            (high.front, 0.98),
+            (high.back, 1.04),
+            (high.thickness, 1.0),
+            (high.lean, 0.10),
+            (high.gloss, 1.0),
+        ];
+        assert!(tops.iter().all(|(a, b)| near(*a, *b)), "{tops:?}");
         assert_eq!(low.tilts, [-28.0; 4]);
         assert_eq!(high.tilts, [14.0; 4]);
         assert_eq!(high.tilt(7), high.tilts[3]);

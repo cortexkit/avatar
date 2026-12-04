@@ -1,8 +1,7 @@
 //! The builder: the limbs' kinds, the bones, the skin weights, the anchors
 //! and the finished model.
 //!
-//! The rig follows the live-3D conventions' Wild adapter. Heights are
-//! measured as a fraction u of the creature's rest height H above the cut.
+//! Heights are measured as a fraction u of the creature's rest height H above the cut.
 //! The skin hands over from `root` (on the floor) to the trunk over the
 //! planted band, the bottom [`PLANT`] of H (at least [`PLANT_MIN`] canvas
 //! units, at most [`PLANT_MAX`] of H), so the base stays flat while the

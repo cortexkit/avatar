@@ -6,8 +6,9 @@ use crate::support::{self, cases, floor_of, layout, model};
 
 /// The cases with a face drawing whose ink lies less than [`INK`] on
 /// surface turned toward the viewer, each with the least share it measured,
-/// over its moods, openings and blink states, as its floor. They await the
-/// head's visual review.
+/// over its moods, openings and blink states, as its floor.
+/// They await a visual check of these creatures on the Wild review sheets
+/// (`review_sheets --wild` in `avatar-3d-wgpu`).
 const INK_EXCEPTIONS: &[(&str, f64)] = &[
     ("corpus/wild-port-0009", 0.8393),
     ("corpus/wild-port-0002", 0.8820),

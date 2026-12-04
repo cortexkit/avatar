@@ -9,7 +9,7 @@ use avatar_svg::wild::GENOME_LEN;
 use crate::motion::{Clip, Idle, MoodPose, Motion, MotionParams, REACTIONS, STATUS_LOOPS};
 
 /// Each reaction's length in seconds, in [`REACTIONS`] order: hello, ask,
-/// done, blocked and poke, as the conventions time them.
+/// done, blocked and poke.
 const REACTION_SECONDS: [f64; 5] = [1.55, 1.65, 1.3, 1.6, 1.0];
 
 /// Each status loop's period in seconds, in [`STATUS_LOOPS`] order.
