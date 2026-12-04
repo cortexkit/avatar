@@ -26,6 +26,7 @@ pub struct Fit {
 
 /// Everything one genome decodes to.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Creature {
     pub palette: Palette,
     pub head: Head,

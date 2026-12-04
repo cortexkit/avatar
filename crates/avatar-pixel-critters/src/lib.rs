@@ -86,6 +86,7 @@ pub const GRID_CELLS: u32 = grid::N as u32;
 
 /// A decoded creature: its genes and its colours.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Creature {
     pub genes: Genes,
     pub palette: Palette,

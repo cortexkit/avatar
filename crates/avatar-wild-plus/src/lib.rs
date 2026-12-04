@@ -70,6 +70,7 @@ pub use surface::SURFACES;
 /// The discrete choices one genome decodes to: what the creature is made
 /// of, before it is drawn in a mood.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Creature {
     /// The body plan, one of [`PLANS`].
     pub plan: &'static str,

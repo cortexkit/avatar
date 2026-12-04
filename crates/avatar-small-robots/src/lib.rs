@@ -89,6 +89,7 @@ pub const FULL_DETAIL_PX: u32 = 256;
 /// What a genome builds: the robot's discrete traits, named as the
 /// reference names them, and everything needed to draw it.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Creature {
     /// The assembly plan: `pod`, `chibi`, `neck` or `stack`.
     pub plan: &'static str,

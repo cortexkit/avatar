@@ -13,13 +13,13 @@ name = "avatar_3d"
 
 [dependencies]
 # Portable sine and cosine, so every platform builds the same vertices.
-avatar-svg = { version = "0.2.0", path = "../avatar-svg", package = "cortexkit-avatar-svg" }
+avatar-svg = { version = "0.3.0", path = "../avatar-svg", package = "cortexkit-avatar-svg" }
 # The 2D robot type: its layout view is the single source of every robot's
 # parts, proportions, colours and faces.
-avatar-small-robots = { version = "0.2.0", path = "../avatar-small-robots", package = "cortexkit-avatar-small-robots" }
+avatar-small-robots = { version = "0.3.0", path = "../avatar-small-robots", package = "cortexkit-avatar-small-robots" }
 # Draws the face and marks layers into RGBA8 textures, the same way 2D
 # images are drawn.
-avatar-raster = { version = "0.2.0", path = "../avatar-raster", package = "cortexkit-avatar-raster" }
+avatar-raster = { version = "0.3.0", path = "../avatar-raster", package = "cortexkit-avatar-raster" }
 
 [dev-dependencies]
 # Hashes each solid's canonical bytes for the pinned digests.
@@ -28,4 +28,4 @@ sha2 = "0.10"
 # its genomes.
 blake3 = "1.5"
 # The identity colour a Wild creature's body must match.
-avatar = { version = "0.2.1", path = "../avatar", package = "cortexkit-avatar" }
+avatar = { version = "0.3.0", path = "../avatar", package = "cortexkit-avatar" }

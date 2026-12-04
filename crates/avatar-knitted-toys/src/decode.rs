@@ -280,6 +280,7 @@ pub struct Temper {
 
 /// Every trait a toy's genome chooses.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Traits {
     pub tone: &'static str,
     pub hue_wild: f64,

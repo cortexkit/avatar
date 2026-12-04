@@ -116,6 +116,7 @@ pub struct Bears {
 /// The discrete traits a genome decodes to, named as the reference names
 /// them.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Sprout {
     /// The body kind, one of `bulb`, `seed`, `tuber`, `gourd`, `pumpkin`,
     /// `cone`, `column`, `taproot`, `pod`, `rosette`, `berry` and `bush`.

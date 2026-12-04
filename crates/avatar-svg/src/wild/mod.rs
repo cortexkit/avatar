@@ -118,6 +118,7 @@ pub fn render_tree(
     }
 }
 /// Everything one genome decodes to on the full pipeline.
+#[non_exhaustive]
 pub struct Creature {
     pub wb: wild::WildBody,
     pub exts: Vec<wild::Extremity>,
