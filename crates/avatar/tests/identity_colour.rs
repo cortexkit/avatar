@@ -20,8 +20,8 @@ const CLASSIC_GENOME_BYTES: usize = 1_024;
 
 /// Every type and version that reads the 16,384-byte genome wild reads and
 /// draws it in today's colours, whatever byte 16,002 holds. Wild version 4,
-/// and wild-plus, sprouts and pixel critters at version 2, let bit 0 of that
-/// byte pick their colours, so they have tests of their own.
+/// and wild-plus, sprouts, pixel critters and knitted toys at version 2, let
+/// bit 0 of that byte pick their colours, so they have tests of their own.
 const WILD_GENOME_ROWS: [(&str, u32); 9] = [
     (WILD, 1),
     (WILD, 2),
@@ -398,6 +398,45 @@ fn pixel_critters_version_2_gives_wild_version_4s_colour() {
             );
             let version_1 =
                 identity_colour(&genome, PIXEL_CRITTERS, 1).expect("version 1 is known");
+            if bit == 0 {
+                assert_eq!(colour, version_1, "{label}");
+            } else {
+                tog_differs |= colour != version_1;
+            }
+        }
+    }
+    assert!(
+        tog_differs,
+        "the TOG colour differs from today's for some reference genome"
+    );
+}
+
+/// Knitted toys version 2 shares wild version 4's identity colour: wild's
+/// body colour in the colours bit 0 of byte 16,002 picks, whatever the other
+/// bits of bytes 16,000 to 16,002 hold.
+#[test]
+fn knitted_toys_version_2_gives_wild_version_4s_colour() {
+    let mut tog_differs = false;
+    for (name, genome) in wild_genomes() {
+        for bit in [0, 1] {
+            let genome = with_scheme_bit(&genome, bit);
+            let label = format!("{name} with bit 0 of byte 16,002 at {bit}");
+            let colour = identity_colour(&genome, WILD, 4).expect("wild version 4 is known");
+            assert_eq!(
+                identity_colour(&genome, KNITTED_TOYS, 2),
+                Ok(colour),
+                "{label}"
+            );
+            let mut changed = genome.clone();
+            changed[16_000] ^= 0xff;
+            changed[16_001] ^= 0xff;
+            changed[16_002] ^= 0xfe;
+            assert_eq!(
+                identity_colour(&changed, KNITTED_TOYS, 2),
+                Ok(colour),
+                "{label}"
+            );
+            let version_1 = identity_colour(&genome, KNITTED_TOYS, 1).expect("version 1 is known");
             if bit == 0 {
                 assert_eq!(colour, version_1, "{label}");
             } else {

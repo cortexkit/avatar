@@ -211,10 +211,9 @@ pub fn palette(t: &Traits) -> Palette {
     } else {
         rs
     };
-    // The TOG preview scheme's body colour is the main yarn, as it is, and
+    // In the TOG colours the body colour is the main yarn, as it is, and
     // every yarn made from the main one follows it (see
-    // avatar_svg::colour_scheme).
-    #[cfg(feature = "experimental-colour-schemes")]
+    // avatar_svg::wild::tog).
     let (s, l) = t.tog.map_or((s, l), |tog| (tog.saturation, tog.lightness));
     let main = ys.yarn(h, s, l);
     // The accent's hue comes from wild's belly variant: the main hue, the

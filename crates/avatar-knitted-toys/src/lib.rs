@@ -11,10 +11,21 @@
 //! the port as it was, not the current drawing.
 //!
 //! - [`decode`] reads a toy's traits: bytes 1024 to 1279 for the toy, plus
-//!   creature.wild's colour bytes 160 to 163 for its yarn.
+//!   creature.wild's colour bytes 160 to 163 for its yarn. It describes the
+//!   toy version 1 draws.
 //! - [`render_tree`] builds the toy's pieces (head, body) and its sewn-on
 //!   parts in toy space, poses it for the mood, fits it into a 200-unit
 //!   frame and draws it as a render tree.
+//!
+//! # Versions
+//!
+//! Version 1 ([`render_tree`]) draws every toy in today's colours, built
+//! from wild's colour recipes. Version 2 ([`render_tree_v2`]) draws exactly
+//! what version 1 draws, except that bit 0 of byte 16,002 picks the
+//! colours: today's (0), or the TOG colours (1) that `avatar_svg::wild::tog`
+//! describes, with the main yarn dyed the body colour from the classic
+//! creature's palette table. A stored row names its version, and each
+//! version keeps drawing what it drew when it shipped.
 //!
 //! The small irregularities of the handwork (a stitch pulled a little off
 //! its column, the tufts of a pompom) come from fixed hashes of each part's
@@ -37,6 +48,8 @@ mod parts;
 mod piece;
 mod pose;
 
+use avatar_svg::wild::tog::TogColour;
+use avatar_svg::wild::Scheme;
 use avatar_svg::{Mood, RenderTree, Rgb};
 
 pub use decode::{
@@ -69,7 +82,8 @@ fn mood_index(mood: Mood) -> usize {
     }
 }
 
-/// Draws a genome's toy in one mood.
+/// Draws a genome's toy in one mood, as version 1 draws it: in today's
+/// colours, whatever bytes 16,000 to 16,002 hold.
 ///
 /// `detail_px` is the size in pixels the tree will be shown at, which sets
 /// what the drawing keeps: at 100 px and up every stitch, from 56 px the
@@ -78,7 +92,31 @@ fn mood_index(mood: Mood) -> usize {
 /// size below 40 px. `None` draws what the toy shows at 256 px, and so does
 /// `Some(0)`.
 pub fn render_tree(genome: &[u8; 16_384], mood: Mood, detail_px: Option<u32>) -> RenderTree {
-    let toy = build::build(decode(genome));
+    draw_toy(decode(genome), mood, detail_px)
+}
+
+/// Draws a genome's toy in one mood as version 2 draws it: exactly the toy
+/// [`render_tree`] draws, in the colours bit 0 of byte 16,002 picks
+/// ([`Scheme::of_genome`]).
+///
+/// When the bit is 0, the colours are today's, and the tree is the version
+/// 1 tree. When it is 1, they are the TOG colours: the main yarn is dyed
+/// the body colour from the classic creature's palette table, and the
+/// yarns made from the main one follow that body's hue, saturation and
+/// lightness and the wild colour recipe nearest it (`avatar_svg::wild::tog`
+/// describes the rules). No other bit of bytes 16,000 to 16,002 changes the
+/// tree. The arguments mean what they mean for [`render_tree`].
+pub fn render_tree_v2(genome: &[u8; 16_384], mood: Mood, detail_px: Option<u32>) -> RenderTree {
+    let tog = match Scheme::of_genome(genome) {
+        Scheme::Today => None,
+        Scheme::Tog => Some(TogColour::from_hue_bytes(genome[161], genome[162])),
+    };
+    draw_toy(decode::decode_in(genome, tog), mood, detail_px)
+}
+
+/// Builds and draws a toy from its traits, as [`render_tree`] documents.
+fn draw_toy(traits: Traits, mood: Mood, detail_px: Option<u32>) -> RenderTree {
+    let toy = build::build(traits);
     // A drawing 0 pixels wide has no pixel to size lines by: a screen pixel
     // would be infinitely many frame units, which overflows when a length
     // is stored. It is drawn at full detail instead, as `None` is.

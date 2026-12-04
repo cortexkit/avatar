@@ -21,9 +21,10 @@ use super::{render_image, route, DispatchError, Route};
 /// [`ColourScheme::Today`] draws exactly what [`render_image`] draws, byte for
 /// byte. Classic draws the same in every scheme, because its colours already
 /// come from the palette table the TOG scheme borrows, and so do wild
-/// version 4 and wild-plus, sprouts and pixel critters at version 2, which
-/// pick their colours from their own genome. The arguments are checked, and
-/// refused with the same errors, exactly as [`render_image`] checks them.
+/// version 4 and wild-plus, sprouts, pixel critters and knitted toys at
+/// version 2, which pick their colours from their own genome. The arguments
+/// are checked, and refused with the same errors, exactly as
+/// [`render_image`] checks them.
 ///
 /// The scheme is set for the calling thread only, and only for the length of
 /// the call, so calls on several threads at once do not affect each other.
@@ -49,10 +50,11 @@ pub fn render_image_with_scheme(
 /// version 1 return the TOG body colour, colour 1 of the palette table entry
 /// the genome's hue bytes pick, which wild fills its body with in that
 /// scheme; classic returns what `identity_colour` returns. Wild version 4
-/// and wild-plus, sprouts and pixel critters at version 2 pick their colours
-/// from their own genome and ignore the preview, so in every scheme they
-/// return what `identity_colour` returns. The arguments are checked, and
-/// refused with the same errors, exactly as `identity_colour` checks them.
+/// and wild-plus, sprouts, pixel critters and knitted toys at version 2
+/// pick their colours from their own genome and ignore the preview, so in
+/// every scheme they return what `identity_colour` returns. The arguments
+/// are checked, and refused with the same errors, exactly as
+/// `identity_colour` checks them.
 pub fn identity_colour_with_scheme(
     genome_bytes: &[u8],
     avatar_type: &str,
