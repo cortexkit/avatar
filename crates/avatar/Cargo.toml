@@ -23,18 +23,3 @@ avatar-small-robots = { version = "0.2.0", path = "../avatar-small-robots", pack
 avatar-sprouts = { version = "0.2.0", path = "../avatar-sprouts", package = "cortexkit-avatar-sprouts" }
 avatar-svg = { version = "0.2.0", path = "../avatar-svg", package = "cortexkit-avatar-svg" }
 avatar-wild-plus = { version = "0.2.0", path = "../avatar-wild-plus", package = "cortexkit-avatar-wild-plus" }
-
-[features]
-# Unstable preview, with no compatibility promise: render_image_with_scheme
-# and identity_colour_with_scheme draw a stored avatar in another colour
-# scheme, for comparing schemes. Off by default; with it off, nothing it adds
-# is compiled.
-experimental-colour-schemes = [
-    "avatar-svg/experimental-colour-schemes",
-    "avatar-wild-plus/experimental-colour-schemes",
-    "avatar-sprouts/experimental-colour-schemes",
-    "avatar-pixel-critters/experimental-colour-schemes",
-    "avatar-knitted-toys/experimental-colour-schemes",
-    "avatar-small-robots/experimental-colour-schemes",
-    "avatar-drawn-heads/experimental-colour-schemes",
-]

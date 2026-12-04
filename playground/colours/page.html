@@ -8,6 +8,10 @@
   Compares colour schemes and backgrounds on the shipped creatures. The
   creatures are drawn by the shipped Rust generators compiled to
   WebAssembly (embedded below by build.sh), not by a copy in JavaScript.
+  Every cell draws one stored row: the genome with bit 0 of byte 16,002 set
+  for today's colours (0) or TOG (1), at the type's version that reads that
+  bit. Its background is the colour avatar::background_colour gives for
+  that same row.
 -->
 <style>
   :root { --ink: #222; --muted: #777; --line: #d8d8d8; }
@@ -72,12 +76,7 @@ const GENOME_LEN = 16384;
 const MOODS = ["neutral", "working", "happy", "waiting", "blocked", "sad", "sleepy"];
 const SIZES = [48, 96, 160];
 const SCHEMES = [["today", "Today"], ["tog", "TOG"], ["both", "Both"]];
-const BACKGROUNDS = [
-  ["none", "None"], ["own", "Own colour"], ["opposite", "Opposite"],
-  ["matching", "Matching (genome)"], ["tog", "TOG background"],
-];
-// The hue turns the genome can pick for a matching background, by byte 16,000.
-const MATCH_TURNS = [120, 150, 180, 210, 240];
+const BACKGROUNDS = [["none", "None"], ["genome", "From the genome"]];
 
 // ---- Genomes: splitmix64, so a seed always gives the same bytes. ----
 // Genome k of a seed is the 2,048 outputs (16,384 bytes, each output's bytes
@@ -111,7 +110,7 @@ function randomSeed() {
 }
 
 // ---- State, kept in the URL hash so a reload shows the same page. ----
-const state = { seed: 0n, view: "0", scheme: "both", bg: "own", mood: 0, size: 96, page: 0 };
+const state = { seed: 0n, view: "0", scheme: "both", bg: "genome", mood: 0, size: 96, page: 0 };
 
 function readHash() {
   const params = new URLSearchParams(location.hash.slice(1));
@@ -140,7 +139,7 @@ function writeHash() {
 // ---- The WebAssembly module. ----
 let wasm;
 let genomePtr = 0;
-let infoPtr = 0;
+let rgbPtr = 0;
 let outPtr = 0;
 let outLen = 0;
 
@@ -150,7 +149,7 @@ async function loadWasm() {
   const { instance } = await WebAssembly.instantiate(binary, {});
   wasm = instance.exports;
   genomePtr = wasm.buffer_alloc(GENOME_LEN);
-  infoPtr = wasm.buffer_alloc(10);
+  rgbPtr = wasm.buffer_alloc(3);
 }
 
 function memory() { return new Uint8Array(wasm.memory.buffer); }
@@ -166,16 +165,13 @@ function typeLabels() {
 
 function setGenome(bytes) { memory().set(bytes, genomePtr); }
 
-// The colours that decide a cell's background, for the genome last set.
-function colourInfo(scheme) {
-  const status = wasm.colour_info(genomePtr, scheme, infoPtr);
-  if (status !== 0) throw new Error("colour_info status " + status);
-  const b = memory().slice(infoPtr, infoPtr + 10);
-  return {
-    hue: (b[3] * 256 + b[4]) / 100,
-    slot: b[5] * 256 + b[6],
-    background: `rgb(${b[7]} ${b[8]} ${b[9]})`,
-  };
+// The colour to draw behind `type` in `scheme`, for the genome last set:
+// the background of the same row renderPixels draws.
+function backgroundColour(type, scheme) {
+  const status = wasm.background(genomePtr, type, scheme, rgbPtr);
+  if (status !== 0) throw new Error("background status " + status);
+  const b = memory().slice(rgbPtr, rgbPtr + 3);
+  return `rgb(${b[0]} ${b[1]} ${b[2]})`;
 }
 
 function renderPixels(type, scheme, px) {
@@ -188,18 +184,6 @@ function renderPixels(type, scheme, px) {
   const status = wasm.render(genomePtr, type, state.mood, px, scheme, outPtr);
   if (status !== 0) throw new Error("render status " + status);
   return new Uint8ClampedArray(wasm.memory.buffer.slice(outPtr, outPtr + len));
-}
-
-// ---- Backgrounds. ----
-function background(info, genome) {
-  const hsl = (turn) => `hsl(${(info.hue + turn) % 360} 65% 92%)`;
-  switch (state.bg) {
-    case "own": return hsl(0);
-    case "opposite": return hsl(180);
-    case "matching": return hsl(MATCH_TURNS[genome[16000] % 5]);
-    case "tog": return info.background;
-    default: return "#fff";
-  }
 }
 
 // ---- Drawing. ----
@@ -217,14 +201,15 @@ function makeCell(caption) {
   return { cell, canvas, label };
 }
 
-// One creature in one scheme: a canvas drawn at the device's pixel size.
-function drawCell(target, genome, index, type, scheme) {
-  const info = colourInfo(scheme);
+// One creature in one scheme: a canvas drawn at the device's pixel size, on
+// the background of the row it draws.
+function drawCell(target, index, type, scheme) {
   const px = Math.max(1, Math.round(state.size * (window.devicePixelRatio || 1)));
   target.canvas.width = target.canvas.height = px;
-  target.canvas.style.background = background(info, genome);
-  target.label.textContent = scheme === 1 ? `#${index} · slot ${info.slot}` : `#${index}`;
+  target.canvas.style.background = "#fff";
+  target.label.textContent = `#${index}`;
   try {
+    if (state.bg === "genome") target.canvas.style.background = backgroundColour(type, scheme);
     const pixels = renderPixels(type, scheme, px);
     target.canvas.getContext("2d").putImageData(new ImageData(pixels, px, px), 0, 0);
   } catch (error) {
@@ -305,7 +290,7 @@ async function draw() {
     const genome = genomeBytes(state.seed, job.index);
     setGenome(genome);
     for (const { type, cells } of job.items) {
-      for (const [target, scheme] of cells) drawCell(target, genome, job.index, type, scheme);
+      for (const [target, scheme] of cells) drawCell(target, job.index, type, scheme);
     }
     status.textContent = `drawing ${job.index - first + 1} of ${PER_PAGE}`;
   }

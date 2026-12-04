@@ -1,9 +1,9 @@
-# A browser page for comparing colour schemes on the shipped creatures. It
-# compiles the shipped generators to WebAssembly with the unstable
-# experimental-colour-schemes feature, so the page draws exactly what the Rust
-# generators draw. Not shipped. It is its own workspace so that its release
-# profile and target stay out of the shipped crates; build.sh builds it and
-# writes one self-contained HTML page.
+# A browser page for comparing colour schemes and backgrounds on the shipped
+# creatures. It compiles the shipped generators to WebAssembly, so the page
+# draws exactly what the Rust generators draw, at the versions that read the
+# colour scheme from the genome. Not shipped. It is its own workspace so that
+# its release profile and target stay out of the shipped crates; build.sh
+# builds it and writes one self-contained HTML page.
 [package]
 name = "avatar-colour-playground"
 version = "0.0.0"
@@ -14,8 +14,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-avatar = { path = "../../crates/avatar", package = "cortexkit-avatar", features = ["experimental-colour-schemes"] }
-avatar-svg = { path = "../../crates/avatar-svg", package = "cortexkit-avatar-svg", features = ["experimental-colour-schemes"] }
+avatar = { path = "../../crates/avatar", package = "cortexkit-avatar" }
 
 [workspace]
 

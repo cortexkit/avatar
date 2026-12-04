@@ -23,7 +23,7 @@ GATE = Path(__file__).with_name("check.sh")
 SCRIPTS = GATE.parent
 STAGES = [
     "mint is current", "core binary current", "stage binary current",
-    "fmt", "clippy", "clippy release", "clippy colour schemes", "test", "doc tests",
+    "fmt", "clippy", "clippy release", "test", "doc tests",
     "corpus coverage", "playground fmt", "playground clippy", "playground tests",
     "wild invariants", "renderer consts", "cortexkit layout", "no home paths tracked",
     "cross-platform comparison", "gate scheduler", "lab matches canonical", "ts typecheck",
@@ -38,7 +38,6 @@ COMMANDS = [
     ("fmt", ".", "cargo", "fmt --all -- --check"),
     ("clippy", ".", "cargo", "clippy --workspace --all-targets --locked -- -D warnings"),
     ("clippy release", ".", "cargo", "clippy --workspace --release --locked -- -D warnings"),
-    ("clippy colour schemes", ".", "cargo", "clippy -p cortexkit-avatar --all-targets --features experimental-colour-schemes --locked -- -D warnings"),
     ("test", ".", "cargo", "test --workspace --all-targets --locked"),
     ("doc tests", ".", "cargo", "test --workspace --doc --locked"),
     ("corpus coverage", ".", "cargo", "run --locked -q -p cortexkit-avatar-genome --example fleet_coverage -- --population 1000"),
@@ -263,7 +262,7 @@ class GateTests(unittest.TestCase):
     def test_all_stages_overlap_across_lanes_but_not_within_targets(self):
         events = self.gate(parallel_probe=True)
         positions = {(stage, phase): index for index, (stage, phase) in enumerate(events)}
-        for lane in (("fmt", "clippy", "clippy release", "clippy colour schemes", "test", "doc tests", "corpus coverage"),
+        for lane in (("fmt", "clippy", "clippy release", "test", "doc tests", "corpus coverage"),
                      ("playground fmt", "playground clippy", "playground tests", "wild invariants", "lab matches canonical", "ts typecheck", "ts conformance")):
             for before, after in zip(lane, lane[1:]):
                 self.assertLess(positions[before, "end"], positions[after, "start"],

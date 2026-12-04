@@ -672,11 +672,6 @@ fn render_classic_v2(
     build_render_tree(&decode(&genome), &params).map_err(DispatchError::Render)
 }
 
-#[cfg(feature = "experimental-colour-schemes")]
-mod colour_schemes;
-#[cfg(feature = "experimental-colour-schemes")]
-pub use colour_schemes::{identity_colour_with_scheme, render_image_with_scheme};
-
 #[cfg(test)]
 mod tests {
     use super::*;

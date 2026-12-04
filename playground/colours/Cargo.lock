@@ -31,7 +31,6 @@ name = "avatar-colour-playground"
 version = "0.0.0"
 dependencies = [
  "cortexkit-avatar",
- "cortexkit-avatar-svg",
 ]
 
 [[package]]
