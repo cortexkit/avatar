@@ -55,8 +55,8 @@ const CONSTRUCTED_BYTES: [(u8, u8); 7] = [
 /// The two groups of types and versions that share an identity colour, and
 /// so a background, for every genome. The first draws today's colours. The
 /// second draws the colours bit 0 of byte 16,002 picks: today's when it is
-/// 0, so the same colour as the first group, and the TOG colours when it is
-/// 1.
+/// 0, so the same colour as the first group, and the TOG colours, built from
+/// the classic creature's curated palette table, when it is 1.
 const TODAY_GENERATION: [(&str, u32); 9] = [
     (WILD, 1),
     (WILD, 2),
