@@ -126,6 +126,10 @@ fn the_overlap_fixture_s_hidden_faces_take_the_hidden_part_s_colour() {
     assert!(wing_hidden > 0 && hidden > 0 && behind > 0);
 }
 
+/// The frontmost hit at a cell so far: its depth, its part, the vertex its
+/// quad starts at, and the colour it shows.
+type Hit = (f64, usize, usize, Option<Rgb>);
+
 /// What the critter shows at the middle of each cell seen straight from the
 /// front at rest: the colour of the frontmost front-facing quad covering
 /// it, the neutral face texture's where that is the face. A tie between
@@ -139,7 +143,7 @@ fn front_view(label: &str, model: &Model) -> Vec<Option<Rgb>> {
                 blinking: false,
             }
     });
-    let mut best: Vec<Option<(f64, usize, usize, Option<Rgb>)>> = vec![None; 576];
+    let mut hits: Vec<Vec<Hit>> = vec![Vec::new(); 576];
     for (p, part) in model.parts.iter().enumerate() {
         let mesh = &part.mesh;
         let corners = mesh.pixel_finish.as_ref().expect("the pixel finish");
@@ -177,19 +181,29 @@ fn front_view(label: &str, model: &Model) -> Vec<Option<Rgb>> {
                                 .colour(Direction::Front),
                         )
                     };
-                    let c = y * 24 + x;
-                    match best[c] {
-                        Some((bz, bp, bf, _)) if bz == z => {
-                            panic!("{label}: cell ({x}, {y}) ties between parts {bp} and {p} (quads {bf}, {first}) at z {z}")
-                        }
-                        Some((bz, ..)) if bz > z => {}
-                        _ => best[c] = Some((z, p, first, colour)),
-                    }
+                    hits[y * 24 + x].push((z, p, first, colour));
                 }
             }
         }
     }
-    best.into_iter().map(|b| b.and_then(|b| b.3)).collect()
+    // The first surface hit is the frontmost; two at that depth are a tie.
+    hits.iter()
+        .enumerate()
+        .map(|(c, list)| {
+            let z = list.iter().map(|h| h.0).fold(f64::NEG_INFINITY, f64::max);
+            let front: Vec<&Hit> = list.iter().filter(|h| h.0 == z).collect();
+            if let [a, b, ..] = front[..] {
+                panic!(
+                    "{label}: cell ({}, {}) ties between parts {} and {} at z {z}",
+                    c % 24,
+                    c / 24,
+                    a.1,
+                    b.1
+                );
+            }
+            front.first().and_then(|h| h.3)
+        })
+        .collect()
 }
 
 /// Seen straight from the front at rest, each of the 576 cell middles shows

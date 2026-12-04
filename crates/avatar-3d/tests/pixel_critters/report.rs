@@ -44,6 +44,20 @@ fn the_builder_reports_each_critter() {
     }
     parts.sort_unstable();
     triangles.sort_unstable();
+    let (mut moving, mut omitted) = (0, 0);
+    for model in models() {
+        let ext = extension(model);
+        moving += ext
+            .anatomy
+            .iter()
+            .filter(|p| p.moving && !p.detached)
+            .count();
+        omitted += ext.caps_omitted.len();
+    }
+    println!(
+        "joint caps: {} of {moving} attached moving parts have one",
+        moving - omitted
+    );
     println!(
         "parts: median {} max {}; triangles: median {} max {}",
         parts[parts.len() / 2],
