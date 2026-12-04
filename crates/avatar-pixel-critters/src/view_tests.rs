@@ -1,7 +1,7 @@
 //! Fixtures for the grid view that need the generator's own parts and fit.
 
 use super::*;
-use crate::genes::SideKind;
+use crate::genes::{Belly, Marks, SideKind};
 use crate::sprite::pose_of;
 use crate::{decode, fit, GENOME_LEN};
 
@@ -114,5 +114,67 @@ fn moods_take_their_eased_pose_and_faces_need_no_mood_drawn_first() {
         later.face_layer(mood, false, 0),
         first,
         "seed {seed} {mood:?}"
+    );
+}
+
+/// The coat flag marks the cells of the coat's markings, pale spots
+/// included, and no patch on the front. A critter with pale spots and a
+/// belly has coat cells in the belly's ramp beside belly cells that are not
+/// coat; a critter with a belly and no markings has no coat cell; and in
+/// every critter tried, every cell in the marking ramp is coat, and every
+/// coat cell lies on the body's own mass in a ramp other than its part's.
+#[test]
+fn the_coat_flag_marks_coat_markings_and_no_front_patch() {
+    let belly_cells = |grid: &Grid, coat: bool| {
+        grid.parts()
+            .iter()
+            .flat_map(|part| (0..AREA).map(move |p| (part, p)))
+            .filter(|(part, p)| part.surface[*p] == Some(Ramp::Belly) && part.coat[*p] == coat)
+            .count()
+    };
+    let mut pale = None;
+    let mut plain = None;
+    for seed in 0..2_000 {
+        if pale.is_some() && plain.is_some() && seed >= 200 {
+            break;
+        }
+        let creature = decode(&seeded(seed));
+        let grid = creature.grid();
+        for part in grid.parts() {
+            for p in 0..AREA {
+                if part.surface[p] == Some(Ramp::Mark) {
+                    assert!(part.coat[p], "seed {seed} {} cell {p}", part.name);
+                }
+                if part.coat[p] {
+                    assert!(part.mask[p], "seed {seed} {} cell {p}", part.name);
+                    assert_ne!(part.surface[p], Some(part.ramp), "seed {seed}");
+                    assert!(
+                        matches!(part.kind, PartKind::Body | PartKind::Head | PartKind::Torso),
+                        "seed {seed} {}",
+                        part.name
+                    );
+                }
+            }
+        }
+        let pattern = &creature.genes.pattern;
+        if pattern.belly == Belly::None || belly_cells(&grid, false) == 0 {
+            continue;
+        }
+        if pattern.marks == Marks::PaleSpots && pale.is_none() && belly_cells(&grid, true) > 0 {
+            pale = Some(seed);
+        }
+        if pattern.marks == Marks::None && plain.is_none() {
+            let mut coat = grid.parts().iter().flat_map(|part| &part.coat);
+            assert!(!coat.any(|&c| c), "seed {seed}");
+            plain = Some(seed);
+        }
+    }
+    assert!(
+        pale.is_some(),
+        "a seeded critter has pale spots and a belly"
+    );
+    assert!(
+        plain.is_some(),
+        "a seeded critter has a belly and no markings"
     );
 }

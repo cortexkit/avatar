@@ -315,6 +315,15 @@ pub struct GridPart {
     /// so they pick no surface colour. A hidden cell takes the part's own
     /// slot, never the covering part's.
     pub surface: Vec<Option<Ramp>>,
+    /// Whether each cell's surface slot is a coat marking's, row by row: a
+    /// spot or a patch, dark ([`Ramp::Mark`]) or pale ([`Ramp::Belly`]),
+    /// which covers the coat all round. A patch on the front (a belly, a
+    /// muzzle, the inside of an ear) is not one, though it may share a
+    /// marking's ramp. False outside the mask and wherever the cell takes
+    /// the part's own ramp. Points (ears and a tail darker than the body, as
+    /// on a Siamese cat) recolour a whole part, so they are its
+    /// [`GridPart::ramp`], not a marking.
+    pub coat: Vec<bool>,
 }
 
 /// What a face-layer cell belongs to.
@@ -489,7 +498,7 @@ impl Grid {
                 continue;
             }
             let (kind, side) = kind_of(&part.name);
-            let surface = (0..AREA)
+            let surface: Vec<Option<Ramp>> = (0..AREA)
                 .map(|p| {
                     if !masks[i][p] {
                         return None;
@@ -513,6 +522,21 @@ impl Grid {
                     Some(Ramp::of(ramp))
                 })
                 .collect();
+            // A coat marking's cell is one the part marks as coat that still
+            // takes the ramp the marking laid there, not the part's own.
+            let own = Some(Ramp::of(part.ramp));
+            let coat = (0..AREA)
+                .map(|p| {
+                    let Some(c) = neutral.working(p) else {
+                        return false;
+                    };
+                    let laid = part.over.as_ref().and_then(|over| over.get(&c).copied());
+                    let marked = part.coat.as_ref().is_some_and(|coat| coat.contains(&c));
+                    marked
+                        && surface[p] != own
+                        && laid.is_some_and(|r| surface[p] == Some(Ramp::of(r)))
+                })
+                .collect();
             parts.push(GridPart {
                 name: part.name.clone(),
                 kind,
@@ -522,6 +546,7 @@ impl Grid {
                 ramp: Ramp::of(part.ramp),
                 mask: masks[i].clone(),
                 surface,
+                coat,
             });
         }
         let face_host = kept[neutral.head].expect("the head has cells in the frame");

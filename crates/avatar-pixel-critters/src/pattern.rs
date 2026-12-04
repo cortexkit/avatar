@@ -7,7 +7,7 @@ use avatar_svg::Mood;
 use crate::genes::{Belly, Marks, Muzzle};
 use crate::grid::{clamp, disc_rows, oval, rndi, Mask, AX, CH, CW};
 use crate::palette::{BELLY, MARK, POINT};
-use crate::sprite::{col_of, overlay, row_of, Ctx, LobeId, Marking};
+use crate::sprite::{col_of, overlay, overlay_coat, row_of, Ctx, LobeId, Marking};
 
 /// The cells of a disc of diameter `d` whose box has its top-left corner at
 /// (x, y), as flat indices; a column off the canvas runs into the next row,
@@ -382,7 +382,7 @@ pub(crate) fn build_pattern(ctx: &mut Ctx, marks0: &mut Vec<Marking>) {
             .filter(|&c| c > 0 && c < CW * CH)
             .collect();
         for &p in &body_parts {
-            overlay(&mut ctx.parts[p], &cells, mk.ramp);
+            overlay_coat(&mut ctx.parts[p], &cells, mk.ramp);
         }
     }
     if points {

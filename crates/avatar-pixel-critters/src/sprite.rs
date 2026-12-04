@@ -428,6 +428,10 @@ pub(crate) struct Part {
     pub(crate) ramp: u8,
     /// Cells that take another ramp.
     pub(crate) over: Option<BTreeMap<i32, u8>>,
+    /// The cells of `over` a coat marking (a spot or a patch, dark or pale)
+    /// paints, which covers the coat all round; the others are patches on
+    /// the front, such as a belly, a muzzle or the inside of an ear.
+    pub(crate) coat: Option<BTreeSet<i32>>,
     /// Cells drawn one step lighter than their shading gives.
     pub(crate) lift: Option<BTreeSet<i32>>,
     /// No shading of its own.
@@ -459,6 +463,18 @@ pub(crate) fn overlay(part: &mut Part, cells: &[i32], ramp: u8) {
     for &c in cells {
         if part.mask.at(c) {
             over.insert(c, ramp);
+        }
+    }
+}
+
+/// [`overlay`] for a coat marking: the cells also go into the part's
+/// [`Part::coat`]. It paints exactly what [`overlay`] paints.
+pub(crate) fn overlay_coat(part: &mut Part, cells: &[i32], ramp: u8) {
+    overlay(part, cells, ramp);
+    let coat = part.coat.get_or_insert_with(BTreeSet::new);
+    for &c in cells {
+        if part.mask.at(c) {
+            coat.insert(c);
         }
     }
 }
@@ -554,6 +570,7 @@ impl Ctx<'_> {
             mask,
             ramp: o.ramp.unwrap_or(BODY),
             over: None,
+            coat: None,
             lift: None,
             flat: o.flat,
             line_only: o.line_only,
@@ -635,6 +652,9 @@ fn shift_part(p: &mut Part, dx: i32) {
     p.mask = p.mask.shifted(dx, 0);
     if let Some(over) = &p.over {
         p.over = Some(over.iter().map(|(&c, &r)| (c + dx, r)).collect());
+    }
+    if let Some(coat) = &p.coat {
+        p.coat = Some(coat.iter().map(|&c| c + dx).collect());
     }
     if let Some(lift) = &p.lift {
         p.lift = Some(lift.iter().map(|&c| c + dx).collect());

@@ -5,7 +5,7 @@
 use avatar_3d::mesh::Direction;
 use avatar_3d::model::{DirectionColours, Model, TextureContent};
 use avatar_3d::pixel_critters::{self, base, extension, Shape, Version};
-use avatar_pixel_critters::{PartKind, Slot};
+use avatar_pixel_critters::{GridPart, PartKind, Ramp, Slot};
 use avatar_svg::wild::probe_genome;
 use avatar_svg::{Mood, Rgb};
 
@@ -14,13 +14,13 @@ use crate::support::{cases, models, quads, shapes};
 /// The slots the unit face of part `a` at voxel `v` facing `d` takes: the
 /// cell's front slot on the frontmost front face of a column the part
 /// shows, else the base level of its surface slot; and its surface slot.
-/// The surface slot of a face turned to the front is the ramp the part's
-/// mask gives the cell, a front patch's included; every other face's is
-/// the part's own ramp.
+/// The surface slot of a face turned to the front, or of any face of a
+/// coat marking's cell, is the ramp the part's mask gives the cell, a
+/// front patch's included; every other face's is the part's own ramp.
 fn slots(shape: &Shape, a: usize, v: [i32; 3], d: Direction, cap: bool) -> (Slot, Slot) {
     let part = &shape.grid.parts()[a];
     let c = (v[1] * 24 + v[0]) as usize;
-    let surface = if part.mask[c] && d == Direction::Front {
+    let surface = if part.mask[c] && (d == Direction::Front || part.coat[c]) {
         part.surface[c].expect("a mask cell has a surface slot")
     } else {
         part.ramp
@@ -85,26 +85,34 @@ fn every_face_takes_its_slots() {
     }
 }
 
+/// Whether voxel `v` lies in a coat marking's cell of `part`.
+fn in_coat(part: &GridPart, v: [i32; 3]) -> bool {
+    let c = (v[1] * 24 + v[0]) as usize;
+    part.mask[c] && part.coat[c]
+}
+
 /// A patch the sprite paints on the front of a part (a belly, a chest or
-/// face patch: any surface slot other than the part's own ramp) shows only
-/// on faces turned to the front. Every face turned any other way, the back
-/// above all, takes the part's own ramp: in its unit face, and in the
-/// colour its quad's material gives that direction. The cases hold such
-/// faces in patch cells, so the check is not empty.
+/// face patch, the inside of an ear: any surface slot other than the
+/// part's own ramp that is not a coat marking's) shows only on faces turned
+/// to the front. Every face turned any other way outside a coat marking,
+/// the back above all, takes the part's own ramp: in its unit face, and in
+/// the colour its quad's material gives that direction. The cases hold
+/// back faces in front patch cells, so the check is not empty.
 #[test]
 fn front_patches_show_only_on_faces_turned_to_the_front() {
-    let mut in_patches = 0;
+    let (mut in_patches, mut backs) = (0, 0);
     for ((case, shape), model) in cases().iter().zip(shapes()).zip(models()) {
         let parts = shape.grid.parts();
         for f in shape
             .faces
             .iter()
-            .filter(|f| f.direction != Direction::Front)
+            .filter(|f| f.direction != Direction::Front && !in_coat(&parts[f.part], f.voxel))
         {
             let part = &parts[f.part];
             let c = (f.voxel[1] * 24 + f.voxel[0]) as usize;
             if part.mask[c] && part.surface[c].is_some_and(|r| r != part.ramp) {
                 in_patches += 1;
+                backs += usize::from(f.direction == Direction::Back);
             }
             assert_eq!(
                 f.surface, part.ramp,
@@ -119,7 +127,9 @@ fn front_patches_show_only_on_faces_turned_to_the_front() {
             let Some(a) = ext.part_of[quad.part] else {
                 continue;
             };
-            if quad.direction == Direction::Front {
+            if quad.direction == Direction::Front
+                || quad.voxels.iter().any(|&v| in_coat(&parts[a], v))
+            {
                 continue;
             }
             let own = palette.slot_colour(base(parts[a].ramp));
@@ -135,10 +145,89 @@ fn front_patches_show_only_on_faces_turned_to_the_front() {
             );
         }
     }
-    println!("faces turned away from the front in patch cells: {in_patches}");
+    println!("faces turned away from the front in front patch cells: {in_patches}, {backs} of them back faces");
     assert!(
-        in_patches > 0,
-        "the cases have patches with faces behind the front"
+        backs > 0,
+        "the cases have front patches with back faces behind them"
+    );
+}
+
+/// A coat marking (a spot or a patch of the coat, dark or pale) wraps
+/// round the critter: every face of a marking's cell, the back and the
+/// sides above all, takes the marking's ramp, in its unit face and in the
+/// colour its quad's material gives that direction. The cases hold back
+/// and side faces in dark ([`Ramp::Mark`]) and pale ([`Ramp::Belly`])
+/// marking cells, so the check is not empty for either.
+#[test]
+fn coat_markings_show_on_every_face() {
+    let (mut backs, mut sides) = (0, 0);
+    let mut wrapped: Vec<Ramp> = Vec::new();
+    for ((case, shape), model) in cases().iter().zip(shapes()).zip(models()) {
+        let parts = shape.grid.parts();
+        for f in shape
+            .faces
+            .iter()
+            .filter(|f| in_coat(&parts[f.part], f.voxel))
+        {
+            let part = &parts[f.part];
+            let c = (f.voxel[1] * 24 + f.voxel[0]) as usize;
+            let marking = part.surface[c].expect("a coat cell has a surface slot");
+            assert_ne!(
+                marking, part.ramp,
+                "{}: a marking is not the part's own ramp",
+                case.label
+            );
+            assert_eq!(
+                f.surface, marking,
+                "{}: {} at {:?} facing {:?} drops its coat marking",
+                case.label, part.name, f.voxel, f.direction
+            );
+            match f.direction {
+                Direction::Back => {
+                    backs += 1;
+                    if !wrapped.contains(&marking) {
+                        wrapped.push(marking);
+                    }
+                }
+                Direction::Left | Direction::Right => sides += 1,
+                _ => {}
+            }
+        }
+        let ext = extension(model);
+        let palette = shape.grid.palette();
+        let outline = palette.slot_colour(Slot::OutlineDark);
+        for quad in quads(model) {
+            let Some(a) = ext.part_of[quad.part] else {
+                continue;
+            };
+            let part = &parts[a];
+            if quad.direction == Direction::Front || !quad.voxels.iter().all(|&v| in_coat(part, v))
+            {
+                continue;
+            }
+            let v = quad.voxels[0];
+            let marking = part.surface[(v[1] * 24 + v[0]) as usize].expect("a coat cell");
+            let colour = palette.slot_colour(base(marking));
+            let want = DirectionColours::stepped(colour, colour, outline).colour(quad.direction);
+            let got = model.materials[model.parts[quad.part].material]
+                .directions
+                .expect("pixel colours")
+                .colour(quad.direction);
+            assert_eq!(
+                got, want,
+                "{}: a quad of {} facing {:?} in a coat marking",
+                case.label, part.name, quad.direction
+            );
+        }
+    }
+    println!("faces in coat marking cells: {backs} back, {sides} side; marking ramps on backs: {wrapped:?}");
+    assert!(
+        backs > 0 && sides > 0,
+        "the cases have coat markings with back and side faces"
+    );
+    assert!(
+        wrapped.contains(&Ramp::Mark) && wrapped.contains(&Ramp::Belly),
+        "the cases have dark and pale coat markings on their backs"
     );
 }
 

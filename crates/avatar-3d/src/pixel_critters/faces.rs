@@ -13,9 +13,12 @@
 //! takes the ramp the part's grid mask gives the cell, so a patch the part
 //! paints there (a belly, a chest or face patch) shows on its front. A
 //! face turned any other way (sides, top, back, underside) takes the
-//! part's own ramp, so no patch shows through on the back or sides; so
-//! does every face outside the part's mask. On a face host's footprint the
-//! frontmost front faces belong to the face, which a texture covers.
+//! part's own ramp, so no front patch shows through on the back or sides;
+//! so does every face outside the part's mask. A coat marking (a spot or a
+//! patch of the coat, [`avatar_pixel_critters::GridPart::coat`]) wraps
+//! round: every face of its cell, whichever way it is turned, takes the
+//! marking's ramp. On a face host's footprint the frontmost front faces
+//! belong to the face, which a texture covers.
 //!
 //! Greedy meshing merges unit faces into quads only within one anatomical
 //! part (or one face host's face), one front slot, one surface slot, one
@@ -145,11 +148,13 @@ impl Surface<'_> {
     fn unit_face(&self, part: &GridPart, a: usize, v: [i32; 3], d: Direction) -> UnitFace {
         let c = cell(v[0], v[1]);
         let cap = self.occ.get(v) != Some(a);
-        // A patch the sprite paints on the part (a belly, a chest or face
-        // patch) lies on its front: only faces turned to the front take the
-        // patch's ramp, and every other face the part's own, so the patch
-        // never shows through on the back or sides.
-        let surface = if part.mask[c] && d == Direction::Front {
+        // A patch the sprite paints on the part's front (a belly, a chest
+        // or face patch, the inside of an ear) shows only on faces turned to
+        // the front; every other face takes the part's own ramp, so the
+        // patch never shows through on the back or sides. A coat marking (a
+        // spot or a patch of the coat) covers the part all round, so every
+        // face of its cell takes the marking's ramp.
+        let surface = if part.mask[c] && (d == Direction::Front || part.coat[c]) {
             part.surface[c].unwrap_or(part.ramp)
         } else {
             part.ramp
