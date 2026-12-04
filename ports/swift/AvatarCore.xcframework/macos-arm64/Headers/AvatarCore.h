@@ -76,6 +76,24 @@ int32_t avatar_identity_colour(const uint8_t *genome_ptr, size_t genome_len,
                                uint8_t *out_r, uint8_t *out_g,
                                uint8_t *out_b);
 
+/* Writes the colour an app draws behind a stored avatar, computed from its
+ * genome without drawing it, to *out_r, *out_g and *out_b as sRGB 8-bit
+ * channels: a light tint whose hue follows the avatar's identity colour, as
+ * avatar_identity_colour gives it, turned as genome bytes 16,000 and 16,001
+ * pick. Only the types avatar_type_info lists have a background.
+ * creature.classic has none: it returns AVATAR_STATUS_UNKNOWN_TYPE at every
+ * version and genome length, although avatar_identity_colour accepts it, and
+ * an app draws no background for it, as for any type it cannot draw.
+ * Arguments, checks and statuses are those of avatar_identity_colour: each
+ * non-NULL output is first set to 0, a NULL argument returns
+ * AVATAR_STATUS_INVALID_ARGUMENT before anything else is checked, and then
+ * come type, version and genome length, in that order. The outputs are
+ * written only on success, and nothing is allocated. */
+int32_t avatar_background_colour(const uint8_t *genome_ptr, size_t genome_len,
+                                 const char *type_cstr, uint32_t version,
+                                 uint8_t *out_r, uint8_t *out_g,
+                                 uint8_t *out_b);
+
 /* One creature type a person can pick for an avatar, as avatar_type_info
  * writes it. Every pointer is static: it stays valid for the life of the
  * process and must not be freed.
