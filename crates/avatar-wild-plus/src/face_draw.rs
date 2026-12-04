@@ -1,5 +1,6 @@
 //! Drawing the face in one mood: markings, eyes, lids, brows, cheeks, mouth,
-//! nose, whiskers and a tear.
+//! nose, whiskers and a tear. The 2D drawing shows each mood's face as it
+//! rests; a 3D creature also wears it blinking and talking.
 
 use avatar_svg::wild::math::{cos, sin};
 use avatar_svg::{Mood, Primitive, Rgb, StrokeCap, StrokeJoin};
@@ -12,8 +13,46 @@ use crate::draw::{
 };
 use crate::face::{FaceEye, EYE_OUTER};
 use crate::geom::{clamp, dist, ellipse_poly, max, min, span_through, unit, P};
-use crate::mood::{spec_at, MoodSpec};
+use crate::mood::{spec_at, MoodSpec, Version};
 use crate::palette::{hsl, Palette};
+
+/// How many talking openings a face has beyond its resting mouth. Opening
+/// 0 is the mouth the mood draws; openings 1 to `TALK_STEPS` open it
+/// further at each step.
+pub const TALK_STEPS: u8 = 3;
+
+/// How deep a talking mouth opens at the last step, as a multiple of the
+/// open happy mouth's depth below its upper edge.
+const TALK_DEPTH: f64 = 1.3;
+
+/// How far a talking beak opens at the last step, where the happy beak
+/// opens 1.
+const TALK_BEAK_OPEN: f64 = 1.3;
+
+/// How much a round o mouth grows by the last talking step.
+const TALK_O_GROWTH: f64 = 0.5;
+
+/// How a face is drawn besides its mood: the version whose mood table it
+/// follows, whether every open eye is shut for a blink, and the talking
+/// opening (0 for the mouth the mood draws, up to [`TALK_STEPS`]).
+#[derive(Clone, Copy)]
+pub struct FaceDraw {
+    pub version: Version,
+    pub blink: bool,
+    pub talk: u8,
+}
+
+impl FaceDraw {
+    /// The face the 2D drawing shows: the creature's own version, eyes as
+    /// the mood draws them, and the mood's own mouth.
+    pub fn resting(c: &Built) -> Self {
+        FaceDraw {
+            version: c.version,
+            blink: false,
+            talk: 0,
+        }
+    }
+}
 
 /// The face for one mood, in layers.
 #[derive(Default)]
@@ -142,11 +181,18 @@ struct Brow {
 }
 
 pub fn face_prims(c: &Built, mood: Mood) -> FaceOut {
+    face_prims_with(c, mood, FaceDraw::resting(c))
+}
+
+/// The face in `mood`, drawn as `how` asks. A blink shuts every open eye
+/// as a closed eye is drawn and changes nothing else: the brows stay the
+/// mood's. A talking opening changes only the mouth.
+pub fn face_prims_with(c: &Built, mood: Mood, how: FaceDraw) -> FaceOut {
     let f = &c.face;
     let p = &f.p;
     let pal: &Palette = &c.p;
     let w = &c.w;
-    let sp: MoodSpec = spec_at(mood, c.version);
+    let sp: MoodSpec = spec_at(mood, how.version);
     let r = p.r;
     let fx = p.fx;
     let style = f.style;
@@ -216,7 +262,10 @@ pub fn face_prims(c: &Built, mood: Mood) -> FaceOut {
     }
 
     // ---- eyes ----
+    // Whether the mood shuts the eyes, which also takes the brows away, and
+    // whether the eyes are drawn shut, as they are in a blink as well.
     let closed = sp.lid >= 0.95;
+    let shut = closed || how.blink;
     let pk = f.pupil_k;
     let brow_of = |e: &FaceEye, on_rim: bool| -> Option<Brow> {
         let on_stalk = e.part.is_some();
@@ -369,10 +418,12 @@ pub fn face_prims(c: &Built, mood: Mood) -> FaceOut {
             filled(el(dx, dy, rr, rr), WHITE, Some(op), "wp-shine")
         };
         if style == 2 {
-            // Arc eyes have no lids: each mood draws its own stroke.
+            // Arc eyes have no lids: each mood draws its own stroke, and a
+            // blink draws the sleepy one.
             let pen = if dark_skin { pal.white } else { pal.ink };
             let inner = if side == 0.0 { 0.0 } else { -side };
-            let cmds = match mood {
+            let drawn = if how.blink { Mood::Sleepy } else { mood };
+            let cmds = match drawn {
                 Mood::Happy => vec![Cmd::M(-1.05, 0.3), Cmd::Q(0.0, -1.25, 1.05, 0.3)],
                 Mood::Working => vec![Cmd::M(-1.0, 0.05), Cmd::Q(0.0, -0.45, 1.0, 0.05)],
                 Mood::Blocked => vec![
@@ -386,7 +437,7 @@ pub fn face_prims(c: &Built, mood: Mood) -> FaceOut {
                 Mood::Sleepy => vec![Cmd::M(-1.0, -0.1), Cmd::Q(0.0, 0.75, 1.0, -0.1)],
                 _ => vec![Cmd::M(-1.0, 0.2), Cmd::Q(0.0, -0.9, 1.0, 0.2)],
             };
-            if mood == Mood::Waiting {
+            if drawn == Mood::Waiting {
                 eye.push(filled(
                     el(0.0, 0.0, 0.66, 0.66),
                     if dark_skin { pal.white } else { pal.pupil },
@@ -588,7 +639,7 @@ pub fn face_prims(c: &Built, mood: Mood) -> FaceOut {
             // The half-lid eye is never more than six tenths open.
             let resting = if style == 4 { 0.4 } else { 0.0 };
             let lid_now = max(resting, sp.lid);
-            if closed {
+            if shut {
                 eye.clear();
                 if ball {
                     eye.push(prim(
@@ -725,7 +776,7 @@ pub fn face_prims(c: &Built, mood: Mood) -> FaceOut {
 
     // ---- mouth ----
     if p.mouth_fits {
-        mouth(c, &sp, &mut out);
+        mouth(c, &sp, how.talk, &mut out);
     }
 
     // ---- whiskers reach past the cheeks, over everything ----
@@ -782,7 +833,16 @@ pub fn face_prims(c: &Built, mood: Mood) -> FaceOut {
 }
 
 /// The mouth, the muzzle or whisker pads under it, the nose and a mole.
-fn mouth(c: &Built, sp: &MoodSpec, out: &mut FaceOut) {
+///
+/// At a talking opening `talk` above 0 only the mouth changes. A round o
+/// mouth stays round and grows about its upper edge. Every other mouth
+/// becomes the open mouth its plan draws in the happy mood, a beak opens
+/// its gape, and each step opens further than the one before, so the last
+/// step is always more open than any mood's own mouth: the open happy
+/// mouth is opened past its own depth, and a closed mouth opens from
+/// none. The teeth, tusks and fangs that go with the open happy mouth go
+/// with the talking one.
+fn mouth(c: &Built, sp: &MoodSpec, talk: u8, out: &mut FaceOut) {
     let f = &c.face;
     let p = &f.p;
     let pal = &c.p;
@@ -794,6 +854,17 @@ fn mouth(c: &Built, sp: &MoodSpec, out: &mut FaceOut) {
     let my = |v: f64| p.mouth_y + r * (0.94 + (v - 0.94) * md);
     let pen = pal.mouth;
     let kind = sp.mouth.unwrap_or(w.mouth);
+    // How far through the talking steps the mouth is, 0 at rest.
+    let talk_share = f64::from(talk.min(TALK_STEPS)) / f64::from(TALK_STEPS);
+    let round_o = kind == 6 || kind == 10;
+    // A talking mouth that is not a round o is drawn as the open happy one
+    // (kind 2), opened `talk_depth` times as deep; the teeth that go with a
+    // mouth follow that kind.
+    let open_talk = talk > 0 && !round_o;
+    let shown_kind = if open_talk { 2 } else { kind };
+    let talk_depth =
+        (if kind == 2 { 1.0 } else { 0.0 }) * (1.0 - talk_share) + TALK_DEPTH * talk_share;
+    let o_growth = 1.0 + TALK_O_GROWTH * talk_share;
     // A beak is rigid; every other mouth carries the creature's smirk.
     let smirk = if plan == 2 { None } else { Some((fx, f.smirk)) };
     let line = |cmds: &[Cmd], wd: f64| {
@@ -872,6 +943,11 @@ fn mouth(c: &Built, sp: &MoodSpec, out: &mut FaceOut) {
             0.6
         } else {
             0.0
+        };
+        let open = if talk > 0 {
+            open + (TALK_BEAK_OPEN - open) * talk_share
+        } else {
+            open
         };
         let k = 0.7 + 0.6 * f.size;
         let scaled =
@@ -1018,7 +1094,31 @@ fn mouth(c: &Built, sp: &MoodSpec, out: &mut FaceOut) {
             )
         };
         let inside_stroke = Some(stroke(pen, 200, StrokeCap::Butt, StrokeJoin::Round));
-        if kind == 2 {
+        if open_talk {
+            // The open maw below, its depth under the upper edge at -0.1
+            // scaled by `talk_depth`.
+            let y = |v: f64| -0.1 + (v + 0.1) * talk_depth;
+            m.push(prim(
+                shape(&[Cmd::M(-hw, -0.1), Cmd::Q(0.0, y(1.55), hw, -0.1), Cmd::Z]),
+                solid(pal.mouth_inside),
+                inside_stroke,
+                None,
+                "wp-mouth-inside",
+            ));
+            m.push(tongue(&[
+                Cmd::M(-hw * 0.4, y(0.45)),
+                Cmd::Q(0.0, y(0.95), hw * 0.4, y(0.45)),
+                Cmd::Q(0.0, y(0.25), -hw * 0.4, y(0.45)),
+                Cmd::Z,
+            ]));
+            for i in 0..=n {
+                m.push(fang(
+                    hw * (-0.72 + 1.44 * f64::from(i) / f64::from(n)),
+                    -0.08,
+                    false,
+                ));
+            }
+        } else if kind == 2 {
             m.push(prim(
                 shape(&[Cmd::M(-hw, -0.1), Cmd::Q(0.0, 1.55, hw, -0.1), Cmd::Z]),
                 solid(pal.mouth_inside),
@@ -1041,12 +1141,18 @@ fn mouth(c: &Built, sp: &MoodSpec, out: &mut FaceOut) {
             }
         } else if kind == 6 || kind == 10 {
             let big = if kind == 6 { 1.0 } else { 0.55 };
+            // Talking grows the o about its upper edge.
+            let cy = if talk > 0 {
+                0.25 - 0.55 * big + 0.55 * big * o_growth
+            } else {
+                0.25
+            };
             m.push(prim(
                 ellipse(
                     q2(mx(0.0)),
-                    q2(my(0.25)),
-                    q2(hw * 0.5 * big * r * mw),
-                    q2(0.55 * big * r * md),
+                    q2(my(cy)),
+                    q2(hw * 0.5 * big * r * mw * o_growth),
+                    q2(0.55 * big * r * md * o_growth),
                 ),
                 solid(pal.mouth_inside),
                 Some(plain_stroke(pen, 190)),
@@ -1117,7 +1223,30 @@ fn mouth(c: &Built, sp: &MoodSpec, out: &mut FaceOut) {
         // The wild mouths, the mood mouths, and what the plan adds to them.
         let own = w.mouth;
         let inside_stroke = Some(stroke(pen, 200, StrokeCap::Butt, StrokeJoin::Round));
+        if open_talk {
+            // The open happy mouth, its depth under the upper edge at -0.1
+            // scaled by `talk_depth`.
+            let y = |v: f64| -0.1 + (v + 0.1) * talk_depth;
+            m.push(prim(
+                shape(&[Cmd::M(-0.7, -0.1), Cmd::Q(0.0, y(1.1), 0.7, -0.1), Cmd::Z]),
+                solid(pal.mouth_inside),
+                inside_stroke,
+                None,
+                "wp-mouth-inside",
+            ));
+            m.push(filled(
+                shape(&[
+                    Cmd::M(-0.35, y(0.3)),
+                    Cmd::Q(0.0, y(0.62), 0.35, y(0.3)),
+                    Cmd::Z,
+                ]),
+                pal.tongue,
+                None,
+                "wp-tongue",
+            ));
+        }
         match kind {
+            _ if open_talk => {}
             0 => m.push(line(&[Cmd::M(-0.5, 0.0), Cmd::Q(0.0, 0.45, 0.5, 0.0)], 2.4)),
             1 => m.push(line(
                 &[
@@ -1163,12 +1292,18 @@ fn mouth(c: &Built, sp: &MoodSpec, out: &mut FaceOut) {
             }
             6 | 10 => {
                 let big = if kind == 6 { 1.0 } else { 0.68 };
+                // Talking grows the o about its upper edge.
+                let cy = if talk > 0 {
+                    0.2 - 0.38 * big + 0.38 * big * o_growth
+                } else {
+                    0.2
+                };
                 m.push(prim(
                     ellipse(
                         q2(mx(0.0)),
-                        q2(my(0.2)),
-                        q2(0.3 * big * r * mw),
-                        q2(0.38 * big * r * md),
+                        q2(my(cy)),
+                        q2(0.3 * big * r * mw * o_growth),
+                        q2(0.38 * big * r * md * o_growth),
                     ),
                     solid(pal.mouth_inside),
                     Some(plain_stroke(pen, 180)),
@@ -1200,11 +1335,11 @@ fn mouth(c: &Built, sp: &MoodSpec, out: &mut FaceOut) {
             )),
         }
         // A creature born with a fang or a snaggle tooth keeps it in every
-        // mood.
-        if sp.mouth.is_some() && kind != 6 && kind != 10 {
-            let dy = if kind == 7 {
+        // mood, and while it talks.
+        if (sp.mouth.is_some() || open_talk) && shown_kind != 6 && shown_kind != 10 {
+            let dy = if shown_kind == 7 {
                 0.14
-            } else if kind == 2 {
+            } else if shown_kind == 2 {
                 -0.04
             } else {
                 0.02
@@ -1270,14 +1405,14 @@ fn mouth(c: &Built, sp: &MoodSpec, out: &mut FaceOut) {
                 }
             }
         } else if plan == 4 {
-            let y0 = if kind == 7 { 0.12 } else { 0.06 };
+            let y0 = if shown_kind == 7 { 0.12 } else { 0.06 };
             let y1 = y0 + 0.42 + 0.25 * z;
             m.push(tooth(
                 &[[-0.27, y0], [0.27, y0], [0.25, y1], [-0.25, y1]],
                 "wp-tooth",
             ));
             m.push(line(&[Cmd::M(0.0, y0), Cmd::L(0.0, y1)], 1.1));
-        } else if plan == 5 && kind != 2 && kind != 6 && kind != 10 {
+        } else if plan == 5 && shown_kind != 2 && shown_kind != 6 && shown_kind != 10 {
             for s in [-1.0, 1.0] {
                 m.push(tooth(
                     &[

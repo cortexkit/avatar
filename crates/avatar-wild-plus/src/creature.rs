@@ -28,6 +28,9 @@ pub struct Built {
     pub ow: f64,
     /// Model units to frame units.
     pub s: f64,
+    /// The model-space height the frame's centre line lies at: a model point
+    /// `q` lies at `[120 + q[0] * s, 120 + (q[1] - my) * s]` in the frame.
+    pub my: f64,
     pub dx: f64,
     pub head: Vec<P>,
     pub parts: Vec<Part>,
@@ -278,6 +281,7 @@ fn build(bytes: &[u8], spread: bool, tog: Option<TogColour>, version: Version) -
         p,
         ow,
         s,
+        my,
         dx,
         head,
         parts,
