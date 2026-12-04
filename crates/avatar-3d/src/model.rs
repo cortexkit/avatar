@@ -8,8 +8,10 @@
 //! makes a valid part from a name, a material, a mesh, a skin and a face
 //! slot alone. What only one type has rides in that type's extension:
 //! [`Model::robot`] for the small robots ([`crate::robot`]),
-//! [`Model::wild`] for Wild creatures ([`crate::wild`]) and
-//! [`Model::wild_plus`] for Wild++ creatures ([`crate::wild_plus`]).
+//! [`Model::wild`] for Wild creatures ([`crate::wild`]),
+//! [`Model::wild_plus`] for Wild++ creatures ([`crate::wild_plus`]) and
+//! [`Model::pixel_critters`] for Pixel critters
+//! ([`crate::pixel_critters`]).
 //!
 //! # Space and units
 //!
@@ -89,6 +91,7 @@ use avatar_small_robots::{Mood, MOODS};
 
 use crate::mesh::Mesh;
 use crate::motion::Motion;
+use crate::pixel_critters::PixelCrittersExtension;
 use crate::robot::RobotExtension;
 use crate::wild::WildExtension;
 use crate::wild_plus::WildPlusExtension;
@@ -147,6 +150,9 @@ pub struct Model {
     /// What only a Wild++ creature has; `None` for a creature of another
     /// type.
     pub wild_plus: Option<WildPlusExtension>,
+    /// What only a Pixel critter has; `None` for a creature of another
+    /// type.
+    pub pixel_critters: Option<PixelCrittersExtension>,
     /// The reach box and the stage camera, worked out on first use.
     framing: OnceLock<(Bounds, Camera)>,
     /// A box holding the reach box, worked out on first use.
@@ -176,6 +182,7 @@ impl Model {
             robot: None,
             wild: None,
             wild_plus: None,
+            pixel_critters: None,
             framing: OnceLock::new(),
             bound: OnceLock::new(),
         }

@@ -1,0 +1,262 @@
+//! Colours: each face takes the slots its place gives it, the overlap
+//! fixture's hidden faces take the hidden part's own surface, and the
+//! front view is the sprite.
+
+use avatar_3d::mesh::Direction;
+use avatar_3d::model::{DirectionColours, Model, TextureContent};
+use avatar_3d::pixel_critters::{self, base, extension, Shape, Version};
+use avatar_pixel_critters::{PartKind, Slot};
+use avatar_svg::wild::probe_genome;
+use avatar_svg::{Mood, Rgb};
+
+use crate::support::{cases, models, quads, shapes};
+
+/// The slots the unit face of part `a` at voxel `v` facing `d` takes: the
+/// cell's front slot on the frontmost front face of a column the part
+/// shows, else the base level of its surface slot; and its surface slot.
+fn slots(shape: &Shape, a: usize, v: [i32; 3], d: Direction, cap: bool) -> (Slot, Slot) {
+    let part = &shape.grid.parts()[a];
+    let c = (v[1] * 24 + v[0]) as usize;
+    let surface = if part.mask[c] {
+        part.surface[c].expect("a mask cell has a surface slot")
+    } else {
+        part.ramp
+    };
+    let cell = &shape.grid.cells()[c];
+    let shown = !cap
+        && d == Direction::Front
+        && shape.front(v[0], v[1]) == Some(v[2])
+        && cell.owner == Some(a);
+    let front = if shown {
+        cell.front.expect("an owned cell has a front slot")
+    } else {
+        base(surface)
+    };
+    (front, base(surface))
+}
+
+/// Checks every quad's material against the slots of every unit face it
+/// covers; returns how many unit faces lie in cells their part does not
+/// show, and how many front faces lie behind their column's frontmost.
+fn check_slots(label: &str, shape: &Shape, model: &Model) -> (usize, usize) {
+    let ext = extension(model);
+    let palette = shape.grid.palette();
+    let outline = palette.slot_colour(Slot::OutlineDark);
+    let (mut hidden, mut behind) = (0, 0);
+    for quad in quads(model) {
+        let Some(a) = ext.part_of[quad.part] else {
+            continue;
+        };
+        let material = &model.materials[model.parts[quad.part].material];
+        for &v in &quad.voxels {
+            let cap = shape.at(v) != Some(a);
+            let (front, surface) = slots(shape, a, v, quad.direction, cap);
+            let want = DirectionColours::stepped(
+                palette.slot_colour(front),
+                palette.slot_colour(surface),
+                outline,
+            );
+            assert_eq!(
+                material.directions,
+                Some(want),
+                "{label}: part {a} at {v:?}"
+            );
+            let c = (v[1] * 24 + v[0]) as usize;
+            if shape.grid.cells()[c].owner != Some(a) {
+                hidden += 1;
+            }
+            if quad.direction == Direction::Front && shape.front(v[0], v[1]) != Some(v[2]) {
+                behind += 1;
+            }
+        }
+    }
+    (hidden, behind)
+}
+
+/// Every face of every case takes the slots its place gives it, and its
+/// material's colours are the pixel finish's from them.
+#[test]
+fn every_face_takes_its_slots() {
+    for ((case, shape), model) in cases().iter().zip(shapes()).zip(models()) {
+        check_slots(&case.label, shape, model);
+    }
+}
+
+/// The overlap fixture: the first probe genome whose wing is partly hidden
+/// behind the body. Its hidden cells keep the wing's own surface slots,
+/// and the wing's faces there, and the front faces behind each column's
+/// frontmost, take the wing's own surface colour.
+#[test]
+fn the_overlap_fixture_s_hidden_faces_take_the_hidden_part_s_colour() {
+    let (genome, shape) = (0..2_000)
+        .map(probe_genome)
+        .find_map(|genome| {
+            let shape = pixel_critters::shape(&genome, Version::V1);
+            let grid = &shape.grid;
+            let wing = grid.parts().iter().position(|p| p.kind == PartKind::Wing)?;
+            let hidden = (0..576).any(|c| {
+                grid.parts()[wing].mask[c]
+                    && grid.cells()[c].owner != Some(wing)
+                    && shape
+                        .voxels
+                        .iter()
+                        .any(|(v, p)| *p == wing && (v[1] * 24 + v[0]) as usize == c)
+            });
+            hidden.then_some((genome, shape))
+        })
+        .expect("a probe genome has a partly hidden wing");
+    let grid = &shape.grid;
+    let wing = grid
+        .parts()
+        .iter()
+        .position(|p| p.kind == PartKind::Wing)
+        .expect("a wing");
+    let model = pixel_critters::build_with(&genome, Version::V1, Default::default());
+    let (hidden, behind) = check_slots("overlap fixture", &shape, &model);
+    let wing_hidden = shape
+        .faces
+        .iter()
+        .filter(|f| {
+            f.part == wing
+                && grid.cells()[(f.voxel[1] * 24 + f.voxel[0]) as usize].owner != Some(wing)
+        })
+        .inspect(|f| assert_eq!(f.front, base(f.surface)))
+        .count();
+    println!("overlap fixture: {wing_hidden} wing faces in hidden cells, {hidden} hidden faces, {behind} front faces behind the front");
+    assert!(wing_hidden > 0 && hidden > 0 && behind > 0);
+}
+
+/// What the critter shows at the middle of each cell seen straight from the
+/// front at rest: the colour of the frontmost front-facing quad covering
+/// it, the neutral face texture's where that is the face. A tie between
+/// two quads at the same depth fails.
+fn front_view(label: &str, model: &Model) -> Vec<Option<Rgb>> {
+    let ext = extension(model);
+    let texture = model.textures.iter().find(|t| {
+        t.binding.content
+            == TextureContent::Face {
+                mood: Mood::Neutral,
+                blinking: false,
+            }
+    });
+    let mut best: Vec<Option<(f64, usize, usize, Option<Rgb>)>> = vec![None; 576];
+    for (p, part) in model.parts.iter().enumerate() {
+        let mesh = &part.mesh;
+        let corners = mesh.pixel_finish.as_ref().expect("the pixel finish");
+        for first in (0..mesh.positions.len()).step_by(4) {
+            if corners[first].direction != Direction::Front {
+                continue;
+            }
+            let pr: Vec<[f64; 2]> = (0..4).map(|k| mesh.projection[first + k]).collect();
+            let (x0, x1) = (
+                pr.iter().map(|q| q[0]).fold(f64::MAX, f64::min),
+                pr.iter().map(|q| q[0]).fold(f64::MIN, f64::max),
+            );
+            let (y0, y1) = (
+                pr.iter().map(|q| q[1]).fold(f64::MAX, f64::min),
+                pr.iter().map(|q| q[1]).fold(f64::MIN, f64::max),
+            );
+            let z = mesh.positions[first][2];
+            for y in y0 as usize..y1 as usize {
+                for x in x0 as usize..x1 as usize {
+                    let colour = if Some(p) == ext.face {
+                        let t = texture.expect("a face has textures");
+                        let pixels = t.pixels.as_ref().expect("the neutral face is drawn");
+                        let k = (t.px / 32) as usize;
+                        let at = 4 * ((y * k + k / 2) * t.px as usize + x * k + k / 2);
+                        (pixels[at + 3] == 255).then(|| Rgb {
+                            r: pixels[at],
+                            g: pixels[at + 1],
+                            b: pixels[at + 2],
+                        })
+                    } else {
+                        Some(
+                            model.materials[part.material]
+                                .directions
+                                .expect("pixel colours")
+                                .colour(Direction::Front),
+                        )
+                    };
+                    let c = y * 24 + x;
+                    match best[c] {
+                        Some((bz, bp, bf, _)) if bz == z => {
+                            panic!("{label}: cell ({x}, {y}) ties between parts {bp} and {p} (quads {bf}, {first}) at z {z}")
+                        }
+                        Some((bz, ..)) if bz > z => {}
+                        _ => best[c] = Some((z, p, first, colour)),
+                    }
+                }
+            }
+        }
+    }
+    best.into_iter().map(|b| b.and_then(|b| b.3)).collect()
+}
+
+/// Seen straight from the front at rest, each of the 576 cell middles shows
+/// the sprite's colour, and empty cells show nothing; no cell is decided by
+/// a tie in depth, between an eye mount and the head or any two parts.
+#[test]
+fn the_front_view_is_the_sprite() {
+    for ((case, shape), model) in cases().iter().zip(shapes()).zip(models()) {
+        check_front_view(&case.label, shape, model);
+    }
+}
+
+/// Checks that the front view of `model` is the sprite of `shape`'s grid.
+pub fn check_front_view(label: &str, shape: &Shape, model: &Model) {
+    let seen = front_view(label, model);
+    for (c, cell) in shape.grid.cells().iter().enumerate() {
+        assert_eq!(
+            seen[c],
+            cell.colour,
+            "{label}: cell ({}, {})",
+            c % 24,
+            c / 24
+        );
+    }
+}
+
+/// Each footprint cell belongs to one face host, and each face host's
+/// footprint columns end at one plane, the host's frontmost voxel there;
+/// the face part's quads cover exactly the footprint, each cell once.
+#[test]
+fn each_face_host_s_footprint_ends_at_one_plane() {
+    for ((case, shape), model) in cases().iter().zip(shapes()).zip(models()) {
+        let footprint = shape.grid.footprint();
+        let hosts = shape.grid.face_hosts();
+        let mut planes: Vec<(usize, i32)> = Vec::new();
+        for c in 0..576 {
+            let (x, y) = ((c % 24) as i32, (c / 24) as i32);
+            assert_eq!(shape.face_of[c].is_some(), footprint[c], "{}", case.label);
+            let Some(h) = shape.face_of[c] else { continue };
+            assert!(hosts.contains(&h), "{}", case.label);
+            let front = shape.front(x, y).expect("a footprint column has voxels");
+            assert_eq!(
+                shape.at([x, y, front]),
+                Some(h),
+                "{}: the host is frontmost",
+                case.label
+            );
+            match planes.iter().find(|(p, _)| *p == h) {
+                Some(&(_, z)) => assert_eq!(z, front, "{}: one plane per host", case.label),
+                None => planes.push((h, front)),
+            }
+        }
+        let ext = extension(model);
+        let mut covered = vec![0; 576];
+        for quad in quads(model).iter().filter(|q| Some(q.part) == ext.face) {
+            assert_eq!(quad.direction, Direction::Front);
+            for v in &quad.voxels {
+                covered[(v[1] * 24 + v[0]) as usize] += 1;
+            }
+        }
+        for c in 0..576 {
+            assert_eq!(
+                covered[c],
+                usize::from(footprint[c]),
+                "{}: cell {c}",
+                case.label
+            );
+        }
+    }
+}
