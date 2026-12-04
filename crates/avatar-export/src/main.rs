@@ -426,7 +426,7 @@ fn input_error(message: &str) -> ! {
 
 fn main() {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    // Checked before parsing, so help reads no file and writes nothing.
+    // Checked before parsing, so help reads no file and writes no output file.
     if asks_for_help(&args) {
         print!("{}", usage());
         return;
