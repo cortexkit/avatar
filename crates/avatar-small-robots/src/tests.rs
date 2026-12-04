@@ -399,3 +399,46 @@ fn random_genomes_draw() {
         }
     }
 }
+
+/// A robot whose temper waits without the closed arc waits at version 2
+/// with its resting mouth, the one its neutral mood has, where version 1
+/// opens it in a small o; a robot whose temper picks the arc keeps it.
+/// Every other part of every mood, every pose and the robot's fit in the
+/// frame are version 1's.
+#[test]
+fn version_2_waits_with_the_resting_mouth_in_place_of_the_o() {
+    use crate::face::Form;
+    use crate::mood::{MoodSpec, Version};
+    use crate::robot::creature;
+    let mut rounded = 0;
+    for id in corpus_ids() {
+        let bytes = genome(&id);
+        let v1 = creature(&bytes, None, Version::V1);
+        let v2 = creature(&bytes, None, Version::V2);
+        assert_eq!(format!("{:?}", v2.fit), format!("{:?}", v1.fit), "{id}");
+        for mood in MOODS {
+            let m1 = v1.mood(mood);
+            let mouth = if mood == Mood::Waiting && m1.mouth.form == Some(Form::O) {
+                rounded += 1;
+                v2.mood(Mood::Neutral).mouth
+            } else {
+                m1.mouth
+            };
+            let expected = MoodSpec {
+                mouth,
+                ..m1.clone()
+            };
+            assert_eq!(
+                format!("{:?}", v2.mood(mood)),
+                format!("{expected:?}"),
+                "{id} {mood:?}"
+            );
+            assert_eq!(
+                format!("{:?}", v2.pose(mood)),
+                format!("{:?}", v1.pose(mood)),
+                "{id} {mood:?}"
+            );
+        }
+    }
+    assert!(rounded > 0, "no reference robot waits with the o");
+}

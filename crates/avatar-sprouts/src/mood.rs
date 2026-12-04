@@ -127,11 +127,24 @@ pub(crate) struct Mood {
 pub(crate) const NEUTRAL: usize = 0;
 pub(crate) const WORKING: usize = 1;
 pub(crate) const HAPPY: usize = 2;
+pub(crate) const WAITING: usize = 3;
 pub(crate) const BLOCKED: usize = 4;
 pub(crate) const SAD: usize = 5;
 pub(crate) const SLEEPY: usize = 6;
 
-/// The mood `index` for a creature with this temper, body and roots.
+/// The version of `creature.sprouts` a creature is drawn at, for what the
+/// versions draw differently besides their colours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Version {
+    /// Version 1: a waiting sprout opens its mouth in a small oval o.
+    V1,
+    /// Version 2: a waiting sprout keeps its own resting mouth, the one the
+    /// neutral mood draws, because the o read as a startled "Oh!".
+    V2,
+}
+
+/// The mood `index` for a creature with this temper, body and roots, drawn
+/// at `version`.
 pub(crate) fn mood_of(
     index: usize,
     t: &Temper,
@@ -139,6 +152,7 @@ pub(crate) fn mood_of(
     body_w: f64,
     body_h: f64,
     lift: f64,
+    version: Version,
 ) -> Mood {
     let b = base(index);
     let droop = if b.droop > 0.0 {
@@ -180,7 +194,11 @@ pub(crate) fn mood_of(
         squint: b.squint,
         eye: b.eye,
         brows: b.brows,
-        mouth: b.mouth,
+        mouth: if index == WAITING && version == Version::V2 {
+            MouthMood::Rest
+        } else {
+            b.mouth
+        },
         gaze: [b.gaze[0] * t.side, b.gaze[1]],
         floor,
     }

@@ -16,7 +16,7 @@ use crate::draw::{
 };
 use crate::face_draw::face_prims;
 use crate::geom::{bbox_of, clamp, max, P};
-use crate::mood::{mood_turn, spec, way_of};
+use crate::mood::{mood_turn, spec_at, way_of};
 use crate::palette::{hex, Palette};
 use crate::parts::{Layer, Shape as LShape};
 
@@ -241,7 +241,7 @@ fn with_ops(mut prims: Vec<Primitive>, ops: &[TransformOp]) -> Vec<Primitive> {
 pub fn render(c: &Built, mood: Mood) -> RenderTree {
     let pal = &c.p;
     let ow = c.ow;
-    let sp = spec(mood);
+    let sp = spec_at(mood, c.version);
     let face = face_prims(c, mood);
     let gy = c.ground_y;
     let tm = &c.temper;

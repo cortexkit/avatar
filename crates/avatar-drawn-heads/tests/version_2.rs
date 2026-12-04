@@ -104,13 +104,18 @@ fn each_genome(check: impl Fn(&str, &[u8; GENOME_LEN]) + Sync) {
 }
 
 /// A genome whose bit 0 of byte 16,002 is 0 draws the version 1 tree at
-/// version 2, in every mood at every detail level. One whose bit is 1
-/// draws another tree, so version 2 reaches its colour choice.
+/// version 2, in every mood at every detail level, except Waiting, whose
+/// small o mouth version 2 replaced with the resting mouth (the crate's own
+/// tests check that pose). One whose bit is 1 draws another tree, so
+/// version 2 reaches its colour choice.
 #[test]
 fn version_2_is_version_1_when_bit_0_of_byte_16002_is_0() {
     each_genome(|id, genome| {
         let today = genome[SCHEME_BIT_BYTE] & 1 == 0;
         for (mood, name) in MOODS {
+            if mood == Mood::Waiting && today {
+                continue;
+            }
             for detail_px in DETAIL_PX {
                 let v1 = serialize_tree_json(&render_tree(genome, mood, detail_px));
                 let v2 = serialize_tree_json(&render_tree_v2(genome, mood, detail_px));

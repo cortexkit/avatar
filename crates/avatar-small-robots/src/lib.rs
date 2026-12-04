@@ -23,14 +23,16 @@
 //! # Versions
 //!
 //! Version 1 ([`render_tree`]) paints every robot in today's colours, built
-//! from wild's colour recipes. Version 2 ([`render_tree_v2`]) draws exactly
-//! what version 1 draws, except that bit 0 of byte 16,002 picks the
+//! from wild's colour recipes. Version 2 ([`render_tree_v2`]) draws what
+//! version 1 draws, except in two ways. Bit 0 of byte 16,002 picks the
 //! colours: today's (0), or the TOG colours (1) that `avatar_svg::wild::tog`
 //! describes, with the hull painted the body colour from the classic
-//! creature's palette table and the cheeks made from it. [`decode`], and
-//! the [`layout::Layout`] built from what it returns, describe the version
-//! 1 robot. A stored row names its version, and each version keeps drawing
-//! what it drew when it shipped.
+//! creature's palette table and the cheeks made from it. And a waiting robot
+//! keeps its resting mouth where version 1 opens it in a small o.
+//! [`decode`], and the [`layout::Layout`] built from what it returns,
+//! describe the version 1 robot; [`decode_v2`] describes the version 2 one.
+//! A stored row names its version, and each version keeps drawing what it
+//! drew when it shipped.
 //!
 //! # Layout and layers
 //!
@@ -77,6 +79,8 @@ pub use mood::{mood_name, MOODS};
 
 use avatar_svg::wild::tog::TogColour;
 use avatar_svg::wild::Scheme;
+
+use crate::mood::Version;
 
 /// The length of the stored genome this type reads: the same 16,384 bytes
 /// `creature.wild` reads.
@@ -133,13 +137,14 @@ pub struct Creature {
 /// Builds the robot a stored genome describes, as version 1 draws it: in
 /// today's colours, whatever bytes 16,000 to 16,002 hold.
 pub fn decode(genome: &[u8; GENOME_LEN]) -> Creature {
-    decode_in(genome, None)
+    decode_in(genome, None, Version::V1)
 }
 
 /// Builds the robot a stored genome describes as version 2 draws it: the
 /// robot [`decode`] builds, in the colours bit 0 of byte 16,002 picks
 /// ([`Scheme::of_genome`]): today's when the bit is 0, the TOG colours
-/// (`avatar_svg::wild::tog` gives their rules) when it is 1. Its
+/// (`avatar_svg::wild::tog` gives their rules) when it is 1, and waiting
+/// with its resting mouth where version 1 opens it in a small o. Its
 /// [`Creature::render_tree`] is the tree [`render_tree_v2`] draws, so a 3D
 /// build of version 2 reads its parts and colours from it.
 pub fn decode_v2(genome: &[u8; GENOME_LEN]) -> Creature {
@@ -147,13 +152,14 @@ pub fn decode_v2(genome: &[u8; GENOME_LEN]) -> Creature {
         Scheme::Today => None,
         Scheme::Tog => Some(TogColour::from_hue_bytes(genome[161], genome[162])),
     };
-    decode_in(genome, tog)
+    decode_in(genome, tog, Version::V2)
 }
 
 /// Builds the robot a stored genome describes, painted in the TOG colours
-/// `tog` when it is set and in today's colours when it is `None`.
-fn decode_in(genome: &[u8; GENOME_LEN], tog: Option<TogColour>) -> Creature {
-    let c = robot::creature(genome, tog);
+/// `tog` when it is set and in today's colours when it is `None`, with the
+/// moods of `version`.
+fn decode_in(genome: &[u8; GENOME_LEN], tog: Option<TogColour>, version: Version) -> Creature {
+    let c = robot::creature(genome, tog, version);
     Creature {
         plan: c.plan,
         hull: c.head.kind,
@@ -202,21 +208,24 @@ pub fn render_tree(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>
 }
 
 /// Draws the robot a stored genome describes in `mood` as version 2 draws
-/// it: exactly the robot [`render_tree`] draws, at every detail size, in the
-/// colours bit 0 of byte 16,002 picks ([`Scheme::of_genome`]).
+/// it: the robot [`render_tree`] draws, at every detail size, in the colours
+/// bit 0 of byte 16,002 picks ([`Scheme::of_genome`]), and waiting with its
+/// resting mouth.
 ///
-/// When the bit is 0, the colours are today's, and the tree is the version
-/// 1 tree. When it is 1, they are the TOG colours: the hull's paint is the
-/// body colour from the classic creature's palette table, its shades and
-/// the colours made from the paint follow that body's hue, saturation and
-/// lightness and the wild colour recipe nearest it, and the cheeks are made
-/// from the body colour and drawn more see-through (`avatar_svg::wild::tog`
-/// describes the rules). No other bit of bytes 16,000 to 16,002 changes the
-/// tree. The arguments mean what they mean for [`render_tree`].
+/// When the bit is 0, the colours are today's. When it is 1, they are the
+/// TOG colours: the hull's paint is the body colour from the classic
+/// creature's palette table, its shades and the colours made from the paint
+/// follow that body's hue, saturation and lightness and the wild colour
+/// recipe nearest it, and the cheeks are made from the body colour and drawn
+/// more see-through (`avatar_svg::wild::tog` describes the rules). No other
+/// bit of bytes 16,000 to 16,002 changes the tree.
+///
+/// In every mood but Waiting, the drawing is version 1's in those colours,
+/// so with the bit at 0 it is the version 1 tree. A waiting robot whose
+/// temper does not pick the closed arc opens its mouth in a small o at
+/// version 1; at version 2 it keeps the mouth it draws in the neutral mood,
+/// with Waiting's eyes, brows and pose. The arguments mean what they mean
+/// for [`render_tree`].
 pub fn render_tree_v2(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
-    let tog = match Scheme::of_genome(genome) {
-        Scheme::Today => None,
-        Scheme::Tog => Some(TogColour::from_hue_bytes(genome[161], genome[162])),
-    };
-    decode_in(genome, tog).render_tree(mood, detail_px)
+    decode_v2(genome).render_tree(mood, detail_px)
 }

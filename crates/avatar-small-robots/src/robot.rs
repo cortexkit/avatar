@@ -15,7 +15,7 @@ use crate::geom::{
 use crate::hull::Hull;
 use crate::kit::{clamp, max, min, min3, Palette, Reader, P2};
 use crate::marks::{face_extent, plug_chest, plug_decor, Chest, Decor};
-use crate::mood::{build_temper, mood_index, mood_of, Mark, MoodSpec, Temper, MOODS};
+use crate::mood::{build_temper, mood_index, mood_of, Mark, MoodSpec, Temper, Version, MOODS};
 use crate::parts::{
     cable_draw, cable_pts, ear_draw, ear_pts, mast_draw, mast_pts, pipe_draw, pipe_pts, plug_back,
     plug_sides, plug_stalks, plug_top, puff, stalk_draw, stalk_pts, Cable, Mast, Pipe, Sides,
@@ -150,8 +150,15 @@ impl Robot {
     }
 
     /// Plugs everything into the modules the plan genes built, with the
-    /// antennae and the arms at the given trims.
-    fn assemble(r: &Reader, core: &Core, p: &Palette, trim_top: f64, trim_arms: f64) -> Self {
+    /// antennae and the arms at the given trims, and the moods of `version`.
+    fn assemble(
+        r: &Reader,
+        core: &Core,
+        p: &Palette,
+        trim_top: f64,
+        trim_arms: f64,
+        version: Version,
+    ) -> Self {
         let mut f = build_face(r, &core.head, core.face_tech, core.scale);
         finish_face(&mut f, p, &core.head);
         let gear = build_gear(r, core, p, core.gear_kind);
@@ -235,7 +242,7 @@ impl Robot {
         let rest = c.arms.rest;
         c.moods = MOODS
             .iter()
-            .map(|m| mood_of(&c.f, &temper, hover, rest, *m))
+            .map(|m| mood_of(&c.f, &temper, hover, rest, *m, version))
             .collect();
         c.poses = (0..MOODS.len()).map(|i| pose_of(&c, &c.moods[i])).collect();
         c
@@ -440,10 +447,15 @@ fn fit(c: &Robot) -> Fit {
 }
 
 /// Builds the robot a genome describes, painted in the TOG colours `tog`
-/// when it is set and in today's colours when it is `None`. If some mood
-/// reaches past the frame, whatever reaches furthest (the antennae, or the
-/// arms) is made a tenth shorter and everything is plugged in again.
-pub(crate) fn creature(bytes: &[u8; crate::GENOME_LEN], tog: Option<TogColour>) -> Robot {
+/// when it is set and in today's colours when it is `None`, with the moods
+/// of `version`. If some mood reaches past the frame, whatever reaches
+/// furthest (the antennae, or the arms) is made a tenth shorter and
+/// everything is plugged in again.
+pub(crate) fn creature(
+    bytes: &[u8; crate::GENOME_LEN],
+    tog: Option<TogColour>,
+    version: Version,
+) -> Robot {
     let r = Reader::new(bytes);
     let p = crate::kit::build_palette(&r, tog);
     let core = crate::body::build_core(&r);
@@ -451,7 +463,7 @@ pub(crate) fn creature(bytes: &[u8; crate::GENOME_LEN], tog: Option<TogColour>) 
     let mut trim_arms = 1.0;
     let mut pass = 0;
     let mut c = loop {
-        let c = Robot::assemble(&r, &core, &p, trim_top, trim_arms);
+        let c = Robot::assemble(&r, &core, &p, trim_top, trim_arms, version);
         let (top, arms) = if pass < 9 {
             overreach(&c)
         } else {

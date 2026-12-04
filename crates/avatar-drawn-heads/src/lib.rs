@@ -24,13 +24,14 @@
 //! # Versions
 //!
 //! Version 1 ([`render_tree`]) draws every head in today's colours, built
-//! from wild's colour recipes. Version 2 ([`render_tree_v2`]) draws exactly
-//! what version 1 draws, except that bit 0 of byte 16,002 picks the
+//! from wild's colour recipes. Version 2 ([`render_tree_v2`]) draws what
+//! version 1 draws, except in two ways. Bit 0 of byte 16,002 picks the
 //! colours: today's (0), or the TOG colours (1) that `avatar_svg::wild::tog`
 //! describes, with the body colour from the classic creature's palette
-//! table worn as skin or as hair. [`decode`] describes the version 1 head. A
-//! stored row names its version, and each version keeps drawing what it
-//! drew when it shipped.
+//! table worn as skin or as hair. And a head whose temper waits with a
+//! small round o keeps its resting mouth instead. [`decode`] describes the
+//! version 1 head. A stored row names its version, and each version keeps
+//! drawing what it drew when it shipped.
 
 mod beard;
 mod creature;
@@ -46,6 +47,8 @@ mod render;
 use avatar_svg::wild::tog::TogColour;
 use avatar_svg::wild::Scheme;
 use avatar_svg::{Mood, RenderTree};
+
+use crate::mood::Version;
 
 pub use avatar_svg::wild::GENOME_LEN;
 pub use beard::{Beard, BeardKind};
@@ -71,26 +74,36 @@ pub fn render_tree(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>
     render::render(&decode(genome), mood, detail_px)
 }
 
-/// Draws one genome in one mood as version 2 draws it: exactly the head
+/// Draws one genome in one mood as version 2 draws it: the head
 /// [`render_tree`] draws, at every detail size, in the colours bit 0 of byte
-/// 16,002 picks ([`Scheme::of_genome`]).
+/// 16,002 picks ([`Scheme::of_genome`]), and waiting with its resting mouth
+/// where version 1 opens it in a small o.
 ///
-/// When the bit is 0, the colours are today's, and the tree is the version
-/// 1 tree. When it is 1, they are the TOG colours: the body colour is the
-/// one the classic creature's palette table pairs with the genome's hue
-/// bytes, the head takes the wild colour recipe nearest it, and it wears
-/// that body colour's hue, saturation and lightness wherever version 1
-/// wears the body colour, as skin or as hair (`avatar_svg::wild::tog`
-/// describes the rules). As in version 1, a head whose recipe is the dark
-/// one trades a sparse hair style for a fuller one. No other bit of bytes
-/// 16,000 to 16,002 changes the tree. The arguments mean what they mean for
-/// [`render_tree`].
+/// When the bit is 0, the colours are today's. When it is 1, they are the
+/// TOG colours: the body colour is the one the classic creature's palette
+/// table pairs with the genome's hue bytes, the head takes the wild colour
+/// recipe nearest it, and it wears that body colour's hue, saturation and
+/// lightness wherever version 1 wears the body colour, as skin or as hair
+/// (`avatar_svg::wild::tog` describes the rules). As in version 1, a head
+/// whose recipe is the dark one trades a sparse hair style for a fuller
+/// one. No other bit of bytes 16,000 to 16,002 changes the tree.
+///
+/// In every mood but Waiting, the drawing is version 1's in those colours,
+/// so with the bit at 0 it is the version 1 tree. One of the four mouths a
+/// head's temper can wait with is a small o; at version 2 that head keeps
+/// the mouth it draws in the neutral mood, with Waiting's eyes, brows and
+/// tilt. The other three are drawn as version 1 draws them. The arguments
+/// mean what they mean for [`render_tree`].
 pub fn render_tree_v2(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
     let tog = match Scheme::of_genome(genome) {
         Scheme::Today => None,
         Scheme::Tog => Some(TogColour::from_hue_bytes(genome[161], genome[162])),
     };
-    render::render(&creature::decode_in(genome, tog), mood, detail_px)
+    render::render(
+        &creature::decode_in(genome, tog, Version::V2),
+        mood,
+        detail_px,
+    )
 }
 
 impl Creature {
@@ -138,6 +151,41 @@ mod tests {
                     .all(|p| p.role != Some(Role::GroundShadow)));
             }
         }
+    }
+
+    /// A head whose temper waits with the small round o waits at version 2
+    /// with its resting mouth, the one its neutral pose has; a head that
+    /// waits with one of the three closed mouths keeps it. Every other part
+    /// of every pose, and the head's fit in the frame, is version 1's.
+    #[test]
+    fn version_2_waits_with_the_resting_mouth_in_place_of_the_o() {
+        use crate::face::MouthForm;
+        use crate::mood::{Pose, Version};
+        let mut rounded = 0;
+        for genome in genomes() {
+            let v1 = creature::decode_in(&genome, None, Version::V1);
+            let v2 = creature::decode_in(&genome, None, Version::V2);
+            assert_eq!(format!("{:?}", v2.fit), format!("{:?}", v1.fit));
+            for mood in MOODS {
+                let p1 = v1.pose(mood);
+                let mouth = if mood == Mood::Waiting && p1.mouth.form == MouthForm::O {
+                    rounded += 1;
+                    v2.pose(Mood::Neutral).mouth
+                } else {
+                    p1.mouth
+                };
+                let expected = Pose {
+                    mouth,
+                    ..p1.clone()
+                };
+                assert_eq!(
+                    format!("{:?}", v2.pose(mood)),
+                    format!("{expected:?}"),
+                    "{mood:?}"
+                );
+            }
+        }
+        assert!(rounded > 0, "no genome waits with the o");
     }
 
     #[test]

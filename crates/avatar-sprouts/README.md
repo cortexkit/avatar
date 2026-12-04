@@ -14,7 +14,7 @@ Most hosts should depend on [`cortexkit-avatar`](https://crates.io/crates/cortex
 A stored avatar names the version it was drawn at, and each version keeps drawing what it drew when it shipped.
 
 - **Version 1** (`render_tree`) draws every creature in today's colours, built from wild's colour recipes.
-- **Version 2** (`render_tree_v2`) draws exactly the creature version 1 draws, in the colours bit 0 of genome byte 16,002 picks. When the bit is 0 they are today's colours, so the drawing is version 1's. When it is 1 they are the TOG colours: the body colour comes from the classic creature's curated palette table, the cheeks are made from the body colour, and the other colours follow from the body colour's hue and the wild colour recipe nearest it. No other bit of bytes 16,000 to 16,002 changes the drawing.
+- **Version 2** (`render_tree_v2`) draws the creature version 1 draws, in the colours bit 0 of genome byte 16,002 picks. When the bit is 0 they are today's colours. When it is 1 they are the TOG colours: the body colour comes from the classic creature's curated palette table, the cheeks are made from the body colour, and the other colours follow from the body colour's hue and the wild colour recipe nearest it. No other bit of bytes 16,000 to 16,002 changes the drawing. In one mood version 2 also draws differently: Waiting keeps the sprout's own resting mouth, the one it shows in the neutral mood, where version 1 opens it in a small o. So with the bit at 0, every mood but Waiting is version 1's drawing.
 
 `decode` describes the version 1 creature. `cortexkit-avatar` still writes new avatars at version 1.
 

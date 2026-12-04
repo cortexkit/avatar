@@ -15,7 +15,7 @@ use crate::limits::{
     limit_held, limit_reach,
 };
 use crate::maths::{clamp, max, min, r3, rot, DEG, V};
-use crate::mood::{build_temper, mood_of, Mood, Temper, MOODS, NEUTRAL};
+use crate::mood::{build_temper, mood_of, Mood, Temper, Version, MOODS, NEUTRAL};
 use crate::organs::{
     build_lobes, build_organs, lobe_quads, lobe_shapes, organ_item, Has, Lobes, Organs,
 };
@@ -79,6 +79,8 @@ pub(crate) struct Creature {
     pub(crate) skin: Skin,
     pub(crate) poses: Vec<Pose>,
     pub(crate) fit: Fit,
+    /// The version the creature is drawn at, for its moods' faces.
+    pub(crate) version: Version,
 }
 
 impl Creature {
@@ -90,6 +92,7 @@ impl Creature {
             self.b.w,
             self.b.h,
             self.rt.lift,
+            self.version,
         )
     }
 }
@@ -117,6 +120,7 @@ fn build(
     bytes: &[u8; GENOME_LEN],
     plain: Plain,
     tog: Option<TogColour>,
+    version: Version,
 ) -> Result<Creature, Again> {
     let Plain { shy, lone, bare } = plain;
     let r = Reader::new(bytes);
@@ -170,6 +174,7 @@ fn build(
             x: 120.0,
             y: 222.0,
         },
+        version,
     };
     limit_ears(&mut c);
     limit_reach(&mut c, None);
@@ -244,11 +249,15 @@ fn build(
 /// Builds a creature, building it again with plainer pairs when a flower, a
 /// fruit or a bunch sat too close beside the head. The creature is drawn in
 /// the TOG colours `tog` when it is set, and in today's colours when it is
-/// `None`.
-pub(crate) fn creature(bytes: &[u8; GENOME_LEN], tog: Option<TogColour>) -> Creature {
+/// `None`, with the moods of `version`.
+pub(crate) fn creature(
+    bytes: &[u8; GENOME_LEN],
+    tog: Option<TogColour>,
+    version: Version,
+) -> Creature {
     let mut plain = Plain::default();
     loop {
-        match build(bytes, plain, tog) {
+        match build(bytes, plain, tog, version) {
             Ok(c) => return c,
             Err(Again::Shy) => plain.shy = true,
             // The single leaves are a new pair: the flower at its tip is

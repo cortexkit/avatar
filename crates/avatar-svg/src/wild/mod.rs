@@ -77,12 +77,13 @@ pub enum Generation {
     /// and its mirror image (see [`shape::build_raw_symmetric`] and
     /// [`merge::merged_outline_mirrored`]).
     V3,
-    /// `creature.wild` version 4. Identical to version 3 except that the
-    /// genome picks its colours with bit 0 of byte 16,002
-    /// ([`Scheme::of_genome`]): today's colours (0), which draw exactly the
-    /// version 3 tree, or the TOG colours (1) that [`tog`] describes, drawn
-    /// by [`palette::resolve_tog`]. No other bit of bytes 16,000 to 16,002
-    /// changes what it draws.
+    /// `creature.wild` version 4. Identical to version 3 except in two
+    /// ways. The genome picks its colours with bit 0 of byte 16,002
+    /// ([`Scheme::of_genome`]): today's colours (0), which draw the version
+    /// 3 tree, or the TOG colours (1) that [`tog`] describes, drawn by
+    /// [`palette::resolve_tog`]. No other bit of bytes 16,000 to 16,002
+    /// changes what it draws. And the Waiting mood keeps the creature's own
+    /// resting mouth instead of a small o ([`mood::spec_at`]).
     V4,
 }
 
@@ -677,7 +678,7 @@ pub fn draw_full(
     generation: Generation,
 ) -> Vec<Primitive> {
     let colors = creature_colors(c);
-    let spec = mood::spec(m);
+    let spec = mood::spec_at(m, generation);
     let scene = Scene::new(c, cx, cy, generation);
     let outline = &scene.outline;
     let bbox = wild::bbox(outline);
@@ -998,7 +999,7 @@ pub(crate) fn face_features(
         generation,
         body_mask,
     } = *face_inputs;
-    let spec = mood::spec(m);
+    let spec = mood::spec_at(m, generation);
     let mut primitives = Vec::new();
     // Derive the shim's reference width from the selected half eye spacing.
     // The face frame then applies its width profile to that reference.

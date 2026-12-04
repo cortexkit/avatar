@@ -316,7 +316,27 @@ impl MoodSpec {
     }
 }
 
-pub(crate) fn mood_of(f: &Face, t: &Temper, hover: bool, rest: Gesture, name: Mood) -> MoodSpec {
+/// The version of `creature.small-robots` a robot is drawn at, for what the
+/// versions draw differently besides their colours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Version {
+    /// Version 1: a waiting robot without the closed arc its temper can
+    /// pick opens its mouth in a small o.
+    V1,
+    /// Version 2: that robot keeps its resting mouth, the one the neutral
+    /// mood draws, because the o read as a startled "Oh!". A robot whose
+    /// temper picks the arc still draws the arc.
+    V2,
+}
+
+pub(crate) fn mood_of(
+    f: &Face,
+    t: &Temper,
+    hover: bool,
+    rest: Gesture,
+    name: Mood,
+    version: Version,
+) -> MoodSpec {
     use Gesture::*;
     use Status as S;
     let screen = f.screen.is_some();
@@ -490,6 +510,10 @@ pub(crate) fn mood_of(f: &Face, t: &Temper, hover: bool, rest: Gesture, name: Mo
             });
             m.mouth = if t.work_mouth {
                 mouth(Some(Form::Arc), 0.0, 0.0, 0.5)
+            } else if version == Version::V2 {
+                // The resting mouth set above: the small o version 1 draws
+                // read as a startled "Oh!".
+                m.mouth
             } else {
                 mouth(Some(Form::O), 0.0, 0.2, 0.36)
             };

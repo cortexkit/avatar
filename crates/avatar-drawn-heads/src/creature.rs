@@ -11,7 +11,9 @@ use crate::genes::Genes;
 use crate::geom::{box_of, clamp, join_box, matrix_of, min, pad_box, through, BoxF, Pt};
 use crate::hair::{make_hair, Hair, HairInputs};
 use crate::head::{layout_face, make_ears, make_head, make_neck, Ears, FaceLayout, Head, Neck};
-use crate::mood::{head_ops, make_marks, make_temper, pose_of, Marks, Pose, Temper, MOODS};
+use crate::mood::{
+    head_ops, make_marks, make_temper, pose_of, Marks, Pose, Temper, Version, MOODS,
+};
 use crate::palette::{build_palette, Palette};
 
 /// Where a head stands in the frame: moved by (`x`, `y`) and scaled by `s`.
@@ -62,15 +64,20 @@ impl Creature {
 /// Decodes a stored genome into the head it draws, as version 1 draws it: in
 /// today's colours, whatever bytes 16,000 to 16,002 hold.
 pub fn decode(bytes: &[u8; GENOME_LEN]) -> Creature {
-    decode_in(bytes, None)
+    decode_in(bytes, None, Version::V1)
 }
 
 /// Decodes a stored genome into the head it draws, in the TOG colours `tog`
-/// when it is set and in today's colours when it is `None`. The colours can
-/// change more than colour: a head whose recipe is the dark one trades a
-/// sparse hair style for a fuller one, so the TOG colours can change the
-/// hair, and the parts fitted to it, as well.
-pub(crate) fn decode_in(bytes: &[u8; GENOME_LEN], tog: Option<TogColour>) -> Creature {
+/// when it is set and in today's colours when it is `None`, posed in the
+/// moods of `version`. The colours can change more than colour: a head
+/// whose recipe is the dark one trades a sparse hair style for a fuller
+/// one, so the TOG colours can change the hair, and the parts fitted to it,
+/// as well.
+pub(crate) fn decode_in(
+    bytes: &[u8; GENOME_LEN],
+    tog: Option<TogColour>,
+    version: Version,
+) -> Creature {
     let g = Genes::new(bytes);
     let palette = build_palette(&g, tog);
     let head = make_head(&g, palette.hair_style);
@@ -146,7 +153,7 @@ pub(crate) fn decode_in(bytes: &[u8; GENOME_LEN], tog: Option<TogColour>) -> Cre
     loop {
         c.poses = MOODS
             .iter()
-            .map(|&m| pose_of(&c.temper, &c.eyes, &c.mouth, c.trim, m))
+            .map(|&m| pose_of(&c.temper, &c.eyes, &c.mouth, c.trim, m, version))
             .collect();
         c.fit = fit(&c);
         if c.fit.s >= 0.999 || !c.fit.wide || c.trim <= 0.5 || pass >= 6 {

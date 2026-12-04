@@ -59,6 +59,8 @@ use avatar_svg::wild::tog::TogColour;
 use avatar_svg::wild::{Scheme, GENOME_LEN};
 use avatar_svg::{Mood, RenderTree, Rgb};
 
+use crate::mood::Version;
+
 pub use anatomy::{CRESTS, TAILS};
 pub use body::PLANS;
 pub use coat::COATS;
@@ -104,7 +106,7 @@ pub struct Creature {
 
 /// Decodes a genome into the creature version 1 draws.
 pub fn decode(bytes: &[u8; GENOME_LEN]) -> Creature {
-    let c = creature::creature(bytes, None);
+    let c = creature::creature(bytes, None, Version::V1);
     Creature {
         plan: PLANS[c.b.plan],
         anatomy: c.b.notes.clone(),
@@ -132,19 +134,24 @@ pub fn decode(bytes: &[u8; GENOME_LEN]) -> Creature {
 /// with `Role::GroundShadow`.
 pub fn render_tree(bytes: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
     let _ = detail_px;
-    render::render(&creature::creature(bytes, None), mood)
+    render::render(&creature::creature(bytes, None, Version::V1), mood)
 }
 
-/// Draws one genome in one mood as version 2 draws it: exactly the
-/// creature [`render_tree`] draws, in the colours bit 0 of byte 16,002
-/// picks ([`Scheme::of_genome`]).
+/// Draws one genome in one mood as version 2 draws it: the creature
+/// [`render_tree`] draws, in the colours bit 0 of byte 16,002 picks
+/// ([`Scheme::of_genome`]), and waiting with its own resting mouth.
 ///
-/// When the bit is 0, the colours are today's, and the tree is the version
-/// 1 tree. When it is 1, they are the TOG colours: the body from the classic
-/// creature's palette table, and the other colours from that body's hue and
-/// the wild colour recipe nearest it (`avatar_svg::wild::tog` describes the
-/// rules). The cheeks are then made from the body colour and drawn
-/// see-through. No other bit of bytes 16,000 to 16,002 changes the tree. The
+/// When the bit is 0, the colours are today's. When it is 1, they are the
+/// TOG colours: the body from the classic creature's palette table, and the
+/// other colours from that body's hue and the wild colour recipe nearest it
+/// (`avatar_svg::wild::tog` describes the rules). The cheeks are then made
+/// from the body colour and drawn see-through. No other bit of bytes 16,000
+/// to 16,002 changes the tree.
+///
+/// In every mood but Waiting, the drawing is version 1's in those colours,
+/// so with the bit at 0 it is the version 1 tree. Version 1's Waiting opens
+/// the mouth in a small oval o; version 2's keeps the mouth the creature
+/// draws in the neutral mood, with Waiting's eyes, brows and posture. The
 /// arguments mean what they mean for [`render_tree`].
 pub fn render_tree_v2(bytes: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
     let _ = detail_px;
@@ -152,7 +159,7 @@ pub fn render_tree_v2(bytes: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u3
         Scheme::Today => None,
         Scheme::Tog => Some(TogColour::from_hue_bytes(bytes[161], bytes[162])),
     };
-    render::render(&creature::creature(bytes, tog), mood)
+    render::render(&creature::creature(bytes, tog, Version::V2), mood)
 }
 
 #[cfg(test)]

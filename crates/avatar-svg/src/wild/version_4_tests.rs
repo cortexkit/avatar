@@ -1,9 +1,11 @@
 //! Version 4 of the wild generator draws version 3's creature in the colour
-//! scheme its genome picks with bit 0 of byte 16,002. These tests check that
+//! scheme its genome picks with bit 0 of byte 16,002, and waits with the
+//! creature's own resting mouth instead of a small o. These tests check that
 //! no other bit of bytes 16,000 to 16,002 changes a version 4 tree, that
 //! versions 1 to 3 read none of those bytes, that a genome picking today's
-//! colours draws exactly the version 3 tree, and that a genome picking TOG
-//! draws the version 3 creature in the TOG colours.
+//! colours draws the version 3 tree with that Waiting mouth, and that a
+//! genome picking TOG draws the version 3 creature in the TOG colours with
+//! that Waiting mouth.
 
 use super::*;
 use crate::Mood;
@@ -59,6 +61,38 @@ fn json(tree: &RenderTree) -> String {
 
 fn tree(bytes: &[u8; GENOME_LEN], mood: Mood, generation: Generation) -> String {
     json(&render_tree(bytes, mood, generation))
+}
+
+/// Whether a primitive is part of the mouth: wild labels every mouth
+/// primitive `wild-mouth-...`.
+fn is_mouth(primitive: &Primitive) -> bool {
+    primitive.label.starts_with("wild-mouth")
+}
+
+/// The tree version 4 draws of a creature whose version 3 trees `v3` gives:
+/// the version 3 tree in every mood but Waiting. Its Waiting is version 3's
+/// with the mouth the neutral tree draws in place of the small o.
+fn as_version_4(mood: Mood, v3: impl Fn(Mood) -> RenderTree) -> RenderTree {
+    let tree = v3(mood);
+    if mood != Mood::Waiting {
+        return tree;
+    }
+    let mut resting = Some(
+        v3(Mood::Neutral)
+            .primitives
+            .into_iter()
+            .filter(is_mouth)
+            .collect::<Vec<_>>(),
+    );
+    let mut primitives = Vec::new();
+    for primitive in tree.primitives {
+        if !is_mouth(&primitive) {
+            primitives.push(primitive);
+        } else if let Some(mouth) = resting.take() {
+            primitives.extend(mouth);
+        }
+    }
+    RenderTree { primitives, ..tree }
 }
 
 /// Two copies of `bytes` with bytes 16,000 to 16,002 changed: one with
@@ -139,19 +173,32 @@ fn versions_1_to_3_read_none_of_bytes_16000_to_16002() {
 }
 
 #[test]
-fn version_4_in_todays_colours_draws_the_version_3_tree() {
+fn version_4_in_todays_colours_draws_version_3_waiting_with_the_resting_mouth() {
     for (index, genome) in genomes().iter().enumerate() {
         let today = with_bit_0(genome, 0);
         for mood in mood::ALL {
             let v4 = render_tree(&today, mood, Generation::V4);
             assert_eq!(v4.background, None, "genome {index}, {mood:?}");
-            assert_eq!(
-                json(&v4),
-                tree(&today, mood, Generation::V3),
-                "genome {index}, {mood:?}"
-            );
+            let expected = as_version_4(mood, |mood| render_tree(&today, mood, Generation::V3));
+            assert_eq!(json(&v4), json(&expected), "genome {index}, {mood:?}");
         }
     }
+}
+
+/// Version 4's Waiting mouth is the creature's resting mouth, which for
+/// most creatures is not version 3's small o: the tests above would pass
+/// with no change at all if no reference genome drew a different mouth.
+#[test]
+fn version_4_changes_the_waiting_mouth_of_most_genomes() {
+    let changed = genomes()
+        .iter()
+        .filter(|genome| {
+            let today = with_bit_0(genome, 0);
+            tree(&today, Mood::Waiting, Generation::V4)
+                != tree(&today, Mood::Waiting, Generation::V3)
+        })
+        .count();
+    assert!(changed * 2 > genomes().len(), "{changed} changed");
 }
 
 #[test]
@@ -163,19 +210,15 @@ fn version_4_in_tog_draws_the_version_3_creature_in_tog() {
             let case = format!("genome {index}, {mood:?}");
             let v4 = render_tree(&bytes, mood, Generation::V4);
             assert_eq!(v4.background, None, "{case}");
-            // Version 3's drawing of the creature decoded in the TOG scheme.
-            let expected = RenderTree {
+            // Version 3's drawing of the creature decoded in the TOG scheme,
+            // with version 4's Waiting mouth.
+            let creature = decode_genome_in(&bytes, Scheme::Tog);
+            let expected = as_version_4(mood, |mood| RenderTree {
                 canvas: 240,
                 background: None,
                 pixel_grid: None,
-                primitives: draw_full(
-                    &decode_genome_in(&bytes, Scheme::Tog),
-                    mood,
-                    120.0,
-                    120.0,
-                    Generation::V3,
-                ),
-            };
+                primitives: draw_full(&creature, mood, 120.0, 120.0, Generation::V3),
+            });
             assert_eq!(json(&v4), json(&expected), "{case}");
             let body = v4
                 .primitives

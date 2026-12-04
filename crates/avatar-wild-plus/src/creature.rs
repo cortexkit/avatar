@@ -14,7 +14,7 @@ use crate::geom::{
     bbox_of, chain_length, clamp, dist, field, grow_box, js_round, max, min, mirror_half,
     resample_open, smooth_half, trace_half, P,
 };
-use crate::mood::{mood_turn, spec, way_of, Temper, MOODS};
+use crate::mood::{mood_turn, spec, spec_at, way_of, Temper, Version, MOODS};
 use crate::palette::{build_palette, Palette};
 use crate::parts::{map_part, part_points, Part, Shape};
 use crate::surface::{build_surface, Surface};
@@ -40,19 +40,22 @@ pub struct Built {
     pub face: Face,
     pub temper: Temper,
     pub surface: Surface,
+    /// The version the creature is drawn at, for its moods' faces.
+    pub version: Version,
 }
 
 /// A face that sits low on its body is raised where the head has room.
 /// Where it has none and limbs stand above the head, the creature is built
 /// again with those limbs turned outward, and that build is kept unless it
 /// is drawn more than a twentieth smaller. The creature is drawn in the TOG
-/// colours `tog` when it is set, and in today's colours when it is `None`.
-pub fn creature(bytes: &[u8], tog: Option<TogColour>) -> Built {
-    let c = build(bytes, false, tog);
+/// colours `tog` when it is set, and in today's colours when it is `None`,
+/// with the moods of `version`.
+pub fn creature(bytes: &[u8], tog: Option<TogColour>, version: Version) -> Built {
+    let c = build(bytes, false, tog, version);
     if !(c.face.low && c.b.limbs_on_top) {
         return c;
     }
-    let spread = build(bytes, true, tog);
+    let spread = build(bytes, true, tog, version);
     if spread.s >= 0.95 * c.s {
         spread
     } else {
@@ -92,7 +95,7 @@ fn reach_of(part: &Part) -> Vec<[f64; 3]> {
     pts
 }
 
-fn build(bytes: &[u8], spread: bool, tog: Option<TogColour>) -> Built {
+fn build(bytes: &[u8], spread: bool, tog: Option<TogColour>, version: Version) -> Built {
     let r = Reader::new(bytes);
     let w = decode_wild(&r, tog);
     // two eyes, one, three, four, a cluster, eyes on stalks, eyes set wide
@@ -175,7 +178,7 @@ fn build(bytes: &[u8], spread: bool, tog: Option<TogColour>) -> Built {
         let gy = 120.0 + (b.ground - my) * k;
         let dx = -mid * k;
         for mood in MOODS {
-            let sp = spec(mood);
+            let sp = spec_at(mood, version);
             let tilt = sp.tilt * temper.tilt * temper.side * PI / 180.0;
             let (tc, ts) = (cos(tilt), sin(tilt));
             let kx = 1.0 + (sp.squash[0] - 1.0) * temper.squash;
@@ -287,6 +290,7 @@ fn build(bytes: &[u8], spread: bool, tog: Option<TogColour>) -> Built {
         temper,
         surface,
         b,
+        version,
     }
 }
 

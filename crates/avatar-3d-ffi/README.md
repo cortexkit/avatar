@@ -7,7 +7,9 @@ as images. It draws two creature types, mixed freely in one plaza: the
 small robots (`"creature.small-robots"` versions 1 and 2) and the Wild
 creatures (`"creature.wild"` versions 3 and 4); robot version 2 and Wild
 version 4 are the same creatures in the colours bit 0 of genome byte 16,002
-picks: today's colours when it is 0, the TOG colours when it is 1. A row of
+picks: today's colours when it is 0, the TOG colours when it is 1. They
+also wait with the creature's resting mouth where robot version 1 and
+Wild version 3 can show a small round o. A row of
 any other type or version, Wild versions 1 and 2 included,
 is skipped and reported, and the app keeps
 drawing that creature in 2D. It is built into the Swift package's

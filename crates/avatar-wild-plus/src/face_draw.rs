@@ -12,7 +12,7 @@ use crate::draw::{
 };
 use crate::face::{FaceEye, EYE_OUTER};
 use crate::geom::{clamp, dist, ellipse_poly, max, min, span_through, unit, P};
-use crate::mood::{spec, MoodSpec};
+use crate::mood::{spec_at, MoodSpec};
 use crate::palette::{hsl, Palette};
 
 /// The face for one mood, in layers.
@@ -146,7 +146,7 @@ pub fn face_prims(c: &Built, mood: Mood) -> FaceOut {
     let p = &f.p;
     let pal: &Palette = &c.p;
     let w = &c.w;
-    let sp: MoodSpec = spec(mood);
+    let sp: MoodSpec = spec_at(mood, c.version);
     let r = p.r;
     let fx = p.fx;
     let style = f.style;

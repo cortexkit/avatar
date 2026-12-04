@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use avatar_sprouts::{decode, render_tree, render_tree_v2, GENOME_LEN};
-use avatar_svg::{serialize_tree_json, Mood};
+use avatar_svg::{serialize_tree_json, Mood, Primitive, RenderTree};
 
 /// The byte whose bit 0 picks the colours version 2 draws in.
 const SCHEME_BIT_BYTE: usize = 16_002;
@@ -96,13 +96,17 @@ fn each_genome(check: impl Fn(&str, &[u8; GENOME_LEN]) + Sync) {
 }
 
 /// A genome whose bit 0 of byte 16,002 is 0 draws the version 1 tree at
-/// version 2, in every mood. One whose bit is 1 draws another tree, so
-/// version 2 reaches its colour choice.
+/// version 2, in every mood but Waiting, whose mouth version 2 changed
+/// ([`version_2_waits_with_the_resting_mouth`]). One whose bit is 1 draws
+/// another tree, so version 2 reaches its colour choice.
 #[test]
 fn version_2_is_version_1_when_bit_0_of_byte_16002_is_0() {
     each_genome(|id, genome| {
         let today = genome[SCHEME_BIT_BYTE] & 1 == 0;
         for (mood, name) in MOODS {
+            if mood == Mood::Waiting && today {
+                continue;
+            }
             let v1 = serialize_tree_json(&render_tree(genome, mood));
             let v2 = serialize_tree_json(&render_tree_v2(genome, mood));
             assert_eq!(
@@ -110,6 +114,53 @@ fn version_2_is_version_1_when_bit_0_of_byte_16002_is_0() {
                 today,
                 "{id} {name}: byte 16,002 is {}",
                 genome[SCHEME_BIT_BYTE]
+            );
+        }
+    });
+}
+
+/// Whether a primitive is part of the mouth: its line, its inside, its
+/// teeth, a snaggle tooth or its tongue.
+fn is_mouth(primitive: &Primitive) -> bool {
+    ["sp-mouth", "sp-teeth", "sp-tooth", "sp-tongue"]
+        .iter()
+        .any(|prefix| primitive.label.starts_with(prefix))
+}
+
+/// The mouth's primitives in `tree`, without the transform the mood's
+/// posture gives each of them.
+fn mouth_of(tree: &RenderTree) -> Vec<Primitive> {
+    tree.primitives
+        .iter()
+        .filter(|primitive| is_mouth(primitive))
+        .map(|primitive| Primitive {
+            transform: None,
+            ..primitive.clone()
+        })
+        .collect()
+}
+
+/// Version 2's Waiting draws the mouth the sprout draws in the neutral
+/// mood, where version 1's opens it in a small o. Everything else is
+/// version 1's Waiting, so in today's colours only the mouth differs.
+#[test]
+fn version_2_waits_with_the_resting_mouth() {
+    each_genome(|id, genome| {
+        let waiting = render_tree_v2(genome, Mood::Waiting);
+        let neutral = render_tree_v2(genome, Mood::Neutral);
+        assert!(!mouth_of(&neutral).is_empty(), "{id}: no mouth");
+        assert_eq!(mouth_of(&waiting), mouth_of(&neutral), "{id}");
+        if genome[SCHEME_BIT_BYTE] & 1 == 0 {
+            let rest = |tree: RenderTree| -> Vec<Primitive> {
+                tree.primitives
+                    .into_iter()
+                    .filter(|primitive| !is_mouth(primitive))
+                    .collect()
+            };
+            assert_eq!(
+                rest(waiting),
+                rest(render_tree(genome, Mood::Waiting)),
+                "{id}"
             );
         }
     });

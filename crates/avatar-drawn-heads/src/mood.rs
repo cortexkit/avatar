@@ -157,7 +157,21 @@ pub struct Pose {
     pub tear: f64,
 }
 
-pub fn pose_of(t: &Temper, e: &Eyes, mm: &Mouth, trim: f64, mood: Mood) -> Pose {
+/// The version of `creature.drawn-heads` a head is drawn at, for what the
+/// versions draw differently besides their colours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Version {
+    /// Version 1: a head whose temper waits with the round mouth opens it in
+    /// a small o.
+    V1,
+    /// Version 2: that head keeps its resting mouth, the one the neutral
+    /// mood draws, because the o read as a startled "Oh!". The other three
+    /// waiting mouths are closed already and stay as version 1 draws them.
+    V2,
+}
+
+/// The head's pose in `mood` at `version`.
+pub fn pose_of(t: &Temper, e: &Eyes, mm: &Mouth, trim: f64, mood: Mood, version: Version) -> Pose {
     let sd = t.tip;
     let k = t.tip_k * trim;
     let eye = EyePose {
@@ -358,6 +372,9 @@ pub fn pose_of(t: &Temper, e: &Eyes, mm: &Mouth, trim: f64, mood: Mood) -> Pose 
                     skew: Some(0.7 * way * mm.side),
                     ..line
                 },
+                // Version 2 keeps the resting mouth set above in place of
+                // the small o, which read as a startled "Oh!".
+                1 if version == Version::V2 => p.mouth,
                 1 => MouthPose {
                     form: MouthForm::O,
                     open: 0.12,

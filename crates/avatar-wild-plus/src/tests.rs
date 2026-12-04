@@ -670,13 +670,17 @@ fn each_genome(check: impl Fn(&str, &[u8; avatar_svg::wild::GENOME_LEN]) + Sync)
 }
 
 /// A genome whose bit 0 of byte 16,002 is 0 draws the version 1 tree at
-/// version 2, in every mood. One whose bit is 1 draws another tree, so
-/// version 2 reaches its colour choice.
+/// version 2, in every mood but Waiting, whose mouth version 2 changed
+/// ([`version_2_waits_with_the_resting_mouth`]). One whose bit is 1 draws
+/// another tree, so version 2 reaches its colour choice.
 #[test]
 fn version_2_is_version_1_when_bit_0_of_byte_16002_is_0() {
     each_genome(|id, genome| {
         let today = genome[SCHEME_BIT_BYTE] & 1 == 0;
         for (mood, name) in MOODS {
+            if mood == Mood::Waiting && today {
+                continue;
+            }
             let v1 = serialize_tree_json(&render_tree(genome, mood, None));
             let v2 = serialize_tree_json(&render_tree_v2(genome, mood, None));
             assert_eq!(
@@ -723,6 +727,65 @@ fn version_2_reads_only_bit_0_of_bytes_16000_to_16002() {
                     "{id} {name}: version 1"
                 );
             }
+        }
+    });
+}
+
+/// Whether a primitive is part of the mouth: its line, its inside, its
+/// teeth, fangs and tusks, its tongue, the philtrum line, which only some
+/// mouths have above them, and a beak with the nostrils on it, which open
+/// with the mouth.
+fn is_mouth(primitive: &Primitive) -> bool {
+    [
+        "wp-mouth",
+        "wp-teeth",
+        "wp-tooth",
+        "wp-fang",
+        "wp-tusk",
+        "wp-tongue",
+        "wp-philtrum",
+        "wp-beak",
+        "wp-nostril",
+    ]
+    .iter()
+    .any(|prefix| primitive.label.starts_with(prefix))
+}
+
+/// The mouth's primitives in `tree`, without the transform the mood's
+/// posture gives each of them.
+fn mouth_of(tree: &RenderTree) -> Vec<Primitive> {
+    tree.primitives
+        .iter()
+        .filter(|primitive| is_mouth(primitive))
+        .map(|primitive| Primitive {
+            transform: None,
+            ..primitive.clone()
+        })
+        .collect()
+}
+
+/// Version 2's Waiting draws the mouth the creature draws in the neutral
+/// mood, where version 1's opens it in a small oval o. Everything else is
+/// version 1's Waiting, so in today's colours only the mouth differs.
+#[test]
+fn version_2_waits_with_the_resting_mouth() {
+    each_genome(|id, genome| {
+        let waiting = render_tree_v2(genome, Mood::Waiting, None);
+        let neutral = render_tree_v2(genome, Mood::Neutral, None);
+        assert!(!mouth_of(&neutral).is_empty(), "{id}: no mouth");
+        assert_eq!(mouth_of(&waiting), mouth_of(&neutral), "{id}");
+        if genome[SCHEME_BIT_BYTE] & 1 == 0 {
+            let rest = |tree: RenderTree| -> Vec<Primitive> {
+                tree.primitives
+                    .into_iter()
+                    .filter(|primitive| !is_mouth(primitive))
+                    .collect()
+            };
+            assert_eq!(
+                rest(waiting),
+                rest(render_tree(genome, Mood::Waiting, None)),
+                "{id}"
+            );
         }
     });
 }

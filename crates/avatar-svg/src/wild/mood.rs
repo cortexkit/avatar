@@ -11,7 +11,7 @@
 pub use crate::Mood;
 use crate::{Primitive, StrokeCap, StrokeJoin};
 
-use super::render;
+use super::{render, Generation};
 
 pub const ALL: [Mood; 7] = [
     Mood::Neutral,
@@ -86,6 +86,7 @@ pub struct MoodSpec {
     pub adjunct: Adjunct,
 }
 
+/// The mood layers versions 1 to 3 draw. [`spec_at`] gives any version's.
 pub fn spec(m: Mood) -> MoodSpec {
     match m {
         Mood::Neutral => MoodSpec {
@@ -151,6 +152,28 @@ pub fn spec(m: Mood) -> MoodSpec {
             mouth: MouthMood::O,
             adjunct: Adjunct::Zz,
         },
+    }
+}
+
+/// The mood layers `generation` draws for mood `m`.
+///
+/// Versions 1 to 3 draw [`spec`]'s table. Version 4 differs in one place:
+/// Waiting keeps the creature's own resting mouth, the one the neutral mood
+/// draws, in place of the small o, which read as a startled "Oh!". Its eyes
+/// and raised brows are unchanged.
+pub fn spec_at(m: Mood, generation: Generation) -> MoodSpec {
+    let spec = spec(m);
+    let waits_with_resting_mouth = match generation {
+        Generation::V1 | Generation::V2 | Generation::V3 => false,
+        Generation::V4 => true,
+    };
+    if m == Mood::Waiting && waits_with_resting_mouth {
+        MoodSpec {
+            mouth: MouthMood::Keep,
+            ..spec
+        }
+    } else {
+        spec
     }
 }
 

@@ -469,7 +469,8 @@ fn route<'a>(
             // render at their named generation, so version 1 keeps drawing
             // its off-eye mood lids, version 2 its lopsided faces and
             // bodies, and version 3 today's colours whatever byte 16,002
-            // holds, for the rows that still store them.
+            // holds and the small o mouth in Waiting, for the rows that
+            // still store them.
             1 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V1)),
             2 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V2)),
             3 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V3)),
@@ -484,14 +485,16 @@ fn route<'a>(
         // never an edit to the generator they call.
         WILD_PLUS => match version {
             // Version 2 draws version 1's creature in the colours bit 0 of
-            // byte 16,002 picks; version 1 keeps today's colours.
+            // byte 16,002 picks, waiting with its resting mouth instead of a
+            // small o; version 1 keeps today's colours and the o.
             1 => Ok(Route::WildPlusV1(genome_layout(genome_bytes)?)),
             2 => Ok(Route::WildPlusV2(genome_layout(genome_bytes)?)),
             requested => Err(unsupported_version(avatar_type, requested)),
         },
         SPROUTS => match version {
             // Version 2 draws version 1's creature in the colours bit 0 of
-            // byte 16,002 picks; version 1 keeps today's colours.
+            // byte 16,002 picks, waiting with its resting mouth instead of a
+            // small o; version 1 keeps today's colours and the o.
             1 => Ok(Route::SproutsV1(genome_layout(genome_bytes)?)),
             2 => Ok(Route::SproutsV2(genome_layout(genome_bytes)?)),
             requested => Err(unsupported_version(avatar_type, requested)),
@@ -512,14 +515,16 @@ fn route<'a>(
         },
         SMALL_ROBOTS => match version {
             // Version 2 draws version 1's robot in the colours bit 0 of byte
-            // 16,002 picks; version 1 keeps today's colours.
+            // 16,002 picks, waiting with its resting mouth where version 1
+            // opens a small o; version 1 keeps today's colours and the o.
             1 => Ok(Route::SmallRobotsV1(genome_layout(genome_bytes)?)),
             2 => Ok(Route::SmallRobotsV2(genome_layout(genome_bytes)?)),
             requested => Err(unsupported_version(avatar_type, requested)),
         },
         DRAWN_HEADS => match version {
             // Version 2 draws version 1's head in the colours bit 0 of byte
-            // 16,002 picks; version 1 keeps today's colours.
+            // 16,002 picks, waiting with its resting mouth where version 1
+            // opens a small o; version 1 keeps today's colours and the o.
             1 => Ok(Route::DrawnHeadsV1(genome_layout(genome_bytes)?)),
             2 => Ok(Route::DrawnHeadsV2(genome_layout(genome_bytes)?)),
             requested => Err(unsupported_version(avatar_type, requested)),
@@ -799,8 +804,9 @@ mod tests {
                 );
             }
         }
-        // Version 4 draws version 3's tree in today's colours and differs
-        // from it in the TOG colours, so dispatch reaches the colour choice.
+        // In the neutral mood, version 4 draws version 3's tree in today's
+        // colours and differs from it in the TOG colours, so dispatch
+        // reaches the colour choice.
         let v3 = |bytes: &[u8]| render_tree_for_bytes(bytes, WILD, 3, Mood::Neutral);
         let v4 = |bytes: &[u8]| render_tree_for_bytes(bytes, WILD, 4, Mood::Neutral);
         assert_eq!(v4(&today), v3(&today));

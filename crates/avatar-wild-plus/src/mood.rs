@@ -36,6 +36,7 @@ pub const MOODS: [Mood; 7] = [
     Mood::Sleepy,
 ];
 
+/// What `mood` does at version 1. [`spec_at`] gives any version's.
 pub fn spec(mood: Mood) -> MoodSpec {
     let base = MoodSpec {
         lid: 0.0,
@@ -115,6 +116,31 @@ pub fn spec(mood: Mood) -> MoodSpec {
             squash: [1.045, 0.93],
             ..base
         },
+    }
+}
+
+/// The version of `creature.wild-plus` a creature is drawn at, for what the
+/// versions draw differently besides their colours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Version {
+    /// Version 1: a waiting creature opens its mouth in a small oval o.
+    V1,
+    /// Version 2: a waiting creature keeps its own resting mouth, the one
+    /// the neutral mood draws, because the o read as a startled "Oh!".
+    V2,
+}
+
+/// What `mood` does at `version`: [`spec`]'s table, except that version 2
+/// waits with the creature's own mouth. Its eyes, brows and posture are
+/// version 1's.
+pub fn spec_at(mood: Mood, version: Version) -> MoodSpec {
+    let spec = spec(mood);
+    match (mood, version) {
+        (Mood::Waiting, Version::V2) => MoodSpec {
+            mouth: None,
+            ..spec
+        },
+        _ => spec,
     }
 }
 
