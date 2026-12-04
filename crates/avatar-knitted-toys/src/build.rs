@@ -201,6 +201,9 @@ pub struct Fit {
     pub s: f64,
     pub ox: f64,
     pub oy: f64,
+    /// The scale that would fill the frame, before the size gene makes the
+    /// toy smaller.
+    pub full: f64,
     /// The box round every mood's pose, in toy units.
     pub bbox: [f64; 4],
 }

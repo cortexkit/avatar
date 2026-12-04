@@ -243,6 +243,10 @@ pub fn stroke(color: Rgb, width: f64, cap: StrokeCap, join: StrokeJoin) -> Strok
 #[derive(Default)]
 pub struct Emitter {
     pub primitives: Vec<Primitive>,
+    /// The ids of the parts drawn, in the order they were drawn. It is not
+    /// part of the drawing: the layout reads it to learn what is drawn over
+    /// what.
+    pub drawn_parts: Vec<String>,
     ops: Vec<TransformOp>,
 }
 

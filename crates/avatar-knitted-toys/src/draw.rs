@@ -31,6 +31,13 @@ pub struct Ctx<'a> {
     pub detail: u8,
     /// One screen pixel in toy units.
     pub pxu: f64,
+    /// Whether every open eye is drawn shut, for a blink. The 2D drawing
+    /// never blinks; the layout's face layers do.
+    pub blink: bool,
+    /// Which talking opening the mouth is drawn at: 0 for the mood's own
+    /// mouth, as the 2D drawing always draws it, or 1 to
+    /// [`crate::face::TALK_STEPS`] for the layout's talking mouths.
+    pub talk: u8,
     pub out: Emitter,
 }
 
@@ -61,6 +68,8 @@ pub fn make_ctx(g: &Toy, mood: usize, px: f64) -> Ctx<'_> {
         px,
         detail,
         pxu: FRAME / px / g.fit.s,
+        blink: false,
+        talk: 0,
         out: Emitter::default(),
     }
 }
@@ -427,6 +436,7 @@ fn yarn_line_svg(c: &mut Ctx, part: &Part, lines: &[Vec<Pt>], width: f64) {
 }
 
 pub fn part_svg(c: &mut Ctx, part: &Part) {
+    c.out.drawn_parts.push(part.id.clone());
     match part.kind {
         "piece" | "tube" | "ring" => knit_svg(c, part),
         "felt" => felt_svg(c, part),
@@ -545,16 +555,25 @@ fn arm_shadows(c: &mut Ctx, body_clip: &Shape) {
     }
 }
 
-/// A joint button sewn over a shoulder.
-fn button_svg(c: &mut Ctx, b: (Pt, f64)) {
-    let pal = &c.g.pal;
-    let (centre, r) = b;
+/// The ids the layout knows the joint buttons by, on the right shoulder
+/// and the left, in the order the toy keeps them.
+pub const BUTTON_IDS: [&str; 2] = ["button-r", "button-l"];
+
+/// The felt colour of a joint button and of the edge round it.
+pub fn button_colours(pal: &crate::palette::Palette) -> (avatar_svg::Rgb, avatar_svg::Rgb) {
     let col = if pal.accent.y > 0.7 {
         hsl(pal.main.h + 180.0, 40.0, 58.0)
     } else {
         hsl(40.0, 40.0, 88.0)
     };
-    let edge = rgb(0x6b5a4c);
+    (col, rgb(0x6b5a4c))
+}
+
+/// A joint button sewn over a shoulder.
+fn button_svg(c: &mut Ctx, b: (Pt, f64)) {
+    let pal = &c.g.pal;
+    let (centre, r) = b;
+    let (col, edge) = button_colours(pal);
     let thread_dark = pal.thread_dark;
     let width = max(r * 0.12, c.pxu * 0.5);
     c.out.push(
@@ -658,9 +677,32 @@ fn rig_group(c: &mut Ctx, parts: &[&Part], name: &str, extra: &dyn Fn(&mut Ctx))
     });
 }
 
+/// The transform that places the toy, drawn in toy units, in the 200-unit
+/// frame: its fit's offset to a tenth of a unit, then its scale to
+/// thousandths.
+pub fn toy_ops(fit: &crate::build::Fit) -> Vec<TransformOp> {
+    vec![
+        TransformOp::Translate {
+            tx: crate::emit::m(fit.ox),
+            ty: crate::emit::m(fit.oy),
+        },
+        TransformOp::Scale {
+            sx: thousandths(fit.s),
+            sy: thousandths(fit.s),
+        },
+    ]
+}
+
 /// Draws one mood of a built toy at a size of `px` screen pixels.
 pub fn draw(g: &Toy, mood: usize, px: f64) -> Vec<Primitive> {
-    let mut c = make_ctx(g, mood, px);
+    draw_in(make_ctx(g, mood, px)).out.primitives
+}
+
+/// Draws the toy in the mood and at the size `c` was made for, and returns
+/// `c` holding what was drawn.
+pub fn draw_in(mut c: Ctx<'_>) -> Ctx<'_> {
+    let g = c.g;
+    let mood = c.mood;
     let fit = g.fit;
     let mut parts: Vec<&Part> = g.parts.iter().collect();
     parts.sort_by_key(|p| p.layer);
@@ -685,16 +727,7 @@ pub fn draw(g: &Toy, mood: usize, px: f64) -> Vec<Primitive> {
             }
         }
     };
-    let toy_ops = vec![
-        TransformOp::Translate {
-            tx: crate::emit::m(fit.ox),
-            ty: crate::emit::m(fit.oy),
-        },
-        TransformOp::Scale {
-            sx: thousandths(fit.s),
-            sy: thousandths(fit.s),
-        },
-    ];
+    let toy_ops = toy_ops(&fit);
     let nothing = |_: &mut Ctx| {};
     c.group(toy_ops, |c| {
         let bb = fit.bbox;
@@ -738,11 +771,13 @@ pub fn draw(g: &Toy, mood: usize, px: f64) -> Vec<Primitive> {
                 let buttons = &g.joint_buttons;
                 rig_group(c, parts, "armR", &|c: &mut Ctx| {
                     if let Some(&b) = buttons.first() {
+                        c.out.drawn_parts.push(BUTTON_IDS[0].to_owned());
                         button_svg(c, b);
                     }
                 });
                 rig_group(c, parts, "armL", &|c: &mut Ctx| {
                     if let Some(&b) = buttons.get(1) {
+                        c.out.drawn_parts.push(BUTTON_IDS[1].to_owned());
                         button_svg(c, b);
                     }
                 });
@@ -788,7 +823,7 @@ pub fn draw(g: &Toy, mood: usize, px: f64) -> Vec<Primitive> {
             });
         });
     });
-    c.out.primitives
+    c
 }
 
 /// The toy's scale as the drawing writes it, rounded to thousandths, as
