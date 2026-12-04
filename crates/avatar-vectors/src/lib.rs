@@ -564,6 +564,7 @@ mod tests {
             "manifest.json".to_owned(),
             "phenotype".to_owned(),
             "pixel-critters".to_owned(),
+            "pixel-critters-3d".to_owned(),
             "robots-3d".to_owned(),
             "robots-3d-frames".to_owned(),
             "small-robots".to_owned(),

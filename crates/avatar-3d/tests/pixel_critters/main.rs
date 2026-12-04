@@ -2,12 +2,19 @@
 //! over the corpus rows (`vectors/pixel-critters/corpus.tsv`) and probe
 //! genomes at version 1 and at version 2 in both colour schemes.
 
+/// The pinned rest models' cases and digests, shared with the
+/// `pixel_critters_pins` example that writes the pins.
+#[path = "../../examples/pixel_critters_pins/pins.rs"]
+mod pinned;
+
 mod caps;
 mod colours;
 mod contact;
 mod depth_bytes;
+mod pins;
 mod report;
 mod rig;
+mod same_individual;
 mod support;
 mod surface;
 mod versions;

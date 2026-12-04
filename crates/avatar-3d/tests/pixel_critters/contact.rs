@@ -1,23 +1,80 @@
-//! Nothing floats: apart from sprite-detached parts, a critter's voxels
-//! are one piece, every solid piece of four voxels or more has a face of
-//! contact with the rest, and the critter stands on the floor.
+//! Nothing floats: in every mood's rest posture, apart from
+//! sprite-detached parts, a critter's voxels are one piece, every solid
+//! piece of four voxels or more has a face of contact with the rest, and
+//! the critter stands on the floor.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use avatar_3d::pixel_critters::{extension, Shape};
+use avatar_3d::model::Model;
+use avatar_3d::motion::math::{m_apply, M4};
+use avatar_3d::motion::{Actor, Pose};
+use avatar_3d::pixel_critters::{extension, Shape, VOXEL};
 use avatar_pixel_critters::PartKind;
+use avatar_small_robots::MOODS;
 
 use crate::support::{cases, models, shapes, step};
 
+/// Each bone's skin matrix in `pose`: its pose matrix times its inverse
+/// rest matrix, a translation to its joint.
+fn skins(model: &Model, pose: &Pose) -> Vec<M4> {
+    pose.bones
+        .iter()
+        .zip(&model.bones)
+        .map(|(m, b)| {
+            let mut s = *m;
+            let j = b.joint;
+            for r in 0..3 {
+                s[12 + r] -= m[r] * j[0] + m[4 + r] * j[1] + m[8 + r] * j[2];
+            }
+            s
+        })
+        .collect()
+}
+
+/// The voxels of `shape` with their grid parts where `pose` carries them:
+/// each voxel's centre moved by the skin matrix of the bone its part
+/// rides, back in voxel units. A rest posture keeps every voxel on the
+/// grid, which this checks.
+fn posed_voxels(label: &str, shape: &Shape, model: &Model, pose: &Pose) -> Vec<([i32; 3], usize)> {
+    let ext = extension(model);
+    let skins = skins(model, pose);
+    shape
+        .voxels
+        .iter()
+        .map(|&(v, p)| {
+            let centre = [
+                VOXEL * (f64::from(v[0]) + 0.5 - ext.axis),
+                VOXEL * (f64::from(ext.bottom) - f64::from(v[1]) - 0.5),
+                VOXEL * (f64::from(v[2]) + 0.5),
+            ];
+            let q = m_apply(&skins[ext.anatomy[p].bone], centre);
+            let back = [
+                q[0] / VOXEL + ext.axis - 0.5,
+                f64::from(ext.bottom) - q[1] / VOXEL - 0.5,
+                q[2] / VOXEL - 0.5,
+            ];
+            let on_grid = back.map(|a| {
+                assert!(
+                    (a - a.round()).abs() < 1e-9,
+                    "{label}: a rest posture moves voxel {v:?} off the grid to {back:?}"
+                );
+                a.round() as i32
+            });
+            (on_grid, p)
+        })
+        .collect()
+}
+
 /// The pieces of the voxels `keep` admits, joined by the steps `steps`.
 fn pieces(
-    shape: &Shape,
+    voxels: &[([i32; 3], usize)],
     keep: &dyn Fn(usize) -> bool,
     steps: &[[i32; 3]],
 ) -> Vec<Vec<([i32; 3], usize)>> {
+    let at: HashMap<[i32; 3], usize> = voxels.iter().copied().collect();
     let mut seen: HashSet<[i32; 3]> = HashSet::new();
     let mut out = Vec::new();
-    for &(v, p) in &shape.voxels {
+    for &(v, p) in voxels {
         if !keep(p) || !seen.insert(v) {
             continue;
         }
@@ -27,7 +84,7 @@ fn pieces(
             let (h, _) = piece[k];
             for d in steps {
                 let q = step(h, *d);
-                if let Some(o) = shape.at(q).filter(|&o| keep(o)) {
+                if let Some(&o) = at.get(&q).filter(|&&o| keep(o)) {
                     if seen.insert(q) {
                         piece.push((q, o));
                     }
@@ -64,11 +121,14 @@ fn line(shape: &Shape, p: usize) -> bool {
         || !(0..23).any(|y| (0..23).any(|x| [0, 1, 24, 25].iter().all(|o| mask[y * 24 + x + o])))
 }
 
-/// Over every case, with sprite-detached parts left out: the voxels are one
-/// piece joined by faces, edges and corners; every piece joined by faces
-/// alone, other than the one holding the lobe the critter stands on (the
-/// grid part with no host), is under four voxels or part of a line;
-/// detached parts are reported; the lowest voxel's bottom is at y = 0.
+/// Over every case, in every mood's rest posture with the idle off (mood
+/// extras such as tears or Zz are face texture or not drawn in 3D, so
+/// they are no voxels), with sprite-detached parts left out: the voxels
+/// are one piece joined by faces, edges and corners; every piece joined by
+/// faces alone, other than the one holding the lobe the critter stands on
+/// (the grid part with no host), is under four voxels or part of a line;
+/// detached parts are reported; the lowest voxel's bottom, and the lowest
+/// posed vertex, is at y = 0.
 #[test]
 fn a_critter_is_one_piece_apart_from_detached_parts() {
     let faces = [
@@ -95,27 +155,44 @@ fn a_critter_is_one_piece_apart_from_detached_parts() {
             .position(|p| p.host.is_none())
             .expect("a lobe");
         assert!(!shape.detached[stand]);
-        let all = pieces(shape, &keep, &all_steps());
-        assert_eq!(all.len(), 1, "{}: {} pieces", case.label, all.len());
-        for piece in pieces(shape, &keep, &faces) {
-            if piece.iter().any(|(_, p)| *p == stand) {
-                continue;
+        for mood in MOODS {
+            let label = format!("{} {mood:?}", case.label);
+            let pose = Actor::new(model, mood).without_idle().evaluate(0.0);
+            let voxels = posed_voxels(&label, shape, model, &pose);
+            let all = pieces(&voxels, &keep, &all_steps());
+            assert_eq!(all.len(), 1, "{label}: {} pieces", all.len());
+            for piece in pieces(&voxels, &keep, &faces) {
+                if piece.iter().any(|(_, p)| *p == stand) {
+                    continue;
+                }
+                let loose = piece.len() >= 4 && !piece.iter().any(|(_, p)| line(shape, *p));
+                assert!(
+                    !loose,
+                    "{label}: a piece of {} voxels hangs by an edge",
+                    piece.len()
+                );
             }
-            let loose = piece.len() >= 4 && !piece.iter().any(|(_, p)| line(shape, *p));
+            let lowest_row = voxels.iter().map(|(v, _)| v[1]).max().expect("voxels");
+            assert_eq!(
+                lowest_row + 1,
+                ext.bottom,
+                "{label}: the lowest voxel's bottom"
+            );
+            let skins = skins(model, &pose);
+            let lowest = model
+                .parts
+                .iter()
+                .flat_map(|p| {
+                    let skins = &skins;
+                    (0..p.mesh.positions.len())
+                        .map(move |v| p.skin.pose(v, p.mesh.positions[v], skins)[1])
+                })
+                .fold(f64::INFINITY, f64::min);
             assert!(
-                !loose,
-                "{}: a piece of {} voxels hangs by an edge",
-                case.label,
-                piece.len()
+                lowest.abs() < 1e-12,
+                "{label}: the lowest vertex at {lowest}"
             );
         }
-        let lowest = model
-            .parts
-            .iter()
-            .flat_map(|p| p.mesh.positions.iter())
-            .map(|p| p[1])
-            .fold(f64::INFINITY, f64::min);
-        assert_eq!(lowest, 0.0, "{}", case.label);
     }
     println!("sprite-detached parts over the cases: {detached}");
 }

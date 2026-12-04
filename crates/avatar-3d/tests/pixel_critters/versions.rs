@@ -2,12 +2,14 @@
 //! with it set, each row builds from its own scheme's sprite, and matches
 //! version 1 only where the two sprites share their structure.
 
-use avatar_3d::model::{BuildOptions, Model};
+use avatar_3d::model::{BuildOptions, Model, MoodSet};
 use avatar_3d::pixel_critters::{self, extension, Shape, Version};
-use avatar_pixel_critters::{decode, EyePlan, Grid, PartKind, GENOME_LEN};
+use avatar_pixel_critters::{Grid, PartKind, GENOME_LEN};
 use avatar_svg::wild::probe_genome;
+use avatar_svg::Mood;
 
 use crate::colours::check_front_view;
+use crate::pinned::{fixture, FIXTURES};
 use crate::support::{corpus, with_scheme, PROBES};
 
 /// Everything a model is drawn from, as text: parts, materials, bones,
@@ -127,18 +129,22 @@ fn form(shape: &Shape, model: &Model) -> String {
 }
 
 /// With the bit set, version 2 builds from its own scheme's sprite: its
-/// parts are its own grid's, kind by kind. Where the two schemes' sprites
-/// share their structure the 3D form (voxels, caps, faces and bones) is
-/// version 1's; each genome whose sprites' structure differs is listed
-/// with what differs.
+/// parts are its own grid's, kind by kind, and its front view is its own
+/// sprite, cell by cell. Where the two schemes' sprites share their
+/// structure the 3D form (voxels, caps, faces and bones) is version 1's;
+/// each genome whose sprites' structure differs is listed with what
+/// differs.
 #[test]
 fn version_2_with_the_bit_set_follows_its_own_sprite() {
     let mut listed = Vec::new();
     for (label, genome) in genomes() {
         let tog = with_scheme(&genome, true);
-        let options = BuildOptions::untextured();
-        let one = pixel_critters::build_with(&tog, Version::V1, options);
-        let two = pixel_critters::build_with(&tog, Version::V2, options);
+        let one = pixel_critters::build_with(&tog, Version::V1, BuildOptions::untextured());
+        // The front view reads the neutral face's pixels.
+        let neutral = BuildOptions::default()
+            .with_texture_px(64)
+            .with_moods(MoodSet::NONE.with(Mood::Neutral));
+        let two = pixel_critters::build_with(&tog, Version::V2, neutral);
         let (s1, s2) = (
             pixel_critters::shape(&tog, Version::V1),
             pixel_critters::shape(&tog, Version::V2),
@@ -148,6 +154,7 @@ fn version_2_with_the_bit_set_follows_its_own_sprite() {
         let kinds: Vec<_> = ext.anatomy.iter().map(|p| (p.kind, p.side)).collect();
         let own: Vec<_> = s2.grid.parts().iter().map(|p| (p.kind, p.side)).collect();
         assert_eq!(kinds, own, "{label}");
+        check_front_view(&format!("{label} with the bit set"), &s2, &two);
         if structure(&s1.grid) == structure(&s2.grid) {
             assert_eq!(form(&s1, &one), form(&s2, &two), "{label}");
         } else {
@@ -160,23 +167,13 @@ fn version_2_with_the_bit_set_follows_its_own_sprite() {
     }
 }
 
-/// The first probe genome whose eyes are laid out as `plan`, with the
-/// scheme bit set.
-fn eye_plan_fixture(plan: EyePlan) -> Box<[u8; GENOME_LEN]> {
-    (0..10_000)
-        .map(probe_genome)
-        .find(|g| decode(g).genes.face.plan == plan)
-        .map(|g| with_scheme(&g, true))
-        .unwrap_or_else(|| panic!("a probe genome lays its eyes out as {plan:?}"))
-}
-
-/// A Frog and a Stalks critter with the scheme bit set build at version 2
-/// with their eye cells in the face, on their eye mounts, and their front
-/// view is their own sprite.
+/// The pinned Frog and Stalks fixtures ([`crate::pinned::fixture`]), with
+/// the scheme bit set, build at version 2 with their eye cells in the
+/// face, on their eye mounts, and their front view is their own sprite.
 #[test]
 fn frog_and_stalks_critters_with_the_bit_set_wear_their_eyes_on_mounts() {
-    for plan in [EyePlan::Frog, EyePlan::Stalks] {
-        let genome = eye_plan_fixture(plan);
+    for (_, plan) in FIXTURES {
+        let (_, genome) = fixture(plan);
         let shape = pixel_critters::shape(&genome, Version::V2);
         let model = pixel_critters::build(&genome, Version::V2);
         let parts = shape.grid.parts();
