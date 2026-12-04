@@ -68,7 +68,8 @@ fn the_builder_reports_each_critter() {
 }
 
 /// The median rest height of the corpus critters is within 5% of the
-/// median of the robots the same genomes build, as for Wild and Wild++.
+/// median of the robots the same genomes build, the rule the Wild and
+/// Wild++ creature types' 3D scales were chosen by.
 #[test]
 fn the_corpus_stands_as_tall_as_the_robots() {
     let mut critters = Vec::new();

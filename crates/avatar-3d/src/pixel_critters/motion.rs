@@ -5,9 +5,10 @@
 //! with its face and keeps its base on the floor by the planted rule
 //! ([`crate::motion::planted`]), with a chain for each moving part.
 //!
-//! Pixel critters' own motion (each mood's carriages, stretch, tilt, look
-//! and hop, and reactions made with the critter's hands) is authored
-//! separately and replaces this module; it reads the same bones and hands
+//! Pixel critters' own motion (each mood's pose: how its arms, wings, tail
+//! and ears are held, its stretch, tilt, glance and hop; and reactions made
+//! with the critter's hands) is authored separately and replaces this
+//! module; it reads the same bones and hands
 //! ([`super::PixelCrittersExtension::anatomy`]), so replacing it changes
 //! no mesh, bone or anchor.
 

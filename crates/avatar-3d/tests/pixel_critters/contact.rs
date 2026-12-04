@@ -66,9 +66,9 @@ fn line(shape: &Shape, p: usize) -> bool {
 
 /// Over every case, with sprite-detached parts left out: the voxels are one
 /// piece joined by faces, edges and corners; every piece joined by faces
-/// alone, other than the one holding the standing lobe, is under four
-/// voxels or part of a line; detached parts are reported; the lowest
-/// voxel's bottom is at y = 0.
+/// alone, other than the one holding the lobe the critter stands on (the
+/// grid part with no host), is under four voxels or part of a line;
+/// detached parts are reported; the lowest voxel's bottom is at y = 0.
 #[test]
 fn a_critter_is_one_piece_apart_from_detached_parts() {
     let faces = [

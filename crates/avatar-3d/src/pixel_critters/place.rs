@@ -1,6 +1,7 @@
 //! How deep each part of a Pixel critter is: its depth span in every cell
-//! of its mask, from the grid and the depth traits, following the Pixel
-//! critters 3D prototype's technique (`voxels.js`).
+//! of its mask, from the grid and the depth traits. The rules and their
+//! constants are those of the private Pixel critters 3D prototype, which
+//! tried them out on many genomes; they are all stated below.
 //!
 //! - **Masses.** The lobe the critter stands on and, on a torso, the head
 //!   are row-by-row rounded solids: each row of the mask is a
