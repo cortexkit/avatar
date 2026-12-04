@@ -24,9 +24,12 @@ use crate::{drawn, renderer, TICK};
 const WIDTH: u32 = 1600;
 const HEIGHT: u32 = 1000;
 
-/// The Wild creature whose taps are tested: probe genome 10, in the middle
-/// of the plaza's third row.
-const TAPPED: &str = "w10";
+/// The Wild creatures whose taps are tested, each in the mixed plaza:
+/// probe genomes 0 to 20.
+const TAPPED: [&str; 21] = [
+    "w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12", "w13", "w14",
+    "w15", "w16", "w17", "w18", "w19", "w20",
+];
 
 /// The mixed cast of 42: Wild creatures of probe genomes 0 to 20 and small
 /// robots of probe genomes 100 to 120, alternating.
@@ -110,9 +113,9 @@ struct Taps {
     claimed: usize,
 }
 
-/// Taps every pixel's centre of a frame of `stage`, which shows the tapped
-/// creature alone, against `image`, that frame.
-fn taps(stage: &Stage<WgpuRenderer>, image: &Image) -> Taps {
+/// Taps every pixel's centre of a frame of `stage`, which shows the
+/// creature `tapped` alone, against `image`, that frame.
+fn taps(stage: &Stage<WgpuRenderer>, image: &Image, tapped: &str) -> Taps {
     let mut taps = Taps {
         silhouette: 0,
         hit: 0,
@@ -122,7 +125,7 @@ fn taps(stage: &Stage<WgpuRenderer>, image: &Image) -> Taps {
         for x in 0..image.width {
             let inside = image.pixels[4 * (y * image.width + x) as usize + 3] > 0;
             let found =
-                stage.hit(f64::from(x) + 0.5, f64::from(y) + 0.5).as_deref() == Some(TAPPED);
+                stage.hit(f64::from(x) + 0.5, f64::from(y) + 0.5).as_deref() == Some(tapped);
             taps.silhouette += usize::from(inside);
             taps.hit += usize::from(inside && found);
             taps.claimed += usize::from(found);
@@ -169,18 +172,36 @@ fn taps_cover_a_posed_wild_creature_and_leave_its_neighbours_theirs() {
         places,
         plaza: laid_out.clone(),
     });
-    let tapped = cast.iter().find(|s| s.key == TAPPED).unwrap().clone();
-    let (Some(alone), Some(whole)) = (
-        plaza_stage(std::slice::from_ref(&tapped), &fixed),
-        plaza_stage(&cast, &fixed),
-    ) else {
-        return;
-    };
+    let mut failures = Vec::new();
+    for tapped in TAPPED {
+        let Some(failed) = check_taps(&cast, &prints, &fixed, tapped) else {
+            return;
+        };
+        failures.extend(failed);
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Checks the taps of Wild creature `tapped` of the mixed `cast`, whose
+/// rest footprints are `prints`, placed as `fixed` places it, at rest, at
+/// ask's peak and at done's apex. Returns what failed, or `None` without an
+/// adapter.
+fn check_taps(
+    cast: &[CreatureSpec],
+    prints: &[Footprint],
+    fixed: &Arc<Fixed>,
+    tapped: &str,
+) -> Option<Vec<String>> {
+    let laid_out = &fixed.plaza;
+    let spec = cast.iter().find(|s| s.key == tapped).unwrap().clone();
+    let alone = plaza_stage(std::slice::from_ref(&spec), fixed)?;
+    let whole = plaza_stage(cast, fixed)?;
+    let mut failures = Vec::new();
 
     // The neighbours: every creature whose box on screen comes within a
     // quarter of the tapped creature's width of the tapped creature's.
-    let at = cast.iter().position(|s| s.key == TAPPED).unwrap();
-    let own = screen_box(&laid_out, &prints[at], laid_out.offsets[at]);
+    let at = cast.iter().position(|s| s.key == tapped).unwrap();
+    let own = screen_box(laid_out, &prints[at], laid_out.offsets[at]);
     let margin = 0.25 * (own[2] - own[0]);
     let near = [
         own[0] - margin,
@@ -193,13 +214,15 @@ fn taps_cover_a_posed_wild_creature_and_leave_its_neighbours_theirs() {
         .enumerate()
         .filter(|(i, _)| *i != at)
         .filter(|(i, _)| {
-            let b = screen_box(&laid_out, &prints[*i], laid_out.offsets[*i]);
+            let b = screen_box(laid_out, &prints[*i], laid_out.offsets[*i]);
             b[0] < near[2] && near[0] < b[2] && b[1] < near[3] && near[1] < b[3]
         })
         .map(|(_, s)| s.key.as_str())
         .collect();
-    eprintln!("{TAPPED}'s neighbours: {neighbours:?}");
-    assert!(neighbours.len() >= 2, "the tapped creature has neighbours");
+    eprintln!("{tapped}'s neighbours: {neighbours:?}");
+    if neighbours.is_empty() {
+        failures.push(format!("{tapped} has no neighbours"));
+    }
 
     let mut t = 10.0;
     for _ in 0..2 {
@@ -221,7 +244,7 @@ fn taps_cover_a_posed_wild_creature_and_leave_its_neighbours_theirs() {
 
     // At rest, held at ask's peak and held at done's apex: each pose is
     // reached by the same commands at the same times on both stages.
-    let model = untextured(&tapped);
+    let model = untextured(&spec);
     let peak = |r: Reaction| {
         let clip = model.motion.reaction(r);
         clip.peak.expect("the reaction has a peak")
@@ -234,8 +257,8 @@ fn taps_cover_a_posed_wild_creature_and_leave_its_neighbours_theirs() {
     for (name, reaction) in poses {
         for stage in [&alone, &whole] {
             match reaction {
-                None => stage.settle_instantly(TAPPED, Rest::Awake),
-                Some(r) => stage.play(TAPPED, r),
+                None => stage.settle_instantly(tapped, Rest::Awake),
+                Some(r) => stage.play(tapped, r),
             }
         }
         // The frame that takes the command, then on to the pose in steps
@@ -252,19 +275,30 @@ fn taps_cover_a_posed_wild_creature_and_leave_its_neighbours_theirs() {
             t += TICK;
             images = render_all(&[&alone, &whole], t);
         }
-        let found = taps(&alone, &images[0]);
+        let found = taps(&alone, &images[0], tapped);
         let covered = found.hit as f64 / found.silhouette as f64;
         let claimed = found.claimed as f64 / found.silhouette as f64;
         eprintln!(
-            "{TAPPED} at {name}: {} silhouette pixels, {:.4} of them hit, boxes claim {claimed:.3} times as many",
-            found.silhouette, covered
+            "{tapped} at {name}: {} silhouette pixels, {covered:.4} of them hit, \
+             boxes claim {claimed:.3} times as many",
+            found.silhouette
         );
-        assert!(found.silhouette > 1000, "{name}: the creature shows");
-        assert!(covered >= 0.99, "{name}: {covered} of the silhouette hit");
-        assert!(
-            claimed <= 1.5,
-            "{name}: the boxes claim {claimed} times the silhouette"
-        );
+        if found.silhouette < 1000 {
+            failures.push(format!(
+                "{tapped} at {name}: shows {} pixels",
+                found.silhouette
+            ));
+        }
+        if covered < 0.99 {
+            failures.push(format!(
+                "{tapped} at {name}: {covered} of the silhouette hit"
+            ));
+        }
+        if claimed > 1.5 {
+            failures.push(format!(
+                "{tapped} at {name}: the boxes claim {claimed} times the silhouette"
+            ));
+        }
 
         // A tap at each neighbour's face, which the plaza keeps clear of
         // the creatures in front of it, finds that neighbour.
@@ -274,13 +308,15 @@ fn taps_cover_a_posed_wild_creature_and_leave_its_neighbours_theirs() {
                 .iter()
                 .find(|a| a.key == *key && a.name == "face")
                 .unwrap_or_else(|| panic!("{key}'s face anchor"));
-            assert_eq!(
-                whole.hit(face.x, face.y).as_deref(),
-                Some(*key),
-                "{name}: a tap at {key}'s face"
-            );
+            let hit = whole.hit(face.x, face.y);
+            if hit.as_deref() != Some(*key) {
+                failures.push(format!(
+                    "{tapped} at {name}: a tap at {key}'s face finds {hit:?}"
+                ));
+            }
         }
     }
+    Some(failures)
 }
 
 /// The Wild creatures whose entry the timing below measures: probe genomes

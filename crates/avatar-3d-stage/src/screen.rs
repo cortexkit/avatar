@@ -2,15 +2,19 @@
 //! the frame's scale, origin top-left, y down): each drawn creature's
 //! anchors, and the outlines a tap is tested against.
 
-use std::collections::{BTreeMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use avatar_3d::mesh::Mesh;
 use avatar_3d::model::{Model, Part, Skin};
 use avatar_3d::motion::math::{m_apply, M4};
 use avatar_3d::motion::Pose;
 use avatar_3d_wgpu::frame;
 use avatar_3d_wgpu::view::{Projector, View};
+
+mod groups;
+#[cfg(test)]
+mod taps;
+
+use groups::Group;
 
 /// The anchors [`crate::Stage::anchors`] lists for each drawn creature, in
 /// this order.
@@ -64,6 +68,7 @@ fn in_points(projector: &Projector, size: [f64; 2], p: [f64; 3]) -> Option<([f64
 
 /// One part as a tap sees it: the corners of its rest bounding box, and
 /// the bones that move it.
+#[derive(Debug)]
 struct PartBox {
     corners: [[f64; 3]; 8],
     /// Every bone the part follows; empty for a part that follows none.
@@ -133,227 +138,12 @@ impl Bounds {
     }
 }
 
-/// The cells along each axis a block's vertices sharing their joints are
-/// split into, so that a pose carries one by one only the cells that might
-/// reach past the box found so far.
-const BLOCK_CELLS: usize = 4;
-
-/// A skinned vertex's four weights and its rest position.
-type Weighted = ([f64; 4], [f64; 3]);
-
-/// Some vertices of a [`Group`] that share their joint indices and lie in
-/// one cell of the box round all the group's vertices with those joints.
-struct Block {
-    joints: [u32; 4],
-    /// The bones the vertices give a weight to, without repeats.
-    bones: Vec<usize>,
-    /// The centre and half extent of the box round the rest positions.
-    centre: [f64; 3],
-    half: [f64; 3],
-    /// Whether every weight is at least 0 and each vertex's weights add up
-    /// to 1, so that each posed vertex lies among the points its bones
-    /// carry it to, inside the rest box carried by each bone.
-    convex: bool,
-    vertices: Vec<Weighted>,
-    /// The vertices with the least and the greatest rest x, y and z.
-    extremes: [usize; 6],
-}
-
-impl Block {
-    fn new(joints: [u32; 4], vertices: Vec<Weighted>) -> Self {
-        let mut rest = Bounds::EMPTY;
-        let mut extremes = [0; 6];
-        for (i, (_, v)) in vertices.iter().enumerate() {
-            for k in 0..3 {
-                if v[k] < vertices[extremes[2 * k]].1[k] {
-                    extremes[2 * k] = i;
-                }
-                if v[k] > vertices[extremes[2 * k + 1]].1[k] {
-                    extremes[2 * k + 1] = i;
-                }
-            }
-            rest.hold(*v);
-        }
-        let mut bones: Vec<usize> = (0..4)
-            .filter(|&slot| vertices.iter().any(|(w, _)| w[slot] != 0.0))
-            .map(|slot| joints[slot] as usize)
-            .collect();
-        bones.sort_unstable();
-        bones.dedup();
-        let convex = vertices.iter().all(|(w, _)| {
-            w.iter().all(|x| *x >= 0.0) && (w[0] + w[1] + w[2] + w[3] - 1.0).abs() < 1e-12
-        });
-        Self {
-            joints,
-            bones,
-            centre: [0, 1, 2].map(|k| 0.5 * (rest.lo[k] + rest.hi[k])),
-            half: [0, 1, 2].map(|k| 0.5 * (rest.hi[k] - rest.lo[k])),
-            convex,
-            vertices,
-            extremes,
-        }
-    }
-
-    /// Where vertex `(w, v)` lies in a pose with skin matrices `skins`, as
-    /// [`Skin::pose`] places it.
-    fn pose(&self, (w, v): &Weighted, skins: &[M4]) -> [f64; 3] {
-        let mut p = [0.0; 3];
-        for (j, w) in self.joints.iter().zip(w) {
-            if *w != 0.0 {
-                let q = m_apply(&skins[*j as usize], *v);
-                for k in 0..3 {
-                    p[k] += w * q[k];
-                }
-            }
-        }
-        p
-    }
-
-    /// Whether every vertex lies strictly inside `bounds` in the pose: the
-    /// block is convex and its rest box, carried by each of its bones,
-    /// lies inside. The carried box is widened by far more than the
-    /// rounding of posing, so a block found inside holds no vertex that
-    /// could grow `bounds`.
-    fn inside(&self, skins: &[M4], bounds: &Bounds) -> bool {
-        self.convex
-            && self.bones.iter().all(|b| {
-                let m = &skins[*b];
-                let c = m_apply(m, self.centre);
-                (0..3).all(|k| {
-                    let extent = m[k].abs() * self.half[0]
-                        + m[4 + k].abs() * self.half[1]
-                        + m[8 + k].abs() * self.half[2];
-                    let slack = 1e-9 * (1.0 + c[k].abs() + extent);
-                    c[k] - extent - slack > bounds.lo[k] && c[k] + extent + slack < bounds.hi[k]
-                })
-            })
-    }
-}
-
-/// The triangles of a Wild creature's skinned part whose summed vertex
-/// weights give one bone the most, as a tap sees them: their vertices,
-/// without repeats, in blocks. A tap tests the box round these vertices
-/// posed with their full blend, so every triangle of the group, however
-/// its vertices blend, lies inside it.
-struct Group {
-    blocks: Vec<Block>,
-}
-
-impl Group {
-    /// The groups of a skinned part, by dominant bone in bone order: each
-    /// triangle goes to the bone its three vertices' weights add up to the
-    /// most for, a tie going to the lower bone index.
-    fn of(mesh: &Mesh, joints: &[[u32; 4]], weights: &[[f64; 4]]) -> Vec<Self> {
-        let mut by_bone: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-        let mut sums: Vec<(u32, f64)> = Vec::with_capacity(12);
-        for tri in &mesh.triangles {
-            sums.clear();
-            for &v in tri {
-                for (j, w) in joints[v as usize].iter().zip(&weights[v as usize]) {
-                    if *w == 0.0 {
-                        continue;
-                    }
-                    match sums.iter_mut().find(|(b, _)| b == j) {
-                        Some((_, sum)) => *sum += w,
-                        None => sums.push((*j, *w)),
-                    }
-                }
-            }
-            let Some(&(dominant, _)) = sums
-                .iter()
-                .min_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)))
-            else {
-                continue;
-            };
-            by_bone.entry(dominant).or_default().extend(tri);
-        }
-        by_bone
-            .into_values()
-            .map(|mut indices| {
-                indices.sort_unstable();
-                indices.dedup();
-                Self::new(indices.iter().map(|&i| {
-                    let i = i as usize;
-                    (joints[i], weights[i], mesh.positions[i])
-                }))
-            })
-            .collect()
-    }
-
-    /// A group of these vertices, each with its joints, weights and rest
-    /// position. Copies of one vertex along a seam, with the same joints,
-    /// weights and position, are kept once.
-    fn new(vertices: impl Iterator<Item = ([u32; 4], [f64; 4], [f64; 3])>) -> Self {
-        let mut seen = HashSet::new();
-        let mut by_joints: Vec<([u32; 4], Vec<Weighted>)> = Vec::new();
-        for (js, ws, v) in vertices {
-            if !seen.insert((js, ws.map(f64::to_bits), v.map(f64::to_bits))) {
-                continue;
-            }
-            match by_joints.iter_mut().find(|(j, _)| *j == js) {
-                Some((_, list)) => list.push((ws, v)),
-                None => by_joints.push((js, vec![(ws, v)])),
-            }
-        }
-        let mut blocks = Vec::new();
-        for (joints, vertices) in by_joints {
-            let mut rest = Bounds::EMPTY;
-            for (_, v) in &vertices {
-                rest.hold(*v);
-            }
-            let cell = |v: &[f64; 3]| {
-                [0, 1, 2].map(|k| {
-                    let span = rest.hi[k] - rest.lo[k];
-                    if span > 0.0 {
-                        (((v[k] - rest.lo[k]) / span * BLOCK_CELLS as f64) as usize)
-                            .min(BLOCK_CELLS - 1)
-                    } else {
-                        0
-                    }
-                })
-            };
-            let mut cells: Vec<([usize; 3], Vec<Weighted>)> = Vec::new();
-            for (w, v) in vertices {
-                let key = cell(&v);
-                match cells.iter_mut().find(|(c, _)| *c == key) {
-                    Some((_, list)) => list.push((w, v)),
-                    None => cells.push((key, vec![(w, v)])),
-                }
-            }
-            blocks.extend(cells.into_iter().map(|(_, vs)| Block::new(joints, vs)));
-        }
-        Self { blocks }
-    }
-
-    /// The box round every vertex of the group in a pose with skin
-    /// matrices `skins`. The vertices that bound each block at rest are
-    /// posed first; then each block is posed vertex by vertex unless it
-    /// lies inside the box found so far, which gives the same box as
-    /// posing every vertex.
-    fn posed(&self, skins: &[M4]) -> Bounds {
-        let mut bounds = Bounds::EMPTY;
-        for block in &self.blocks {
-            for &e in &block.extremes {
-                bounds.hold(block.pose(&block.vertices[e], skins));
-            }
-        }
-        for block in &self.blocks {
-            if block.inside(skins, &bounds) {
-                continue;
-            }
-            for vertex in &block.vertices {
-                bounds.hold(block.pose(vertex, skins));
-            }
-        }
-        bounds
-    }
-}
-
 /// A creature's parts as a tap sees them, worked out once per build: each
 /// part of a robot, and each rigid part of a Wild creature, as its rest
-/// box ([`PartBox`]); each skinned part of a Wild creature as the groups of
-/// its triangles by dominant bone ([`Group`]), so that a limb turning moves
-/// only the boxes of the triangles that follow it.
+/// box ([`PartBox`]); each skinned part of a Wild creature as groups of its
+/// triangles ([`Group`]), so that a limb turning moves only the boxes of
+/// the triangles that follow it.
+#[derive(Debug)]
 pub(crate) struct HitShape {
     parts: Vec<PartBox>,
     groups: Vec<Group>,
@@ -378,16 +168,20 @@ impl HitShape {
     }
 }
 
-/// One drawn robot, as the frame's screen data needs it.
+/// One drawn creature, as the frame's screen data needs it.
 pub(crate) struct Drawn<'a> {
     pub key: &'a str,
     pub robot: &'a Model,
-    pub shape: &'a HitShape,
+    pub shape: &'a Arc<HitShape>,
     pub pose: &'a Pose,
     pub offset: [f64; 3],
 }
 
-/// A part's outline on screen.
+/// The convex hull of a box on screen, and the nearest depth of its
+/// corners.
+type Hull = (Vec<[f64; 2]>, f64);
+
+/// An outline on screen: a part's, or a Wild creature's triangle group's.
 #[derive(Debug)]
 struct Outline {
     /// Index into [`Screen::keys`].
@@ -396,26 +190,88 @@ struct Outline {
     hull: Vec<[f64; 2]>,
     /// The nearest depth of the points it was made from.
     near: f64,
+    /// For the outline of a group's coarse box ([`Group::coarse`]), the
+    /// posed Wild creature (an index into [`Screen::posed`]) and the group:
+    /// a tap inside it is tested against the group's exact box instead.
+    group: Option<(usize, usize)>,
+}
+
+/// A drawn Wild creature's groups, as the frame posed them.
+#[derive(Debug)]
+struct Posed {
+    shape: Arc<HitShape>,
+    /// Each bone's skin matrix in the frame's pose.
+    skins: Vec<M4>,
+    offset: [f64; 3],
+    /// The outline of each group's exact box ([`Group::exact`]), worked out
+    /// by the first tap that needs it; `None` for a box with no area or
+    /// reaching behind the camera.
+    exact: Vec<OnceLock<Option<Hull>>>,
+}
+
+/// When the exact boxes of Wild creatures' groups are worked out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refine {
+    /// By the first tap inside a group's coarse outline.
+    OnTap,
+    /// With the frame, for every group: what a tap answers either way.
+    #[cfg(test)]
+    Now,
 }
 
 /// What a frame published for reads: each drawn creature's anchors and
-/// the part outlines a tap is tested against, in view points.
+/// the outlines a tap is tested against, in view points.
 #[derive(Debug, Default)]
 pub(crate) struct Screen {
     /// The drawn keys, in draw order.
     pub keys: Vec<String>,
     pub anchors: Vec<ScreenAnchor>,
     outlines: Vec<Outline>,
+    /// The Wild creatures drawn, as posed.
+    posed: Vec<Posed>,
+    /// The frame's camera, worked out once for every point, and its size
+    /// in view points.
+    projector: Option<Projector>,
+    size: [f64; 2],
+}
+
+/// The outline on a frame of `size` view points, through `projector`, of
+/// the box with `corners` moved by `offset`; `None` when a corner lies
+/// behind the camera or the outline has no area. `points` is a buffer kept
+/// from box to box.
+fn hull_of(
+    projector: &Projector,
+    size: [f64; 2],
+    offset: [f64; 3],
+    corners: &[[f64; 3]],
+    points: &mut Vec<[f64; 2]>,
+) -> Option<Hull> {
+    points.clear();
+    let mut near = f64::INFINITY;
+    for p in corners {
+        let (q, depth) = in_points(projector, size, [0, 1, 2].map(|k| p[k] + offset[k]))?;
+        points.push(q);
+        near = near.min(depth);
+    }
+    let hull = convex_hull(points);
+    (hull.len() >= 3).then_some((hull, near))
 }
 
 impl Screen {
-    /// The screen data of the robots `drawn` through `projection`.
+    /// The screen data of the creatures `drawn` through `projection`.
     pub fn of(projection: &Projection, drawn: &[Drawn<'_>]) -> Self {
+        Self::with(projection, drawn, Refine::OnTap)
+    }
+
+    fn with(projection: &Projection, drawn: &[Drawn<'_>], refine: Refine) -> Self {
         let size = projection.size();
         let [w, h] = size;
-        // The camera is worked out once for every point of the frame.
         let projector = projection.view.projector();
-        let mut screen = Self::default();
+        let mut screen = Self {
+            projector: Some(projector),
+            size,
+            ..Self::default()
+        };
         // Each part's points in model space and on screen, in buffers kept
         // from part to part.
         let mut corners = Vec::new();
@@ -440,61 +296,125 @@ impl Screen {
                 });
             }
             let skins = frame::skin_matrices(d.robot, d.pose);
-            let (parts, groups) = (&d.shape.parts, &d.shape.groups);
-            'parts: for i in 0..parts.len() + groups.len() {
+            for part in &d.shape.parts {
+                // The corners as they stand, or moved by each bone the part
+                // follows in turn. A part reaching behind the camera has no
+                // outline; the stage's cameras keep every creature in front.
+                let moves = part.bones.len().max(1);
                 corners.clear();
-                match parts.get(i) {
-                    // The corners as they stand, or moved by each bone the
-                    // part follows in turn.
-                    Some(part) => {
-                        let moves = part.bones.len().max(1);
-                        corners.extend((0..moves * part.corners.len()).map(|i| {
-                            let corner = part.corners[i % part.corners.len()];
-                            match part.bones.get(i / part.corners.len()) {
-                                Some(b) => m_apply(&skins[*b], corner),
-                                None => corner,
-                            }
-                        }));
+                corners.extend((0..moves * part.corners.len()).map(|i| {
+                    let corner = part.corners[i % part.corners.len()];
+                    match part.bones.get(i / part.corners.len()) {
+                        Some(b) => m_apply(&skins[*b], corner),
+                        None => corner,
                     }
-                    // The corners of the box round the group's vertices as
-                    // posed.
-                    None => corners.extend(groups[i - parts.len()].posed(&skins).corners()),
-                }
-                points.clear();
-                let mut near = f64::INFINITY;
-                for p in &corners {
-                    // A part reaching behind the camera has no outline; the
-                    // stage's cameras keep every creature in front.
-                    let Some((q, depth)) = in_points(&projector, size, placed(*p)) else {
-                        continue 'parts;
-                    };
-                    points.push(q);
-                    near = near.min(depth);
-                }
-                let hull = convex_hull(&mut points);
-                if hull.len() >= 3 {
+                }));
+                if let Some((hull, near)) =
+                    hull_of(&projector, size, d.offset, &corners, &mut points)
+                {
                     screen.outlines.push(Outline {
                         key: index,
                         hull,
                         near,
+                        group: None,
                     });
                 }
             }
+            if d.shape.groups.is_empty() {
+                continue;
+            }
+            let posed = screen.posed.len();
+            for (g, group) in d.shape.groups.iter().enumerate() {
+                // The coarse box's outline, which a tap refines; the exact
+                // box's at once when the coarse box reaches behind the
+                // camera, as the exact box may not.
+                let coarse = match refine {
+                    Refine::OnTap => hull_of(
+                        &projector,
+                        size,
+                        d.offset,
+                        &group.coarse(&skins).corners(),
+                        &mut points,
+                    ),
+                    #[cfg(test)]
+                    Refine::Now => None,
+                };
+                let outline = match coarse {
+                    Some(hull) => Some((hull, Some((posed, g)))),
+                    None => hull_of(
+                        &projector,
+                        size,
+                        d.offset,
+                        &group.exact(&skins).corners(),
+                        &mut points,
+                    )
+                    .map(|hull| (hull, None)),
+                };
+                if let Some(((hull, near), group)) = outline {
+                    screen.outlines.push(Outline {
+                        key: index,
+                        hull,
+                        near,
+                        group,
+                    });
+                }
+            }
+            screen.posed.push(Posed {
+                shape: Arc::clone(d.shape),
+                skins,
+                offset: d.offset,
+                exact: d.shape.groups.iter().map(|_| OnceLock::new()).collect(),
+            });
         }
         screen
     }
 
-    /// The key of the front-most robot with a part outline holding the
-    /// point `(x, y)`, in view points; `None` on a miss.
-    pub fn tap(&self, x: f64, y: f64) -> Option<&str> {
-        self.outlines
-            .iter()
-            .filter(|o| contains(&o.hull, [x, y]))
-            .min_by(|a, b| a.near.total_cmp(&b.near))
-            .map(|o| self.keys[o.key].as_str())
+    /// The outline of the exact box of group `group` of posed Wild creature
+    /// `posed`, worked out on first use.
+    fn exact(&self, posed: usize, group: usize) -> Option<&Hull> {
+        let posed = &self.posed[posed];
+        posed.exact[group]
+            .get_or_init(|| {
+                let corners = posed.shape.groups[group].exact(&posed.skins).corners();
+                let projector = self.projector.as_ref()?;
+                hull_of(
+                    projector,
+                    self.size,
+                    posed.offset,
+                    &corners,
+                    &mut Vec::new(),
+                )
+            })
+            .as_ref()
     }
 
-    /// The keys with at least one part outline, in draw order.
+    /// The key of the front-most creature with an outline holding the point
+    /// `(x, y)`, in view points; `None` on a miss. A point inside a Wild
+    /// group's coarse outline is tested against the outline of its exact
+    /// box, and its depth is that outline's.
+    pub fn tap(&self, x: f64, y: f64) -> Option<&str> {
+        let p = [x, y];
+        let mut front: Option<(f64, usize)> = None;
+        for o in &self.outlines {
+            if !contains(&o.hull, p) {
+                continue;
+            }
+            let near = match o.group {
+                None => o.near,
+                Some((posed, group)) => match self.exact(posed, group) {
+                    Some((hull, near)) if contains(hull, p) => *near,
+                    _ => continue,
+                },
+            };
+            // The first of equally near outlines wins.
+            if front.is_none_or(|(n, _)| near < n) {
+                front = Some((near, o.key));
+            }
+        }
+        front.map(|(_, key)| self.keys[key].as_str())
+    }
+
+    /// The keys with at least one outline, in draw order.
     pub fn hit_keys(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for o in &self.outlines {
