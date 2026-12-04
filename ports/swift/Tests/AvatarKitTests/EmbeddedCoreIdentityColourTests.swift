@@ -49,7 +49,7 @@ final class EmbeddedCoreIdentityColourTests: XCTestCase {
             (classic, "creature.classic\0ignored", 2, .unsupportedType),
             // A known type at an unshipped version, whatever its length.
             (classic, "creature.classic", 999, .unsupportedVersion),
-            (classic, "creature.wild", 4, .unsupportedVersion),
+            (classic, "creature.wild", 5, .unsupportedVersion),
             // Only a known type and version reaches the length check.
             (Array(classic.dropLast()), "creature.classic", 2, .genomeLength),
             (classic, "creature.knitted-toys", 1, .genomeLength),

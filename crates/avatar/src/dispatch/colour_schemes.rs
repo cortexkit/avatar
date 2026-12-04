@@ -10,6 +10,7 @@
 
 use avatar_raster::{Image, ImageOptions};
 use avatar_svg::colour_scheme::{with_scheme, ColourScheme, TogColour};
+use avatar_svg::wild::Generation;
 use avatar_svg::{Mood, Rgb};
 
 use super::{render_image, route, DispatchError, Route};
@@ -19,7 +20,8 @@ use super::{render_image, route, DispatchError, Route};
 ///
 /// [`ColourScheme::Today`] draws exactly what [`render_image`] draws, byte for
 /// byte. Classic draws the same in every scheme, because its colours already
-/// come from the palette table the TOG scheme borrows. The arguments are
+/// come from the palette table the TOG scheme borrows, and so does wild
+/// version 4, which picks its colours from its own genome. The arguments are
 /// checked, and refused with the same errors, exactly as [`render_image`]
 /// checks them.
 ///
@@ -43,11 +45,13 @@ pub fn render_image_with_scheme(
 /// preview; see the module documentation.
 ///
 /// In [`ColourScheme::Today`] it returns what `identity_colour` returns. In
-/// [`ColourScheme::Tog`], wild and the six newer types return the TOG body
-/// colour, colour 1 of the palette table entry the genome's hue bytes pick,
-/// which wild fills its body with in that scheme; classic returns what
-/// `identity_colour` returns. The arguments are checked, and refused with the
-/// same errors, exactly as `identity_colour` checks them.
+/// [`ColourScheme::Tog`], wild at versions 1 to 3 and the six newer types
+/// return the TOG body colour, colour 1 of the palette table entry the
+/// genome's hue bytes pick, which wild fills its body with in that scheme;
+/// classic returns what `identity_colour` returns. Wild version 4 picks its
+/// colours from its own genome and ignores the preview, so in every scheme it
+/// returns what `identity_colour` returns. The arguments are checked, and
+/// refused with the same errors, exactly as `identity_colour` checks them.
 pub fn identity_colour_with_scheme(
     genome_bytes: &[u8],
     avatar_type: &str,
@@ -58,7 +62,7 @@ pub fn identity_colour_with_scheme(
     Ok(match (scheme, route) {
         (
             ColourScheme::Tog,
-            Route::Wild(bytes, _)
+            Route::Wild(bytes, Generation::V1 | Generation::V2 | Generation::V3)
             | Route::WildPlusV1(bytes)
             | Route::SproutsV1(bytes)
             | Route::PixelCrittersV1(bytes)

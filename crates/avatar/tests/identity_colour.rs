@@ -13,11 +13,14 @@ use avatar::{
     RenderTree, Rgb, Shape, CLASSIC, DRAWN_HEADS, KNITTED_TOYS, PIXEL_CRITTERS, SMALL_ROBOTS,
     SPROUTS, WILD, WILD_PLUS,
 };
+use avatar_svg::wild::tog::TogColour;
 
 const WILD_GENOME_BYTES: usize = 16_384;
 const CLASSIC_GENOME_BYTES: usize = 1_024;
 
-/// Every type and version that reads the 16,384-byte genome wild reads.
+/// Every type and version that reads the 16,384-byte genome wild reads and
+/// draws it in today's colours, whatever byte 16,002 holds. Wild version 4
+/// lets bit 0 of that byte pick its colours, so it has tests of its own.
 const WILD_GENOME_ROWS: [(&str, u32); 9] = [
     (WILD, 1),
     (WILD, 2),
@@ -200,6 +203,71 @@ fn every_type_on_the_wild_genome_gives_the_same_colour() {
     }
 }
 
+/// The genome with bit 0 of byte 16,002, the bit that picks the colours
+/// wild version 4 draws in, set to `bit`.
+fn with_scheme_bit(genome: &[u8], bit: u8) -> Vec<u8> {
+    let mut genome = genome.to_vec();
+    genome[16_002] = (genome[16_002] & !1) | bit;
+    genome
+}
+
+#[test]
+fn wild_version_4_gives_the_colour_it_fills_the_body_with() {
+    for (name, genome) in wild_genomes() {
+        for bit in [0, 1] {
+            let genome = with_scheme_bit(&genome, bit);
+            let label = format!("{name} with bit 0 of byte 16,002 at {bit}");
+            let tree = render_tree_for_bytes(&genome, WILD, 4, Mood::Neutral)
+                .unwrap_or_else(|error| panic!("{label}: {error}"));
+            assert_eq!(
+                identity_colour(&genome, WILD, 4),
+                Ok(wild_body_fill(&tree, &label)),
+                "{label}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wild_version_4_gives_todays_colour_for_bit_0_and_the_tog_body_for_bit_1() {
+    let mut tog_differs = false;
+    for (name, genome) in wild_genomes() {
+        let today = with_scheme_bit(&genome, 0);
+        let tog = with_scheme_bit(&genome, 1);
+        let version_3 = identity_colour(&today, WILD, 3).expect("wild version 3 is known");
+        // Version 3 reads none of byte 16,002, so the bit leaves its colour
+        // alone.
+        assert_eq!(identity_colour(&tog, WILD, 3), Ok(version_3), "{name}");
+        assert_eq!(identity_colour(&today, WILD, 4), Ok(version_3), "{name}");
+        // Colour 1 of the palette table entry the hue bytes pick.
+        let tog_body = TogColour::from_hue_bytes(genome[161], genome[162]).body;
+        assert_eq!(identity_colour(&tog, WILD, 4), Ok(tog_body), "{name}");
+        tog_differs |= tog_body != version_3;
+    }
+    assert!(
+        tog_differs,
+        "the TOG colour differs from today's for some reference genome"
+    );
+}
+
+#[test]
+fn wild_version_4_reads_no_other_bit_of_bytes_16000_to_16002() {
+    for (name, genome) in wild_genomes() {
+        for bit in [0, 1] {
+            let genome = with_scheme_bit(&genome, bit);
+            let mut changed = genome.clone();
+            changed[16_000] ^= 0xff;
+            changed[16_001] ^= 0xff;
+            changed[16_002] ^= 0xfe;
+            assert_eq!(
+                identity_colour(&changed, WILD, 4),
+                identity_colour(&genome, WILD, 4),
+                "{name} with bit 0 of byte 16,002 at {bit}"
+            );
+        }
+    }
+}
+
 #[test]
 fn classic_corpus_genomes_give_the_classic_body_colour() {
     let mut colours = BTreeSet::new();
@@ -234,10 +302,10 @@ fn rows_are_refused_in_dispatch_order_with_the_tree_call_errors() {
     // whatever the genome's length.
     for genome in [&wild[..], &classic[..], &[][..]] {
         assert_eq!(
-            identity_colour(genome, WILD, 4),
+            identity_colour(genome, WILD, 5),
             Err(DispatchError::UnsupportedVersion {
                 avatar_type: WILD.to_owned(),
-                requested: 4
+                requested: 5
             })
         );
         assert_eq!(
@@ -271,7 +339,7 @@ fn rows_are_refused_in_dispatch_order_with_the_tree_call_errors() {
         .map(|&(avatar_type, _)| avatar_type)
         .chain([CLASSIC, "creature.unknown", "creature.wild "]);
     for avatar_type in types {
-        for version in [0, 1, 2, 3, 4, u32::MAX] {
+        for version in [0, 1, 2, 3, 4, 5, u32::MAX] {
             for length in [0, 1, 1_023, 1_024, 1_025, 16_383, 16_384, 16_385] {
                 let genome = vec![0x5a; length];
                 let label = format!("{avatar_type:?} version {version}, {length} bytes");

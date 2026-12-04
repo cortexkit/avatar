@@ -242,7 +242,7 @@ fn invalid_wild_metadata_or_hex_writes_no_file() {
             "1",
             "unknown avatar type",
         ),
-        (WILD_HEX.trim(), "creature.wild", "4", "unsupported version"),
+        (WILD_HEX.trim(), "creature.wild", "5", "unsupported version"),
         (WILD_HEX.trim(), "creature.wild", "no", "--version"),
         ("00", "creature.wild", "1", "hex characters"),
         (bad_hex.as_str(), "creature.wild", "1", "invalid hex"),
@@ -404,13 +404,13 @@ fn new_types_export_stored_genomes_at_version_1() {
             "--type",
             type_name,
             "--version",
-            "2",
+            "3",
             "--out",
             "tree.json",
         ]);
         assert_eq!(output.status.code(), Some(1), "{type_name}: {output:?}");
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("unsupported version 2"),
+            String::from_utf8_lossy(&output.stderr).contains("unsupported version 3"),
             "{type_name}: {output:?}"
         );
         assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);

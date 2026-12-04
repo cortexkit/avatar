@@ -13,7 +13,7 @@
 //! and the version to write.
 //!
 //! Registered types and the versions this build draws: [`CLASSIC`] 2 (a
-//! 1,024-byte genome); [`WILD`] 1 and 2; and [`WILD_PLUS`], [`SPROUTS`],
+//! 1,024-byte genome); [`WILD`] 1 to 4; and [`WILD_PLUS`], [`SPROUTS`],
 //! [`PIXEL_CRITTERS`], [`KNITTED_TOYS`], [`SMALL_ROBOTS`] and [`DRAWN_HEADS`]
 //! at 1. Wild and the six newer types read the same 16,384-byte genome, so
 //! the type alone selects the look.
