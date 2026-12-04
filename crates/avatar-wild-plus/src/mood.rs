@@ -6,6 +6,7 @@ use avatar_svg::Mood;
 use crate::parts::Part;
 
 /// What a mood does to the face and the posture.
+#[derive(PartialEq)]
 pub struct MoodSpec {
     /// How closed the upper lids are, and their slant in degrees.
     pub lid: f64,
@@ -119,9 +120,11 @@ pub fn spec(mood: Mood) -> MoodSpec {
     }
 }
 
-/// The version of `creature.wild-plus` a creature is drawn at, for what the
-/// versions draw differently besides their colours.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The version of `creature.wild-plus` a creature is drawn at. Version 2
+/// draws in the colours bit 0 of byte 16,002 picks, and differs from
+/// version 1 in one mood's face as well.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Version {
     /// Version 1: a waiting creature opens its mouth in a small oval o.
     V1,

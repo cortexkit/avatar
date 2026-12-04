@@ -49,6 +49,8 @@ mod face;
 mod face_draw;
 mod genes;
 mod geom;
+mod ink;
+pub mod layout;
 mod mood;
 mod palette;
 mod parts;
@@ -59,12 +61,12 @@ use avatar_svg::wild::tog::TogColour;
 use avatar_svg::wild::{Scheme, GENOME_LEN};
 use avatar_svg::{Mood, RenderTree, Rgb};
 
-use crate::mood::Version;
-
 pub use anatomy::{CRESTS, TAILS};
 pub use body::PLANS;
 pub use coat::COATS;
 pub use face::{EYE_PLANS, EYE_STYLES, MOUTH_PLANS};
+pub use layout::Layout;
+pub use mood::Version;
 pub use palette::SCHEMES;
 pub use parts::LIMB_KINDS;
 pub use surface::SURFACES;
@@ -134,7 +136,7 @@ pub fn decode(bytes: &[u8; GENOME_LEN]) -> Creature {
 /// with `Role::GroundShadow`.
 pub fn render_tree(bytes: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
     let _ = detail_px;
-    render::render(&creature::creature(bytes, None, Version::V1), mood)
+    render::render(&built(bytes, Version::V1), mood)
 }
 
 /// Draws one genome in one mood as version 2 draws it: the creature
@@ -155,12 +157,20 @@ pub fn render_tree(bytes: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>)
 /// arguments mean what they mean for [`render_tree`].
 pub fn render_tree_v2(bytes: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
     let _ = detail_px;
-    let tog = match Scheme::of_genome(bytes) {
-        Scheme::Today => None,
-        Scheme::Tog => Some(TogColour::from_hue_bytes(bytes[161], bytes[162])),
-    };
-    render::render(&creature::creature(bytes, tog, Version::V2), mood)
+    render::render(&built(bytes, Version::V2), mood)
 }
 
+/// The creature `version` builds from `bytes`: version 1 in today's
+/// colours, version 2 in the colours bit 0 of byte 16,002 picks.
+fn built(bytes: &[u8; GENOME_LEN], version: Version) -> creature::Built {
+    let tog = match (version, Scheme::of_genome(bytes)) {
+        (Version::V1, _) | (Version::V2, Scheme::Today) => None,
+        (Version::V2, Scheme::Tog) => Some(TogColour::from_hue_bytes(bytes[161], bytes[162])),
+    };
+    creature::creature(bytes, tog, version)
+}
+
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod tests;

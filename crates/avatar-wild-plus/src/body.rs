@@ -9,6 +9,7 @@ use crate::geom::{
     flattened, lerp, max, min, or, poly_area, poly_sdf, poly_shape, ray_hit, ray_hit_far, rot,
     span_through, spline_open, thin, traced_loop, wild_body, WShape, P,
 };
+use crate::layout::MassKind;
 use crate::parts::{curl_cap, limb_shape, mirror_part, Layer, LimbOpts, Part};
 
 pub const PLANS: [&str; 7] = [
@@ -51,6 +52,10 @@ pub struct Body {
     pub ch: f64,
     pub u: f64,
     pub shapes: Vec<WShape>,
+    /// What each body-plan mass is: one entry for each of the first
+    /// `mass_kinds.len()` entries of `shapes`. The limbs and crests welded on
+    /// afterwards follow them in `shapes` and have no entry.
+    pub mass_kinds: Vec<MassKind>,
     pub parts: Vec<Part>,
     pub notes: Vec<String>,
     pub low: Mass,
@@ -153,6 +158,8 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
     }
     let u = sum / w.spokes.len() as f64;
     let mut shapes: Vec<WShape> = Vec::new();
+    // What each of `shapes` is, in the same order.
+    let mut kinds: Vec<MassKind> = Vec::new();
     let mut parts: Vec<Part> = Vec::new();
     let mut notes: Vec<String> = Vec::new();
     let mut limbs_in_skin = false;
@@ -198,7 +205,9 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
             0.4,
         );
         shapes.push(head_shape(&head));
+        kinds.push(MassKind::Head);
         shapes.push(poly_shape(torso.clone(), weld, false));
+        kinds.push(MassKind::Torso);
         if neck > 0.0 {
             let nw = cw * r.lin(1066, 0.16, 0.42);
             shapes.push(capsule_shape(
@@ -211,6 +220,7 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
                 weld,
                 false,
             ));
+            kinds.push(MassKind::Neck);
         }
         let tb = bbox_of(&torso);
         zones.push(Zone {
@@ -266,10 +276,12 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
             segs = stack(UNDER_HEAD * ch / depth);
         }
         shapes.push(head_shape(&head));
+        kinds.push(MassKind::Head);
         let mut first: Option<(Vec<P>, f64)> = None;
         let mut last: Option<Mass> = None;
         for (poly, cy, rx, ry) in segs {
             shapes.push(poly_shape(poly.clone(), weld, false));
+            kinds.push(MassKind::Segment);
             if legs {
                 shapes.push(circle_shape(
                     rx * 0.9,
@@ -278,6 +290,7 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
                     weld * 0.5,
                     true,
                 ));
+                kinds.push(MassKind::Knob);
             }
             zones.push(Zone {
                 poly: poly.clone(),
@@ -306,6 +319,7 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
         let pairs = 1 + r.mod_(1120, 3) as usize;
         let weld = cw * r.lin(1121, 0.12, 0.4);
         shapes.push(head_shape(&head));
+        kinds.push(MassKind::Head);
         for i in 0..pairs {
             let at = 1124 + 4 * i;
             let ang = r.lin(at, -0.6, 1.25);
@@ -316,6 +330,7 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
             // A lobe may reach a little below the base, as a haunch does.
             let cy = min(d[1] * off, cb + 0.1 * ch - rr);
             shapes.push(circle_shape(d[0] * off, cy, rr, weld, true));
+            kinds.push(MassKind::Lobe);
             for side in [1.0, -1.0] {
                 zones.push(Zone {
                     poly: ellipse_poly(side * d[0] * off, cy, rr, rr, [1.0, 0.0], 28),
@@ -362,6 +377,7 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
             0.4,
         );
         shapes.push(head_shape(&head));
+        kinds.push(MassKind::Head);
         shapes.push(capsule_shape(
             0.0,
             cb - 0.35 * ch,
@@ -372,7 +388,9 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
             weld,
             false,
         ));
+        kinds.push(MassKind::Neck);
         shapes.push(poly_shape(trunk.clone(), weld, false));
+        kinds.push(MassKind::Torso);
         let bb = bbox_of(&trunk);
         zones.push(Zone {
             poly: trunk.clone(),
@@ -397,6 +415,7 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
         let hem = span_through(&head, cut_y - ch * 0.03, 0.0).unwrap_or([-cw * 0.6, cw * 0.6]);
         let hem_half = min(-hem[0], hem[1]);
         shapes.push(head_shape(&head));
+        kinds.push(MassKind::Head);
         let pairs = 2 + r.one(1186, 2) as usize;
         let base_len = ch * r.lin(1187, 0.3, 0.55);
         let thick = hem_half / pairs as f64 * r.lin(1188, 0.42, 0.6);
@@ -425,6 +444,7 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
                 .steps(16),
             );
             shapes.push(poly_shape(s.outline.clone(), cw * 0.05, true));
+            kinds.push(MassKind::Tentacle);
             for q in &s.outline {
                 if q[1] > ground {
                     ground = q[1];
@@ -467,6 +487,7 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
         let lift = ch * r.lin(1249, 0.16, 0.36);
         ground = cb + lift;
         shapes.push(head_shape(&head));
+        kinds.push(MassKind::Head);
         let mid_y = (ct + cb) / 2.0;
         // Where a leg leaves the body: the underside at the hip's x.
         let mut hx = cw * r.lin(1250, 0.22, 0.6);
@@ -504,6 +525,7 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
                 rad * 0.5,
                 true,
             ));
+            kinds.push(MassKind::Leg);
             let frx = rad * r.lin(1255, 1.3, 2.2);
             let fry = rad * r.lin(1256, 0.7, 1.1);
             for side in [1.0, -1.0] {
@@ -667,6 +689,7 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
                 rad * 0.5,
                 true,
             ));
+            kinds.push(MassKind::Leg);
             let bx = hx + rad * r.lin(1252, 1.6, 2.6);
             let top = mid_y
                 + or(
@@ -752,7 +775,9 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
         arm = None;
     } else {
         shapes.push(head_shape(&head));
+        kinds.push(MassKind::Head);
     }
+    debug_assert_eq!(kinds.len(), shapes.len(), "one kind per mass");
     // The masses' own extent, before any limb.
     let mut mass = [0.0, f64::INFINITY, 0.0, f64::NEG_INFINITY];
     for sh in &shapes {
@@ -769,6 +794,7 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
         ch,
         u,
         shapes,
+        mass_kinds: kinds,
         parts,
         notes,
         low,
