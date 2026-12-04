@@ -9,9 +9,13 @@ extern "C" {
 #endif
 
 /*
- * The 3D stage: a scene of small robots keyed by the host's strings (an
+ * The 3D stage: a scene of creatures keyed by the host's strings (an
  * agent's id, say), their motion and a clock, drawn with the GPU onto a
- * CAMetalLayer or read back as images. Only the app links this library;
+ * CAMetalLayer or read back as images. It draws two creature types, mixed
+ * freely in one plaza: the small robots ("creature.small-robots" version 1)
+ * and the Wild creatures ("creature.wild" version 3). Rows of any other
+ * type or version are skipped and reported, so the host keeps drawing
+ * those creatures in 2D. Only the app links this library;
  * extensions (notification and widget extensions) link only AvatarKit and
  * its AvatarCore, which draws avatars in 2D.
  *
@@ -25,8 +29,8 @@ extern "C" {
  *   zoom, resize, set_max_fps, tap, pause, resume) and reads (anchors,
  *   events, frame_stats, memory_report) may be called from any thread at
  *   any time, also while a render call runs on another thread. They never
- *   wait on a frame, the GPU, a robot being built or a lock a frame holds;
- *   each is meant to return in well under 1 ms.
+ *   wait on a frame, the GPU, a creature being built or a lock a frame
+ *   holds; each is meant to return in well under 1 ms.
  * - Render calls (avatar_stage_render, avatar_stage_render_image) run on
  *   one thread at a time, the host's render thread, driven by its display
  *   link (on the phone, a CADisplayLink on a dedicated thread's run loop,
@@ -36,9 +40,9 @@ extern "C" {
  *   recovery. Make them off the main thread; a call on the main thread is
  *   not refused, but it is not supported.
  * - avatar_stage_destroy is called once, from any thread, after the host's
- *   last other call on the stage has returned. It cancels robot builds
+ *   last other call on the stage has returned. It cancels creature builds
  *   still queued and waits only for the builds (and the plaza layout)
- *   already running, so it blocks for at most about one robot build.
+ *   already running, so it blocks for at most about one creature build.
  *
  * TIME
  *
@@ -73,7 +77,7 @@ extern "C" {
  *
  * PAUSE
  *
- * avatar_stage_pause frees the stage's GPU memory (robots, faces, frame
+ * avatar_stage_pause frees the stage's GPU memory (creatures, faces, frame
  * targets) as soon as no frame is in flight: at once, or at the end of the
  * render call running on another thread. The host makes no further call
  * for it. Until avatar_stage_resume, render calls return
@@ -93,7 +97,7 @@ extern "C" {
  * dropped frames. A later set_state or play wakes the creature, easing
  * back from the still pose, and so does a speaking level above silence;
  * a settle given while the creature talks waits until the speech has been
- * 0 for half a second. A robot rebuilt for a key at rest shows the
+ * 0 for half a second. A creature rebuilt for a key at rest shows the
  * rest at once and reports it again.
  *
  * INPUTS AND OUTPUTS
@@ -194,18 +198,23 @@ extern "C" {
                                * lights dimmed */
 
 /* AvatarEvent.kind. */
-#define AVATAR_EVENT_READY 1u           /* key's newly built robot first drawn */
+#define AVATAR_EVENT_READY 1u           /* key's newly built creature first
+                                         * drawn */
 #define AVATAR_EVENT_SKIPPED 2u         /* a set_creatures row was skipped */
 #define AVATAR_EVENT_COMMAND_DROPPED 3u /* a set_state, play or settle was
                                          * dropped */
 #define AVATAR_EVENT_OVERFLOW 4u        /* events were dropped: queue full */
-#define AVATAR_EVENT_SETTLED 5u         /* key's robot holds its rest still */
+#define AVATAR_EVENT_SETTLED 5u         /* key's creature holds its rest
+                                         * still */
 
 /* AvatarEvent.reason, for AVATAR_EVENT_SKIPPED. Rows are checked for their
  * type, then version, then genome length, as AvatarCore checks a stored
  * avatar. */
-#define AVATAR_SKIP_UNKNOWN_TYPE 1u    /* not "creature.small-robots" */
-#define AVATAR_SKIP_UNKNOWN_VERSION 2u /* not version 1 */
+#define AVATAR_SKIP_UNKNOWN_TYPE 1u    /* neither "creature.small-robots" nor
+                                        * "creature.wild" */
+#define AVATAR_SKIP_UNKNOWN_VERSION 2u /* not version 1 of the small robots
+                                        * or version 3 of the Wild
+                                        * creatures */
 #define AVATAR_SKIP_GENOME_LENGTH 3u   /* not 16,384 bytes */
 #define AVATAR_SKIP_DUPLICATE_KEY 4u   /* an earlier valid row has the key */
 
@@ -445,16 +454,20 @@ void avatar_stage_destroy(AvatarStageHandle *stage);
 char *avatar_stage_last_error(void);
 
 /* Replaces the cast with count rows. Rows are checked in order for their
- * type, then version, then genome length; the one accepted creature is
- * type "creature.small-robots", version 1, with a 16,384-byte genome. A
+ * type, then version, then genome length; the accepted creatures are type
+ * "creature.small-robots" version 1 and type "creature.wild" version 3,
+ * each with a 16,384-byte genome. Wild versions 1 and 2 are skipped as
+ * unknown versions. A
  * row failing a check is skipped with that reason, and a valid row whose
  * key already has a valid row earlier in the call is skipped as a
- * duplicate. The new cast is the first valid row of each key, in the order
+ * duplicate, whatever its type. The new cast is the first valid row of
+ * each key, in the order
  * given; a key with no valid row is removed and vanishes from the next
  * frame. Each skipped row is reported once as an AVATAR_EVENT_SKIPPED
  * event and never drawn as a default. A key whose row is unchanged keeps
- * its robot and motion; a changed row keeps the old robot drawn until the
- * new one is built. Robots build off the frame thread, and an
+ * its creature and motion; a changed row, a new type or version included,
+ * keeps the old creature drawn until the new one is built. Creatures build
+ * off the frame thread, and an
  * AVATAR_EVENT_READY event reports each one first drawn.
  *
  * Returns INVALID_ARGUMENT, leaving the cast untouched, for a NULL stage,
@@ -517,7 +530,9 @@ int32_t avatar_stage_settle(AvatarStageHandle *stage, const char *key,
  * the smoothed level: the mood's own, half open or fully open. The drawn
  * mood's talking faces are made when the creature first talks, at its
  * current texture size, and until they are on the GPU only the head and the
- * lights move. A level above silence wakes a creature at rest (see REST).
+ * lights move. A Wild creature whose face draws no mouth, or that has no
+ * face, makes no talking faces and speaks with the nod alone. A level
+ * above silence wakes a creature at rest (see REST).
  * Never held behind other commands. A level for a key whose robot is not
  * built yet, or not in the cast, is dropped without an event. Returns
  * INVALID_ARGUMENT for a NULL stage or key, or a key that is not UTF-8. */
@@ -535,7 +550,10 @@ int32_t avatar_stage_set_view(AvatarStageHandle *stage, uint32_t view,
 
 /* Turns the stage camera round the creature shown alone: yaw_deg degrees
  * from its front toward the viewer's right, and pitch_deg degrees above the
- * floor, clamped to 0..60. Absolute; the default is yaw 11, pitch 12. The
+ * floor, clamped to 0..60. Absolute, and kept for every creature shown
+ * alone from then on. Until the first call each creature is seen from its
+ * own type's yaw, 11 for a small robot and 28 for a Wild creature, at
+ * pitch 12. The
  * plaza is always seen straight ahead. Returns INVALID_ARGUMENT, changing
  * nothing, for a NULL stage or an angle that is not finite. */
 int32_t avatar_stage_orbit(AvatarStageHandle *stage, double yaw_deg,
@@ -574,8 +592,10 @@ int32_t avatar_stage_resume(AvatarStageHandle *stage);
 
 /* Finds the creature at (x, y) in view points in the latest drawn frame,
  * using that frame's size and camera, and queues a "poke" reaction for it.
- * Each part of a drawn creature is hit within the outline of its bounding
- * box as posed in that frame; where outlines overlap, the part nearest the
+ * Each part of a drawn small robot is hit within the outline of its
+ * bounding box as posed in that frame; a Wild creature's body and limbs
+ * are hit within the outlines of the boxes round small groups of their
+ * triangles as posed. Where outlines overlap, the part nearest the
  * camera wins, and the ground shadow is never hit. On a hit, *out_key
  * receives the creature's key, freed with avatar_stage_string_free; on a
  * miss, before the first frame and while paused it stays NULL, and the
