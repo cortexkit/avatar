@@ -117,6 +117,9 @@ fn strip_times(peak: f64, end: f64) -> Vec<f64> {
     ]
 }
 
+/// One strip: its name, view, actor and frame times.
+type StripRow<'a> = (String, (&'static str, f64, f64), Actor<'a>, Vec<f64>);
+
 /// One creature's motion strips; see the module documentation. Reactions
 /// and loops are posed with the idle layer off; the settles, whose idle
 /// fades out, and talking with it on. A loop's frames are a sixth of its
@@ -126,7 +129,7 @@ fn strips(renderer: &Renderer, creature: &mut Creature) -> (Sheet, String) {
     creature.talk(renderer, Mood::Neutral);
     let model = &creature.model;
     let still = || Actor::new(model, Mood::Neutral).without_idle();
-    let mut rows: Vec<(String, (&'static str, f64, f64), Actor, Vec<f64>)> = Vec::new();
+    let mut rows: Vec<StripRow> = Vec::new();
     for r in REACTIONS {
         let clip = model.motion.reaction(r);
         let mut actor = still();
