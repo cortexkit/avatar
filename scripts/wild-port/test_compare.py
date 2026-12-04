@@ -64,8 +64,10 @@ class CrossPlatformComparisonTests(unittest.TestCase):
     def test_every_type_has_its_own_corpus(self):
         self.assertEqual(list(self.trees), [compare.WILD, *compare.STEMS])
         self.assertEqual(len(self.names), 57)
+        # Wild-plus pins 24 version 2 trees beside its 18 at version 1.
+        expected = {stem: 18 for stem in compare.STEMS} | {"wild-plus": 42}
         for stem in compare.STEMS:
-            self.assertEqual(len(self.trees[stem]), 18, stem)
+            self.assertEqual(len(self.trees[stem]), expected[stem], stem)
             self.assertIn(SHARED_NAME, self.trees[stem], stem)
 
     def test_comparison_accepts_equal_bytes(self):

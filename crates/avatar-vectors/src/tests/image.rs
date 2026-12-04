@@ -59,6 +59,9 @@ const NEWER_TYPE_VERSION: u32 = 1;
 /// The corpus genome each newer type draws under every combination of
 /// options. It is the corpus row whose trees are committed in every mood.
 const NEWER_TYPE_OPTIONS_GENOME: &str = "wild-port-0005";
+/// The newer types whose version 2 has golden images, in the order their
+/// images were appended to the manifest.
+const NEWER_TYPES_AT_VERSION_2: [&str; 1] = [WILD_PLUS];
 const MINT_COMMAND: &str = "UPDATE_IMAGE_GOLDEN=1 cargo test -p avatar-vectors tests::image::mint_images -- --exact --nocapture --ignored";
 
 /// One image in the golden matrix.
@@ -353,6 +356,28 @@ fn matrix() -> Vec<Cell> {
         cells.push(Cell::wild(row, Mood::Neutral, CASE_SIZE_PX, default));
     }
 
+    // Each newer type's version 2, appended after every earlier cell, one
+    // type after another: neutral, at one size, for each of its version 2
+    // corpus genomes whose committed bytes pick the TOG colours, the
+    // classic creature's palette table, by setting bit 0 of byte 16,002. A
+    // genome that picks today's colours draws version 1's tree at version
+    // 2, so it needs no image of its own.
+    for avatar_type in NEWER_TYPES_AT_VERSION_2 {
+        let rows = newer_type_corpus(avatar_type)
+            .into_iter()
+            .filter(|row| row.version == 2 && picks_tog_colours(&read_genome(&row.project_id)))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            12,
+            "twelve {avatar_type} genomes at version 2 pick the TOG colours"
+        );
+        for row in &rows {
+            assert!(row.moods.iter().any(|mood| mood == "neutral"));
+            cells.push(Cell::newer_type(avatar_type, row, default));
+        }
+    }
+
     // A key listed twice, such as version 2 neutral with the default
     // options, keeps its first place only.
     let mut seen = BTreeSet::new();
@@ -596,10 +621,16 @@ fn image_manifest_lists_the_matrix_and_the_directory_holds_exactly_it() {
     // Wild: 12 genomes at 3 sizes, 7 moods, 3 more option combinations, and
     // one genome at versions 2 and 3; then 1 classic; then for each newer
     // type 12 genomes and 3 more option combinations; then 12 wild genomes
-    // at version 4.
+    // at version 4; then 12 genomes for each newer type at version 2.
     assert_eq!(
         cells.len(),
-        36 + 7 + 3 + 2 + 1 + NEWER_TYPES.len() * (12 + 3) + 12
+        36 + 7
+            + 3
+            + 2
+            + 1
+            + NEWER_TYPES.len() * (12 + 3)
+            + 12
+            + NEWER_TYPES_AT_VERSION_2.len() * 12
     );
     let keys = cells
         .iter()
@@ -635,10 +666,10 @@ fn image_manifest_lists_the_matrix_and_the_directory_holds_exactly_it() {
     }
 }
 
-/// The file names of the images the manifest listed before wild version 4's
-/// images were added. The file's header says how a name spells out its key.
-const IMAGE_FILES_BEFORE_WILD_VERSION_4: &str =
-    include_str!("image_files_before_wild_version_4.txt");
+/// The file names of the images the manifest listed before the latest images
+/// were added. The file's header says which images those were and how a
+/// name spells out its key.
+const EARLIER_IMAGE_FILES: &str = include_str!("earlier_image_files.txt");
 
 /// The key and file of one entry in the committed image manifest. Its other
 /// fields are not read.
@@ -661,25 +692,25 @@ struct CommittedManifest {
 }
 
 /// Adding images never drops or changes an earlier one. Every image the
-/// manifest listed before wild version 4's images were added is still
+/// manifest listed before wild-plus version 2's images were added is still
 /// listed under the key its file name spells out, and its file is still in
 /// `vectors/image`.
 #[test]
-fn every_image_listed_before_wild_version_4_keeps_its_key_and_file() {
+fn every_earlier_image_keeps_its_key_and_file() {
     if update_golden_enabled() {
         return;
     }
     let bytes = fs::read(image_manifest_path()).expect("read vectors/image/manifest.json");
     let manifest: CommittedManifest =
         serde_json::from_slice(&bytes).expect("parse vectors/image/manifest.json");
-    let earlier = IMAGE_FILES_BEFORE_WILD_VERSION_4
+    let earlier = EARLIER_IMAGE_FILES
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .collect::<Vec<_>>();
     assert_eq!(
         earlier.len(),
-        139,
-        "the manifest listed 139 images before wild version 4's"
+        151,
+        "the manifest listed 151 images before wild-plus version 2's"
     );
     for file in earlier {
         let entry = manifest

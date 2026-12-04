@@ -202,6 +202,8 @@ function buildBaseManifest(spec, refs) {
 
 // The committed golden corpus: rows `project_id TAB moods TAB version` from
 // vectors/<stem>/corpus.tsv, each genome read from vectors/wild/<id>.hex.
+// The reference draws a type's version 1 only, so rows at a later version
+// are skipped.
 function buildCorpusManifest(spec, tsvFile) {
   const vectors = path.join(REPO, "vectors");
   const file = tsvFile === undefined ? path.join(vectors, spec.stem, "corpus.tsv") : path.resolve(tsvFile);
@@ -212,7 +214,8 @@ function buildCorpusManifest(spec, tsvFile) {
     const cols = line.split("\t"), where = file + ":" + (i + 1);
     if (cols.length !== 3) throw new HarnessError(where + ": expected project_id, moods and version separated by tabs");
     const [id, list, version] = cols;
-    if (version !== "1") throw new HarnessError(where + ": version " + JSON.stringify(version) + "; a new type's corpus is drawn at version 1 only");
+    if (!/^[1-9][0-9]*$/.test(version)) throw new HarnessError(where + ": version " + JSON.stringify(version) + " is not a version number");
+    if (version !== "1") return;
     if (!NAME.test(id)) throw new HarnessError(where + ": " + JSON.stringify(id) + " is not a genome name");
     const rowMoods = list.split(",");
     for (const m of rowMoods) if (!MOODS.includes(m)) throw new HarnessError(where + ": unknown mood " + JSON.stringify(m));

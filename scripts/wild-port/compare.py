@@ -23,9 +23,21 @@ from pathlib import Path
 
 
 WILD = "wild"
-# The six newer types by stem. Each is registered as creature.<stem>, and
-# its corpus list and committed trees live in vectors/<stem>/.
-STEMS = ("wild-plus", "sprouts", "pixel-critters", "knitted-toys", "small-robots", "drawn-heads")
+# The six newer types by stem, each with what its corpus must hold: the
+# versions its rows are drawn at, its row count and its tree count. Each is
+# registered as creature.<stem>, and its corpus list and committed trees
+# live in vectors/<stem>/. Every newer type pins 12 genomes at version 1,
+# one of them in all seven moods. Wild-plus also pins, at version 2, the 12
+# genomes and the genome derived from each, in neutral.
+STEM_CORPORA = {
+    "wild-plus": ({1, 2}, 36, 42),
+    "sprouts": ({1}, 12, 18),
+    "pixel-critters": ({1}, 12, 18),
+    "knitted-toys": ({1}, 12, 18),
+    "small-robots": ({1}, 12, 18),
+    "drawn-heads": ({1}, 12, 18),
+}
+STEMS = tuple(STEM_CORPORA)
 GENOME_BYTES = 16384
 
 
@@ -57,22 +69,25 @@ def wild_names(root):
     return set(names)
 
 
-def stem_names(root, stem):
-    """A newer type's corpus: 12 genomes in neutral and one in all seven moods."""
+def stem_names(root, stem, versions, row_count, tree_count):
+    """A newer type's corpus: the tree names its rows pin, which must be
+    drawn at exactly `versions` and number `row_count` rows and `tree_count`
+    distinct trees."""
     manifest = json.loads((root / "vectors" / stem / "manifest.json").read_text())
     assert (manifest["type"], manifest["genome_bytes"]) == (f"creature.{stem}", GENOME_BYTES), stem
     rows = corpus_rows(root / "vectors" / stem / "corpus.tsv")
-    assert {version for _, version, _ in rows} == {1}, f"{stem} corpus versions"
+    assert {version for _, version, _ in rows} == versions, f"{stem} corpus versions"
     names = [tree_name(name, version, mood) for name, version, moods in rows for mood in moods]
-    assert len(rows) == 12 and len(names) == len(set(names)) == 18, f"short/duplicate {stem} corpus"
+    assert len(rows) == row_count and len(names) == len(set(names)) == tree_count, \
+        f"short/duplicate {stem} corpus"
     return set(names)
 
 
 def expected_trees(root):
     """Maps each type's stem to the tree file names its corpus pins."""
     trees = {WILD: wild_names(root)}
-    for stem in STEMS:
-        trees[stem] = stem_names(root, stem)
+    for stem, (versions, row_count, tree_count) in STEM_CORPORA.items():
+        trees[stem] = stem_names(root, stem, versions, row_count, tree_count)
     return trees
 
 

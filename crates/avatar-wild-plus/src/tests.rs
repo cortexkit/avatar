@@ -104,6 +104,126 @@ const TREE_PINS: &[(&str, usize, &str)] = &[
         698142,
         "95267378ee82c45209c4a188b6b08b585c919b44f8f9e38d6890160e153e2f41",
     ),
+    (
+        "wild-port-0005__v2__neutral",
+        483470,
+        "2ba1c0154b72896cd0de05ab3c364fba3d75a205305b9ec1cf77615783c654b3",
+    ),
+    (
+        "wild-port-0005-flip__v2__neutral",
+        483945,
+        "1fe726ce86b6edc95d42fdc4ebee50c71006fffd1925ca9103543ea15d6724c6",
+    ),
+    (
+        "wild-port-0031__v2__neutral",
+        312229,
+        "eafe98141d850891c8e2c38151fd767d39be3e530e7d59bb88d64f66c9b450ac",
+    ),
+    (
+        "wild-port-0031-flip__v2__neutral",
+        312217,
+        "6c1dcd84af03326d515eb715e46bb4a29e31967c34f3b1385e50dbba4591438a",
+    ),
+    (
+        "wild-port-0009__v2__neutral",
+        202331,
+        "525e79d72abc32d92a56e391a09e150a7eaea39f3cb90acb29bc14120a01269c",
+    ),
+    (
+        "wild-port-0009-flip__v2__neutral",
+        202333,
+        "47997170955f7a702d5089deb9883941257c4e7a3d55dc4853275de5f99643e0",
+    ),
+    (
+        "wild-port-0022__v2__neutral",
+        507323,
+        "7789f6972b775e84b8b326c9019b8f671ba961988fb1e32e4a27009ef48ba481",
+    ),
+    (
+        "wild-port-0022-flip__v2__neutral",
+        507370,
+        "90d6af88992cc61e6b32f85e154cbddce5e698a5a908f2c5ed4ba6bdddf10e28",
+    ),
+    (
+        "wild-port-0077__v2__neutral",
+        585466,
+        "db655a8e983b16e703e43fe0227244fda860e9c11283df27cbd6c291390b1e3e",
+    ),
+    (
+        "wild-port-0077-flip__v2__neutral",
+        585466,
+        "079517131d0d57db5c12e68cafc8d70531bb018b6771ee65c0ecc2cf5ac6db2b",
+    ),
+    (
+        "wild-port-0043__v2__neutral",
+        155156,
+        "65d9dc6e12a067705c51f38a8ea29617c12f61fc9dabfe87c87f1e651419a776",
+    ),
+    (
+        "wild-port-0043-flip__v2__neutral",
+        155169,
+        "62b52fb251853ee2151345c3edf9839ee2b80130772c58e0b308509520fdfffb",
+    ),
+    (
+        "wild-port-0016__v2__neutral",
+        112775,
+        "db81aa21d363cc77f0ef158d59ebf999d29b30d9f63647d911345eef14419b82",
+    ),
+    (
+        "wild-port-0016-flip__v2__neutral",
+        112826,
+        "86a72f4abdcb211d842994e8f2461832330fbbc50809d9a9f3cadbb2a00806d7",
+    ),
+    (
+        "wild-port-0021__v2__neutral",
+        451984,
+        "c18b58aeb4d44aca0a6f2051b0089f4b7255161535e0a3274f379e269660747a",
+    ),
+    (
+        "wild-port-0021-flip__v2__neutral",
+        451988,
+        "65d631e1ccde38bf2737531b4faf6a27e3f3edfb2e87e2a1954054880715e4dc",
+    ),
+    (
+        "wild-port-0000__v2__neutral",
+        146337,
+        "cea1bffdbb9db291e5b75275a8876706b49cbdda9a13035b36d6b67c41a2241e",
+    ),
+    (
+        "wild-port-0000-flip__v2__neutral",
+        146314,
+        "42df2bb9a52f1d19698ca8c95f88941c3d34add9185439251d67cc378a6dea5b",
+    ),
+    (
+        "wild-port-0001__v2__neutral",
+        236567,
+        "5236ec5b562107b2400ed39c898560b09eabf64149e89ff5fd874d99fc75aa1c",
+    ),
+    (
+        "wild-port-0001-flip__v2__neutral",
+        236573,
+        "57f7da2e7e2b57c70fb67d3d0976d1e0495de6c659742dab9655bae783a067ac",
+    ),
+    (
+        "wild-port-0002__v2__neutral",
+        202516,
+        "e95c223420b9796e1ff2d7da061a8032181995cb8cc7610634cb67583edb1c55",
+    ),
+    (
+        "wild-port-0002-flip__v2__neutral",
+        202530,
+        "da82802fe32158113d3f37ab6827de53bc068cad51a3e4ac4fa8a088470882e0",
+    ),
+    (
+        "wild-port-0007__v2__neutral",
+        698142,
+        "95267378ee82c45209c4a188b6b08b585c919b44f8f9e38d6890160e153e2f41",
+    ),
+    (
+        "wild-port-0007-flip__v2__neutral",
+        698099,
+        "928be8435d5f7a05969bf6294624ba5bc3307297e5164b7b68ddcbf9c42d5a09",
+    ),
 ];
 
 const MOODS: [(Mood, &str); 7] = [
@@ -128,10 +248,34 @@ fn update_golden_enabled() -> bool {
     std::env::var_os("UPDATE_GOLDEN").is_some()
 }
 
-/// One corpus row: a wild genome and the moods its trees are kept in.
+/// One corpus row: a wild genome, the moods its trees are kept in and the
+/// version they are drawn at.
 struct Row {
     project_id: String,
     moods: Vec<String>,
+    version: u32,
+}
+
+impl Row {
+    /// Version 1 trees keep the names they shipped with. Later versions add
+    /// a version infix, as wild's trees do, so one genome's trees from two
+    /// versions can sit side by side.
+    fn tree_name(&self, mood: &str) -> String {
+        match self.version {
+            1 => format!("{}__{mood}", self.project_id),
+            version => format!("{}__v{version}__{mood}", self.project_id),
+        }
+    }
+
+    /// The tree this row's version draws for `genome` in `mood`, at full
+    /// detail.
+    fn render(&self, genome: &[u8; avatar_svg::wild::GENOME_LEN], mood: Mood) -> RenderTree {
+        match self.version {
+            1 => render_tree(genome, mood, None),
+            2 => render_tree_v2(genome, mood, None),
+            version => panic!("creature.wild-plus has no version {version}"),
+        }
+    }
 }
 
 fn corpus() -> Vec<Row> {
@@ -143,10 +287,15 @@ fn corpus() -> Vec<Row> {
             let [project_id, moods, version] = fields[..] else {
                 panic!("corpus row is not project_id, moods and version: {line:?}")
             };
-            assert_eq!(version, "1", "creature.wild-plus has only version 1");
+            let version = match version {
+                "1" => 1,
+                "2" => 2,
+                other => panic!("creature.wild-plus has versions 1 and 2, not {other:?}"),
+            };
             Row {
                 project_id: project_id.to_owned(),
                 moods: moods.split(',').map(str::to_owned).collect(),
+                version,
             }
         })
         .collect()
@@ -178,33 +327,53 @@ fn read_genome(project_id: &str) -> [u8; avatar_svg::wild::GENOME_LEN] {
     genome
 }
 
-/// Every golden tree: its file stem and the tree drawn now.
-fn golden_trees() -> Vec<(String, RenderTree)> {
+/// One golden tree: its file stem, the corpus row and mood it is drawn
+/// from, and the tree drawn now.
+struct Golden {
+    name: String,
+    project_id: String,
+    version: u32,
+    mood: String,
+    tree: RenderTree,
+}
+
+/// Every golden tree, in corpus order.
+fn golden_trees() -> Vec<Golden> {
     let mut out = Vec::new();
     for row in corpus() {
         let genome = read_genome(&row.project_id);
         for mood in &row.moods {
-            out.push((
-                format!("{}__{mood}", row.project_id),
-                render_tree(&genome, mood_of(mood), None),
-            ));
+            out.push(Golden {
+                name: row.tree_name(mood),
+                project_id: row.project_id.clone(),
+                version: row.version,
+                mood: mood.clone(),
+                tree: row.render(&genome, mood_of(mood)),
+            });
         }
     }
     out
 }
 
-fn manifest_bytes(trees: &[(String, RenderTree)]) -> Vec<u8> {
+/// The manifest lists every golden tree. Its top-level `version` is the
+/// version the type shipped with, and an entry without a `version` of its
+/// own is drawn at it. Entries drawn at a later version carry that version,
+/// so the entries listed before it existed keep their bytes.
+fn manifest_bytes(trees: &[Golden]) -> Vec<u8> {
     let entries: Vec<Value> = trees
         .iter()
-        .map(|(name, tree)| {
-            let (project_id, mood) = name.split_once("__").expect("tree name");
-            json!({
-                "name": name,
-                "project_id": project_id,
-                "mood": mood,
-                "json_blake3": blake3::hash(serialize_tree_json(tree).as_bytes()).to_hex().as_str(),
-                "svg_blake3": blake3::hash(&serialize_tree(tree)).to_hex().as_str(),
-            })
+        .map(|golden| {
+            let mut entry = json!({
+                "name": golden.name,
+                "project_id": golden.project_id,
+                "mood": golden.mood,
+                "json_blake3": blake3::hash(serialize_tree_json(&golden.tree).as_bytes()).to_hex().as_str(),
+                "svg_blake3": blake3::hash(&serialize_tree(&golden.tree)).to_hex().as_str(),
+            });
+            if golden.version != 1 {
+                entry["version"] = json!(golden.version);
+            }
+            entry
         })
         .collect();
     let mut bytes = serde_json::to_vec_pretty(&json!({
@@ -243,11 +412,11 @@ fn assert_current(path: &Path, expected: &[u8]) {
         .position(|(a, b)| a != b)
         .unwrap_or(expected.len().min(actual.len()));
     panic!(
-        "golden drift in {}: first differing byte {offset}. A version 1 creature must keep \
-         drawing what it drew when it shipped; a change to its drawing is a new version \
-         (docs/design/012-version-and-type-procedure.md). Regenerate only for an intended \
-         change, with UPDATE_GOLDEN=1 cargo test -p cortexkit-avatar-wild-plus \
-         tests::mint -- --exact --nocapture --ignored",
+        "golden drift in {}: first differing byte {offset}. A creature must keep drawing, \
+         at each version, what it drew when that version shipped; a change to its drawing \
+         is a new version (docs/design/012-version-and-type-procedure.md). Regenerate only \
+         for an intended change, with UPDATE_GOLDEN=1 cargo test -p \
+         cortexkit-avatar-wild-plus tests::mint -- --exact --nocapture --ignored",
         path.display()
     );
 }
@@ -268,7 +437,7 @@ fn mint() {
     }
     let trees = golden_trees();
     println!("const TREE_PINS: &[(&str, usize, &str)] = &[");
-    for (name, tree) in &trees {
+    for Golden { name, tree, .. } in &trees {
         let json = serialize_tree_json(tree);
         fs::write(
             root.join("tree").join(format!("{name}.json")),
@@ -299,8 +468,9 @@ fn golden_directory_holds_exactly_the_corpus_trees() {
     let trees = golden_trees();
     assert_eq!(
         trees.len(),
-        18,
-        "twelve genomes in neutral plus six more moods of one"
+        42,
+        "at version 1, twelve genomes in neutral plus six more moods of one; at version 2, \
+         the twelve genomes and the genome derived from each, in neutral"
     );
     let expected_root: BTreeSet<String> = ["corpus.tsv", "manifest.json", "tree", "tree-svg"]
         .into_iter()
@@ -312,7 +482,10 @@ fn golden_directory_holds_exactly_the_corpus_trees() {
         "vectors/wild-plus holds other entries"
     );
     for (dir, ext) in [("tree", "json"), ("tree-svg", "svg")] {
-        let expected: BTreeSet<String> = trees.iter().map(|(n, _)| format!("{n}.{ext}")).collect();
+        let expected: BTreeSet<String> = trees
+            .iter()
+            .map(|golden| format!("{}.{ext}", golden.name))
+            .collect();
         assert_eq!(
             entry_names(&root.join(dir)),
             expected,
@@ -321,9 +494,9 @@ fn golden_directory_holds_exactly_the_corpus_trees() {
     }
     assert_current(&root.join("manifest.json"), &manifest_bytes(&trees));
     let pinned: Vec<&str> = TREE_PINS.iter().map(|(n, _, _)| *n).collect();
-    let names: Vec<&str> = trees.iter().map(|(n, _)| n.as_str()).collect();
+    let names: Vec<&str> = trees.iter().map(|golden| golden.name.as_str()).collect();
     assert_eq!(pinned, names, "pins name every golden tree in corpus order");
-    for ((name, tree), (_, len, hash)) in trees.iter().zip(TREE_PINS) {
+    for (Golden { name, tree, .. }, (_, len, hash)) in trees.iter().zip(TREE_PINS) {
         let json = serialize_tree_json(tree);
         assert_current(
             &root.join("tree").join(format!("{name}.json")),
@@ -339,6 +512,36 @@ fn golden_directory_holds_exactly_the_corpus_trees() {
             "{name} pin"
         );
     }
+}
+
+/// The version 2 rows draw, in neutral, each reference genome followed by
+/// its derived genome, read from their committed `.hex` files. The version
+/// 1 rows draw the reference genomes only.
+#[test]
+fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
+    let expected: Vec<String> = reference_and_derived_genomes()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    let rows = corpus();
+    let version_2: Vec<&Row> = rows.iter().filter(|row| row.version == 2).collect();
+    assert_eq!(
+        version_2
+            .iter()
+            .map(|row| row.project_id.clone())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    for row in &version_2 {
+        assert_eq!(row.moods, ["neutral"], "{}", row.project_id);
+    }
+    let version_1: Vec<&str> = rows
+        .iter()
+        .filter(|row| row.version == 1)
+        .map(|row| row.project_id.as_str())
+        .collect();
+    let references: Vec<&str> = expected.iter().step_by(2).map(String::as_str).collect();
+    assert_eq!(version_1, references);
 }
 
 /// The primitives that carry a role, masks included, with their labels.
@@ -358,6 +561,8 @@ fn roles(tree: &RenderTree) -> Vec<(Role, String)> {
     found
 }
 
+/// Every corpus row, at its own version and in every mood, tags its ground
+/// shadow and nothing else.
 #[test]
 fn only_the_ground_shadow_carries_the_ground_shadow_role() {
     let shadow = vec![(Role::GroundShadow, "wp-shadow".to_owned())];
@@ -365,8 +570,8 @@ fn only_the_ground_shadow_carries_the_ground_shadow_role() {
     for row in corpus() {
         let genome = read_genome(&row.project_id);
         for (mood, name) in MOODS {
-            let tree = render_tree(&genome, mood, None);
-            assert_eq!(roles(&tree), shadow, "{}__{name}", row.project_id);
+            let tree = row.render(&genome, mood);
+            assert_eq!(roles(&tree), shadow, "{}", row.tree_name(name));
             // The shadow is the soft ellipse under the body, drawn first.
             let first = &tree.primitives[0];
             assert!(matches!(first.shape, avatar_svg::Shape::Ellipse { .. }));
@@ -374,7 +579,8 @@ fn only_the_ground_shadow_carries_the_ground_shadow_role() {
             count += 1;
         }
     }
-    assert_eq!(count, 84);
+    // 36 rows: 12 at version 1 and 24 at version 2.
+    assert_eq!(count, 36 * 7);
 }
 
 #[test]
