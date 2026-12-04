@@ -2333,6 +2333,93 @@ mod tests {
         }
     }
 
+    /// A robot with its first part replaced by one quad facing up, three
+    /// voxels by one, drawn with the pixel finish when `colours` is on.
+    fn with_a_pixel_quad(colours: bool) -> Model {
+        use avatar_3d::mesh::{Direction, Mesh, QuadCorner};
+        use avatar_3d::model::{BuildOptions, DirectionColours};
+        use avatar_small_robots::GENOME_LEN;
+
+        let mut model = avatar_3d::robot::build_with(&[7; GENOME_LEN], BuildOptions::untextured());
+        model.textures.clear();
+        let at = [[0, 0], [3, 0], [3, 1], [0, 1]];
+        let positions: Vec<[f64; 3]> = at
+            .iter()
+            .map(|[u, v]| [f64::from(*u), 1.0, f64::from(*v)])
+            .collect();
+        model.parts[0].mesh = Mesh {
+            projection: positions.iter().map(|p| [p[0], p[1]]).collect(),
+            positions,
+            normals: vec![[0.0, 1.0, 0.0]; 4],
+            // x × z points down, so the winding is reversed to face up.
+            triangles: vec![[0, 2, 1], [0, 3, 2]],
+            textured_front: vec![false; 2],
+            pixel_finish: Some(
+                at.map(|at| QuadCorner {
+                    direction: Direction::Top,
+                    at,
+                    extent: [3, 1],
+                    steps: [true, false, false, true],
+                })
+                .to_vec(),
+            ),
+        };
+        let material = &mut model.materials[model.parts[0].material];
+        material.directions = colours.then(|| {
+            let c = avatar_small_robots::Rgb {
+                r: 9,
+                g: 99,
+                b: 199,
+            };
+            DirectionColours::stepped(c, c, avatar_small_robots::Rgb { r: 9, g: 9, b: 9 })
+        });
+        model.parts[0].skin = avatar_3d::model::Skin::Rigid { bone: 0 };
+        model
+    }
+
+    /// A pixel-finish vertex carries the pixel flag, its rest direction
+    /// and its quad's steps in its flags, and its distances from the quad's
+    /// four edges after them; every other vertex carries none of it.
+    #[test]
+    fn a_pixel_finish_vertex_carries_its_direction_steps_and_edge_distances() {
+        let model = with_a_pixel_quad(true);
+        let (vertices, indices) = vertex_data(&model);
+        let lane = |v: &[u8], at: usize| u32::from_le_bytes(v[at..at + 4].try_into().unwrap());
+        let edges = |v: &[u8]| {
+            [0, 1, 2, 3].map(|k| u16::from_le_bytes(v[80 + 2 * k..82 + 2 * k].try_into().unwrap()))
+        };
+        let vertex =
+            |i: u32| &vertices[i as usize * VERTEX_BYTES as usize..][..VERTEX_BYTES as usize];
+        // The quad's two triangles come first.
+        for &i in &indices[..6] {
+            let v = vertex(i);
+            let flags = lane(v, 68);
+            let x = f32::from_le_bytes(v[0..4].try_into().unwrap());
+            let z = f32::from_le_bytes(v[8..12].try_into().unwrap());
+            assert_eq!(flags & FLAG_PIXEL, FLAG_PIXEL);
+            assert_eq!(flags >> DIRECTION_SHIFT & 7, 1, "the top's index");
+            assert_eq!(flags >> STEPS_SHIFT & 15, 0b1001);
+            let (u, v_) = (x as u16, z as u16);
+            assert_eq!(edges(v), [u, 3 - u, v_, 1 - v_], "vertex at ({x}, {z})");
+        }
+        for &i in &indices[6..] {
+            let v = vertex(i);
+            assert_eq!(
+                lane(v, 68) & !(FLAG_TEXTURED_FRONT | FLAG_FACING_FRONT | FLAG_BACK_LAYER),
+                0
+            );
+            assert_eq!(edges(v), [0; 4]);
+        }
+    }
+
+    /// A part drawn with the pixel finish needs its material's
+    /// per-direction colours.
+    #[test]
+    #[should_panic(expected = "per-direction colours")]
+    fn a_pixel_finish_part_without_direction_colours_is_refused() {
+        vertex_data(&with_a_pixel_quad(false));
+    }
+
     /// The limits Apple's iOS simulator GPU offers, as wgpu 30's Metal
     /// backend reports them: every WebGPU default or better, but 15
     /// inter-stage shader variables where the default is 16.

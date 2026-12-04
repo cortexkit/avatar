@@ -3,12 +3,13 @@
 //! ramp from the material's surface colour, and the outline colour its
 //! step lines take.
 //!
-//! The steps port `rampShade` and the colour conversions it calls
-//! (`hexToOklch` and `oklch` in `critters.js`) from the Pixel critters 3D
-//! lead's `voxels.js`, with its constants. Where the lead calls a maths
-//! library (cube roots, powers, the arctangent, sine and cosine), this
-//! uses Newton's method on `+ − × ÷` and comparisons, and the portable
-//! [`avatar_svg::wild::math`], so every platform gives the same bytes.
+//! The steps are a port of `rampShade` in the Pixel critters 3D prototype
+//! (`voxels.js`), with its constants, and of the colour conversions it
+//! calls there (`hexToOklch` and `oklch`). Where the prototype calls a
+//! maths library (cube roots, powers, the arctangent, sine and cosine),
+//! this uses Newton's method on `+ − × ÷` and comparisons, and the
+//! portable [`avatar_svg::wild::math`], so every platform gives the same
+//! bytes.
 
 use std::f64::consts::PI;
 
@@ -51,7 +52,9 @@ impl DirectionColours {
     /// The colours of a material whose front faces show `front` and whose
     /// other faces show `surface`: the front is `front` exactly, and each
     /// other direction is `surface` moved by its [`DIRECTION_STEPS`] count
-    /// along the colour ramp ([`ramp_step`]), never darker than
+    /// along the colour ramp (in OKLCH, a step down loses 0.12 of
+    /// lightness, gains chroma and turns toward violet; a step up gains
+    /// 0.08, loses chroma and turns toward yellow), never darker than
     /// [`FLOOR_ABOVE_OUTLINE`] above `outline`'s lightness. The step lines
     /// take `outline`.
     pub fn stepped(front: Rgb, surface: Rgb, outline: Rgb) -> Self {
@@ -76,7 +79,7 @@ impl DirectionColours {
 /// 10 degrees toward yellow (100 degrees). A darker step never takes the
 /// lightness below `floor`, or below the colour's own lightness when that
 /// is lower still. Zero steps give `colour` back exactly. This is the
-/// lead's `rampShade`.
+/// prototype's `rampShade`.
 fn ramp_step(colour: Rgb, steps: f64, floor: f64) -> Rgb {
     if steps == 0.0 {
         return colour;
@@ -231,10 +234,10 @@ mod tests {
         }
     }
 
-    /// The lead's own colours for each surface and outline: its
-    /// `rampShade` at each direction's step count with the floor 0.1 above
-    /// the outline's lightness, as Node printed them from `voxels.js`, for
-    /// top, right, left, back and underside.
+    /// The colours the prototype's `rampShade` gives for each surface and
+    /// outline at each direction's step count, with the floor 0.1 above
+    /// the outline's lightness, as Node printed them from `voxels.js`: top,
+    /// right, left, back and underside.
     const LEAD: [(&str, &str, [&str; 5]); 8] = [
         (
             "#5aa05a",
@@ -278,10 +281,10 @@ mod tests {
         ),
     ];
 
-    /// Every stepped direction is the lead's colour for it, byte for byte;
+    /// Every stepped direction is the listed colour for it, byte for byte;
     /// the front is the front colour given, whatever the surface.
     #[test]
-    fn the_steps_give_the_leads_colours() {
+    fn the_steps_give_the_prototypes_colours() {
         let front = hex("#123456");
         for (surface, outline, want) in LEAD {
             let set = DirectionColours::stepped(front, hex(surface), hex(outline));
