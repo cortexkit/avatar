@@ -73,9 +73,26 @@
 //!
 //! # Motion
 //!
-//! The model carries a motion with the trunk bones' idle and no mood
-//! postures, reactions or status loop tracks yet: the creature stands at
-//! rest. Wild motion is authored separately.
+//! The model's motion ([`crate::motion::Motion`]) is authored for Wild:
+//! mood postures from [`POSTURES`] with head and limb attitudes, the idle
+//! from the genome's motion bytes, the five reactions and the four status
+//! loops written for the creature's own limbs, and the planted floor rule
+//! ([`crate::motion::planted`]) with a chain for each limb and lobe arm
+//! that has bones. A gesture made with a hand uses, on its side, a side
+//! limb, else a lobe arm, else an ear or sprout, the limbs the `hand.L`
+//! and `hand.R` anchors follow; with none the body plays it alone. A
+//! creature without a face cuts its face sets, with no blink, and one
+//! whose face draws no mouth talks with the nod alone.
+//!
+//! Every trunk and head turn, in postures, clips and the idle, is scaled
+//! by the gain `clamp(1.1 · H / 2R, 0.3, 1)`, H the rest height and R half
+//! the larger of the rest width and depth, since leans shear the skin
+//! between the planted base and the head in proportion to the body's width
+//! over its height. A reaction's or loop's trunk roll is further scaled by
+//! `clamp(0.5 · plant · H / R / 10°, 0.3, 1)`, plant the planted band's
+//! share of the height, so the far edge of a wide base lifts by less than
+//! half the band; posture rolls are halved. Squash is capped in the pose
+//! ([`SQUASH_CAP`]).
 #![deny(missing_docs)]
 
 mod body;
@@ -92,6 +109,10 @@ pub use body::{Shape, Tube, LEVELS, SEGMENTS, TUBE_BACK, TUBE_TUCK};
 pub use depth::{Depth, FIRST_BYTE as FIRST_DEPTH_BYTE, LAST_BYTE as LAST_DEPTH_BYTE};
 pub use ground::{ground_cut, ground_cut_of, CUT_FALLBACK, CUT_SPAN};
 pub use materials::{finish, GLOSS};
+pub use motion::{
+    EAR_HAND_SHARE, LOBE_SHARE, MOOD_EARS, MOOD_HEAD, MOOD_SIDES, POSTURES, SQUASH_CAP, WELDED_AMP,
+    WELDED_ROOT_SHARE,
+};
 pub use rig::{LimbKind, HEAD_TOP_CLEARANCE};
 
 use std::fmt;

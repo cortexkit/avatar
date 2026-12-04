@@ -20,7 +20,7 @@ use avatar_svg::wild::{math, Layout, GENOME_LEN};
 use super::body::{front_z, Shape, Tube};
 use super::depth::Depth;
 use super::edges::Edges;
-use super::motion::{motion, TrunkBones};
+use super::motion::{motion, Rig, RigLimb, RigLobe, TrunkBones};
 use super::scale::smoothstep;
 use super::{materials, textures, Lobe, WildError, WildExtension, WildLimb, AXIS};
 use crate::mesh::Mesh;
@@ -414,7 +414,58 @@ pub(super) fn build(
         &parts[0].mesh,
     );
     let textures = textures::build(layout, 0, options);
-    let motion = motion(genome, top_model, TrunkBones { body, head });
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in parts.iter().flat_map(|p| p.mesh.positions.iter()) {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let tube_z = |info: &Info, p: [f64; 2]| {
+        shape
+            .tubes
+            .iter()
+            .find(|t| t.limb == info.index)
+            .map_or(0.0, |t| t.z_at(p))
+    };
+    let rig = Rig {
+        genome,
+        parts: &parts,
+        bones: &bones,
+        height: top_model,
+        radius: 0.5 * (hi[0] - lo[0]).max(hi[2] - lo[2]),
+        plant: h.plant,
+        trunk: TrunkBones {
+            root,
+            body,
+            chest,
+            head,
+        },
+        limbs: infos
+            .iter()
+            .filter_map(|i| {
+                let tip = i.point_at(1.0);
+                Some(RigLimb {
+                    side: i.limb.side,
+                    kind: i.kind,
+                    welded: i.limb.welded,
+                    bones: i.bones?,
+                    tip: point(tip, tube_z(i, tip)),
+                })
+            })
+            .collect(),
+        lobes: lobes
+            .iter()
+            .map(|l| RigLobe {
+                side: l.side,
+                bone: l.bone,
+                tip: point(l.tip, 0.0),
+            })
+            .collect(),
+        face: layout.placement().is_some(),
+        talks: layout.placement().is_some() && layout.talking_steps() > 0,
+    };
+    let motion = motion(&rig);
     let grounded = vec![0];
     let mut model = Model::new(parts, materials, bones, anchors, grounded, textures, motion);
     model.wild = Some(WildExtension {

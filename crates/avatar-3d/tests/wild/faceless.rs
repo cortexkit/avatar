@@ -9,7 +9,7 @@ use crate::meshes::corpus;
 
 /// The probe genome version 3 finds no room for a face on: the first such
 /// seed, beyond the probe genomes 0 to 1999, which all have one.
-const FACELESS_SEED: u64 = 20373;
+pub const FACELESS_SEED: u64 = 20373;
 
 /// A probe genome whose mirror axis misses the body's fill half way up, so
 /// a faceless face anchor taken on the axis would float.

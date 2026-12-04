@@ -44,6 +44,7 @@ mod clip;
 mod floor;
 mod idle;
 pub mod math;
+pub mod planted;
 pub mod rest;
 mod rig;
 pub mod speech;
@@ -57,6 +58,7 @@ pub use idle::{
     blink_shape, glance_at, swap_blink, Idle, IdleExtra, MotionParams, BLINK_LENGTH, MOTION_BYTE,
     SWAP_LEAD,
 };
+pub use planted::{Chain, FloorRule, PlantedFloor, PointSet, FLOOR_GIVE};
 pub use rest::{Rest, ASLEEP_EASE, ASLEEP_FACE, ASLEEP_LAMP, EYES_SHUT_AFTER, RESTS, WAKE_LIFT};
 pub use rig::{
     ArmRig, BoneOffset, MoodPose, Motion, Reaction, StatusLoop, REACTIONS, STATUS_LOOPS,
@@ -80,7 +82,8 @@ pub struct Pose {
     pub bones: Vec<M4>,
     /// The face set shown.
     pub face: Mood,
-    /// How shut the eyes are, 0 to 1.
+    /// How shut the eyes are, 0 to 1; always 0 for a creature without a
+    /// face ([`Motion::face`]).
     pub blink: f64,
     /// The light channel, 0 to 1.
     pub glow: f64,
@@ -98,7 +101,8 @@ pub struct Pose {
     /// [`ASLEEP_LAMP`] in the asleep pose.
     pub lamp: f64,
     /// The smoothed level of the voice the robot speaks with, 0 to 1
-    /// ([`speech`]): 0 for a robot not talking. The head and the glow
+    /// ([`speech`]): 0 for a robot not talking, and for a creature with no
+    /// mouth to open ([`Motion::talks`]). The head and the glow
     /// already move with it; a renderer shows the talking face whose
     /// opening is nearest it ([`crate::model::talk_opening`]).
     pub speech: f64,

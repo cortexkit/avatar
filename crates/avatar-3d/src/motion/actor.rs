@@ -129,7 +129,8 @@ pub(super) struct Slot {
     pub s: V3,
 }
 
-const REST: Slot = Slot {
+/// A bone at rest: no turn, no offset, unit scale.
+pub(super) const REST: Slot = Slot {
     q: IDENTITY,
     t: [0.0; 3],
     s: [1.0; 3],
@@ -1254,10 +1255,12 @@ impl ActorState {
     /// reactions' additive tracks; then their
     /// set tracks by their envelopes. Rotations compose as quaternions in
     /// that order, translations add and scales multiply. Then the floor
-    /// rule: a hand that would come within 2.5 robot units of the floor
-    /// turns the arm forward about the shoulder; the hover exhaust shrinks
-    /// toward its nozzle with thrust and above the floor; and if any vertex
-    /// would still go below the floor, the root rises by the depth.
+    /// rule ([`super::FloorRule`]). The small robots': a hand that would
+    /// come within 2.5 robot units of the floor turns the arm forward
+    /// about the shoulder; the hover exhaust shrinks toward its nozzle
+    /// with thrust and above the floor; and if any vertex would still go
+    /// below the floor, the root rises by the depth. A planted creature's
+    /// is set out in [`super::planted`].
     pub fn evaluate(&self, robot: &Model, t: f64) -> Pose {
         let motion = &robot.motion;
         let n = robot.bones.len();
@@ -1354,6 +1357,11 @@ impl ActorState {
         if talk > 0.0 {
             glow = glow.max(SPEECH_GLOW * talk);
         }
+        if !motion.face {
+            // Without a face nothing shows the eyes shut, and a face-set
+            // change cuts at its swap moment.
+            blink = 0.0;
+        }
         let lights = motion.mood(face);
         Pose {
             bones: b.world,
@@ -1370,7 +1378,7 @@ impl ActorState {
             } else {
                 lerp(1.0, ASLEEP_LAMP, levels.sleep)
             },
-            speech: talk,
+            speech: if motion.talks { talk } else { 0.0 },
         }
     }
 
