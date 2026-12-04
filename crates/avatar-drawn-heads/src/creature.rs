@@ -1,6 +1,7 @@
 //! A whole head: every part decoded from the genome, posed in each mood and
 //! placed in the 240-unit frame.
 
+use avatar_svg::wild::tog::TogColour;
 use avatar_svg::wild::GENOME_LEN;
 use avatar_svg::Mood;
 
@@ -57,10 +58,35 @@ impl Creature {
     }
 }
 
-/// Decodes a stored genome into the head it draws.
+/// Decodes a stored genome into the head it draws, as version 1 draws it: in
+/// today's colours, whatever bytes 16,000 to 16,002 hold.
 pub fn decode(bytes: &[u8; GENOME_LEN]) -> Creature {
+    decode_in(bytes, version_1_tog(bytes))
+}
+
+/// The TOG colours version 1 draws in: none, so today's colours. With the
+/// `experimental-colour-schemes` feature, the colour-scheme preview can ask
+/// for the TOG colours instead, through its per-thread setting (see
+/// `avatar_svg::colour_scheme`).
+#[cfg(feature = "experimental-colour-schemes")]
+fn version_1_tog(bytes: &[u8; GENOME_LEN]) -> Option<TogColour> {
+    avatar_svg::colour_scheme::tog_colour(bytes[161], bytes[162])
+}
+
+/// The TOG colours version 1 draws in: none, so today's colours.
+#[cfg(not(feature = "experimental-colour-schemes"))]
+fn version_1_tog(_bytes: &[u8; GENOME_LEN]) -> Option<TogColour> {
+    None
+}
+
+/// Decodes a stored genome into the head it draws, in the TOG colours `tog`
+/// when it is set and in today's colours when it is `None`. The colours can
+/// change more than colour: a head whose recipe is the dark one trades a
+/// sparse hair style for a fuller one, so the TOG colours can change the
+/// hair, and the parts fitted to it, as well.
+pub(crate) fn decode_in(bytes: &[u8; GENOME_LEN], tog: Option<TogColour>) -> Creature {
     let g = Genes::new(bytes);
-    let palette = build_palette(&g);
+    let palette = build_palette(&g, tog);
     let head = make_head(&g, palette.hair_style);
     let face = layout_face(&g, &head);
     let eyes = make_eyes(&g, &head, &face);

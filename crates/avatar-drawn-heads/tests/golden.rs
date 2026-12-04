@@ -75,7 +75,7 @@ fn expected_files() -> Vec<(String, Vec<u8>)> {
     let mut files = Vec::new();
     let mut entries = Vec::new();
     for row in corpus() {
-        // Version 1 is the only version of this type.
+        // The corpus holds version 1 rows only.
         assert_eq!(
             row.version, 1,
             "{} names a version other than 1",

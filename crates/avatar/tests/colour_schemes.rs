@@ -12,8 +12,8 @@ use std::path::Path;
 
 use avatar::{
     identity_colour, identity_colour_with_scheme, render_image, render_image_with_scheme, types,
-    ColourScheme, DispatchError, ImageOptions, Mood, Rgb, CLASSIC, KNITTED_TOYS, PIXEL_CRITTERS,
-    SMALL_ROBOTS, SPROUTS, WILD, WILD_PLUS,
+    ColourScheme, DispatchError, ImageOptions, Mood, Rgb, CLASSIC, DRAWN_HEADS, KNITTED_TOYS,
+    PIXEL_CRITTERS, SMALL_ROBOTS, SPROUTS, WILD, WILD_PLUS,
 };
 use avatar_svg::colour_scheme::with_scheme;
 
@@ -21,9 +21,9 @@ use avatar_svg::colour_scheme::with_scheme;
 const SIZE_PX: u32 = 64;
 
 /// Whether a row takes its colour scheme from its own genome, from bit 0 of
-/// byte 16,002, and so ignores the preview's scheme: wild version 4, and
-/// wild-plus, sprouts, pixel critters, knitted toys and small robots at
-/// version 2. Every other row draws in the preview's scheme.
+/// byte 16,002, and so ignores the preview's scheme: wild version 4, and the
+/// six newer types at version 2. Every other row draws in the preview's
+/// scheme.
 fn picks_its_own_scheme(avatar_type: &str, version: u32) -> bool {
     (avatar_type == WILD && version == 4)
         || ([
@@ -32,6 +32,7 @@ fn picks_its_own_scheme(avatar_type: &str, version: u32) -> bool {
             PIXEL_CRITTERS,
             KNITTED_TOYS,
             SMALL_ROBOTS,
+            DRAWN_HEADS,
         ]
         .contains(&avatar_type)
             && version == 2)

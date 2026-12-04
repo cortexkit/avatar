@@ -20,6 +20,17 @@
 //! body colour is the wild body colour (bytes 160 to 162); every other gene
 //! is read from byte 1024 on. The reference draws no ground shadow, so no
 //! primitive carries [`avatar_svg::Role::GroundShadow`].
+//!
+//! # Versions
+//!
+//! Version 1 ([`render_tree`]) draws every head in today's colours, built
+//! from wild's colour recipes. Version 2 ([`render_tree_v2`]) draws exactly
+//! what version 1 draws, except that bit 0 of byte 16,002 picks the
+//! colours: today's (0), or the TOG colours (1) that `avatar_svg::wild::tog`
+//! describes, with the body colour from the classic creature's palette
+//! table worn as skin or as hair. [`decode`] describes the version 1 head. A
+//! stored row names its version, and each version keeps drawing what it
+//! drew when it shipped.
 
 mod beard;
 mod creature;
@@ -32,6 +43,8 @@ mod mood;
 mod palette;
 mod render;
 
+use avatar_svg::wild::tog::TogColour;
+use avatar_svg::wild::Scheme;
 use avatar_svg::{Mood, RenderTree};
 
 pub use avatar_svg::wild::GENOME_LEN;
@@ -46,7 +59,9 @@ pub use palette::Palette;
 /// The type name a stored row carries.
 pub const CREATURE_TYPE: &str = "creature.drawn-heads";
 
-/// Draws one genome in one mood on the 240-unit canvas with no background.
+/// Draws one genome in one mood on the 240-unit canvas with no background,
+/// as version 1 draws it: in today's colours, whatever bytes 16,000 to
+/// 16,002 hold.
 ///
 /// `detail_px` is the size in pixels the image will be shown at. Lines are
 /// kept about a pixel wide, so they are heavier in frame units at small
@@ -54,6 +69,28 @@ pub const CREATURE_TYPE: &str = "creature.drawn-heads";
 /// what the reference draws at 256 px.
 pub fn render_tree(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
     render::render(&decode(genome), mood, detail_px)
+}
+
+/// Draws one genome in one mood as version 2 draws it: exactly the head
+/// [`render_tree`] draws, at every detail size, in the colours bit 0 of byte
+/// 16,002 picks ([`Scheme::of_genome`]).
+///
+/// When the bit is 0, the colours are today's, and the tree is the version
+/// 1 tree. When it is 1, they are the TOG colours: the body colour is the
+/// one the classic creature's palette table pairs with the genome's hue
+/// bytes, the head takes the wild colour recipe nearest it, and it wears
+/// that body colour's hue, saturation and lightness wherever version 1
+/// wears the body colour, as skin or as hair (`avatar_svg::wild::tog`
+/// describes the rules). As in version 1, a head whose recipe is the dark
+/// one trades a sparse hair style for a fuller one. No other bit of bytes
+/// 16,000 to 16,002 changes the tree. The arguments mean what they mean for
+/// [`render_tree`].
+pub fn render_tree_v2(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
+    let tog = match Scheme::of_genome(genome) {
+        Scheme::Today => None,
+        Scheme::Tog => Some(TogColour::from_hue_bytes(genome[161], genome[162])),
+    };
+    render::render(&creature::decode_in(genome, tog), mood, detail_px)
 }
 
 impl Creature {

@@ -1,5 +1,6 @@
 //! Colour: the wild body colour and everything a head takes from it.
 
+use avatar_svg::wild::tog::TogColour;
 use avatar_svg::Rgb;
 
 use crate::genes::{dna, Genes};
@@ -174,7 +175,9 @@ pub fn sparse(style: HairStyle) -> bool {
     )
 }
 
-pub fn build_palette(g: &Genes) -> Palette {
+/// Every colour of one head: in the TOG colours `tog` when it is set, and in
+/// today's colours, built from wild's recipes, when it is `None`.
+pub fn build_palette(g: &Genes, tog: Option<TogColour>) -> Palette {
     let rsel = g.raw(160, 0, 3);
     let recipe: u8 = if rsel <= 2 {
         0
@@ -186,15 +189,11 @@ pub fn build_palette(g: &Genes) -> Palette {
         3
     };
     let h = (f64::from(g.raw(161, 0, 8)) / 255.0 + f64::from(g.raw(162, 0, 8)) / 65535.0) * 360.0;
-    // The TOG preview scheme swaps in the recipe nearest its body colour, and
-    // that colour's hue, saturation and lightness wherever the head wears the
-    // body colour, as skin or as hair (see avatar_svg::colour_scheme).
-    #[cfg(feature = "experimental-colour-schemes")]
-    let tog = avatar_svg::colour_scheme::tog_colour(g.raw(161, 0, 8) as u8, g.raw(162, 0, 8) as u8);
-    #[cfg(feature = "experimental-colour-schemes")]
+    // The TOG colours swap in the recipe nearest their body colour, and that
+    // colour's hue, saturation and lightness wherever the head wears the body
+    // colour, as skin or as hair (see avatar_svg::wild::tog).
     let (recipe, h) = tog.map_or((recipe, h), |tog| (tog.recipe, tog.hue));
     let rc = recipe_of(recipe);
-    #[cfg(feature = "experimental-colour-schemes")]
     let rc = match tog {
         Some(tog) => Recipe {
             body: [tog.saturation, tog.lightness],

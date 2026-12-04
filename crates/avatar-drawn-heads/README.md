@@ -9,4 +9,13 @@ Draws the `creature.drawn-heads` avatar type: pen-drawn heads with hair, beards 
 
 Most hosts should depend on [`cortexkit-avatar`](https://crates.io/crates/cortexkit-avatar) instead, which routes a stored avatar's type and version to this generator and can return a finished image.
 
+## Versions
+
+A stored avatar names the version it was drawn at, and each version keeps drawing what it drew when it shipped.
+
+- **Version 1** (`render_tree`) draws every head in today's colours, built from wild's colour recipes.
+- **Version 2** (`render_tree_v2`) draws exactly the head version 1 draws, at every detail size, in the colours bit 0 of genome byte 16,002 picks. When the bit is 0 they are today's colours, so the drawing is version 1's. When it is 1 they are the TOG colours: the body colour comes from the classic creature's curated palette table, the head takes the wild colour recipe nearest it, and it wears that colour wherever version 1 wears the body colour, as skin or as hair. As in version 1, a head whose recipe is the dark one wears a fuller hair style instead of a sparse one. No other bit of bytes 16,000 to 16,002 changes the drawing.
+
+`decode` describes the version 1 head. `cortexkit-avatar` still writes new avatars at version 1.
+
 This crate is part of [avatar](https://github.com/cortexkit/avatar), which draws deterministic creatures from a stored genome. Licensed under MIT.
