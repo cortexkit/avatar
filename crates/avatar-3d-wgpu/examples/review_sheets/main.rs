@@ -17,6 +17,11 @@
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
 //!     --wild-plus DIR [--only wild-plus-random-a,wild-plus-random-b,wild-plus-moods,
 //!                             wild-plus-shifted]
+//! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
+//!     --pixel-critters DIR [--only pixel-critters-random-a,pixel-critters-random-b,
+//!                                  pixel-critters-moods,pixel-critters-fixtures,
+//!                                  pixel-critters-caps,pixel-critters-close-up,
+//!                                  pixel-critters-anatomy]
 //! ```
 //!
 //! With `--numbers` it draws no sheet and prints the first numbers of the
@@ -27,8 +32,10 @@
 //! draws the robots typing at workstations fitted to them in two sheets,
 //! one seen from the side and one from a three-quarter view, and a film
 //! (see the `desk` module). With `--wild` it draws the 3D Wild creatures'
-//! sheets instead (see the `wild` module), and with `--wild-plus` the 3D
-//! Wild++ creatures' (see the `wild_plus` module).
+//! sheets instead (see the `wild` module), with `--wild-plus` the 3D
+//! Wild++ creatures' (see the `wild_plus` module), and with
+//! `--pixel-critters` the 3D Pixel critters' (see the `pixel_critters`
+//! module).
 //!
 //! The sheets:
 //!
@@ -56,6 +63,7 @@
 mod desk;
 mod film;
 mod numbers;
+mod pixel_critters;
 #[path = "../shared/robots.rs"]
 mod robots;
 mod sheet;
@@ -88,7 +96,8 @@ usage: review_sheets --out DIR [--only random,random-509,moods,reactions,views,p
        review_sheets --film DIR [--only stage,variety,plaza]
        review_sheets --desk DIR [--only side,three-quarter,film]
        review_sheets --wild DIR [--only wild-random-a,...]
-       review_sheets --wild-plus DIR [--only wild-plus-random-a,...]";
+       review_sheets --wild-plus DIR [--only wild-plus-random-a,...]
+       review_sheets --pixel-critters DIR [--only pixel-critters-random-a,...]";
 /// What `--help` prints after the usage: every option, one per line.
 const OPTIONS: &str = "\
 options:
@@ -99,6 +108,8 @@ options:
   --wild DIR    draw the 3D Wild creatures' sheets into DIR
   --wild-plus DIR
                 draw the 3D Wild++ creatures' sheets into DIR
+  --pixel-critters DIR
+                draw the 3D Pixel critters' sheets into DIR
   --only NAMES  draw only the named sheets or films, separated by commas
   -h, --help    print this help and exit";
 
@@ -380,6 +391,7 @@ fn main() -> ExitCode {
     let mut desk: Option<PathBuf> = None;
     let mut wild_dir: Option<PathBuf> = None;
     let mut wild_plus_dir: Option<PathBuf> = None;
+    let mut pixel_critters_dir: Option<PathBuf> = None;
     let mut only: Option<Vec<String>> = None;
     let mut numbers = false;
     // Help wins wherever it appears, even where a flag expects its value.
@@ -398,6 +410,7 @@ fn main() -> ExitCode {
             "--desk" => desk = args.next().map(PathBuf::from),
             "--wild" => wild_dir = args.next().map(PathBuf::from),
             "--wild-plus" => wild_plus_dir = args.next().map(PathBuf::from),
+            "--pixel-critters" => pixel_critters_dir = args.next().map(PathBuf::from),
             "--only" => {
                 only = args
                     .next()
@@ -441,6 +454,15 @@ fn main() -> ExitCode {
     }
     if let Some(dir) = wild_plus_dir {
         return match wild_plus::run(&dir, &wanted) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("review_sheets: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let Some(dir) = pixel_critters_dir {
+        return match pixel_critters::run(&dir, &wanted) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("review_sheets: {e}");

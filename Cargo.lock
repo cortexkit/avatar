@@ -459,6 +459,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "cortexkit-avatar-3d",
+ "cortexkit-avatar-pixel-critters",
  "cortexkit-avatar-raster",
  "cortexkit-avatar-small-robots",
  "cortexkit-avatar-svg",
