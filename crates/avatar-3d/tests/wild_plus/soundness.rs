@@ -40,7 +40,12 @@ fn every_part_is_sound() {
             }
             let d = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
             let least = 1e-6 * (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-            if let Some(t) = (0..mesh.triangles.len()).find(|&t| !(area(mesh, t) >= least)) {
+            // A NaN area counts as degenerate too.
+            let degenerate = |t: usize| {
+                let a = area(mesh, t);
+                a.is_nan() || a < least
+            };
+            if let Some(t) = (0..mesh.triangles.len()).find(|&t| degenerate(t)) {
                 failures.push(format!(
                     "{} {} triangle {t} is degenerate",
                     case.label, part.name

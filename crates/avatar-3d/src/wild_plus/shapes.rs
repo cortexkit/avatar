@@ -50,7 +50,11 @@
 //!   its root by its group's tilt ([`Depth::tilt`]), stretched along its
 //!   length first so that from the front it spans its 2D shapes; a part
 //!   reaching within [`NO_TILT`] of the creature's height of the floor is
-//!   not tilted;
+//!   not tilted. Then it is moved along z as little as makes it reach
+//!   [`CONTACT`] into the body, where the body near its outline is too
+//!   thin for the tucked root to meet it; a part lying wholly off the
+//!   body's mesh, rooted on a feature thinner than the body's grid keeps,
+//!   is joined to it by a [`STEM`] from its root;
 //! - **over**: as laid, on the body's front;
 //! - **front**: as laid, its first shape further forward by half its
 //!   depth times the share of it that lies over the body, so an arm held
@@ -237,6 +241,8 @@ pub(super) struct Context<'a> {
     pub depth: &'a Depth,
     /// The body's front.
     pub body: &'a Front,
+    /// The body's back, turned over ([`super::body::back_of`]).
+    pub back: &'a Front,
     /// The canvas y of the ground cut.
     pub cut: f64,
     /// The creature's height above the cut, in canvas units.
@@ -880,6 +886,85 @@ fn samples(shape: &PartShape) -> Vec<(f64, f64)> {
     }
 }
 
+/// How far, in canvas units, a part's first line or tube may be led to
+/// the body's nearest point.
+pub const LEAD_REACH: f64 = 10.0;
+
+/// How far into the body a tilted part reaches at least, in canvas units,
+/// where the body is deeper than twice this.
+pub const CONTACT: f64 = 0.5;
+
+/// The least move along z that brings some vertex of `meshes` into the
+/// body: [`CONTACT`] inside its surface where it is deep enough, else to
+/// its middle; 0 when a vertex lies there already, and `None` when no
+/// vertex lies over the body.
+fn contact_shift<'a>(cx: &Context, meshes: impl Iterator<Item = &'a Mesh>) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for p in meshes.flat_map(|m| m.positions.iter()) {
+        let q = [p[0], p[1]];
+        let (Some(front), Some(back)) = (cx.body.at(q), cx.back.at(q)) else {
+            continue;
+        };
+        let back = -back;
+        let (lo, hi) = if front - back > 2.0 * CONTACT {
+            (back + CONTACT, front - CONTACT)
+        } else {
+            let middle = 0.5 * (front + back);
+            (middle, middle)
+        };
+        let shift = if p[2] < lo {
+            lo - p[2]
+        } else if p[2] > hi {
+            hi - p[2]
+        } else {
+            0.0
+        };
+        if best.is_none_or(|b| shift.abs() < b.abs()) {
+            best = Some(shift);
+        }
+    }
+    best
+}
+
+/// The radius of the stem that joins a part lying wholly off the body to
+/// it, in canvas units.
+pub const STEM: f64 = 1.5;
+
+/// A stem: a capped tube [`STEM`] wide from `from` to `to`, its middle
+/// running straight between them in depth too.
+fn stem(from: [f64; 3], to: [f64; 3]) -> Option<Solid> {
+    let (a, b) = ([from[0], from[1]], [to[0], to[1]]);
+    let length2 = (b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]);
+    if length2 <= 0.0 {
+        return None;
+    }
+    let mut solid = tube(&[a, b], STEM, 1.0, LINE_SEGMENTS)?;
+    for p in &mut solid.mesh.positions {
+        let t = (((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / length2)
+            .clamp(0.0, 1.0);
+        p[2] = (p[2] + from[2] + t * (to[2] - from[2])) + 0.0;
+    }
+    Some(solid)
+}
+
+/// `a` and `b` as one solid of two closed shells, each keeping its own
+/// vertices.
+fn joined(a: &Solid, b: &Solid) -> Solid {
+    let mut out = a.clone();
+    let base = out.mesh.positions.len() as u32;
+    out.mesh.positions.extend_from_slice(&b.mesh.positions);
+    out.mesh.normals.extend_from_slice(&b.mesh.normals);
+    out.mesh.projection.extend_from_slice(&b.mesh.projection);
+    out.mesh
+        .triangles
+        .extend(b.mesh.triangles.iter().map(|t| t.map(|i| i + base)));
+    out.mesh
+        .textured_front
+        .extend_from_slice(&b.mesh.textured_front);
+    out.rough.extend_from_slice(&b.rough);
+    out
+}
+
 /// A point of the part's plane tilted as [`tilt`] tilts a mesh.
 fn tilt_point(p: [f64; 3], root: [f64; 2], d: [f64; 2], angle: f64, root_z: f64) -> [f64; 3] {
     let (s, c) = (math::sin(angle), math::cos(angle));
@@ -954,6 +1039,17 @@ fn build_one(cx: &Context, index: usize) -> Result<Built, MeshError> {
             (Geometry::Line(path) | Geometry::Tube { path, .. }, Some(s)) if !path.is_empty() => {
                 let off = path.iter().all(|&p| s.at(at(p)).is_none());
                 off.then(|| s.nearest(at(path[0]))).flatten()
+            }
+            // The same for a part's first line or tube and the body: a
+            // stalk rooted on the outline where the body's mesh stops a
+            // little short of it starts at the body's nearest point.
+            (Geometry::Line(path) | Geometry::Tube { path, .. }, None) if !path.is_empty() => {
+                let off = path.iter().all(|&p| cx.body.at(at(p)).is_none());
+                let start = at(path[0]);
+                off.then(|| cx.body.nearest(start))
+                    .flatten()
+                    .filter(|q| distance(*q, start) <= LEAD_REACH)
+                    .map(|q| at((q[0], q[1])))
             }
             _ => None,
         };
@@ -1098,6 +1194,43 @@ fn build_one(cx: &Context, index: usize) -> Result<Built, MeshError> {
     } else {
         0.0
     };
+    let mut built: Vec<(usize, Rgb, Solid)> = built;
+    // Tilted, a part may pass in front of or behind the body where the
+    // body is thin near its outline: it is then moved along z as little as
+    // makes it reach CONTACT into the body.
+    let root_z = if tilted {
+        for (_, _, solid) in &mut built {
+            tilt(&mut solid.mesh, root, d, angle, root_z);
+        }
+        match contact_shift(cx, built.iter().map(|b| &b.2.mesh)) {
+            Some(shift) => {
+                for (_, _, solid) in &mut built {
+                    for p in &mut solid.mesh.positions {
+                        p[2] = (p[2] + shift) + 0.0;
+                    }
+                }
+                root_z + shift
+            }
+            // A part lying wholly off the body's mesh, rooted where the
+            // body's outline narrows to a feature thinner than the body's
+            // grid keeps, is joined to the body by a stem from its root to
+            // the body's nearest point, inside the first shape's solid.
+            None => {
+                let to = cx.body.nearest(root).map(|q| {
+                    let front = cx.body.at(q).unwrap_or(0.0);
+                    let back = cx.back.at(q).map_or(front, |b| -b);
+                    [q[0], q[1], 0.5 * (front + back)]
+                });
+                let stem = to.and_then(|to| stem([root[0], root[1], root_z], to));
+                if let (Some(stem), Some(first)) = (stem, built.first_mut()) {
+                    first.2 = joined(&first.2, &stem);
+                }
+                root_z
+            }
+        }
+    } else {
+        root_z
+    };
     let place = |p: [f64; 3]| -> [f64; 3] {
         if tilted {
             tilt_point(p, root, d, angle, root_z)
@@ -1120,10 +1253,7 @@ fn build_one(cx: &Context, index: usize) -> Result<Built, MeshError> {
         })
         .collect();
     let mut pieces = Vec::new();
-    for (shape, colour, mut solid) in built {
-        if tilted {
-            tilt(&mut solid.mesh, root, d, angle, root_z);
-        }
+    for (shape, colour, solid) in built {
         let Some(solid) = clip_floor(&solid, cx.cut) else {
             continue;
         };

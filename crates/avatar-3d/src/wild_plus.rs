@@ -31,12 +31,12 @@
 //! The body is the layout's welded outline inflated about its trunk, the
 //! body plan's largest mass, by the inflation the inflated types share
 //! ([`crate::inflated::inflate_body`]), as Wild's body is: on [`CELL`]-unit
-//! cells, or larger ones for a large body ([`BODY_CELLS`]), about the
+//! cells, or larger ones for a large body ([`BODY_ESTIMATE`]), about the
 //! mirror axis, its front [`Depth::front`] times the radius
 //! of the largest disc inside the trunk deep but at least [`DEPTH_FLOOR`]
 //! times half the trunk's widest row, its back [`Depth::back`] times the
 //! front; a body whose mesh comes out unsound on that grid is inflated
-//! again on a finer one ([`BODY_TRIES`]). Away from the trunk, the height
+//! again on one a few percent coarser or finer ([`BODY_GRIDS`]). Away from the trunk, the height
 //! cap holds the other masses no deeper than they are wide: a capsule
 //! along its axis, a polygon along the middles of its chords square to its
 //! long axis. The flattening band lies under the whole face canvas
@@ -107,7 +107,9 @@ mod rig;
 mod shapes;
 mod textures;
 
-pub use body::{Body, BAND_CELLS, BODY_CELLS, BODY_RETRY, BODY_TRIES};
+pub use body::{
+    Body, AREA_TRIANGLES, BAND_CELLS, BODY_ESTIMATE, BODY_GRIDS, BODY_TRIANGLES, RIM_TRIANGLES,
+};
 pub use depth::{Depth, FIRST_BYTE as FIRST_DEPTH_BYTE, LAST_BYTE as LAST_DEPTH_BYTE};
 pub use materials::{finish, recipe};
 pub use rig::{HandKind, Role, HANDS};
@@ -128,7 +130,7 @@ use crate::model::{check_texture_px, BuildOptions, Model};
 pub const SCALE: f64 = 0.0137;
 
 /// The grid cell a body is inflated on, in canvas units, as for Wild; a
-/// large body's is larger ([`BODY_CELLS`]).
+/// large body's is larger ([`BODY_ESTIMATE`]).
 pub const CELL: f64 = 4.5;
 
 /// Where the body's inflation grid's levels next to z = 0 lie, over the

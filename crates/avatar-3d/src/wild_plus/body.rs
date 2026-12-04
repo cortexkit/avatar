@@ -18,17 +18,26 @@ pub const BAND_CELLS: f64 = 2.0;
 /// Stations a polygon mass's spine is measured at along its long axis.
 const STATIONS: usize = 9;
 
-/// How many grid cells a large body's outline covers at most: a body whose
-/// outline covers more of [`CELL`]-unit cells is meshed on cells as large
-/// as make this many.
-pub const BODY_CELLS: f64 = 1000.0;
+/// How many triangles a body is meshed with, as estimated before it is
+/// meshed: a body whose estimate on [`CELL`]-unit cells is larger is meshed
+/// on cells as large as make the estimate this.
+pub const BODY_ESTIMATE: f64 = 5200.0;
 
-/// How many grids a body is tried on: [`CELL`], then each
-/// [`BODY_RETRY`] times the last, until the body is sound.
-pub const BODY_TRIES: usize = 3;
+/// The estimate's triangles per grid cell inside the outline.
+pub const AREA_TRIANGLES: f64 = 9.0;
 
-/// How much finer each further grid a body is tried on is.
-pub const BODY_RETRY: f64 = 0.85;
+/// The estimate's triangles per cell's length of outline.
+pub const RIM_TRIANGLES: f64 = 0.51;
+
+/// The most triangles a body is meshed with on its first grid before it
+/// is meshed again on a coarser one, where the estimate fell short.
+pub const BODY_TRIANGLES: f64 = 6000.0;
+
+/// The grids a body is tried on, as multiples of its cell: a body whose
+/// mesh comes out unsound on one grid, where the outline happens to pass
+/// too near a grid node, is inflated again on the next, which differs by a
+/// few percent either way so that the body keeps its size in triangles.
+pub const BODY_GRIDS: [f64; 5] = [1.0, 1.06, 0.95, 1.12, 0.9];
 
 /// A Wild++ body in canvas units (x across, y down, z toward the viewer).
 #[derive(Clone, Debug)]
@@ -56,12 +65,16 @@ pub struct Body {
     pub solid: Solid,
 }
 
+/// A spine for the height cap: its points on the canvas and the
+/// half-width of the mass at each.
+type Spine = (Vec<(f64, f64)>, Vec<f64>);
+
 /// A spine along a body-plan mass that is not the trunk, for the height
 /// cap: a capsule's own axis, or for a polygon the middles of its chords
 /// square to its long axis; `None` for a disc, which the field already
 /// keeps about as deep as it is wide, and for a polygon too small to
 /// measure.
-fn mass_spine(mass: &Mass) -> Option<(Vec<(f64, f64)>, Vec<f64>)> {
+fn mass_spine(mass: &Mass) -> Option<Spine> {
     match &mass.shape {
         &MassShape::Capsule {
             from,
@@ -78,7 +91,7 @@ fn mass_spine(mass: &Mass) -> Option<(Vec<(f64, f64)>, Vec<f64>)> {
 /// points; at [`STATIONS`] stations spread evenly along that axis, the
 /// chord square to it from the first edge crossing to the last gives a
 /// spine point at its middle and a half-width of half its length.
-fn polygon_spine(points: &[(f64, f64)]) -> Option<(Vec<(f64, f64)>, Vec<f64>)> {
+fn polygon_spine(points: &[(f64, f64)]) -> Option<Spine> {
     let n = points.len() as f64;
     if points.len() < 3 {
         return None;
@@ -160,7 +173,7 @@ pub(super) fn body(
     cut: f64,
 ) -> Result<Body, MeshError> {
     let trunk = layout.trunk().outline();
-    let spines: Vec<(Vec<(f64, f64)>, Vec<f64>)> = layout
+    let spines: Vec<Spine> = layout
         .masses()
         .iter()
         .enumerate()
@@ -171,67 +184,86 @@ pub(super) fn body(
         .iter()
         .map(|(spine, half_widths)| Welded { spine, half_widths })
         .collect();
-    // The body is meshed on CELL-unit cells, or for a large body on cells
-    // as large as make BODY_CELLS of them, so that it keeps within its
-    // share of the triangle budget.
-    let mut twice = 0.0;
+    // The body is meshed on CELL-unit cells, or for a large body or a long
+    // outline on cells as large as bring its estimated triangles down to
+    // BODY_ESTIMATE, so that it keeps within its share of the triangle
+    // budget; a body that still makes more than BODY_TRIANGLES triangles is
+    // meshed again on cells as much larger as should bring it within them.
+    let (mut twice, mut perimeter) = (0.0, 0.0);
     for (i, a) in outline.iter().enumerate() {
         let b = outline[(i + 1) % outline.len()];
         twice += a.0 * b.1 - b.0 * a.1;
+        perimeter += ((b.0 - a.0) * (b.0 - a.0) + (b.1 - a.1) * (b.1 - a.1)).sqrt();
     }
-    let mut cell = (0.5 * twice.abs() / BODY_CELLS).sqrt().max(CELL);
-    // The band covers the whole face canvas and a margin round it
-    // BAND_CELLS grid cells wide, so that every triangle that meets the
-    // canvas, and so may show the face, lies wholly within it.
-    let band = layout.face_canvas().map(|c| {
-        let b = c.bounds();
-        let m = BAND_CELLS * cell;
-        Bounds {
-            left: b.left - m,
-            top: b.top - m,
-            right: b.right + m,
-            bottom: b.bottom + m,
+    // The estimate AREA_TRIANGLES·area·u² + RIM_TRIANGLES·perimeter·u for
+    // u = 1/cell, solved for the u that makes it BODY_ESTIMATE.
+    let (a, p) = (
+        AREA_TRIANGLES * 0.5 * twice.abs(),
+        RIM_TRIANGLES * perimeter,
+    );
+    let u = (-p + (p * p + 4.0 * a * BODY_ESTIMATE).sqrt()) / (2.0 * a);
+    let mut base = (1.0 / u).max(CELL);
+    let mut made: Option<(crate::inflated::Body, Option<Bounds>)> = None;
+    for _ in 0..2 {
+        // The band covers the whole face canvas and a margin round it
+        // BAND_CELLS grid cells wide, so that every triangle that meets
+        // the canvas, and so may show the face, lies wholly within it.
+        let band = layout.face_canvas().map(|c| {
+            let b = c.bounds();
+            let m = BAND_CELLS * base * BODY_GRIDS.iter().copied().fold(1.0, f64::max);
+            Bounds {
+                left: b.left - m,
+                top: b.top - m,
+                right: b.right + m,
+                bottom: b.bottom + m,
+            }
+        });
+        let silhouette = Silhouette {
+            outline: &outline,
+            trunk: &trunk,
+            welded: &welded,
+            band,
+            axis: layout.axis_x(),
+        };
+        // A grid on which the outline passes too near a node and leaves
+        // the mesh unsound is followed by the next of BODY_GRIDS.
+        for factor in BODY_GRIDS {
+            let body = inflate_body(
+                &silhouette,
+                &BodySpec {
+                    cell: base * factor,
+                    levels: LEVELS,
+                    front: depth.front,
+                    back: depth.back,
+                    floor: DEPTH_FLOOR,
+                    cut,
+                },
+            )?;
+            let sound = check::watertight(&body.solid.mesh).is_ok()
+                && check::outward(&body.solid.mesh).is_ok()
+                && !super::shapes::degenerate(&body.solid.mesh);
+            made = Some((body, band));
+            if sound {
+                break;
+            }
         }
-    });
-    let silhouette = Silhouette {
-        outline: &outline,
-        trunk: &trunk,
-        welded: &welded,
-        band,
-        axis: layout.axis_x(),
-    };
-    // A grid that leaves the outline's finest features unsound is tried
-    // again finer.
-    let mut made = None;
-    for _ in 0..BODY_TRIES {
-        let body = inflate_body(
-            &silhouette,
-            &BodySpec {
-                cell,
-                levels: LEVELS,
-                front: depth.front,
-                back: depth.back,
-                floor: DEPTH_FLOOR,
-                cut,
-            },
-        )?;
-        let sound = check::watertight(&body.solid.mesh).is_ok()
-            && check::outward(&body.solid.mesh).is_ok()
-            && !super::shapes::degenerate(&body.solid.mesh);
-        made = Some(body);
-        if sound {
+        let triangles = made.as_ref().map_or(0, |m| m.0.solid.mesh.triangles.len()) as f64;
+        if triangles <= BODY_TRIANGLES {
             break;
         }
-        cell *= BODY_RETRY;
+        base *= (triangles / BODY_TRIANGLES).sqrt();
     }
-    let crate::inflated::Body {
-        region,
-        spec,
-        scale,
-        thickness,
-        half_width,
-        solid,
-    } = made.expect("the body is inflated at least once");
+    let (
+        crate::inflated::Body {
+            region,
+            spec,
+            scale,
+            thickness,
+            half_width,
+            solid,
+        },
+        band,
+    ) = made.expect("the body is inflated at least once");
     Ok(Body {
         outline,
         region,
@@ -336,6 +368,22 @@ impl Front {
     }
 }
 
+/// The back of `mesh` seen along −z, as a front of the mesh turned over:
+/// at a plane point, `at` gives minus the least z where a triangle facing
+/// the back covers it.
+pub(super) fn back_of(mesh: &Mesh, bounds: [f64; 4]) -> Front {
+    let mut turned = mesh.clone();
+    for p in &mut turned.positions {
+        p[2] = -p[2];
+    }
+    for t in &mut turned.triangles {
+        t.swap(1, 2);
+    }
+    let mut back = Front::new(bounds);
+    back.add(&turned);
+    back
+}
+
 /// The outline of the creature `layout` describes as a polygon.
 pub(super) fn outline_polygon(layout: &Layout) -> Vec<(f64, f64)> {
     let mut points = layout.outline().polygon(OUTLINE_POINTS);
@@ -361,7 +409,7 @@ mod tests {
             assert!((p.1 - 5.0).abs() < 1e-9, "{p:?}");
             assert!((w - 5.0).abs() < 1e-9, "{w}");
         }
-        assert!(spine[0].0 < spine[STATIONS - 1].0 || spine[0].0 > spine[STATIONS - 1].0);
+        assert_ne!(spine[0].0, spine[STATIONS - 1].0);
     }
 
     /// A front sees the nearest of two stacked squares, and nothing beside

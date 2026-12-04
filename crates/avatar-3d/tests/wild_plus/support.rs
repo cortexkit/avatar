@@ -14,8 +14,9 @@ use avatar_wild_plus::{Layout, Version};
 /// The byte whose bit 0 picks the colours version 2 draws in.
 pub const SCHEME_BYTE: usize = 16_002;
 
-/// How many probe genomes, from seed 0, are built beside the corpus.
-pub const PROBES: u64 = 24;
+/// How many probe genomes, from seed 0, are built beside the corpus: the
+/// 64 random genomes of the budget workload.
+pub const PROBES: u64 = 64;
 
 /// One genome at one version.
 pub struct Case {

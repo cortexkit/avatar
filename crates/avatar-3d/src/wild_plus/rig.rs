@@ -265,12 +265,15 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
             b[3].max(p[1]),
         ];
     }
-    let mut front = Front::new([b[0] - 1.0, b[1] - 1.0, b[2] + 1.0, b[3] + 1.0]);
+    let bounds = [b[0] - 1.0, b[1] - 1.0, b[2] + 1.0, b[3] + 1.0];
+    let mut front = Front::new(bounds);
     front.add(&body.solid.mesh);
+    let back = body::back_of(&body.solid.mesh, bounds);
     let parts = shapes::build(&Context {
         layout,
         depth,
         body: &front,
+        back: &back,
         cut,
         height,
     })?;

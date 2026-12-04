@@ -68,6 +68,7 @@ fn the_bones_are_named_by_the_parts_they_move() {
 #[test]
 fn every_layout_part_is_recorded() {
     let mut empty = Vec::new();
+    let mut left_out = Vec::new();
     for (case, model) in cases().iter().zip(models()) {
         let layout = case.layout();
         let ext = wild_plus::extension(model);
@@ -95,9 +96,24 @@ fn every_layout_part_is_recorded() {
             for &p in &ext.chains[i].parts {
                 assert_eq!(ext.part_of[p], Some(i), "{}", case.label);
             }
+            let shapes = part
+                .shapes
+                .iter()
+                .filter(|s| !matches!(s.geometry, Geometry::Glow { .. }))
+                .count();
+            let built = ext.chains[i].parts.len() - usize::from(part.stalk_eye.is_some());
+            if built < shapes {
+                left_out.push(format!(
+                    "{} part {i} {}: {} of {shapes}",
+                    case.label,
+                    part.kind,
+                    shapes - built
+                ));
+            }
         }
     }
     println!("layout parts with nothing to build: {empty:#?}");
+    println!("shapes left out (below the floor, or over the body where it does not reach): {left_out:#?}");
 }
 
 /// The hand on each side the priority picks: a side limb, else an ear,
