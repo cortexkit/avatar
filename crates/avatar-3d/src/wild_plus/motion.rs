@@ -30,7 +30,9 @@
 //! `body` and `chest` and scaled, with the head's, by the gain
 //! `clamp(1.1 · H / W, 0.3, 1)` of the 2D drawing's height over its width,
 //! as Wild's are; a reaction's trunk roll is further scaled by Wild's roll
-//! cap, from the planted band. A gesture made with a hand uses, on its
+//! cap, which keeps the lift of a wide base's far edge under half the
+//! planted band: the bottom of the body, whose skin hands over from `root`
+//! to the trunk so the base stays on the floor. A gesture made with a hand uses, on its
 //! side, the part [`super::HANDS`] picks: a side limb turns by the whole
 //! angle, an ear, antenna, eye stalk or sprout, or a part on the axis, by
 //! [`CHAIN_HAND_SHARE`] of it.
@@ -104,7 +106,8 @@ pub(super) struct Rig<'a> {
     /// the 3D meshes, so the depth bytes, which reshape the creature only
     /// in depth, change no idle value.
     pub drawn: [f64; 2],
-    /// The planted band's share of the rest height.
+    /// The planted band's share of the rest height: the bottom of the
+    /// body, whose skin hands over from `root` to the trunk.
     pub plant: f64,
     pub root: usize,
     pub body: usize,
