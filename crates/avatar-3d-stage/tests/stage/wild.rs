@@ -76,26 +76,35 @@ fn rows_of_other_types_and_wild_versions_1_and_2_are_skipped_and_reported() {
         avatar_type: "creature.sprouts".into(),
         ..spec("s", 1)
     };
+    let robot_at = |key: &str, version| CreatureSpec {
+        avatar_version: version,
+        ..spec(key, 1)
+    };
     h.stage.set_creatures(&[
         at("v1", 1),
         at("v2", 2),
         sprout,
-        at("v4", 4),
+        at("v5", 5),
+        robot_at("r3", 3),
         wild("w", 5),
+        at("v4", 4),
         spec("r", 1),
+        robot_at("r2", 2),
     ]);
-    h.until_drawn(&["w", "r"]);
-    assert_eq!(h.last().unwrap().keys(), ["w", "r"]);
+    h.until_drawn(&["w", "v4", "r", "r2"]);
+    assert_eq!(h.last().unwrap().keys(), ["w", "v4", "r", "r2"]);
     assert_eq!(
         skips(&h.events),
         [
             ("v1".to_owned(), SkipReason::UnknownVersion),
             ("v2".to_owned(), SkipReason::UnknownVersion),
             ("s".to_owned(), SkipReason::UnknownType),
-            ("v4".to_owned(), SkipReason::UnknownVersion),
+            ("v5".to_owned(), SkipReason::UnknownVersion),
+            ("r3".to_owned(), SkipReason::UnknownVersion),
         ]
     );
-    // Each accepted row is built as its own type and version.
+    // Each accepted row is built as its own type and version: Wild versions
+    // 3 and 4 and small robots versions 1 and 2.
     let kinds: Vec<_> = h
         .builder
         .calls()
@@ -106,7 +115,9 @@ fn rows_of_other_types_and_wild_versions_1_and_2_are_skipped_and_reported() {
         kinds,
         [
             ("w".to_owned(), wild_kind()),
-            ("r".to_owned(), robot_kind())
+            ("v4".to_owned(), (WILD.to_owned(), 4)),
+            ("r".to_owned(), robot_kind()),
+            ("r2".to_owned(), (SMALL_ROBOTS.to_owned(), 2)),
         ]
     );
 }

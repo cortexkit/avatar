@@ -5,8 +5,8 @@ use avatar_3d::model::camera::{frame_box, Bounds, AZIMUTH, ELEVATION};
 use avatar_3d::model::{BuildOptions, Model, TextureContent};
 use avatar_3d::motion::math::{cos, sin};
 use avatar_3d_stage::{
-    edge_target, BuildMode, StageView, Target, View, FIRST_EDGE, SHRINK_AFTER, SMALL_ROBOTS,
-    SMALL_ROBOTS_VERSION, WILD,
+    edge_target, BuildMode, EdgeCanvas, StageView, Target, View, FIRST_EDGE, SHRINK_AFTER,
+    SMALL_ROBOTS, SMALL_ROBOTS_VERSION, WILD,
 };
 use avatar_svg::wild::{decode_genome, probe_genome, Generation, Layout};
 
@@ -32,7 +32,14 @@ fn staged_target(robot: &Model, w: u32, h: u32) -> u32 {
         f64::from(w) / f64::from(h),
         1.0,
     );
-    edge_target(robot, reach, &View::from(&camera), [0.0; 3], h)
+    edge_target(
+        robot,
+        EdgeCanvas::Largest,
+        reach,
+        &View::from(&camera),
+        [0.0; 3],
+        h,
+    )
 }
 
 /// The smallest square frame edge, in steps of 8 px, whose target is `edge`.
@@ -49,7 +56,9 @@ fn the_edge_target_follows_the_projected_canvas() {
     let reach = robot.reach();
     let camera = frame_box(reach.lo, reach.hi, AZIMUTH, ELEVATION, 1.0, 1.0);
     let view = View::from(&camera);
-    let target = |offset: [f64; 3], h: u32| edge_target(&robot, reach, &view, offset, h);
+    let target = |offset: [f64; 3], h: u32| {
+        edge_target(&robot, EdgeCanvas::Largest, reach, &view, offset, h)
+    };
 
     // Powers of two from 64 to 512, growing with the frame.
     let mut last = 0;
@@ -189,8 +198,14 @@ fn target_in_frame(h: &Harness, key: &str, seed: u32, staged: bool) -> u32 {
     let frame = h.last().unwrap();
     let view = frame.view.expect("a frame drawing robots has a camera");
     let bounds = if staged { robot.reach() } else { robot.bound() };
+    let canvas = if staged {
+        EdgeCanvas::Largest
+    } else {
+        EdgeCanvas::Face
+    };
     edge_target(
         &robot,
+        canvas,
         bounds,
         &view,
         frame.item(key).unwrap().offset,
@@ -341,12 +356,14 @@ fn largest_canvas(model: &Model, faces: bool) -> Option<u32> {
         .max()
 }
 
-/// The edge is sized by the face's canvas, the largest of the face and
-/// stalk-eye bindings, so a Wild creature's whole-canvas marks and hide no
-/// longer raise it; a creature without a face is sized by its largest
-/// canvas. Every layer shares the edge.
+/// Sized by [`EdgeCanvas::Face`], as the plaza sizes, the edge follows the
+/// face's canvas, the largest of the face and stalk-eye bindings, so a Wild
+/// creature's whole-canvas marks and hide do not raise it, and a creature
+/// without a face follows its largest canvas; sized by
+/// [`EdgeCanvas::Largest`], as the single-creature stage sizes, it follows
+/// the largest canvas of every binding. Every layer shares the edge.
 #[test]
-fn the_edge_is_sized_by_the_face_canvas() {
+fn the_edge_is_sized_by_the_canvas_asked_for() {
     // Probe 2 drawn without a face keeps its hide pattern on its marks.
     let spotted = probe_genome(2);
     let faceless = Layout::new_without_face(&decode_genome(&spotted), Generation::V3).unwrap();
@@ -369,12 +386,10 @@ fn the_edge_is_sized_by_the_face_canvas() {
         for h in (1..=60).map(|k| 20 * k) {
             let sized_by = face.unwrap_or(all);
             let want = edge_at_least(projected(model, sized_by, bounds, &view, h));
-            assert_eq!(
-                edge_target(model, bounds, &view, [0.0; 3], h),
-                want,
-                "{label} at {h} px"
-            );
+            let target = |canvas| edge_target(model, canvas, bounds, &view, [0.0; 3], h);
+            assert_eq!(target(EdgeCanvas::Face), want, "{label} at {h} px");
             let largest = edge_at_least(projected(model, all, bounds, &view, h));
+            assert_eq!(target(EdgeCanvas::Largest), largest, "{label} at {h} px");
             wild_smaller |= label.starts_with("wild") && want < largest;
         }
     }

@@ -45,29 +45,45 @@ pub const SHRINK_AFTER: f64 = 2.0;
 /// switch.
 pub const SHUT: f64 = 0.5;
 
+/// Which canvas sets the edge a creature's layers share
+/// ([`edge_target`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EdgeCanvas {
+    /// The face's canvas: the largest canvas of the face bindings (the
+    /// faces and stalk eyes), or of every binding for a creature without a
+    /// face. The plaza sizes by it: its face is drawn as finely as the
+    /// screen shows it, and its marks, hide and chest, whose canvases may
+    /// be larger, with the face's pixel count over their own canvas. That
+    /// keeps the plaza's many creatures small, where a Wild creature's
+    /// whole-canvas marks would otherwise set every layer's edge.
+    Face,
+    /// The largest canvas of every binding. The single-creature stage
+    /// sizes by it, so every layer of the one creature it holds, marks and
+    /// hide included, is drawn as finely as the screen shows it.
+    Largest,
+}
+
 /// The texture edge a robot drawn through `view` with its model origin at
 /// `offset` needs, on a frame `height_px` device pixels high, while it
-/// moves within `bounds`. The stage aims each robot it draws at it: a robot
-/// shown alone through the stage camera, orbited and zoomed, at the origin,
-/// within its reach box ([`Model::reach`]); a robot in the plaza through
-/// the plaza's camera, at its place in the plaza layout, within the box
-/// that holds its reach ([`Model::bound`]), which is never smaller and
-/// needs no posing.
+/// moves within `bounds`, sized by `canvas`. The stage aims each robot it
+/// draws at it: a robot shown alone through the stage camera, orbited and
+/// zoomed, at the origin, within its reach box ([`Model::reach`]), sized by
+/// its largest canvas ([`EdgeCanvas::Largest`]); a robot in the plaza
+/// through the plaza's camera, at its place in the plaza layout, within the
+/// box that holds its reach ([`Model::bound`]), which is never smaller and
+/// needs no posing, sized by its face's canvas ([`EdgeCanvas::Face`]).
 ///
-/// It is the smallest power of two from 64 to 512 at least as large as the
-/// face's canvas, projected: the largest canvas edge of the robot's face
-/// bindings (its faces and stalk eyes; every binding for a creature without
-/// a face), in the part's projection units, times the model units per
-/// projection unit ([`UNIT`] for a small robot, [`avatar_3d::wild::SCALE`]
-/// for a Wild creature, whose canvases are its 2D drawing's) times the
-/// view's device pixels per model unit at the depth of the nearest corner
-/// of `bounds` placed at `offset`. Every layer of the robot shares that
-/// edge, so its face is drawn at least as finely as the screen shows it,
-/// and its marks and chest, whose canvases may be larger than the face's,
-/// at the face's pixel count over their own canvas. A box reaching behind
-/// the camera needs the largest edge.
+/// It is the smallest power of two from 64 to 512 at least as large as
+/// that canvas, projected: its edge in the part's projection units, times
+/// the model units per projection unit ([`UNIT`] for a small robot,
+/// [`avatar_3d::wild::SCALE`] for a Wild creature, whose canvases are its
+/// 2D drawing's) times the view's device pixels per model unit at the
+/// depth of the nearest corner of `bounds` placed at `offset`. Every layer
+/// of the robot shares that edge. A box reaching behind the camera needs
+/// the largest edge.
 pub fn edge_target(
     robot: &Model,
+    canvas: EdgeCanvas,
     bounds: Bounds,
     view: &View,
     offset: [f64; 3],
@@ -94,7 +110,7 @@ pub fn edge_target(
                 a.min(b)
             }
         });
-    let extent = face_extent(robot);
+    let extent = canvas_extent(robot, canvas);
     if extent == 0 {
         return TEXTURE_PX_MIN;
     }
@@ -106,10 +122,9 @@ pub fn edge_target(
     edge_for(f64::from(extent) * projection_unit(robot) * per_unit)
 }
 
-/// The largest canvas edge of a model's face bindings, its faces and stalk
-/// eyes, in projection units; of every binding when it has no face; 0
-/// without textures.
-pub(crate) fn face_extent(model: &Model) -> u32 {
+/// The edge of the canvas `canvas` names on a model, in projection units;
+/// 0 without textures.
+fn canvas_extent(model: &Model, canvas: EdgeCanvas) -> u32 {
     let largest = |face_only: bool| {
         model
             .textures
@@ -118,7 +133,11 @@ pub(crate) fn face_extent(model: &Model) -> u32 {
             .map(|t| t.binding.extent)
             .max()
     };
-    largest(true).or_else(|| largest(false)).unwrap_or(0)
+    match canvas {
+        EdgeCanvas::Face => largest(true).or_else(|| largest(false)),
+        EdgeCanvas::Largest => largest(false),
+    }
+    .unwrap_or(0)
 }
 
 /// Model units per projection unit of a model's parts: [`UNIT`] on a small

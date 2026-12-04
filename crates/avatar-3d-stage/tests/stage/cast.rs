@@ -238,7 +238,7 @@ fn each_key_keeps_its_valid_row_and_reports_the_other_once() {
             SkipReason::DuplicateKey,
         ),
         (
-            vec![with_version(3, 2), spec("a", 4)],
+            vec![with_version(3, 3), spec("a", 4)],
             4,
             SkipReason::UnknownVersion,
         ),

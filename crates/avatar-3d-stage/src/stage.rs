@@ -309,13 +309,15 @@ impl std::error::Error for StageError {}
 ///   once no frame has drawn or needed it for [`crate::RELEASE_AFTER`]
 ///   seconds of stage time.
 /// - **Texture edge.** All of a robot's layers share one edge, a power of
-///   two from 64 to 512 px ([`crate::edge_target`]), sized by the face's
-///   canvas. Each drawn robot aims
-///   at the edge its face canvas needs on the frame, worked out on every drawn
-///   frame through the frame's camera at the robot's place: the stage
-///   camera for a robot shown alone, within its reach box, the plaza
-///   layout's camera for the plaza, within the box that holds its reach
-///   ([`avatar_3d::model::Model::bound`]). A larger edge is rasterized at once, a smaller one once the
+///   two from 64 to 512 px ([`crate::edge_target`]). Each drawn robot aims
+///   at the edge one of its canvases needs on the frame, worked out on
+///   every drawn frame through the frame's camera at the robot's place: for
+///   a robot shown alone, its largest canvas through the stage camera,
+///   within its reach box; in the plaza, its face's canvas through the
+///   plaza layout's camera, within the box that holds its reach
+///   ([`avatar_3d::model::Model::bound`]), so the plaza's many creatures
+///   keep small layers ([`crate::EdgeCanvas`]). A larger edge is
+///   rasterized at once, a smaller one once the
 ///   target has stayed at or below half the edge for
 ///   [`crate::SHRINK_AFTER`] seconds. The old layers keep showing, scaled,
 ///   until the whole new set is uploaded, a robot has at most one new edge

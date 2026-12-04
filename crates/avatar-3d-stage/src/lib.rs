@@ -153,7 +153,8 @@ pub use camera::{MAX_PITCH, MAX_ZOOM, MIN_PITCH, MIN_ZOOM, WILD_AZIMUTH};
 pub use clock::{DUE_SLACK, MAX_STEP, UNCAPPED_PERIOD};
 pub use events::{CommandKind, Event, EVENT_CAPACITY};
 pub use faces::{
-    edge_target, FIRST_EDGE, HOLD_AT_MOST, LATE_AFTER, RELEASE_AFTER, SHRINK_AFTER, SHUT,
+    edge_target, EdgeCanvas, FIRST_EDGE, HOLD_AT_MOST, LATE_AFTER, RELEASE_AFTER, SHRINK_AFTER,
+    SHUT,
 };
 #[cfg(feature = "gpu")]
 pub use gpu::{DeviceLoss, WgpuRenderer, WgpuRobot};

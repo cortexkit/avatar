@@ -19,7 +19,7 @@ use crate::build::{Builds, Job, Output, Work};
 use crate::camera::Orbit;
 use crate::clock::{Clock, Tick};
 use crate::events::{CommandKind, Event, EventQueue};
-use crate::faces::{edge_target, talks, Ask, Faces, FIRST_EDGE};
+use crate::faces::{edge_target, talks, Ask, EdgeCanvas, Faces, FIRST_EDGE};
 use crate::held::{FaceCommand, Held};
 use crate::layout::Layouts;
 use crate::memory::Memory;
@@ -1199,16 +1199,17 @@ impl<R: Renderer> Core<R> {
                     .filter_map(|c| c.needs(robot, &shown.actor)),
             );
             // A robot not drawn keeps its edge. In the plaza the edge is
-            // sized by the box that holds the robot's reach; on the stage by
-            // the reach box itself, worked out before it is shown there.
-            let bounds = if plaza || !shown.body.framed {
-                robot.bound()
+            // sized by the face's canvas within the box that holds the
+            // robot's reach; on the stage by its largest canvas within the
+            // reach box itself, worked out before it is shown there.
+            let (canvas, bounds) = if plaza || !shown.body.framed {
+                (EdgeCanvas::Face, robot.bound())
             } else {
-                robot.reach()
+                (EdgeCanvas::Largest, robot.reach())
             };
-            let target = drawn_at
-                .zip(view)
-                .map(|(i, view)| edge_target(robot, bounds, view, offsets[i], height_px));
+            let target = drawn_at.zip(view).map(|(i, view)| {
+                edge_target(robot, canvas, bounds, view, offsets[i], height_px)
+            });
             largest = largest.max(target);
             shown.body.faces.aim(target, t);
             // A creature whose face draws a mouth needs its drawn mood's

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use avatar_3d::model::{texture_slots, BuildOptions, Model, MoodSet, TextureContent};
 use avatar_3d::motion::{ActorState, Pose};
-use avatar_3d::robot::build_with;
+use avatar_3d::robot::{build_at, build_with, Version};
 use avatar_3d_stage::fake::{FakeControl, FakeFrame, FakeItem, FakeRenderer};
 use avatar_3d_stage::{
     BuildMode, BuildRequest, Builder, CreatureSpec, Event, FaceRequest, Footprint, JobInfo,
@@ -59,7 +59,7 @@ pub fn robot(genome: &[u8]) -> Model {
 
 /// The untextured creature a genome builds as `avatar_type` at
 /// `avatar_version`, built once per type, version and genome: a small
-/// robot, or a Wild creature at version 3.
+/// robot at version 1 or 2, or a Wild creature at version 3 or 4.
 pub fn model(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Model {
     (*cached(avatar_type, avatar_version, genome)).clone()
 }
@@ -74,16 +74,7 @@ fn cached(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Arc<Model> {
         return Arc::clone(model);
     }
     let genome_array: &[u8; GENOME_LEN] = genome.try_into().expect("a full genome");
-    let model = Arc::new(match (avatar_type, avatar_version) {
-        (SMALL_ROBOTS, SMALL_ROBOTS_VERSION) => {
-            build_with(genome_array, BuildOptions::untextured())
-        }
-        (WILD, 3) => {
-            avatar_3d::wild::build_with(genome_array, Generation::V3, BuildOptions::untextured())
-                .expect("the Wild creature builds")
-        }
-        other => panic!("the tests build no {other:?} creature"),
-    });
+    let model = Arc::new(fresh(avatar_type, avatar_version, genome_array));
     Arc::clone(lock().entry(id).or_insert(model))
 }
 
@@ -92,10 +83,17 @@ fn cached(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Arc<Model> {
 /// its reach box.
 pub fn fresh(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Model {
     let genome: &[u8; GENOME_LEN] = genome.try_into().expect("a full genome");
+    let untextured = BuildOptions::untextured();
     match (avatar_type, avatar_version) {
-        (SMALL_ROBOTS, SMALL_ROBOTS_VERSION) => build_with(genome, BuildOptions::untextured()),
-        (WILD, 3) => {
-            avatar_3d::wild::build_with(genome, Generation::V3, BuildOptions::untextured())
+        (SMALL_ROBOTS, SMALL_ROBOTS_VERSION) => build_with(genome, untextured),
+        (SMALL_ROBOTS, 2) => build_at(genome, Version::V2, untextured),
+        (WILD, 3 | 4) => {
+            let generation = if avatar_version == 3 {
+                Generation::V3
+            } else {
+                Generation::V4
+            };
+            avatar_3d::wild::build_with(genome, generation, untextured)
                 .expect("the Wild creature builds")
         }
         other => panic!("the tests build no {other:?} creature"),
