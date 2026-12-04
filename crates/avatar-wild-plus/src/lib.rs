@@ -29,6 +29,16 @@
 //! Geometry uses `f64` with only basic arithmetic, `sqrt` and the shared
 //! polynomial sine and cosine of `avatar_svg::wild::math`, so every platform
 //! draws the same tree.
+//!
+//! # Versions
+//!
+//! Version 1 ([`render_tree`]) draws every creature in today's colours,
+//! built from wild's colour recipes. Version 2 ([`render_tree_v2`]) draws
+//! exactly what version 1 draws, except that bit 0 of byte 16,002 picks the
+//! colours: today's (0), or the TOG colours (1) that `avatar_svg::wild::tog`
+//! describes, with the body taken from the classic creature's palette
+//! table. A stored row names its version, and each version keeps drawing
+//! what it drew when it shipped.
 
 mod anatomy;
 mod body;
@@ -45,7 +55,8 @@ mod parts;
 mod render;
 mod surface;
 
-use avatar_svg::wild::GENOME_LEN;
+use avatar_svg::wild::tog::TogColour;
+use avatar_svg::wild::{Scheme, GENOME_LEN};
 use avatar_svg::{Mood, RenderTree, Rgb};
 
 pub use anatomy::{CRESTS, TAILS};
@@ -90,9 +101,9 @@ pub struct Creature {
     pub body: Rgb,
 }
 
-/// Decodes a genome into the creature it draws.
+/// Decodes a genome into the creature version 1 draws.
 pub fn decode(bytes: &[u8; GENOME_LEN]) -> Creature {
-    let c = creature::creature(bytes);
+    let c = creature::creature(bytes, version_1_tog(bytes));
     Creature {
         plan: PLANS[c.b.plan],
         anatomy: c.b.notes.clone(),
@@ -110,7 +121,9 @@ pub fn decode(bytes: &[u8; GENOME_LEN]) -> Creature {
     }
 }
 
-/// Draws one genome in one mood on the 240-unit canvas with no background.
+/// Draws one genome in one mood on the 240-unit canvas with no background,
+/// as version 1 draws it: in today's colours, whatever bytes 16,000 to
+/// 16,002 hold.
 ///
 /// `detail_px` is the size the drawing will be shown at. This type draws the
 /// same tree at every size, so it is accepted for a uniform generator
@@ -118,7 +131,42 @@ pub fn decode(bytes: &[u8; GENOME_LEN]) -> Creature {
 /// with `Role::GroundShadow`.
 pub fn render_tree(bytes: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
     let _ = detail_px;
-    render::render(&creature::creature(bytes), mood)
+    render::render(&creature::creature(bytes, version_1_tog(bytes)), mood)
+}
+
+/// Draws one genome in one mood as version 2 draws it: exactly the
+/// creature [`render_tree`] draws, in the colours bit 0 of byte 16,002
+/// picks ([`Scheme::of_genome`]).
+///
+/// When the bit is 0, the colours are today's, and the tree is the version
+/// 1 tree. When it is 1, they are the TOG colours: the body from the classic
+/// creature's palette table, and the other colours from that body's hue and
+/// the wild colour recipe nearest it (`avatar_svg::wild::tog` describes the
+/// rules). The cheeks are then made from the body colour and drawn
+/// see-through. No other bit of bytes 16,000 to 16,002 changes the tree. The
+/// arguments mean what they mean for [`render_tree`].
+pub fn render_tree_v2(bytes: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
+    let _ = detail_px;
+    let tog = match Scheme::of_genome(bytes) {
+        Scheme::Today => None,
+        Scheme::Tog => Some(TogColour::from_hue_bytes(bytes[161], bytes[162])),
+    };
+    render::render(&creature::creature(bytes, tog), mood)
+}
+
+/// The TOG colours version 1 draws in: none, so today's colours. With the
+/// `experimental-colour-schemes` feature, the colour-scheme preview can ask
+/// for the TOG colours instead, through its per-thread setting (see
+/// `avatar_svg::colour_scheme`).
+#[cfg(feature = "experimental-colour-schemes")]
+fn version_1_tog(bytes: &[u8; GENOME_LEN]) -> Option<TogColour> {
+    avatar_svg::colour_scheme::tog_colour(bytes[161], bytes[162])
+}
+
+/// The TOG colours version 1 draws in: none, so today's colours.
+#[cfg(not(feature = "experimental-colour-schemes"))]
+fn version_1_tog(_bytes: &[u8; GENOME_LEN]) -> Option<TogColour> {
+    None
 }
 
 #[cfg(test)]

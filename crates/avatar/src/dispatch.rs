@@ -77,7 +77,7 @@ static TYPES: [TypeInfo; 7] = [
     TypeInfo {
         wire: WILD_PLUS,
         current_version: 1,
-        versions: &[1],
+        versions: &[1, 2],
         label: "Wild++",
     },
     TypeInfo {
@@ -322,16 +322,17 @@ pub fn render_image(
 /// then version, then the genome length that type requires, with the same
 /// errors. Nothing is drawn.
 ///
-/// Wild at versions 1 to 3, and the six newer types, return wild's body
-/// colour for the genome: the solid fill of the body silhouette that
-/// `creature.wild` draws, decoded from the palette bytes all seven types
-/// share. The result is therefore the same whichever of these types the row
-/// names, so a creature keeps its colour when its type changes, even where
-/// the newer type softens or quantizes that colour when drawing it.
+/// Wild at versions 1 to 3, and the six newer types at version 1, return
+/// wild's body colour for the genome: the solid fill of the body silhouette
+/// that `creature.wild` draws, decoded from the palette bytes all seven
+/// types share. The result is therefore the same whichever of these types
+/// the row names, so a creature keeps its colour when its type changes, even
+/// where the newer type softens or quantizes that colour when drawing it.
 ///
 /// Wild version 4 returns the colour it fills its body with, in the colours
 /// bit 0 of byte 16,002 picks: today's colours when the bit is 0, so the
 /// same colour as versions 1 to 3, and the TOG colours when it is 1.
+/// Wild-plus version 2 returns the same colour as wild version 4.
 ///
 /// Classic returns its body's base colour: the palette's primary colour,
 /// which fills the body's first, outlined layer. The shading drawn over it
@@ -367,6 +368,7 @@ enum Route<'a> {
     ClassicV2(&'a [u8; CLASSIC_GENOME_BYTES]),
     Wild(&'a [u8; wild::GENOME_LEN], Generation),
     WildPlusV1(&'a [u8; WILD_GENOME_BYTES]),
+    WildPlusV2(&'a [u8; WILD_GENOME_BYTES]),
     SproutsV1(&'a [u8; WILD_GENOME_BYTES]),
     PixelCrittersV1(&'a [u8; WILD_GENOME_BYTES]),
     KnittedToysV1(&'a [u8; WILD_GENOME_BYTES]),
@@ -411,11 +413,14 @@ fn route<'a>(
                 requested,
             }),
         },
-        // Each of these types has shipped one generation. A fix to how one
-        // draws is a new version with its own arm beside version 1, never an
-        // edit to the generator version 1 calls.
+        // Each of these types has shipped one generation, and wild-plus two.
+        // A fix to how one draws is a new version with its own arm beside
+        // the shipped ones, never an edit to the generator they call.
         WILD_PLUS => match version {
+            // Version 2 draws version 1's creature in the colours bit 0 of
+            // byte 16,002 picks; version 1 keeps today's colours.
             1 => Ok(Route::WildPlusV1(genome_layout(genome_bytes)?)),
+            2 => Ok(Route::WildPlusV2(genome_layout(genome_bytes)?)),
             requested => Err(unsupported_version(avatar_type, requested)),
         },
         SPROUTS => match version {
@@ -473,6 +478,7 @@ impl Route<'_> {
             Self::ClassicV2(bytes) => render_classic_v2(bytes, mood),
             Self::Wild(bytes, generation) => Ok(wild::render_tree(bytes, mood, generation)),
             Self::WildPlusV1(bytes) => Ok(avatar_wild_plus::render_tree(bytes, mood, detail_px)),
+            Self::WildPlusV2(bytes) => Ok(avatar_wild_plus::render_tree_v2(bytes, mood, detail_px)),
             Self::SproutsV1(bytes) => Ok(avatar_sprouts::render_tree(bytes, mood)),
             Self::PixelCrittersV1(bytes) => Ok(avatar_pixel_critters::render_tree(bytes, mood)),
             Self::KnittedToysV1(bytes) => {
@@ -491,7 +497,7 @@ impl Route<'_> {
     fn identity_colour(self) -> Rgb {
         match self {
             Self::ClassicV2(bytes) => decode(&Genome::from_bytes(*bytes)).palette.primary,
-            Self::Wild(bytes, Generation::V4) => {
+            Self::Wild(bytes, Generation::V4) | Self::WildPlusV2(bytes) => {
                 body_colour_in(bytes, wild::Scheme::of_genome(bytes))
             }
             Self::Wild(bytes, _)
@@ -514,12 +520,13 @@ fn wild_body_colour(bytes: &[u8; WILD_GENOME_BYTES]) -> Rgb {
 }
 
 /// The colour wild fills its body silhouette with when it draws the genome
-/// in `scheme`, as version 4 does. It decodes through
-/// [`wild::decode_genome_in`], which takes the scheme as an argument, rather
-/// than through [`wild::decode_genome`], which the colour-scheme preview's
-/// per-thread setting can reach. The colours are chosen exactly as wild's
-/// generator chooses them for the body primitive's fill: the TOG colours when
-/// the genome was decoded in them, else the recipe's.
+/// in `scheme`, as version 4 does; wild-plus version 2 returns the same
+/// colour. It decodes through [`wild::decode_genome_in`], which takes the
+/// scheme as an argument, rather than through [`wild::decode_genome`], which
+/// the colour-scheme preview's per-thread setting can reach. The colours are
+/// chosen exactly as wild's generator chooses them for the body primitive's
+/// fill: the TOG colours when the genome was decoded in them, else the
+/// recipe's.
 fn body_colour_in(bytes: &[u8; WILD_GENOME_BYTES], scheme: wild::Scheme) -> Rgb {
     let creature = wild::decode_genome_in(bytes, scheme);
     let colours = match &creature.tog {
@@ -877,6 +884,62 @@ mod tests {
         }
     }
 
+    /// Wild-plus version 2 goes to its own generator, which draws the version
+    /// 1 tree in today's colours and another tree in the TOG colours, and
+    /// its identity colour is wild version 4's in both. The row is checked
+    /// for its genome length as version 1 is.
+    #[test]
+    fn wild_plus_version_2_routes_to_its_own_generator() {
+        let mut tog = wild::probe_genome(0);
+        tog[16_002] |= 1;
+        let mut today = tog;
+        today[16_002] &= !1;
+        for bytes in [today, tog] {
+            assert!(matches!(
+                route(&bytes, WILD_PLUS, 1),
+                Ok(Route::WildPlusV1(_))
+            ));
+            assert!(matches!(
+                route(&bytes, WILD_PLUS, 2),
+                Ok(Route::WildPlusV2(_))
+            ));
+            for detail_px in [0, 1, 48, 256, u32::MAX] {
+                assert_eq!(
+                    render_tree_for_bytes_at(&bytes, WILD_PLUS, 2, Mood::Sleepy, detail_px),
+                    Ok(avatar_wild_plus::render_tree_v2(
+                        &bytes,
+                        Mood::Sleepy,
+                        (detail_px != 0).then_some(detail_px)
+                    )),
+                    "at {detail_px} px"
+                );
+            }
+            assert_eq!(
+                identity_colour(&bytes, WILD_PLUS, 2),
+                identity_colour(&bytes, WILD, 4)
+            );
+        }
+        let v1 = |bytes: &[u8]| render_tree_for_bytes(bytes, WILD_PLUS, 1, Mood::Neutral);
+        let v2 = |bytes: &[u8]| render_tree_for_bytes(bytes, WILD_PLUS, 2, Mood::Neutral);
+        assert_eq!(v2(&today), v1(&today));
+        assert_eq!(v1(&tog), v1(&today));
+        assert_ne!(v2(&tog), v1(&tog));
+        assert_ne!(
+            identity_colour(&tog, WILD_PLUS, 2),
+            identity_colour(&tog, WILD_PLUS, 1)
+        );
+        for length in [0, 1_024, 16_383, 16_385] {
+            assert_eq!(
+                render_tree_for_bytes(&vec![0; length], WILD_PLUS, 2, Mood::Neutral),
+                Err(DispatchError::GenomeLength {
+                    expected: WILD_GENOME_BYTES,
+                    actual: length
+                }),
+                "{length} bytes"
+            );
+        }
+    }
+
     #[test]
     fn new_type_images_rasterize_the_tree_drawn_for_their_size() {
         let bytes = wild::probe_genome(0);
@@ -1150,7 +1213,7 @@ mod tests {
             listed,
             [
                 (WILD, "Wild", 3, &[1, 2, 3, 4][..]),
-                (WILD_PLUS, "Wild++", 1, &[1][..]),
+                (WILD_PLUS, "Wild++", 1, &[1, 2][..]),
                 (SPROUTS, "Sprouts", 1, &[1][..]),
                 (PIXEL_CRITTERS, "Pixel critters", 1, &[1][..]),
                 (KNITTED_TOYS, "Knitted toys", 1, &[1][..]),

@@ -2,6 +2,7 @@
 //! 0..255, meanings unchanged).
 
 use avatar_svg::wild::genome::Bits;
+use avatar_svg::wild::tog::TogColour;
 use std::f64::consts::{PI, TAU};
 
 use crate::geom::Spoke;
@@ -95,9 +96,15 @@ pub struct Wild {
     pub brow: u32,
     pub voronoi: bool,
     pub sites: Vec<Site>,
+    /// The TOG colours the creature is drawn in, or `None` for today's
+    /// colours. When set, `recipe` and `hue` are already the TOG body's
+    /// nearest recipe and hue, and the palette takes its body from them.
+    pub tog: Option<TogColour>,
 }
 
-pub fn decode_wild(r: &Reader) -> Wild {
+/// Decodes the wild genes, drawn in the TOG colours `tog` when it is set
+/// and in today's colours when it is `None`.
+pub fn decode_wild(r: &Reader, tog: Option<TogColour>) -> Wild {
     let spoke_count = 5 + r.mod_(0, 12) as usize;
     let mut spokes = Vec::with_capacity(spoke_count);
     for i in 0..spoke_count {
@@ -135,11 +142,9 @@ pub fn decode_wild(r: &Reader) -> Wild {
         3
     };
     let hue = (f64::from(r.u8(161)) / 255.0 + f64::from(r.u8(162)) / 65535.0) * 360.0;
-    // The TOG preview scheme swaps in the recipe nearest its body colour and
-    // that colour's hue (see avatar_svg::colour_scheme).
-    #[cfg(feature = "experimental-colour-schemes")]
-    let (recipe, hue) = avatar_svg::colour_scheme::tog_colour(r.u8(161), r.u8(162))
-        .map_or((recipe, hue), |tog| (u32::from(tog.recipe), tog.hue));
+    // The TOG colours swap in the recipe nearest their body colour and that
+    // colour's hue (see avatar_svg::wild::tog).
+    let (recipe, hue) = tog.map_or((recipe, hue), |tog| (u32::from(tog.recipe), tog.hue));
     let belly_variant = r.mod_(163, 4);
     let eyes = r.mod_(176, 5);
     let eye_aspect = r.lin(177, 0.80, 1.28);
@@ -190,5 +195,6 @@ pub fn decode_wild(r: &Reader) -> Wild {
         brow,
         voronoi,
         sites,
+        tog,
     }
 }

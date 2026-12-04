@@ -2,6 +2,7 @@
 //! face and surface, built in the reference's order.
 
 use avatar_svg::wild::math::{cos, sin};
+use avatar_svg::wild::tog::TogColour;
 use std::f64::consts::PI;
 
 use crate::anatomy::compose_anatomy;
@@ -44,13 +45,14 @@ pub struct Built {
 /// A face that sits low on its body is raised where the head has room.
 /// Where it has none and limbs stand above the head, the creature is built
 /// again with those limbs turned outward, and that build is kept unless it
-/// is drawn more than a twentieth smaller.
-pub fn creature(bytes: &[u8]) -> Built {
-    let c = build(bytes, false);
+/// is drawn more than a twentieth smaller. The creature is drawn in the TOG
+/// colours `tog` when it is set, and in today's colours when it is `None`.
+pub fn creature(bytes: &[u8], tog: Option<TogColour>) -> Built {
+    let c = build(bytes, false, tog);
     if !(c.face.low && c.b.limbs_on_top) {
         return c;
     }
-    let spread = build(bytes, true);
+    let spread = build(bytes, true, tog);
     if spread.s >= 0.95 * c.s {
         spread
     } else {
@@ -90,9 +92,9 @@ fn reach_of(part: &Part) -> Vec<[f64; 3]> {
     pts
 }
 
-fn build(bytes: &[u8], spread: bool) -> Built {
+fn build(bytes: &[u8], spread: bool, tog: Option<TogColour>) -> Built {
     let r = Reader::new(bytes);
-    let w = decode_wild(&r);
+    let w = decode_wild(&r, tog);
     // two eyes, one, three, four, a cluster, eyes on stalks, eyes set wide
     let eye_plan = r.pick(2464, &[10.0, 2.0, 2.0, 2.0, 1.0, 2.0, 2.0]);
     let mut b = compose_body(&r, &w, eye_plan);

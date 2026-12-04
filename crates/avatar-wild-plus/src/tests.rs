@@ -408,3 +408,131 @@ fn decode_reports_the_creature_the_tree_draws() {
         .expect("a body primitive");
     assert_eq!(body.paint, avatar_svg::Paint::Solid { color: c.body });
 }
+
+/// The byte whose bit 0 picks the colours version 2 draws in.
+const SCHEME_BIT_BYTE: usize = 16_002;
+
+/// The twelve reference genomes, the version 1 rows of
+/// `vectors/wild/corpus.tsv`, each followed by its derived genome
+/// `<id>-flip`, which differs from it only in bit 0 of byte 16,002. Each is
+/// read from its committed `.hex` file.
+fn reference_and_derived_genomes() -> Vec<(String, [u8; avatar_svg::wild::GENOME_LEN])> {
+    let path = vectors_root().join("wild").join("corpus.tsv");
+    let corpus =
+        fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let mut genomes = Vec::new();
+    for line in corpus.lines() {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [id, _moods, version] = fields[..] else {
+            panic!("corpus row is not project_id, moods and version: {line:?}")
+        };
+        if version != "1" {
+            continue;
+        }
+        let reference = read_genome(id);
+        let derived_id = format!("{id}-flip");
+        let derived = read_genome(&derived_id);
+        let differing: Vec<usize> = (0..reference.len())
+            .filter(|&i| reference[i] != derived[i])
+            .collect();
+        assert_eq!(differing, [SCHEME_BIT_BYTE], "{derived_id}");
+        assert_eq!(reference[SCHEME_BIT_BYTE] ^ derived[SCHEME_BIT_BYTE], 1);
+        genomes.push((id.to_owned(), reference));
+        genomes.push((derived_id, derived));
+    }
+    assert_eq!(
+        genomes.len(),
+        24,
+        "twelve reference and twelve derived genomes"
+    );
+    genomes
+}
+
+/// Runs `check` on each reference and derived genome, each on a thread of
+/// its own, and panics if any check panicked.
+fn each_genome(check: impl Fn(&str, &[u8; avatar_svg::wild::GENOME_LEN]) + Sync) {
+    let genomes = reference_and_derived_genomes();
+    let check = &check;
+    std::thread::scope(|scope| {
+        for (id, genome) in &genomes {
+            scope.spawn(move || check(id, genome));
+        }
+    });
+}
+
+/// A genome whose bit 0 of byte 16,002 is 0 draws the version 1 tree at
+/// version 2, in every mood. One whose bit is 1 draws another tree, so
+/// version 2 reaches its colour choice.
+#[test]
+fn version_2_is_version_1_when_bit_0_of_byte_16002_is_0() {
+    each_genome(|id, genome| {
+        let today = genome[SCHEME_BIT_BYTE] & 1 == 0;
+        for (mood, name) in MOODS {
+            let v1 = serialize_tree_json(&render_tree(genome, mood, None));
+            let v2 = serialize_tree_json(&render_tree_v2(genome, mood, None));
+            assert_eq!(
+                v1 == v2,
+                today,
+                "{id} {name}: byte 16,002 is {}",
+                genome[SCHEME_BIT_BYTE]
+            );
+        }
+        // Like version 1, version 2 draws the same tree at every size.
+        let full = render_tree_v2(genome, Mood::Happy, None);
+        for size in [16, 48, 256, 1_080] {
+            assert_eq!(
+                render_tree_v2(genome, Mood::Happy, Some(size)),
+                full,
+                "{id}"
+            );
+        }
+    });
+}
+
+/// Only bit 0 of byte 16,002 changes what version 2 draws among bytes
+/// 16,000 to 16,002, and none of the three changes version 1.
+#[test]
+fn version_2_reads_only_bit_0_of_bytes_16000_to_16002() {
+    each_genome(|id, genome| {
+        let mut changed = *genome;
+        changed[16_000] ^= 0xff;
+        changed[16_001] ^= 0xff;
+        changed[SCHEME_BIT_BYTE] ^= 0xfe;
+        let mut flipped = changed;
+        flipped[SCHEME_BIT_BYTE] ^= 1;
+        for (mood, name) in MOODS {
+            assert_eq!(
+                serialize_tree_json(&render_tree_v2(&changed, mood, None)),
+                serialize_tree_json(&render_tree_v2(genome, mood, None)),
+                "{id} {name}: version 2"
+            );
+            let v1 = serialize_tree_json(&render_tree(genome, mood, None));
+            for other in [&changed, &flipped] {
+                assert_eq!(
+                    serialize_tree_json(&render_tree(other, mood, None)),
+                    v1,
+                    "{id} {name}: version 1"
+                );
+            }
+        }
+    });
+}
+
+/// The unversioned `decode` describes the version 1 creature, so a genome
+/// and its derived genome decode alike, and `scheme` is still an index into
+/// Wild++'s own [`SCHEMES`].
+#[test]
+fn decode_is_the_same_for_a_genome_and_its_derived_genome() {
+    let genomes = reference_and_derived_genomes();
+    for pair in genomes.chunks(2) {
+        let [(id, reference), (_, derived)] = pair else {
+            panic!("genomes come in pairs")
+        };
+        let creature = decode(reference);
+        assert_eq!(decode(derived), creature, "{id}");
+        assert!(creature.scheme < SCHEMES.len(), "{id}");
+    }
+}
