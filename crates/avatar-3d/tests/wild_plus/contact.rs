@@ -1,12 +1,11 @@
-//! Every piece of every part touches what it grows from, or rests on the
-//! floor.
+//! Every piece of every part touches what it grows from.
 
 use avatar_3d::wild_plus::{self, SCALE};
 
 use crate::support::{cases, models, pieces, Solid};
 
-/// How near a piece must come to its host, or the floor, in model units:
-/// one canvas unit.
+/// How near a piece must come to its host, in model units: one canvas
+/// unit.
 const EPSILON: f64 = SCALE;
 
 /// A piece of a part: the part, and its triangles.
@@ -17,20 +16,19 @@ struct Piece<'a> {
     points: Vec<[f64; 3]>,
 }
 
-/// Every piece of every part is joined to the body or rests on the floor.
-/// A piece is a set of a part's triangles that share corners, with
-/// vertices welded by exact position, so a part drawn as several shapes
-/// apart, or inflated as several islands, has several. The body's largest
-/// piece is joined; another piece is joined when some vertex of it lies
-/// inside, or within [`EPSILON`] of the surface of, a joined piece of the
-/// body or of a part built from the same layout part (the shape it grows
-/// from, the shapes it is laid on, the stalk an eye sits on), or the other
-/// way round. A piece that is not joined must rest on the floor, its
-/// lowest vertex within [`EPSILON`] of y = 0.
+/// Every piece of every part is joined to the body. A piece is a set of a
+/// part's triangles that share corners, with vertices welded by exact
+/// position, so a part drawn as several shapes apart, or inflated as
+/// several islands, has several. The body's largest piece is joined;
+/// another piece is joined when some vertex of it lies inside, or within
+/// [`EPSILON`] of the surface of, a joined piece of the body or of a part
+/// built from the same layout part (the shape it grows from, the shapes it
+/// is laid on, the stalk an eye sits on), or the other way round. Resting
+/// on the floor does not count: a piece apart from its host, on the floor
+/// or not, fails.
 #[test]
-fn every_piece_touches_its_host_or_the_floor() {
+fn every_piece_touches_its_host() {
     let mut failures = Vec::new();
-    let mut resting = Vec::new();
     for (case, model) in cases().iter().zip(models()) {
         let ext = wild_plus::extension(model);
         let all: Vec<Piece> = model
@@ -93,10 +91,6 @@ fn every_piece_touches_its_host_or_the_floor() {
                 .map(|p| p[1])
                 .fold(f64::INFINITY, f64::min);
             let name = &model.parts[piece.part].name;
-            if low <= EPSILON {
-                resting.push(format!("{} {name}", case.label));
-                continue;
-            }
             // How far it is from the joined pieces it may grow from.
             let gap = piece
                 .points
@@ -120,6 +114,5 @@ fn every_piece_touches_its_host_or_the_floor() {
             ));
         }
     }
-    println!("pieces resting on the floor apart from their host: {resting:#?}");
     assert!(failures.is_empty(), "{failures:#?}");
 }

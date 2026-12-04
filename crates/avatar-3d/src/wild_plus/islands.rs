@@ -2,23 +2,19 @@
 //! a stretch of an outline thinner than the grid it is inflated on, such
 //! as the tapering tip of a tentacle welded into a tentacled body or of a
 //! tapering tail, can leave a row of small closed islands beyond the end
-//! of the solid that touch nothing. A creature at rest has nothing
-//! floating in the air, so each island that touches neither its host nor
-//! the floor is set down on the floor directly under where it hangs,
-//! flattened into a bead ([`set_down`]).
+//! of the solid that touch nothing. They are leftovers of the grid, not
+//! anything the 2D drawing has, so each island that does not touch its
+//! host is left out of the mesh ([`leave_out`]); resting on the floor does
+//! not count as touching.
 //!
-//! All of this works in canvas units, y down, before the creature is
-//! leaned and moved to model space: the floor is the ground cut, canvas
-//! y = `cut`.
+//! All of this works in canvas units, before the creature is leaned and
+//! moved to model space.
 
-use crate::mesh::Mesh;
+use crate::mesh::{Mesh, Solid};
 
-/// How near an island must come to its host, or its lowest point to the
-/// floor, to count as touching it, in canvas units.
+/// How near an island must come to its host to count as touching it, in
+/// canvas units.
 pub const REACH: f64 = 1.0;
-
-/// A set-down bead's height over the island's height where it hung.
-pub const BEAD: f64 = 0.5;
 
 fn root(parent: &mut [usize], mut i: usize) -> usize {
     while parent[i] != i {
@@ -185,44 +181,59 @@ pub(super) fn touches(mesh: &Mesh, tris: &[usize], host: &Mesh, host_tris: &[usi
     reaches(mesh, tris, host, host_tris) || reaches(host, host_tris, mesh, tris)
 }
 
-/// Whether island `tris` of `mesh` reaches the floor at canvas y `cut`:
-/// its lowest point lies within [`REACH`] of it.
-pub(super) fn on_floor(mesh: &Mesh, tris: &[usize], cut: f64) -> bool {
-    let low = vertices(mesh, tris)
-        .into_iter()
-        .map(|v| mesh.positions[v][1])
-        .fold(f64::NEG_INFINITY, f64::max);
-    low >= cut - REACH
+/// Leaves the islands `apart` (each a set of triangles) out of `solid`:
+/// their triangles go, and so do the vertices no other triangle uses, with
+/// their normals, projection coordinates, rough flags and pixel-finish
+/// data; the rest keep their order.
+pub(super) fn leave_out(solid: &mut Solid, apart: &[&Vec<usize>]) {
+    if apart.is_empty() {
+        return;
+    }
+    let mut gone = vec![false; solid.mesh.triangles.len()];
+    for island in apart {
+        for &t in island.iter() {
+            gone[t] = true;
+        }
+    }
+    let mesh = &mut solid.mesh;
+    let mut used = vec![false; mesh.positions.len()];
+    for (t, tri) in mesh.triangles.iter().enumerate() {
+        if !gone[t] {
+            tri.iter().for_each(|&v| used[v as usize] = true);
+        }
+    }
+    // Each kept vertex's new index.
+    let mut index = vec![u32::MAX; used.len()];
+    let mut next = 0;
+    for (v, &keep) in used.iter().enumerate() {
+        if keep {
+            index[v] = next;
+            next += 1;
+        }
+    }
+    let kept_triangles: Vec<bool> = gone.iter().map(|g| !g).collect();
+    kept(&mut mesh.positions, &used);
+    kept(&mut mesh.normals, &used);
+    kept(&mut mesh.projection, &used);
+    if let Some(corners) = &mut mesh.pixel_finish {
+        kept(corners, &used);
+    }
+    if solid.rough.len() == used.len() {
+        kept(&mut solid.rough, &used);
+    }
+    let mesh = &mut solid.mesh;
+    kept(&mut mesh.textured_front, &kept_triangles);
+    kept(&mut mesh.triangles, &kept_triangles);
+    for tri in &mut mesh.triangles {
+        *tri = tri.map(|v| index[v as usize]);
+    }
 }
 
-/// Sets island `tris` of `mesh` down on the floor at canvas y `cut`,
-/// directly under where it hangs once the creature leans by `lean`: its
-/// height is scaled by [`BEAD`] about its lowest point, which moves onto
-/// the floor, and each point moves along z so that after the lean it lies
-/// under where it lay before. Its normals follow, and its triangles are
-/// no longer textured front, as nothing is drawn on a bead.
-pub(super) fn set_down(mesh: &mut Mesh, tris: &[usize], cut: f64, lean: f64) {
-    let used = vertices(mesh, tris);
-    let low = used
-        .iter()
-        .map(|&v| mesh.positions[v][1])
-        .fold(f64::NEG_INFINITY, f64::max);
-    // y' = cut − BEAD·(low − y), so y' − y = (cut − BEAD·low) + (BEAD − 1)·y;
-    // a point leaned by `lean` moves along z by lean·(cut − y), so
-    // z' = z + lean·(y' − y) keeps it where it was along z.
-    let shear = lean * (BEAD - 1.0);
-    for v in used {
-        let [x, y, z] = mesh.positions[v];
-        let y2 = cut - BEAD * (low - y);
-        mesh.positions[v] = [x, y2, z + lean * (y2 - y)];
-        // Normals take the inverse transpose of the map (x, y, z) ↦
-        // (x, BEAD·y, z + shear·y) plus a constant.
-        let [nx, ny, nz] = mesh.normals[v];
-        let n = [nx, (ny - shear * nz) / BEAD, nz];
-        let length = dot(n, n).sqrt();
-        mesh.normals[v] = n.map(|c| c / length);
-    }
-    for &t in tris {
-        mesh.textured_front[t] = false;
-    }
+/// `list` with only the entries whose flag in `keep` is set, in order.
+fn kept<T>(list: &mut Vec<T>, keep: &[bool]) {
+    let mut at = 0;
+    list.retain(|_| {
+        at += 1;
+        keep[at - 1]
+    });
 }

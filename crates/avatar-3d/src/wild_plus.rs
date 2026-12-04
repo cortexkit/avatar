@@ -55,9 +55,8 @@
 //! [`Depth::lean`], each point moving along z by the lean times its height
 //! above the cut. Where the grid leaves small islands beyond a stretch of
 //! the outline or of a shape thinner than its cells, such as a tentacle's
-//! tapering tip, an island that touches neither what it belongs to nor
-//! the floor is set down on the floor directly under where it hangs,
-//! flattened into a bead, so nothing floats at rest.
+//! tapering tip, an island that does not touch what it belongs to is left
+//! out: it is a leftover of the grid, not anything the 2D drawing has.
 //!
 //! # Bones
 //!

@@ -237,17 +237,19 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
     let outline = body::outline_polygon(layout);
     let cut = ground::ground_cut(layout, &outline);
     let mut body = body::body(layout, outline, depth, cut)?;
-    // Islands the grid leaves beyond a thin stretch of the outline, such as
-    // a tentacle's tapering tip, are set down on the floor.
+    // Islands the grid leaves beyond a stretch of the outline thinner than
+    // its cells, such as a tentacle's tapering tip, that do not touch the
+    // body are left out.
     let body_islands = islands::islands(&body.solid.mesh);
-    for island in body_islands.iter().skip(1) {
-        let mesh = &body.solid.mesh;
-        if !islands::touches(mesh, island, mesh, &body_islands[0])
-            && !islands::on_floor(mesh, island, cut)
-        {
-            islands::set_down(&mut body.solid.mesh, island, cut, depth.lean);
-        }
-    }
+    let apart: Vec<&Vec<usize>> = body_islands
+        .iter()
+        .skip(1)
+        .filter(|island| {
+            let mesh = &body.solid.mesh;
+            !islands::touches(mesh, island, mesh, &body_islands[0])
+        })
+        .collect();
+    islands::leave_out(&mut body.solid, &apart);
     let mut top = body
         .solid
         .mesh
@@ -289,13 +291,29 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
         cut,
         height,
     })?;
-    set_down_part_islands(
-        &mut parts,
-        &body.solid.mesh,
-        &body_islands[0],
-        cut,
-        depth.lean,
-    );
+    let body_main = islands::islands(&body.solid.mesh)
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    leave_out_part_islands(&mut parts, &body.solid.mesh, &body_main);
+    // Leaving islands out can take away the points that reached the cut,
+    // such as the beads past tentacle tips the 2D creature stands on; the
+    // creature then stands on the lowest point left.
+    let lowest = std::iter::once(&body.solid.mesh)
+        .chain(parts.iter().flat_map(|b| {
+            b.pieces
+                .iter()
+                .map(|p| &p.solid.mesh)
+                .chain(b.eye.iter().map(|e| &e.solid.mesh))
+        }))
+        .flat_map(|m| m.positions.iter())
+        .map(|p| p[1])
+        .fold(f64::NEG_INFINITY, f64::max);
+    let (cut, height) = if lowest < cut {
+        (lowest, lowest - top)
+    } else {
+        (cut, height)
+    };
     Ok(Shape {
         cut,
         height,
@@ -304,42 +322,35 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
     })
 }
 
-/// Sets down on the floor ([`islands::set_down`]) every island of a
-/// part's shape that touches neither the body's largest island (`body`,
-/// triangles `body_tris`), nor the largest island of any shape of the same
-/// part, nor the floor at canvas y `cut`: the bits a grid leaves beyond a
-/// thin stretch of a shape, such as a tapering tail's tip.
-fn set_down_part_islands(
-    parts: &mut [Built],
-    body: &Mesh,
-    body_tris: &[usize],
-    cut: f64,
-    lean: f64,
-) {
+/// Leaves out ([`islands::leave_out`]) every island of each part's shape
+/// that touches neither the body's largest island (`body`, triangles
+/// `body_tris`) nor the largest island of any shape of the same part: the
+/// bits a grid leaves beyond a stretch of a shape thinner than its cells,
+/// such as a tapering tail's tip.
+fn leave_out_part_islands(parts: &mut [Built], body: &Mesh, body_tris: &[usize]) {
     for built in parts {
         let found: Vec<Vec<Vec<usize>>> = built
             .pieces
             .iter()
             .map(|p| islands::islands(&p.solid.mesh))
             .collect();
-        let mut apart: Vec<(usize, usize)> = Vec::new();
+        let mut apart: Vec<Vec<&Vec<usize>>> = vec![Vec::new(); found.len()];
         for (k, piece) in built.pieces.iter().enumerate() {
             let mesh = &piece.solid.mesh;
-            for (i, island) in found[k].iter().enumerate().skip(1) {
+            for island in found[k].iter().skip(1) {
                 let joined = islands::touches(mesh, island, body, body_tris)
                     || built.pieces.iter().zip(&found).any(|(other, sets)| {
                         sets.first().is_some_and(|main| {
                             islands::touches(mesh, island, &other.solid.mesh, main)
                         })
-                    })
-                    || islands::on_floor(mesh, island, cut);
+                    });
                 if !joined {
-                    apart.push((k, i));
+                    apart[k].push(island);
                 }
             }
         }
-        for (k, i) in apart {
-            islands::set_down(&mut built.pieces[k].solid.mesh, &found[k][i], cut, lean);
+        for (piece, apart) in built.pieces.iter_mut().zip(&apart) {
+            islands::leave_out(&mut piece.solid, apart);
         }
     }
 }
