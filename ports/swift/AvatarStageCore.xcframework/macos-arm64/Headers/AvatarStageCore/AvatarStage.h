@@ -12,8 +12,11 @@ extern "C" {
  * The 3D stage: a scene of creatures keyed by the host's strings (an
  * agent's id, say), their motion and a clock, drawn with the GPU onto a
  * CAMetalLayer or read back as images. It draws two creature types, mixed
- * freely in one plaza: the small robots ("creature.small-robots" version 1)
- * and the Wild creatures ("creature.wild" version 3). Rows of any other
+ * freely in one plaza: the small robots ("creature.small-robots" versions 1
+ * and 2) and the Wild creatures ("creature.wild" versions 3 and 4); version
+ * 2 of the robots and version 4 of the Wild creatures are the same creature
+ * in the colours bit 0 of genome byte 16,002 picks: today's colours when it
+ * is 0, the TOG colours when it is 1. Rows of any other
  * type or version are skipped and reported, so the host keeps drawing
  * those creatures in 2D. Only the app links this library;
  * extensions (notification and widget extensions) link only AvatarKit and
@@ -212,9 +215,9 @@ extern "C" {
  * avatar. */
 #define AVATAR_SKIP_UNKNOWN_TYPE 1u    /* neither "creature.small-robots" nor
                                         * "creature.wild" */
-#define AVATAR_SKIP_UNKNOWN_VERSION 2u /* not version 1 of the small robots
-                                        * or version 3 of the Wild
-                                        * creatures */
+#define AVATAR_SKIP_UNKNOWN_VERSION 2u /* not version 1 or 2 of the small
+                                        * robots or version 3 or 4 of the
+                                        * Wild creatures */
 #define AVATAR_SKIP_GENOME_LENGTH 3u   /* not 16,384 bytes */
 #define AVATAR_SKIP_DUPLICATE_KEY 4u   /* an earlier valid row has the key */
 
@@ -455,9 +458,9 @@ char *avatar_stage_last_error(void);
 
 /* Replaces the cast with count rows. Rows are checked in order for their
  * type, then version, then genome length; the accepted creatures are type
- * "creature.small-robots" version 1 and type "creature.wild" version 3,
- * each with a 16,384-byte genome. Wild versions 1 and 2 are skipped as
- * unknown versions. A
+ * "creature.small-robots" versions 1 and 2 and type "creature.wild"
+ * versions 3 and 4, each with a 16,384-byte genome. Wild versions 1 and 2
+ * are skipped as unknown versions. A
  * row failing a check is skipped with that reason, and a valid row whose
  * key already has a valid row earlier in the call is skipped as a
  * duplicate, whatever its type. The new cast is the first valid row of
@@ -542,7 +545,12 @@ int32_t avatar_stage_set_speaking(AvatarStageHandle *stage, const char *key,
 /* Shows one creature alone (AVATAR_VIEW_STAGE, with its key), or the whole
  * cast (AVATAR_VIEW_PLAZA, which ignores key). A stage view whose key is
  * not in the cast, or not built yet, draws the background only and lists
- * no anchors. Orbit and zoom are kept across views. Returns
+ * no anchors. A creature in the plaza is built without its stage camera,
+ * which takes tens of milliseconds to work out, so a switch from the plaza
+ * to a creature already drawn there can take a few frames: a worker works
+ * the camera out, and until it has, the frames, anchors and taps stay on
+ * the view drawn before. A creature first built while its key is staged
+ * comes with its camera. Orbit and zoom are kept across views. Returns
  * INVALID_ARGUMENT for a NULL stage, another view value, or a NULL or
  * non-UTF-8 key for AVATAR_VIEW_STAGE. */
 int32_t avatar_stage_set_view(AvatarStageHandle *stage, uint32_t view,
