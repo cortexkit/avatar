@@ -1,8 +1,9 @@
 //! Version 2 against version 1: the same creature, in the colours bit 0
 //! of byte 16,002 picks. With the bit clear the model is version 1's, but
 //! for the Waiting face, which version 2 draws with the creature's resting
-//! mouth; with it set, only the colours differ, and the structure too where
-//! the TOG colours change the face's backing and so the face canvas.
+//! mouth; with it set (the TOG colour scheme, `Scheme::Tog`), only the
+//! colours differ, and the structure too where those colours change the
+//! face's backing and so the face canvas.
 
 use avatar_3d::model::{mesh_bytes, BuildOptions, Model, TextureContent};
 use avatar_3d::wild_plus;
@@ -88,8 +89,9 @@ fn version_2_with_the_bit_clear_is_version_1() {
 
 /// With the bit set, version 2 differs from version 1 in its colours, and
 /// in its structure only where the TOG colours change the face's backing:
-/// then the face canvas, and with it the flattening band, the textured
-/// front and the face bindings, differ, and the parts still follow the same
+/// then the face canvas, and with it the band of the body's front that is
+/// flattened under it, the textured-front triangles and the face bindings,
+/// differ, and the parts still follow the same
 /// anatomy. Each genome whose structure differs is listed with its face
 /// canvases.
 #[test]
@@ -115,7 +117,8 @@ fn version_2_with_the_bit_set_differs_only_in_colour_and_face_backing() {
                 canvases.0, canvases.1
             ));
         }
-        // The finish follows the version-1 recipe at both versions.
+        // The finish takes its gloss range from the palette recipe version 1
+        // reads from byte 160, at both versions, so the colours leave it.
         assert_eq!(v1.materials[0].finish, v2.materials[0].finish, "{label}");
         let colours = |m: &Model| m.materials.iter().map(|m| m.base).collect::<Vec<_>>();
         assert_ne!(colours(&v1), colours(&v2), "{label}");

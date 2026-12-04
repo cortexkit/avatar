@@ -42,7 +42,7 @@
 //! long axis. The flattening band lies under the whole face canvas
 //! ([`Layout::face_canvas`]) and [`BAND_CELLS`] grid cells round it, so every
 //! textured-front triangle lies on the flattened front. The body stands
-//! on the ground cut ([`ground`]), chosen on the whole silhouette, its
+//! on the ground cut, chosen on the whole silhouette, its
 //! parts included, so a creature that stands on its feet keeps them on the
 //! floor; whatever reaches below the cut is cut away there.
 //!
@@ -51,7 +51,7 @@
 //! Every anatomy part is built from its shapes as the 2D draws them:
 //! tubes, thin sheets, soft solids and balls, set in front of or behind
 //! the body by the part's draw order, each touching what it grows from
-//! ([`shapes`]). The whole creature leans forward or back by
+//! ([`Built`], [`Piece`]). The whole creature leans forward or back by
 //! [`Depth::lean`], each point moving along z by the lean times its height
 //! above the cut.
 //!
@@ -66,7 +66,8 @@
 //! root) and `limb.<pair>.C.0` to `.2` for one on it, `<pair>` its group
 //! ([`AnatomyPart::pair`]); the tail has `tail.0` to `tail.2` and the crest
 //! the one bone `crest`. Every other part, and the masses welded into the
-//! body, follow the body's skin. There are no lobe arms.
+//! body, follow the body's skin. Unlike Wild's, a lobe welded to the
+//! body has no arm bones of its own.
 //!
 //! # Textures
 //!
@@ -93,7 +94,7 @@
 //!
 //! # Motion
 //!
-//! The model carries a stand-in motion ([`motion`]) until Wild++'s own is
+//! The model carries a stand-in motion until Wild++'s own is
 //! authored: rest postures, breathing, glances, blinks, talking and the
 //! planted floor rule over the chains above.
 #![deny(missing_docs)]
@@ -181,7 +182,8 @@ impl From<MeshError> for WildPlusError {
 pub struct WildPlusExtension {
     /// The version the creature is drawn at.
     pub version: Version,
-    /// Whether it is drawn in the TOG colours (version 2 with bit 0 of byte
+    /// Whether it is drawn in the TOG colours
+    /// ([`avatar_svg::wild::Scheme::Tog`]: version 2 with bit 0 of byte
     /// 16,002 set).
     pub tog: bool,
     /// Its body plan, one of [`avatar_wild_plus::PLANS`].
