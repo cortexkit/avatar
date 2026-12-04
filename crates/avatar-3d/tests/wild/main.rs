@@ -13,6 +13,8 @@
 mod meshes;
 #[path = "../../examples/wild_pins/models.rs"]
 mod models;
+#[path = "../../examples/wild_pins/poses.rs"]
+mod poses;
 
 /// The mesh module under the path the shared files name it by.
 mod mesh {
@@ -22,6 +24,8 @@ mod mesh {
 mod depth_bytes;
 mod faceless;
 mod faces;
+mod floor;
+mod motion;
 mod pins;
 mod same_individual;
 mod soundness;

@@ -7,6 +7,7 @@ use avatar_small_robots::Mood;
 use super::clip::Clip;
 use super::idle::{Idle, MotionParams};
 use super::math::V3;
+use super::planted::FloorRule;
 
 /// The five reactions, each a meaning the robot expresses with its own
 /// anatomy.
@@ -166,6 +167,16 @@ pub struct Motion {
     /// The `exhaust.0` bone of hover gear, which shrinks toward the nozzle
     /// with thrust and is kept off the floor.
     pub exhaust: Option<usize>,
+    /// How the creature is kept off the floor.
+    pub floor: FloorRule,
+    /// Whether the creature has a face. Without one nothing blinks: a
+    /// face-set change cuts at its swap moment, with no swap blink, and
+    /// [`super::Pose::blink`] is always 0.
+    pub face: bool,
+    /// Whether the creature opens a mouth when it talks. Without one
+    /// [`super::Pose::speech`] stays 0, and the voice moves the head
+    /// alone.
+    pub talks: bool,
 }
 
 impl Motion {

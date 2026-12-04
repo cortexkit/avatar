@@ -171,7 +171,19 @@ const BLEND_CELLS: usize = 4;
 /// leaves the box the same.
 struct Points {
     rigid: Vec<Group>,
-    skinned: Vec<Blend>,
+    skinned: Vec<Sharing>,
+}
+
+/// The skinned vertices that share one set of joint indices, split into
+/// cells, with the boxes round all of them: when those boxes, carried by
+/// their bones, lie inside the bounds, no cell needs looking at.
+struct Sharing {
+    /// For each bone the vertices give a weight to, the box round the
+    /// vertices minus that bone's joint.
+    bones: Vec<(usize, Extent)>,
+    /// Whether every cell is convex ([`Blend::convex`]).
+    convex: bool,
+    cells: Vec<Blend>,
 }
 
 /// The rigid vertices one bone carries.
@@ -283,9 +295,11 @@ impl Points {
         // cells that might reach past the box so far rather than every
         // vertex sharing the joints. Carrying fewer vertices this way gives
         // the same box: a cell skipped holds no vertex that could grow it.
-        let skinned: Vec<([u32; 4], Vec<Weighted>)> = skinned
+        // The set as a whole is checked first, so a pose looks at the
+        // cells only of sets that might reach past the box.
+        let skinned = skinned
             .into_iter()
-            .flat_map(|(joints, vertices)| {
+            .map(|(joints, vertices)| {
                 let extent = Extent::of(vertices.iter().map(|(_, v)| v));
                 let cell = |v: &[f64; 3]| {
                     [0, 1, 2].map(|k| {
@@ -299,6 +313,7 @@ impl Points {
                         }
                     })
                 };
+                let whole = Blend::new(model, joints, vertices.clone());
                 let mut cells: Vec<([usize; 3], Vec<Weighted>)> = Vec::new();
                 for (w, v) in vertices {
                     let key = cell(&v);
@@ -307,35 +322,13 @@ impl Points {
                         None => cells.push((key, vec![(w, v)])),
                     }
                 }
-                cells.into_iter().map(move |(_, vs)| (joints, vs))
-            })
-            .collect();
-        let skinned = skinned
-            .into_iter()
-            .map(|(joints, vertices)| {
-                let mut bones = Vec::new();
-                for slot in 0..4 {
-                    let bone = joints[slot] as usize;
-                    if vertices.iter().all(|(w, _)| w[slot] == 0.0)
-                        || bones.iter().any(|b: &(usize, Extent)| b.0 == bone)
-                    {
-                        continue;
-                    }
-                    let j = model.bones[bone].joint;
-                    let offsets: Vec<[f64; 3]> = vertices
-                        .iter()
-                        .map(|(_, v)| [v[0] - j[0], v[1] - j[1], v[2] - j[2]])
-                        .collect();
-                    bones.push((bone, Extent::of(&offsets)));
-                }
-                let convex = vertices.iter().all(|(w, _)| {
-                    w.iter().all(|x| *x >= 0.0) && (w[0] + w[1] + w[2] + w[3] - 1.0).abs() < 1e-12
-                });
-                Blend {
-                    vertices,
-                    joints,
-                    bones,
-                    convex,
+                Sharing {
+                    bones: whole.bones,
+                    convex: whole.convex,
+                    cells: cells
+                        .into_iter()
+                        .map(|(_, vs)| Blend::new(model, joints, vs))
+                        .collect(),
                 }
             })
             .collect();
@@ -363,26 +356,62 @@ impl Points {
             let j = model.bones[bone].joint;
             m_apply(&pose.bones[bone], [v[0] - j[0], v[1] - j[1], v[2] - j[2]])
         };
-        for b in &self.skinned {
-            if b.convex
-                && b.bones
+        for s in &self.skinned {
+            let inside = |bones: &[(usize, Extent)], bounds: &Bounds| {
+                bones
                     .iter()
                     .all(|(bone, r)| r.inside(&pose.bones[*bone], bounds))
+            };
+            if s.convex && inside(&s.bones, bounds) {
+                continue;
+            }
+            for b in &s.cells {
+                if b.convex && inside(&b.bones, bounds) {
+                    continue;
+                }
+                for (weights, v) in &b.vertices {
+                    let mut p = [0.0; 3];
+                    for (j, w) in b.joints.iter().zip(weights) {
+                        if *w != 0.0 {
+                            let q = carry(*j as usize, *v);
+                            for k in 0..3 {
+                                p[k] += w * q[k];
+                            }
+                        }
+                    }
+                    bounds.hold(p);
+                }
+            }
+        }
+    }
+}
+
+impl Blend {
+    /// The blend of `vertices`, all with these joints.
+    fn new(model: &Model, joints: [u32; 4], vertices: Vec<Weighted>) -> Self {
+        let mut bones = Vec::new();
+        for slot in 0..4 {
+            let bone = joints[slot] as usize;
+            if vertices.iter().all(|(w, _)| w[slot] == 0.0)
+                || bones.iter().any(|b: &(usize, Extent)| b.0 == bone)
             {
                 continue;
             }
-            for (weights, v) in &b.vertices {
-                let mut p = [0.0; 3];
-                for (j, w) in b.joints.iter().zip(weights) {
-                    if *w != 0.0 {
-                        let q = carry(*j as usize, *v);
-                        for k in 0..3 {
-                            p[k] += w * q[k];
-                        }
-                    }
-                }
-                bounds.hold(p);
-            }
+            let j = model.bones[bone].joint;
+            let offsets: Vec<[f64; 3]> = vertices
+                .iter()
+                .map(|(_, v)| [v[0] - j[0], v[1] - j[1], v[2] - j[2]])
+                .collect();
+            bones.push((bone, Extent::of(&offsets)));
+        }
+        let convex = vertices.iter().all(|(w, _)| {
+            w.iter().all(|x| *x >= 0.0) && (w[0] + w[1] + w[2] + w[3] - 1.0).abs() < 1e-12
+        });
+        Self {
+            vertices,
+            joints,
+            bones,
+            convex,
         }
     }
 }

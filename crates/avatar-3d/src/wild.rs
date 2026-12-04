@@ -63,9 +63,11 @@
 //! A Wild model lists, in order: for each mood its face pair (as drawn,
 //! then blinking) on the body's face canvas ([`Layout::face_canvas`]),
 //! when the creature has a face; then the marks on the front (hide pattern,
-//! belly and blush) on the whole canvas, bound [`TextureSurface::FacingFront`];
+//! belly and blush) on the whole canvas, bound
+//! [`FacingFront`](crate::model::TextureSurface::FacingFront);
 //! then the hide pattern alone on the whole canvas, bound
-//! [`TextureSurface::FacingBack`], when the creature has one. Only body
+//! [`FacingBack`](crate::model::TextureSurface::FacingBack), when the
+//! creature has one. Only body
 //! triangles facing the front whose projection overlaps the face canvas
 //! are tagged textured front, so the face is drawn nowhere else.
 //! [`face_set`] and [`talking_faces`] draw a mood's faces from the genome
@@ -73,9 +75,27 @@
 //!
 //! # Motion
 //!
-//! The model carries a motion with the trunk bones' idle and no mood
-//! postures, reactions or status loop tracks yet: the creature stands at
-//! rest. Wild motion is authored separately.
+//! The model's motion ([`crate::motion::Motion`]) is authored for Wild:
+//! mood postures from [`POSTURES`] with head and limb attitudes, the idle
+//! from the genome's motion bytes, the five reactions and the four status
+//! loops written for the creature's own limbs, and the planted floor rule
+//! ([`crate::motion::planted`]) with a chain for each limb and lobe arm
+//! that has bones. A gesture made with a hand uses, on its side, a side
+//! limb, else a lobe arm, else an ear or sprout, the limbs the `hand.L`
+//! and `hand.R` anchors follow; with none the body plays it alone. A
+//! creature without a face cuts its face sets, with no blink, and one
+//! whose face draws no mouth talks with the nod alone.
+//!
+//! Every trunk and head turn, in postures, clips and the idle, is scaled
+//! by the gain `clamp(1.1 · H / 2R, 0.3, 1)`, H the rest height and R half
+//! the larger of the rest width and depth, since leans shear the skin
+//! between the planted base and the head in proportion to the body's width
+//! over its height. A reaction's or loop's trunk roll is further scaled by
+//! `clamp(0.5 · plant · H / R / 10°, 0.3, 1)`, plant the share of the
+//! height, from the floor up, whose skin follows `root` rather than the
+//! trunk (the planted band), so the far edge of a wide base lifts by less
+//! than half the band; posture rolls are halved. Squash is capped in the pose
+//! ([`SQUASH_CAP`]).
 #![deny(missing_docs)]
 
 mod body;
@@ -92,6 +112,10 @@ pub use body::{Shape, Tube, LEVELS, SEGMENTS, TUBE_BACK, TUBE_TUCK};
 pub use depth::{Depth, FIRST_BYTE as FIRST_DEPTH_BYTE, LAST_BYTE as LAST_DEPTH_BYTE};
 pub use ground::{ground_cut, ground_cut_of, CUT_FALLBACK, CUT_SPAN};
 pub use materials::{finish, GLOSS};
+pub use motion::{
+    EAR_HAND_SHARE, LOBE_SHARE, MOOD_EARS, MOOD_HEAD, MOOD_SIDES, POSTURES, SQUASH_CAP, WELDED_AMP,
+    WELDED_ROOT_SHARE,
+};
 pub use rig::{LimbKind, HEAD_TOP_CLEARANCE};
 
 use std::fmt;

@@ -1,9 +1,11 @@
-//! The floor rule: hands turn the arm forward before they reach the floor,
-//! the hover exhaust shrinks toward its nozzle, and nothing else may go
-//! below the floor either.
+//! The floor rule. The small robots' ([`FloorRule::Lift`]): hands turn the
+//! arm forward before they reach the floor, the hover exhaust shrinks
+//! toward its nozzle, and nothing else may go below the floor either. A
+//! planted creature's ([`FloorRule::Planted`]) is in [`super::planted`].
 
 use super::actor::Build;
 use super::math::{m_height, q_from_axis_angle, q_mul, M4, V3};
+use super::planted::{self, FloorRule};
 use crate::model::{Model, Skin};
 use crate::robot::UNIT;
 
@@ -16,7 +18,8 @@ pub const HAND_CLEARANCE: f64 = 2.5;
 /// root does not move for that.
 const ROUNDING: f64 = 1e-12;
 
-/// The precomputed boxes the floor rule measures with.
+/// The precomputed boxes the small robots' floor rule measures with; empty
+/// for a planted creature, whose rule measures with what its model holds.
 #[derive(Clone, Debug)]
 pub(super) struct Floor {
     /// For each bone: the rigid parts it carries.
@@ -39,6 +42,14 @@ fn box_low(m: &M4, [lo, hi]: [V3; 2]) -> f64 {
 
 impl Floor {
     pub fn new(robot: &Model) -> Self {
+        if matches!(robot.motion.floor, FloorRule::Planted(_)) {
+            return Self {
+                rigid: Vec::new(),
+                skinned: Vec::new(),
+                boxes: Vec::new(),
+                arms: Vec::new(),
+            };
+        }
         let n = robot.bones.len();
         let mut rigid = vec![Vec::new(); n];
         let mut skinned = vec![Vec::new(); n];
@@ -95,9 +106,15 @@ impl Floor {
 
     /// Applies the floor rule to a built pose with the given thrust.
     pub fn constrain(&self, b: &mut Build, thrust: f64) {
-        self.hands(b);
-        self.exhaust(b, thrust);
-        self.lift(b);
+        let model: &Model = b.robot;
+        match &model.motion.floor {
+            FloorRule::Lift => {
+                self.hands(b);
+                self.exhaust(b, thrust);
+                self.lift(b);
+            }
+            FloorRule::Planted(rule) => planted::constrain(rule, b),
+        }
     }
 
     /// A hand that would come closer to the floor than it is allowed turns

@@ -42,9 +42,11 @@
 #       labelled SHA-256 digests of the inflated bodies and limb tubes of
 #       the Wild corpus genomes and probe genomes 0 to 63, then for each of
 #       those genomes the digests of its untextured version 3 Wild model's
-#       mesh and of its skeleton and anchors, and its triangle count; the
-#       output must be identical on every platform and equal to the
-#       committed vectors/wild-3d/meshes.tsv and models.tsv, in that order.
+#       mesh and of its skeleton and anchors, and its triangle count, then
+#       the digests of the Wild corpus creatures' poses in every mood and
+#       motion script; the output must be identical on every platform and
+#       equal to the committed vectors/wild-3d/meshes.tsv, models.tsv and
+#       poses.tsv, in that order.
 set -euo pipefail
 usage() {
     echo "usage: $0 [image [WINDOWS_HASHES [WINDOWS_DUMP]] | robots-3d | wild-3d]" >&2
@@ -103,8 +105,9 @@ if [[ $mode == robots-3d || $mode == wild-3d ]]; then
     # Each example writes every pins file's lines to standard output and
     # its statistics to standard error: for robot_pins, rest meshes, poses,
     # cameras, then rest poses, and each robot's triangle count and texture
-    # bytes; for wild_pins, the grid cell size, the mesh digests and the
-    # model digests, and each body's and its tubes' triangle counts.
+    # bytes; for wild_pins, the grid cell size, the mesh digests, the model
+    # digests and the pose digests, and each body's and its tubes' triangle
+    # counts.
     if [[ $mode == robots-3d ]]; then
         example=robot_pins
         pins=(vectors/robots-3d/digests.tsv vectors/robots-3d/poses.tsv vectors/robots-3d/cameras.tsv
@@ -112,7 +115,7 @@ if [[ $mode == robots-3d || $mode == wild-3d ]]; then
         what="3D robot"
     else
         example=wild_pins
-        pins=(vectors/wild-3d/meshes.tsv vectors/wild-3d/models.tsv)
+        pins=(vectors/wild-3d/meshes.tsv vectors/wild-3d/models.tsv vectors/wild-3d/poses.tsv)
         what="3D Wild"
     fi
     host="macos-$(uname -m)"

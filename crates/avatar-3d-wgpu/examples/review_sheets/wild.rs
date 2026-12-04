@@ -23,13 +23,18 @@
 //!   the front and the back;
 //! - `wild-exceptions-<n>`: every creature on a Wild test's exception
 //!   list ([`EXCEPTIONS`]), from the front, the three-quarter view and the
-//!   side, at [`BIG`] px, six to a sheet.
+//!   side, at [`BIG`] px, six to a sheet;
+//! - `wild-strips-<creature>`: [`STRIP_CREATURES`] in motion, in the
+//!   neutral mood, six frames a row (see [`strips`]): each reaction, then
+//!   hello and done from the side, each status loop, a settle awake and a
+//!   settle asleep, and talking. These frames are posed by the actor, idle
+//!   included where noted, not at rest.
 
 use std::fs;
 use std::path::Path;
 
 use avatar_3d::model::{texture_slots, BuildOptions, Model, MoodSet};
-use avatar_3d::motion::{Actor, Pose};
+use avatar_3d::motion::{Actor, Pose, Rest, LOOP_BLEND, REACTIONS, STATUS_LOOPS};
 use avatar_3d::wild;
 use avatar_3d_wgpu::view::View;
 use avatar_3d_wgpu::{Background, GpuRobot, Item, Renderer, Scene};
@@ -87,6 +92,104 @@ const EXCEPTIONS: [&str; 23] = [
     "probe/42",
     "probe/52",
 ];
+
+/// The creatures `wild-strips-*` shows: ears for hands, welded side arms,
+/// lobe arms, and no hand at all (probe genomes 0, 1, 2 and 4).
+const STRIP_CREATURES: [&str; 4] = ["probe/0", "probe/1", "probe/2", "probe/4"];
+
+/// The voice levels the talking strip speaks with, one every 0.1 s from
+/// 0.1 s, then silence.
+const STRIP_LEVELS: [f64; 14] = [
+    0.2, 0.6, 0.9, 0.4, 0.8, 1.0, 0.3, 0.7, 0.5, 0.9, 0.6, 0.2, 0.8, 0.4,
+];
+
+/// A reaction's strip times: a quarter, a half and all of the way to the
+/// peak, then a quarter, a half and three quarters of the way on to the
+/// end.
+fn strip_times(peak: f64, end: f64) -> Vec<f64> {
+    vec![
+        0.25 * peak,
+        0.5 * peak,
+        peak,
+        peak + 0.25 * (end - peak),
+        peak + 0.5 * (end - peak),
+        peak + 0.75 * (end - peak),
+    ]
+}
+
+/// One strip: its name, view, actor and frame times.
+type StripRow<'a> = (String, (&'static str, f64, f64), Actor<'a>, Vec<f64>);
+
+/// One creature's motion strips; see the module documentation. Reactions
+/// and loops are posed with the idle layer off; the settles, whose idle
+/// fades out, and talking with it on. A loop's frames are a sixth of its
+/// period apart once it has faded in; the settles start at 0.5 s over the
+/// working loop; talking speaks [`STRIP_LEVELS`].
+fn strips(renderer: &Renderer, creature: &mut Creature) -> (Sheet, String) {
+    creature.talk(renderer, Mood::Neutral);
+    let model = &creature.model;
+    let still = || Actor::new(model, Mood::Neutral).without_idle();
+    let mut rows: Vec<StripRow> = Vec::new();
+    for r in REACTIONS {
+        let clip = model.motion.reaction(r);
+        let mut actor = still();
+        actor.play(0.0, r);
+        let times = strip_times(clip.peak.expect("a peak"), clip.duration);
+        rows.push((r.name().into(), SOLO, actor, times));
+    }
+    for r in [REACTIONS[0], REACTIONS[2]] {
+        let clip = model.motion.reaction(r);
+        let mut actor = still();
+        actor.play(0.0, r);
+        let times = strip_times(clip.peak.expect("a peak"), clip.duration);
+        rows.push((r.name().into(), SIDE, actor, times));
+    }
+    for l in STATUS_LOOPS {
+        let period = model.motion.status_loop(l).duration;
+        let mut actor = still();
+        actor.set_loop(0.0, Some(l));
+        let times = (0..6)
+            .map(|k| LOOP_BLEND + period * f64::from(k) / 6.0)
+            .collect();
+        rows.push((format!("loop.{}", l.name()), SOLO, actor, times));
+    }
+    for rest in [Rest::Awake, Rest::Asleep] {
+        let mut actor = Actor::new(model, Mood::Neutral);
+        actor.set_loop(0.0, Some(STATUS_LOOPS[0]));
+        actor.settle(0.5, rest);
+        let times = vec![0.25, 0.75, 1.25, 1.75, 2.5, 4.0];
+        rows.push((format!("settle.{}", rest.name()), SOLO, actor, times));
+    }
+    let mut talking = Actor::new(model, Mood::Neutral);
+    for (i, level) in STRIP_LEVELS.iter().enumerate() {
+        talking.speak(0.1 * (i + 1) as f64, *level);
+    }
+    talking.speak(0.1 * (STRIP_LEVELS.len() + 1) as f64, 0.0);
+    let times = vec![0.3, 0.55, 0.8, 1.05, 1.3, 2.4];
+    rows.push(("talking".into(), SOLO, talking, times));
+
+    let mut sheet = Sheet::grid(6, rows.len() as u32, SMALL, SMALL);
+    let mut tsv = String::from("cell\tcreature\tstrip\tview\ttime\tface\tblink\tspeech\n");
+    for (row, (name, view, actor, times)) in rows.iter().enumerate() {
+        for (column, &t) in times.iter().enumerate() {
+            let pose = actor.evaluate(t);
+            let image = creature.render(renderer, &pose, *view, SMALL);
+            let (x, y) = Sheet::cell_origin(column as u32, row as u32, SMALL, SMALL);
+            sheet.blit(&image, x, y);
+            let cell = row * 6 + column;
+            sheet.label(&format!("{cell:02}"), i64::from(x) + 2, i64::from(y) + 2, 2);
+            tsv.push_str(&format!(
+                "{cell:02}\t{}\t{name}\t{}\t{t:.3}\t{}\t{:.2}\t{:.2}\n",
+                creature.label,
+                view.0,
+                mood_name(pose.face),
+                pose.blink,
+                pose.speech
+            ));
+        }
+    }
+    (sheet, tsv)
+}
 
 /// The corpus genomes of the rows at versions 1 to 3, each once, with
 /// their ids, read from `vectors/wild/corpus.tsv`.
@@ -382,6 +485,13 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
                 format!("wild-exceptions-{}", n + 1),
                 three_views(&creatures, BIG, &[FRONT, SOLO, SIDE]),
             ));
+        }
+    }
+    if wanted("wild-strips") {
+        for label in STRIP_CREATURES {
+            let mut c = make(label);
+            let name = format!("wild-strips-{}", label.replace('/', "-"));
+            out.push((name, strips(&renderer, &mut c)));
         }
     }
     for (name, (sheet, tsv)) in &out {

@@ -13,8 +13,8 @@ use crate::motion::math::{
     q_to_euler, scale, sub, DEG, V3,
 };
 use crate::motion::{
-    ArmRig, BoneOffset, Channel, Clip, Idle, IdleExtra, Keys, Mode, MoodPose, Motion, MotionParams,
-    Track, TrackPath,
+    ArmRig, BoneOffset, Channel, Clip, FloorRule, Idle, IdleExtra, Keys, Mode, MoodPose, Motion,
+    MotionParams, Track, TrackPath,
 };
 
 /// How far a 2D grip of 1 closes the jaws across the hand, as a fraction of
@@ -38,6 +38,9 @@ pub(super) fn motion(b: &Builder, genome: &[u8; GENOME_LEN], bones: &[Bone]) -> 
         loops,
         arms: r.arms.clone(),
         exhaust: r.find("exhaust.0"),
+        floor: FloorRule::Lift,
+        face: true,
+        talks: true,
     }
 }
 
