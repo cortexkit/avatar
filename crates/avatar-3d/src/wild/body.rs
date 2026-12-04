@@ -34,6 +34,17 @@ pub const TUBE_BACK: f64 = 0.12;
 /// reach there, so that the body's front hides the root as the 2D does.
 pub const TUBE_TUCK: f64 = 0.85;
 
+/// The least front depth over half the trunk's widest row above the ground
+/// cut. The front depth otherwise follows the largest disc inside the
+/// trunk, which leaves a wide, short body thin and pointed from the side;
+/// this floor keeps every body at least this share of its half-width deep
+/// in front. Bodies whose largest disc is already deep enough for their
+/// width are drawn as before, and 0 draws every body as before.
+///
+/// A look probe for a design review, not a settled value: it changes what
+/// version 3 draws for the bodies it thickens.
+pub const DEPTH_FLOOR: f64 = 0.40;
+
 /// A Wild body's solids in canvas units (x across, y down, z toward the
 /// viewer), as [`super::shape`] returns them.
 #[derive(Clone, Debug)]
@@ -51,6 +62,9 @@ pub struct Shape {
     /// The radius of the largest disc inside the trunk above the cut, which
     /// the front depth is measured against.
     pub thickness: f64,
+    /// Half the length of the trunk's widest row above the cut, which sets
+    /// the front depth's floor ([`DEPTH_FLOOR`]).
+    pub half_width: f64,
     /// The inflated body.
     pub body: Solid,
     /// The layered limbs' tubes, in layout order.
@@ -150,6 +164,34 @@ pub(super) fn thickness(ring: &[(f64, f64)], cut: f64) -> f64 {
     best.0
 }
 
+/// Half the length of the longest row inside `ring` above `cut`: the longest
+/// horizontal chord between a crossing of the ring and the next. Rows are
+/// taken at each vertex's height and at the cut; between two such heights
+/// each chord's length changes linearly, so the longest lies on one of them.
+pub(super) fn half_width(ring: &[(f64, f64)], cut: f64) -> f64 {
+    let mut rows: Vec<f64> = ring.iter().map(|p| p.1).filter(|y| *y <= cut).collect();
+    rows.push(cut);
+    let mut longest: f64 = 0.0;
+    let mut crossings: Vec<f64> = Vec::new();
+    for y in rows {
+        crossings.clear();
+        for i in 0..ring.len() {
+            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+            // A vertex on the row counts as above it, so the ring crosses
+            // the row once at a vertex it passes through, and twice at the
+            // same x or not at all at a vertex where it only touches it.
+            if (a.1 <= y) != (b.1 <= y) {
+                crossings.push(a.0 + (y - a.1) * (b.0 - a.0) / (b.1 - a.1));
+            }
+        }
+        crossings.sort_by(f64::total_cmp);
+        for chord in crossings.chunks_exact(2) {
+            longest = longest.max(chord[1] - chord[0]);
+        }
+    }
+    0.5 * longest
+}
+
 /// The front depth of `mesh` along the line through plane point `p`: the
 /// largest z where a triangle facing the front covers `p`.
 pub(super) fn front_z(mesh: &Mesh, p: [f64; 2]) -> Option<f64> {
@@ -212,7 +254,8 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
     let region = Region::new(&[ring])?;
     let cut = ground_cut(layout);
     let thickness = thickness(layout.trunk(), cut);
-    let front = depth.front * thickness;
+    let half_width = half_width(layout.trunk(), cut);
+    let front = (depth.front * thickness).max(DEPTH_FLOOR * half_width);
     let back = depth.back * front;
     let spec = Inflation {
         cell: CELL,
@@ -324,6 +367,7 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
         scale,
         cut,
         thickness,
+        half_width,
         body,
         tubes,
     })

@@ -29,6 +29,10 @@
 //!   hello and done from the side, each status loop, a settle awake and a
 //!   settle asleep, and talking. These frames are posed by the actor, idle
 //!   included where noted, not at rest.
+//! - `wild-depth-floor`: a TSV only, no sheet: for every corpus genome and
+//!   probe genomes 0 to 63, the body's front depth without a floor and
+//!   with each of [`DEPTH_FLOORS`] (see `avatar_3d::wild::Shape`), to see
+//!   which bodies a floor of that share of the trunk's half-width thickens.
 
 use std::fs;
 use std::path::Path;
@@ -96,6 +100,14 @@ const EXCEPTIONS: [&str; 23] = [
 /// The creatures `wild-strips-*` shows: ears for hands, welded side arms,
 /// lobe arms, and no hand at all (probe genomes 0, 1, 2 and 4).
 const STRIP_CREATURES: [&str; 4] = ["probe/0", "probe/1", "probe/2", "probe/4"];
+
+/// The front depth floors `wild-depth-floor` compares, as shares of half
+/// the trunk's widest row.
+const DEPTH_FLOORS: [f64; 2] = [0.30, 0.40];
+
+/// How many probe genomes, from seed 0, `wild-depth-floor` lists beside
+/// the corpus: as many as the Wild tests check.
+const DEPTH_FLOOR_PROBES: u64 = 64;
 
 /// The voice levels the talking strip speaks with, one every 0.1 s from
 /// 0.1 s, then silence.
@@ -377,6 +389,62 @@ fn first_probes(n: usize, keep: impl Fn(&Layout) -> bool) -> Vec<String> {
         .collect()
 }
 
+/// The `wild-depth-floor` table: one row per corpus genome and probe
+/// genome, with the front depth the depth byte and the trunk's largest disc
+/// give, and the front depth and its growth under each of
+/// [`DEPTH_FLOORS`]; comment lines first count the bodies each floor
+/// thickens. `built_front` is the front depth the body was built with,
+/// under the floor compiled into `avatar-3d`.
+fn depth_floor(corpus: &[(String, Box<[u8; GENOME_LEN]>)]) -> String {
+    let labels: Vec<String> = corpus
+        .iter()
+        .map(|(id, _)| format!("corpus/{id}"))
+        .chain((0..DEPTH_FLOOR_PROBES).map(|s| format!("probe/{s}")))
+        .collect();
+    let mut rows = String::new();
+    let mut thickened = [0_usize; DEPTH_FLOORS.len()];
+    for label in &labels {
+        let genome = genome(label, corpus);
+        let layout = Layout::from_genome(&genome, Generation::V3).expect("v3");
+        let depth = wild::Depth::new(&genome);
+        let shape = wild::shape(&layout, &depth).unwrap_or_else(|e| panic!("{label}: {e}"));
+        let today = depth.front * shape.thickness;
+        rows.push_str(&format!(
+            "{label}\t{:.4}\t{:.3}\t{:.3}\t{:.3}\t{today:.3}\t{:.3}",
+            depth.front,
+            shape.thickness,
+            shape.half_width,
+            shape.half_width / shape.thickness,
+            shape.spec.front
+        ));
+        for (k, floor) in DEPTH_FLOORS.iter().enumerate() {
+            let front = today.max(floor * shape.half_width);
+            if front > today {
+                thickened[k] += 1;
+            }
+            rows.push_str(&format!("\t{front:.3}\t{:.3}", front / today));
+        }
+        rows.push('\n');
+    }
+    let mut text = String::new();
+    for (k, floor) in DEPTH_FLOORS.iter().enumerate() {
+        text.push_str(&format!(
+            "# floor {floor:.2}: {} of {} bodies thickened\n",
+            thickened[k],
+            labels.len()
+        ));
+    }
+    text.push_str(
+        "creature\tdepth_front\tthickness\thalf_width\thalf_width_over_thickness\tfront\tbuilt_front",
+    );
+    for floor in DEPTH_FLOORS {
+        text.push_str(&format!("\tfront_{floor:.2}\tgrowth_{floor:.2}"));
+    }
+    text.push('\n');
+    text.push_str(&rows);
+    text
+}
+
 /// Draws every Wild sheet into `dir`.
 pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
@@ -387,6 +455,12 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
         renderer.adapter().backend
     );
     let corpus = corpus();
+    if wanted("wild-depth-floor") {
+        let path = dir.join("wild-depth-floor.tsv");
+        fs::write(&path, depth_floor(&corpus))
+            .map_err(|e| format!("write {}: {e}", path.display()))?;
+        eprintln!("review_sheets: wrote {}", path.display());
+    }
     let make = |label: &str| Creature::new(&renderer, label, &corpus);
     let mut out: Vec<(String, (Sheet, String))> = Vec::new();
     let three_views = |creatures: &[Creature], edge: u32, views: &[(&'static str, f64, f64)]| {
