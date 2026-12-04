@@ -325,8 +325,13 @@ fn projected(model: &Model, extent: u32, bounds: Bounds, view: &View, h: u32) ->
     let projector = view.projector();
     let depth = (0..8)
         .map(|i| {
-            let corner: [f64; 3] =
-                std::array::from_fn(|k| if i >> k & 1 == 0 { bounds.lo[k] } else { bounds.hi[k] });
+            let corner: [f64; 3] = std::array::from_fn(|k| {
+                if i >> k & 1 == 0 {
+                    bounds.lo[k]
+                } else {
+                    bounds.hi[k]
+                }
+            });
             projector.project(corner).expect("in front of the camera")[2]
         })
         .fold(f64::INFINITY, f64::min);
@@ -369,7 +374,10 @@ fn the_edge_is_sized_by_the_canvas_asked_for() {
     let faceless = Layout::new_without_face(&decode_genome(&spotted), Generation::V3).unwrap();
     let creatures = [
         ("wild probe/7", fresh(WILD, 3, &probe_genome(7))),
-        ("robot of seed 31", fresh(SMALL_ROBOTS, SMALL_ROBOTS_VERSION, &genome(31))),
+        (
+            "robot of seed 31",
+            fresh(SMALL_ROBOTS, SMALL_ROBOTS_VERSION, &genome(31)),
+        ),
         (
             "faceless wild probe/2",
             avatar_3d::wild::build_layout(&faceless, &spotted, BuildOptions::untextured()).unwrap(),

@@ -1207,9 +1207,9 @@ impl<R: Renderer> Core<R> {
             } else {
                 (EdgeCanvas::Largest, robot.reach())
             };
-            let target = drawn_at.zip(view).map(|(i, view)| {
-                edge_target(robot, canvas, bounds, view, offsets[i], height_px)
-            });
+            let target = drawn_at
+                .zip(view)
+                .map(|(i, view)| edge_target(robot, canvas, bounds, view, offsets[i], height_px));
             largest = largest.max(target);
             shown.body.faces.aim(target, t);
             // A creature whose face draws a mouth needs its drawn mood's
@@ -1434,17 +1434,17 @@ impl<R: Renderer> Core<R> {
         }
         let in_view = self.drawn_view == self.view
             && match &self.drawn_view {
-            StageView::Plaza => {
-                let eligible: Vec<(String, u64)> = self
-                    .eligible()
-                    .into_iter()
-                    .map(|(key, generation, _)| (key, generation))
-                    .collect();
-                drawn.len() == self.order.len()
-                    && self
-                        .layouts
-                        .steady(self.width_px, self.height_px, &eligible)
-            }
+                StageView::Plaza => {
+                    let eligible: Vec<(String, u64)> = self
+                        .eligible()
+                        .into_iter()
+                        .map(|(key, generation, _)| (key, generation))
+                        .collect();
+                    drawn.len() == self.order.len()
+                        && self
+                            .layouts
+                            .steady(self.width_px, self.height_px, &eligible)
+                }
                 StageView::Stage { key } => drawn.iter().any(|k| k == key),
             };
         (settled, all && in_view && !drawn.is_empty())

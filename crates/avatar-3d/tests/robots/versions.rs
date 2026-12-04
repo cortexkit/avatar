@@ -48,11 +48,19 @@ fn version_2_is_version_1_with_bit_0_clear_and_recoloured_with_it_set() {
         let today = genome(seed, false);
         let (v1, v2) = (build(&today, Version::V1), build(&today, Version::V2));
         assert_eq!(shape(&v2), shape(&v1), "probe/{seed} with the bit clear");
-        assert_eq!(colours(&v2), colours(&v1), "probe/{seed} with the bit clear");
+        assert_eq!(
+            colours(&v2),
+            colours(&v1),
+            "probe/{seed} with the bit clear"
+        );
 
         let tog = genome(seed, true);
         let recoloured = build(&tog, Version::V2);
-        assert_eq!(shape(&recoloured), shape(&v1), "probe/{seed} with the bit set");
+        assert_eq!(
+            shape(&recoloured),
+            shape(&v1),
+            "probe/{seed} with the bit set"
+        );
         assert_ne!(
             format!("{:?}", recoloured.materials),
             format!("{:?}", v1.materials),

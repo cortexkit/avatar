@@ -14,7 +14,10 @@ fn the_bound_holds_the_reach_box_of_every_case() {
     for (label, genome) in cases() {
         let model = model(&genome, BuildOptions::untextured());
         let bound = model.bound();
-        assert!(!model.framed(), "{label}: the bound fell back to the reach box");
+        assert!(
+            !model.framed(),
+            "{label}: the bound fell back to the reach box"
+        );
         let reach = model.reach();
         for k in 0..3 {
             assert!(

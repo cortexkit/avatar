@@ -17,13 +17,16 @@ const PROBES: u64 = 64;
 /// every side.
 #[test]
 fn the_bound_holds_the_reach_box_of_every_corpus_and_probe_robot() {
-    let robots = cases::corpus().into_iter().chain(
-        (0..PROBES).map(|s| (format!("probe/{s}"), Box::new(probe_genome(s)))),
-    );
+    let robots = cases::corpus()
+        .into_iter()
+        .chain((0..PROBES).map(|s| (format!("probe/{s}"), Box::new(probe_genome(s)))));
     for (label, genome) in robots {
         let robot = build_with(&genome, BuildOptions::untextured());
         let bound = robot.bound();
-        assert!(!robot.framed(), "{label}: the bound fell back to the reach box");
+        assert!(
+            !robot.framed(),
+            "{label}: the bound fell back to the reach box"
+        );
         let reach = robot.reach();
         for k in 0..3 {
             assert!(

@@ -135,7 +135,11 @@ impl<'a> Builder<'a> {
 
 /// Builds a robot from `creature`, the 2D robot `genome` describes at the
 /// version asked for; see [`super::build_at`].
-pub(super) fn robot(creature: &Creature, genome: &[u8; GENOME_LEN], options: BuildOptions) -> Model {
+pub(super) fn robot(
+    creature: &Creature,
+    genome: &[u8; GENOME_LEN],
+    options: BuildOptions,
+) -> Model {
     let layout = Layout::new(creature);
     let depth = Depth::new(genome);
     super::solids::take_stand_ins();

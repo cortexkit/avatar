@@ -20,8 +20,12 @@ fn genome(seed: u64, tog: bool) -> Box<[u8; GENOME_LEN]> {
 /// The creature `genome` builds at `generation`, every texture drawn at 64
 /// px.
 fn build(genome: &[u8; GENOME_LEN], generation: Generation) -> Model {
-    wild::build_with(genome, generation, BuildOptions::default().with_texture_px(64))
-        .expect("the probe genomes build")
+    wild::build_with(
+        genome,
+        generation,
+        BuildOptions::default().with_texture_px(64),
+    )
+    .expect("the probe genomes build")
 }
 
 /// What the creature is made of but its colours: its meshes, skeleton and
@@ -47,11 +51,19 @@ fn version_4_is_version_3_with_bit_0_clear_and_recoloured_with_it_set() {
         let today = genome(seed, false);
         let (v3, v4) = (build(&today, Generation::V3), build(&today, Generation::V4));
         assert_eq!(shape(&v4), shape(&v3), "probe/{seed} with the bit clear");
-        assert_eq!(colours(&v4), colours(&v3), "probe/{seed} with the bit clear");
+        assert_eq!(
+            colours(&v4),
+            colours(&v3),
+            "probe/{seed} with the bit clear"
+        );
 
         let tog = genome(seed, true);
         let recoloured = build(&tog, Generation::V4);
-        assert_eq!(shape(&recoloured), shape(&v3), "probe/{seed} with the bit set");
+        assert_eq!(
+            shape(&recoloured),
+            shape(&v3),
+            "probe/{seed} with the bit set"
+        );
         assert_ne!(
             format!("{:?}", recoloured.materials),
             format!("{:?}", v3.materials),

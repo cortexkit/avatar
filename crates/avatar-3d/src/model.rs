@@ -52,8 +52,8 @@
 //! A model lists every binding whichever textures were rasterized.
 #![deny(missing_docs)]
 
-pub mod camera;
 mod bound;
+pub mod camera;
 mod digest;
 mod finish;
 mod skin;
