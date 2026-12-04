@@ -64,6 +64,21 @@ pub enum Scheme {
     Tog,
 }
 
+impl Scheme {
+    /// The scheme a genome picks in a version that offers both schemes, such
+    /// as wild's version 4: bit 0 of byte 16,002, 0 for [`Scheme::Today`] and
+    /// 1 for [`Scheme::Tog`]. The other seven bits of that byte play no part.
+    /// Versions that draw only today's colours never ask, so for them the
+    /// bit changes nothing.
+    pub fn of_genome(bytes: &[u8; super::GENOME_LEN]) -> Scheme {
+        if bytes[16_002] & 1 == 0 {
+            Scheme::Today
+        } else {
+            Scheme::Tog
+        }
+    }
+}
+
 /// The palette table entry that hue bytes 161 and 162 pick: the top eleven
 /// bits of the sixteen-bit number `b161 * 256 + b162`, so 0 to 2,047.
 pub fn tog_slot(b161: u8, b162: u8) -> usize {
@@ -200,6 +215,29 @@ mod tests {
                 assert_eq!(tog_slot(b161, b162), value >> 5);
             }
         }
+    }
+
+    #[test]
+    fn genome_picks_its_scheme_with_bit_0_of_byte_16002() {
+        let mut bytes = [0_u8; super::super::GENOME_LEN];
+        for (value, scheme) in [
+            (0, Scheme::Today),
+            (1, Scheme::Tog),
+            (0xfe, Scheme::Today),
+            (0xff, Scheme::Tog),
+            (0x2a, Scheme::Today),
+            (0x2b, Scheme::Tog),
+        ] {
+            bytes[16_002] = value;
+            assert_eq!(Scheme::of_genome(&bytes), scheme, "byte 16,002 = {value}");
+        }
+        // No other byte takes part, including its neighbours.
+        let mut others = [0xff_u8; super::super::GENOME_LEN];
+        others[16_002] = 0xfe;
+        assert_eq!(Scheme::of_genome(&others), Scheme::Today);
+        let mut others = [0_u8; super::super::GENOME_LEN];
+        others[16_002] = 1;
+        assert_eq!(Scheme::of_genome(&others), Scheme::Tog);
     }
 
     #[test]

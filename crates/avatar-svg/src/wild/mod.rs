@@ -26,6 +26,8 @@ mod decoder_tests;
 mod generation_tests;
 #[cfg(test)]
 mod version_3_tests;
+#[cfg(test)]
+mod version_4_tests;
 
 /// Which shipped generation of the wild generator draws a creature.
 ///
@@ -69,6 +71,14 @@ pub enum Generation {
     /// and its mirror image (see [`shape::build_raw_symmetric`] and
     /// [`merge::merged_outline_mirrored`]).
     V3,
+    /// `creature.wild` version 4. Identical to version 3 except that the
+    /// genome picks its colours with bit 0 of byte 16,002
+    /// ([`Scheme::of_genome`]): today's colours (0), which draw exactly the
+    /// version 3 tree, or the TOG colours (1) that [`tog`] describes, drawn
+    /// by [`palette::resolve_tog`]. No other bit of bytes 16,000 to 16,002
+    /// changes what it draws, and the colour-scheme preview's per-thread
+    /// setting does not reach it.
+    V4,
 }
 
 impl Generation {
@@ -91,11 +101,15 @@ pub fn render_tree(
     mood: crate::Mood,
     generation: Generation,
 ) -> RenderTree {
+    let creature = match generation {
+        Generation::V1 | Generation::V2 | Generation::V3 => decode_genome(bytes),
+        Generation::V4 => decode_genome_in(bytes, Scheme::of_genome(bytes)),
+    };
     RenderTree {
         canvas: 240,
         background: None,
         pixel_grid: None,
-        primitives: draw_full(&decode_genome(bytes), mood, 120.0, 120.0, generation),
+        primitives: draw_full(&creature, mood, 120.0, 120.0, generation),
     }
 }
 /// Everything one genome decodes to on the full pipeline.
@@ -118,11 +132,11 @@ pub struct Creature {
     /// Bounded proportions and posture distinguish creatures that share the
     /// same eye and mouth archetypes without enlarging their placed features.
     pub face_style: FaceStyle,
-    /// The TOG preview scheme's colours, when the genome was decoded in that
-    /// scheme; `recipe` and `hue` then already hold its nearest recipe and
-    /// hue. See [`crate::colour_scheme`].
-    #[cfg(feature = "experimental-colour-schemes")]
-    pub tog: Option<crate::colour_scheme::TogColour>,
+    /// The TOG colours, when the genome was decoded in [`Scheme::Tog`]
+    /// ([`decode_genome_in`]); `recipe` and `hue` then already hold the TOG
+    /// body's nearest recipe and hue, and [`draw_full`] takes its colours
+    /// from [`palette::resolve_tog`]. `None` in today's colours.
+    pub tog: Option<tog::TogColour>,
 }
 
 #[derive(Clone, Copy)]
@@ -156,7 +170,24 @@ pub fn decode_full_counted(seed: u64) -> (Creature, usize) {
     (creature, consumed)
 }
 
+/// Decodes a genome in today's colours, as versions 1 to 3 draw it.
 pub fn decode_genome(bytes: &[u8; genome::GENOME_LEN]) -> Creature {
+    // The colour-scheme preview draws versions 1 to 3 in the scheme its
+    // per-thread setting holds.
+    #[cfg(feature = "experimental-colour-schemes")]
+    let scheme = match crate::colour_scheme::current_scheme() {
+        crate::colour_scheme::ColourScheme::Today => Scheme::Today,
+        crate::colour_scheme::ColourScheme::Tog => Scheme::Tog,
+    };
+    #[cfg(not(feature = "experimental-colour-schemes"))]
+    let scheme = Scheme::Today;
+    decode_genome_in(bytes, scheme)
+}
+
+/// Decodes a genome in `scheme`'s colours. Only the colours depend on the
+/// scheme: in [`Scheme::Tog`], `recipe` and `hue` are the TOG body's and
+/// `tog` holds the TOG colours, as the TOG rules in [`tog`] give them.
+pub fn decode_genome_in(bytes: &[u8; genome::GENOME_LEN], scheme: Scheme) -> Creature {
     let wb = wild::decode(&bytes[..64]);
     let exts = wild::decode_extremities(&bytes[64..160]);
     let sites = surface::decode_sites(&bytes[240..304]);
@@ -168,9 +199,10 @@ pub fn decode_genome(bytes: &[u8; genome::GENOME_LEN]) -> Creature {
         _ => 3,
     };
     let hue = (bytes[161] as f64 / 255.0 + bytes[162] as f64 / 65535.0) * 360.0;
-    #[cfg(feature = "experimental-colour-schemes")]
-    let tog = crate::colour_scheme::tog_colour(bytes[161], bytes[162]);
-    #[cfg(feature = "experimental-colour-schemes")]
+    let tog = match scheme {
+        Scheme::Today => None,
+        Scheme::Tog => Some(tog::TogColour::from_hue_bytes(bytes[161], bytes[162])),
+    };
     let (recipe, hue) = tog.map_or((recipe, hue), |tog| (usize::from(tog.recipe), tog.hue));
     let eyes = match bytes[176] % 5 {
         0 => face::EyeKind::DotShine,
@@ -226,7 +258,6 @@ pub fn decode_genome(bytes: &[u8; genome::GENOME_LEN]) -> Creature {
         voronoi,
         belly_variant,
         face_style,
-        #[cfg(feature = "experimental-colour-schemes")]
         tog,
     }
 }
@@ -346,7 +377,7 @@ pub fn belly_top_for(eye_y: f64, r: f64) -> f64 {
 /// axis is the vertical line `x = axis_x`.
 ///
 /// Versions 1 and 2 keep the original search, [`place_face`], which does not
-/// look at the axis. Version 3 uses [`place_face_on_axis`].
+/// look at the axis. Versions 3 and 4 use [`place_face_on_axis`].
 pub fn face_placement(
     outline: &[(f64, f64)],
     mouth_w: f64,
@@ -356,7 +387,7 @@ pub fn face_placement(
 ) -> Option<FacePlacement> {
     match generation {
         Generation::V1 | Generation::V2 => place_face(outline, mouth_w, mouth_d),
-        Generation::V3 => place_face_on_axis(outline, mouth_w, mouth_d, axis_x),
+        Generation::V3 | Generation::V4 => place_face_on_axis(outline, mouth_w, mouth_d, axis_x),
     }
 }
 
@@ -508,14 +539,13 @@ pub fn draw_full(
     generation: Generation,
 ) -> Vec<Primitive> {
     let colors = palette::resolve(c.recipe, c.hue);
-    #[cfg(feature = "experimental-colour-schemes")]
     let colors = c.tog.as_ref().map_or(colors, palette::resolve_tog);
     let dom = c.dom;
     let spec = mood::spec(m);
 
     let raw = match generation {
         Generation::V1 | Generation::V2 => wild::build_raw(&c.wb, dom),
-        Generation::V3 => wild::build_raw_symmetric(&c.wb, dom),
+        Generation::V3 | Generation::V4 => wild::build_raw_symmetric(&c.wb, dom),
     };
     let mean_r = c.wb.spokes.iter().map(|s| s.r).sum::<f64>() / c.wb.spokes.len() as f64;
     // Root radius measured on the ACTUAL post-domestication outline, not on
@@ -826,7 +856,7 @@ pub fn draw_full(
         // Version 1 shipped without it and must keep drawing that way.
         let overlay_transform = match generation {
             Generation::V1 => None,
-            Generation::V2 | Generation::V3 => eye_transform.as_ref(),
+            Generation::V2 | Generation::V3 | Generation::V4 => eye_transform.as_ref(),
         };
         for (x, side) in [(f.lx, -1.0), (f.rx, 1.0)] {
             // Overlays land on the radius the archetype actually DREW,
@@ -945,7 +975,7 @@ fn append_mask(primitives: &mut [Primitive], mask: &[Primitive]) {
 }
 
 /// The welded silhouette of a body and its limbs in ring coordinates, as
-/// `generation` traces it. Version 3 traces one half and mirrors it; if no
+/// `generation` traces it. Versions 3 and 4 trace one half and mirror it; if no
 /// traced contour crosses the axis there is no half to mirror, and it draws
 /// the body ring alone, `body`, which is symmetric too.
 fn merged_silhouette(
@@ -957,7 +987,7 @@ fn merged_silhouette(
 ) -> Vec<(f64, f64)> {
     match generation {
         Generation::V1 | Generation::V2 => merge::merged_outline(shapes, bbox, weld, 130),
-        Generation::V3 => {
+        Generation::V3 | Generation::V4 => {
             merge::merged_outline_mirrored(shapes, bbox, weld, 130).unwrap_or_else(|| body.to_vec())
         }
     }
@@ -976,7 +1006,7 @@ pub fn outline_at(c: &Creature, cx: f64, cy: f64, generation: Generation) -> Vec
     let dom = c.dom;
     let raw = match generation {
         Generation::V1 | Generation::V2 => wild::build_raw(&c.wb, dom),
-        Generation::V3 => wild::build_raw_symmetric(&c.wb, dom),
+        Generation::V3 | Generation::V4 => wild::build_raw_symmetric(&c.wb, dom),
     };
     let mean_r = c.wb.spokes.iter().map(|s| s.r).sum::<f64>() / c.wb.spokes.len() as f64;
     // Must match draw_full exactly — a checker that rebuilds the geometry
