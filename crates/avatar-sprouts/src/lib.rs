@@ -67,7 +67,7 @@ pub const TYPE: &str = "creature.sprouts";
 ///
 /// This is the generator itself, with no type or version routing.
 pub fn render_tree(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
-    let creature = creature::creature(genome, version_1_tog(genome));
+    let creature = creature::creature(genome, None);
     render::render(&creature, mood_index(mood))
 }
 
@@ -89,21 +89,6 @@ pub fn render_tree_v2(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
     };
     let creature = creature::creature(genome, tog);
     render::render(&creature, mood_index(mood))
-}
-
-/// The TOG colours version 1 draws in: none, so today's colours. With the
-/// `experimental-colour-schemes` feature, the colour-scheme preview can ask
-/// for the TOG colours instead, through its per-thread setting (see
-/// `avatar_svg::colour_scheme`).
-#[cfg(feature = "experimental-colour-schemes")]
-fn version_1_tog(genome: &[u8; GENOME_LEN]) -> Option<TogColour> {
-    avatar_svg::colour_scheme::tog_colour(genome[161], genome[162])
-}
-
-/// The TOG colours version 1 draws in: none, so today's colours.
-#[cfg(not(feature = "experimental-colour-schemes"))]
-fn version_1_tog(_genome: &[u8; GENOME_LEN]) -> Option<TogColour> {
-    None
 }
 
 fn mood_index(mood: Mood) -> usize {
@@ -163,7 +148,7 @@ pub struct Sprout {
 /// Decodes a genome into the discrete traits of the creature version 1
 /// draws.
 pub fn decode(genome: &[u8; GENOME_LEN]) -> Sprout {
-    let c = creature::creature(genome, version_1_tog(genome));
+    let c = creature::creature(genome, None);
     Sprout {
         body: c.b.kind.name(),
         recipe: c.p.recipe,

@@ -287,9 +287,7 @@ pub struct Traits {
     /// When set, `tone` and `hue_wild` already hold the TOG body's nearest
     /// recipe and hue, and the main yarn takes the body's saturation and
     /// lightness (see `avatar_svg::wild::tog`). [`decode`] reads version 1,
-    /// which draws today's colours, so it leaves this `None`; only the
-    /// colour-scheme preview, with the `experimental-colour-schemes`
-    /// feature, can set it there.
+    /// which draws today's colours, so it leaves this `None`.
     pub tog: Option<TogColour>,
     pub accent_family: u32,
     pub plan: &'static str,
@@ -408,22 +406,7 @@ fn decode_piece(r: &Reader, base: usize, plan: &Plan, role: &str) -> PieceGenes 
 /// whatever bytes 16,000 to 16,002 hold. Only the traits a toy keeps read
 /// their details, so a trait that is not drawn leaves its bytes unread.
 pub fn decode(bytes: &[u8; 16_384]) -> Traits {
-    decode_in(bytes, version_1_tog(bytes))
-}
-
-/// The TOG colours version 1 draws in: none, so today's colours. With the
-/// `experimental-colour-schemes` feature, the colour-scheme preview can ask
-/// for the TOG colours instead, through its per-thread setting (see
-/// `avatar_svg::colour_scheme`).
-#[cfg(feature = "experimental-colour-schemes")]
-fn version_1_tog(bytes: &[u8; 16_384]) -> Option<TogColour> {
-    avatar_svg::colour_scheme::tog_colour(bytes[161], bytes[162])
-}
-
-/// The TOG colours version 1 draws in: none, so today's colours.
-#[cfg(not(feature = "experimental-colour-schemes"))]
-fn version_1_tog(_bytes: &[u8; 16_384]) -> Option<TogColour> {
-    None
+    decode_in(bytes, None)
 }
 
 /// Reads a toy's traits, with its yarns dyed in the TOG colours `tog` when

@@ -103,7 +103,7 @@ pub struct Creature {
 
 /// Decodes a genome into the creature version 1 draws.
 pub fn decode(bytes: &[u8; GENOME_LEN]) -> Creature {
-    let c = creature::creature(bytes, version_1_tog(bytes));
+    let c = creature::creature(bytes, None);
     Creature {
         plan: PLANS[c.b.plan],
         anatomy: c.b.notes.clone(),
@@ -131,7 +131,7 @@ pub fn decode(bytes: &[u8; GENOME_LEN]) -> Creature {
 /// with `Role::GroundShadow`.
 pub fn render_tree(bytes: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
     let _ = detail_px;
-    render::render(&creature::creature(bytes, version_1_tog(bytes)), mood)
+    render::render(&creature::creature(bytes, None), mood)
 }
 
 /// Draws one genome in one mood as version 2 draws it: exactly the
@@ -152,21 +152,6 @@ pub fn render_tree_v2(bytes: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u3
         Scheme::Tog => Some(TogColour::from_hue_bytes(bytes[161], bytes[162])),
     };
     render::render(&creature::creature(bytes, tog), mood)
-}
-
-/// The TOG colours version 1 draws in: none, so today's colours. With the
-/// `experimental-colour-schemes` feature, the colour-scheme preview can ask
-/// for the TOG colours instead, through its per-thread setting (see
-/// `avatar_svg::colour_scheme`).
-#[cfg(feature = "experimental-colour-schemes")]
-fn version_1_tog(bytes: &[u8; GENOME_LEN]) -> Option<TogColour> {
-    avatar_svg::colour_scheme::tog_colour(bytes[161], bytes[162])
-}
-
-/// The TOG colours version 1 draws in: none, so today's colours.
-#[cfg(not(feature = "experimental-colour-schemes"))]
-fn version_1_tog(_bytes: &[u8; GENOME_LEN]) -> Option<TogColour> {
-    None
 }
 
 #[cfg(test)]
