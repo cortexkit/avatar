@@ -2,8 +2,9 @@
 //! another robot's face, and no label touches another label or another
 //! robot.
 
+use avatar_3d::model::BuildOptions;
 use avatar_3d::motion::Actor;
-use avatar_3d::robot::{build_with, BuildOptions};
+use avatar_3d::robot::build_with;
 use avatar_3d_wgpu::plaza::{self, Clash, Plaza};
 use avatar_small_robots::Mood;
 

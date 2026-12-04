@@ -1,0 +1,674 @@
+//! A creature in 3D as plain data: the one model every creature type's
+//! builder makes, every renderer draws and [`crate::motion::Actor`] poses.
+//!
+//! A [`Model`] is parts (each a mesh with one material, hung on one bone or
+//! skinned), materials, a skeleton, named anchors, textures with their
+//! bindings, the motion an actor poses it with and the parts that touch
+//! the floor. Nothing in it belongs to one creature type, so a builder
+//! makes a valid part from a name, a material, a mesh, a skin and a face
+//! slot alone. What only one type has rides in that type's extension:
+//! [`Model::robot`] for the small robots ([`crate::robot`]).
+//!
+//! # Space and units
+//!
+//! Model space has +y up, the floor at y = 0 and the face looking along
+//! +z. x is as seen from the front, so a name ending in `.L` is on the
+//! viewer's left (−x) and `.R` on the right (+x). Each type's builder
+//! states how its own units map to model units.
+//!
+//! # Parts, bones and skinning
+//!
+//! Every vertex is given at rest, in model space. Bones have identity rest
+//! rotations, so a bone's rest matrix is the translation to its joint.
+//! A rigid part follows one bone; a skinned part carries four joint
+//! indices and weights per vertex ([`Skin`]). With model-space joint
+//! matrices `M_j` for a pose and rest matrices `R_j`, a vertex `v` moves to
+//! `Σ w_j · M_j · R_j⁻¹ · v`, which for a rigid part is `M_b · R_b⁻¹ · v`
+//! ([`Skin::pose`]).
+//!
+//! # Textures
+//!
+//! Textures are drawn by the creature's 2D type into separate layers and
+//! rasterized to square RGBA8 images, sRGB colour premultiplied by alpha,
+//! as [`avatar_raster::rasterize_tree`] returns them. All of a model's
+//! textures share one pixel edge, [`BuildOptions::texture_px`]
+//! ([`TEXTURE_PX`] by default). Each texture has a [`TextureBinding`]: the
+//! part it lies on, what it shows, which of the part's triangles may show
+//! it, and its canvas origin and edge C in the part's projection units, so
+//! `uv = (projection − origin) / C` on both axes and a fragment outside
+//! `[0, 1]²` gets nothing from it. One part may carry several bindings.
+//!
+//! A face texture ([`TextureContent::is_face`]) shows in its part's face
+//! slot ([`Part::face_slot`]), as the pose's face set and blink choose it,
+//! unlit, on the part's textured-front triangles. Every other binding is a
+//! shaded layer, drawn under the light like the paint below it. Each
+//! triangle shows at most one shaded layer: the first binding of its part,
+//! in texture order, whose [`TextureSurface`] admits the triangle. A
+//! shaded layer fades out where the rest surface turns away from the
+//! direction its drawing was projected along: by the rest normal's z for
+//! a front binding, and by −z for [`TextureSurface::FacingBack`].
+//!
+//! A model lists every binding whichever textures were rasterized.
+#![deny(missing_docs)]
+
+pub mod camera;
+mod digest;
+mod finish;
+mod skin;
+
+pub use camera::{
+    Bounds, Camera, AZIMUTH, ELEVATION, FILL, FOV_Y, FRAME_PX, REACH_SAMPLES_PER_SECOND,
+};
+pub use digest::mesh_bytes;
+pub use finish::{Emission, Finish, Material, FINISHES};
+pub use skin::{strongest, Skin, INFLUENCES, WEIGHT_SUM_TOLERANCE};
+
+use std::sync::OnceLock;
+
+use avatar_small_robots::{Mood, MOODS};
+
+use crate::mesh::Mesh;
+use crate::motion::Motion;
+use crate::robot::RobotExtension;
+
+/// The edge of every texture in pixels when built with the default
+/// [`BuildOptions`].
+pub const TEXTURE_PX: u32 = 256;
+
+/// The smallest texture edge in pixels a model or a face set may be drawn
+/// at.
+pub const TEXTURE_PX_MIN: u32 = 64;
+
+/// The largest texture edge in pixels a model or a face set may be drawn
+/// at.
+pub const TEXTURE_PX_MAX: u32 = 512;
+
+/// Bytes of one RGBA8 texture at the default edge, [`TEXTURE_PX`].
+pub const TEXTURE_BYTES: usize = (TEXTURE_PX * TEXTURE_PX * 4) as usize;
+
+/// The face slot of a part that shows no face texture.
+pub const NO_FACE: u32 = 0;
+
+/// The face slot of the creature's own face: on a small robot the head's
+/// face. Slots 2 and 3 are a small robot's left (−x) and right stalk eyes.
+pub const FACE: u32 = 1;
+
+/// A creature built from a genome, as plain data.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Model {
+    /// Every part, in the order its builder makes them.
+    pub parts: Vec<Part>,
+    /// Materials, which parts index.
+    pub materials: Vec<Material>,
+    /// Bones in parent-first order.
+    pub bones: Vec<Bone>,
+    /// Named attachment points.
+    pub anchors: Vec<Anchor>,
+    /// Indices of the parts that touch the floor at rest; empty when the
+    /// creature hovers.
+    pub grounded: Vec<usize>,
+    /// Every texture with its binding, whichever were rasterized, in the
+    /// order its builder fixes. Pixels are present for the shaded layers
+    /// and the face sets of [`BuildOptions::moods`], unless the model was
+    /// built with [`BuildOptions::textures`] off.
+    pub textures: Vec<Texture>,
+    /// Mood postures, idle, reactions and status loops, for
+    /// [`crate::motion::Actor`] to pose the model with.
+    pub motion: Motion,
+    /// What only a small robot has, keyed by part index where it belongs
+    /// to parts; `None` for a creature of another type.
+    pub robot: Option<RobotExtension>,
+    /// The reach box and the stage camera, worked out on first use.
+    framing: OnceLock<(Bounds, Camera)>,
+}
+
+impl Model {
+    /// A model of these parts, materials, bones, anchors, grounded parts,
+    /// textures and motion, with no type's extension.
+    pub fn new(
+        parts: Vec<Part>,
+        materials: Vec<Material>,
+        bones: Vec<Bone>,
+        anchors: Vec<Anchor>,
+        grounded: Vec<usize>,
+        textures: Vec<Texture>,
+        motion: Motion,
+    ) -> Self {
+        Self {
+            parts,
+            materials,
+            bones,
+            anchors,
+            grounded,
+            textures,
+            motion,
+            robot: None,
+            framing: OnceLock::new(),
+        }
+    }
+
+    /// The box the stage camera is fitted to: it holds every vertex at rest
+    /// and in each pose sampled [`REACH_SAMPLES_PER_SECOND`] times a second,
+    /// with the idle layer off, through everything the creature does from
+    /// rest in each mood: its posture, every reaction, every status loop,
+    /// every reaction played over every status loop once the loop has faded
+    /// in, and the blend to each other mood.
+    ///
+    /// Building a model does not work it out: sampling those poses takes
+    /// longer than the rest of the build, and only a creature shown alone
+    /// on the stage needs it. The first call to this or [`Self::camera`]
+    /// works out both and keeps them, so later calls, and clones made
+    /// after it, return at once.
+    pub fn reach(&self) -> Bounds {
+        self.framing().0
+    }
+
+    /// The three-quarter stage camera that frames this creature through
+    /// everything it does: [`camera::frame_box`] of [`Self::reach`] from
+    /// [`AZIMUTH`] and [`ELEVATION`] on a square frame, unzoomed, bit for
+    /// bit. Worked out on first use, as [`Self::reach`] is.
+    pub fn camera(&self) -> Camera {
+        self.framing().1
+    }
+
+    fn framing(&self) -> &(Bounds, Camera) {
+        self.framing.get_or_init(|| camera::stage(self))
+    }
+
+    /// The number of triangles over every part.
+    pub fn triangle_count(&self) -> usize {
+        self.parts.iter().map(|p| p.mesh.triangles.len()).sum()
+    }
+
+    /// The bytes of every texture at its edge, whether or not its pixels
+    /// were drawn.
+    pub fn texture_bytes(&self) -> usize {
+        self.textures
+            .iter()
+            .map(|t| t.px as usize * t.px as usize * 4)
+            .sum()
+    }
+
+    /// The index of the bone with this name.
+    pub fn bone(&self, name: &str) -> Option<usize> {
+        self.bones.iter().position(|b| b.name == name)
+    }
+
+    /// The anchor with this name.
+    pub fn anchor(&self, name: &str) -> Option<&Anchor> {
+        self.anchors.iter().find(|a| a.name == name)
+    }
+
+    /// The shaded layer triangle `triangle` of part `part` shows, as an
+    /// index into [`Self::textures`]: the first texture bound to the part,
+    /// in texture order, that is not a face texture and whose surface
+    /// admits the triangle (see [`TextureSurface::admits`]). `None` when no
+    /// binding of the part admits it.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the part or the triangle does not exist.
+    pub fn shaded_layer(&self, part: usize, triangle: usize) -> Option<usize> {
+        let mesh = &self.parts[part].mesh;
+        let textured_front = mesh.textured_front[triangle];
+        let facing = facing(mesh, triangle);
+        self.textures.iter().position(|t| {
+            t.binding.part == part
+                && !t.binding.content.is_face()
+                && t.binding.surface.admits(textured_front, facing)
+        })
+    }
+}
+
+/// Which way a triangle of `mesh` faces at rest: the sign of its outward
+/// normal's z, from its corners' x and y in winding order.
+pub fn facing(mesh: &Mesh, triangle: usize) -> Facing {
+    let [a, b, c] = mesh.triangles[triangle].map(|i| mesh.positions[i as usize]);
+    let z = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    if z > 0.0 {
+        Facing::Front
+    } else if z < 0.0 {
+        Facing::Back
+    } else {
+        Facing::Edge
+    }
+}
+
+/// Which way a triangle's outward normal points along z at rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Facing {
+    /// z > 0: toward the viewer of the front.
+    Front,
+    /// z < 0: away from the viewer of the front.
+    Back,
+    /// z = 0: edge-on to the front.
+    Edge,
+}
+
+/// How to build a model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BuildOptions {
+    /// Whether to rasterize the textures. Off, every texture keeps its
+    /// binding and has no pixels; the geometry is the same.
+    pub textures: bool,
+    /// The edge in pixels every rasterized texture is drawn at: a power of
+    /// two from [`TEXTURE_PX_MIN`] to [`TEXTURE_PX_MAX`]. [`TEXTURE_PX`] by
+    /// default.
+    pub texture_px: u32,
+    /// The moods whose face sets are rasterized, as drawn and blinking.
+    /// The other moods' faces keep their bindings without pixels; the
+    /// shaded layers are always rasterized when [`Self::textures`] is on.
+    /// Every mood by default.
+    pub moods: MoodSet,
+}
+
+impl Default for BuildOptions {
+    fn default() -> Self {
+        Self {
+            textures: true,
+            texture_px: TEXTURE_PX,
+            moods: MoodSet::ALL,
+        }
+    }
+}
+
+impl BuildOptions {
+    /// Options that leave the textures undrawn.
+    pub fn untextured() -> Self {
+        Self {
+            textures: false,
+            ..Self::default()
+        }
+    }
+
+    /// These options with every texture drawn at `px` pixels a side.
+    pub fn with_texture_px(self, px: u32) -> Self {
+        Self {
+            texture_px: px,
+            ..self
+        }
+    }
+
+    /// These options with only the face sets of `moods` rasterized.
+    pub fn with_moods(self, moods: MoodSet) -> Self {
+        Self { moods, ..self }
+    }
+}
+
+/// A set of moods, such as the moods whose face sets a build rasterizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MoodSet {
+    /// Bit i stands for the i-th mood of [`MOODS`].
+    bits: u8,
+}
+
+impl MoodSet {
+    /// Every mood.
+    pub const ALL: Self = Self {
+        bits: (1 << MOODS.len()) - 1,
+    };
+
+    /// No mood.
+    pub const NONE: Self = Self { bits: 0 };
+
+    fn bit(mood: Mood) -> u8 {
+        let index = MOODS
+            .iter()
+            .position(|m| *m == mood)
+            .expect("MOODS lists every mood");
+        1 << index
+    }
+
+    /// This set with `mood` added.
+    pub fn with(self, mood: Mood) -> Self {
+        Self {
+            bits: self.bits | Self::bit(mood),
+        }
+    }
+
+    /// Whether `mood` is in the set.
+    pub fn contains(self, mood: Mood) -> bool {
+        self.bits & Self::bit(mood) != 0
+    }
+}
+
+impl Default for MoodSet {
+    /// Every mood, as a default build rasterizes.
+    fn default() -> Self {
+        Self::ALL
+    }
+}
+
+impl FromIterator<Mood> for MoodSet {
+    fn from_iter<I: IntoIterator<Item = Mood>>(moods: I) -> Self {
+        moods.into_iter().fold(Self::NONE, Self::with)
+    }
+}
+
+/// Refuses a texture edge outside the allowed powers of two.
+pub(crate) fn check_texture_px(px: u32) {
+    assert!(
+        px.is_power_of_two() && (TEXTURE_PX_MIN..=TEXTURE_PX_MAX).contains(&px),
+        "a texture edge is a power of two from {TEXTURE_PX_MIN} to {TEXTURE_PX_MAX} px, not {px}"
+    );
+}
+
+/// The openings a talking face is drawn at, as the amounts the 2D type
+/// opens the mouth by (such as
+/// [`avatar_small_robots::Creature::talking_face_layer`]): the mood's own
+/// mouth (the face set's own textures), half open and fully open.
+pub const TALK_OPENINGS: [f64; 3] = [0.0, 0.5, 1.0];
+
+/// The talking faces a model with a face has beside [`Model::textures`]:
+/// for one mood, half open and fully open, each as drawn and blinking.
+pub const TALK_FACES: usize = 4;
+
+/// The opening nearest a smoothed speaking level
+/// ([`crate::motion::Pose::speech`]), as an index into [`TALK_OPENINGS`];
+/// a level exactly between two takes the wider one.
+pub fn talk_opening(level: f64) -> usize {
+    let mut best = 0;
+    for (i, opening) in TALK_OPENINGS.iter().enumerate() {
+        if (level - opening).abs() <= (level - TALK_OPENINGS[best]).abs() {
+            best = i;
+        }
+    }
+    best
+}
+
+/// The index among a mood's talking faces of the face at `opening` (an
+/// index into [`TALK_OPENINGS`]), as drawn or blinking: `None` for the
+/// mood's own mouth, which the face set draws.
+pub fn talk_index(opening: usize, blinking: bool) -> Option<usize> {
+    (1..TALK_OPENINGS.len())
+        .contains(&opening)
+        .then(|| 2 * (opening - 1) + usize::from(blinking))
+}
+
+/// Where a model's talking faces lie: the binding of its face, whose
+/// canvas every mood's face shares; `None` for a model without one.
+pub fn talk_binding(model: &Model) -> Option<TextureBinding> {
+    model
+        .textures
+        .iter()
+        .find(|t| matches!(t.binding.content, TextureContent::Face { .. }))
+        .map(|t| t.binding)
+}
+
+/// The places a renderer keeps a model's textures in: one for each of
+/// [`Model::textures`], in their order, then, on a model with a face,
+/// [`TALK_FACES`] for the talking faces of the mood shown, in
+/// [`talk_index`] order, each lying where [`talk_binding`] lies.
+pub fn texture_slots(model: &Model) -> usize {
+    model.textures.len() + talk_binding(model).map_or(0, |_| TALK_FACES)
+}
+
+/// The place among [`texture_slots`] of the talking face at `opening`, as
+/// drawn or blinking: `None` for the mood's own mouth, or a model without
+/// a face.
+pub fn talk_slot(model: &Model, opening: usize, blinking: bool) -> Option<usize> {
+    talk_binding(model)?;
+    Some(model.textures.len() + talk_index(opening, blinking)?)
+}
+
+/// One mesh of a model with one material, hung on one bone or skinned.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Part {
+    /// A name unique within the model, such as `head` or `arm.L.upper`.
+    pub name: String,
+    /// Index into [`Model::materials`].
+    pub material: usize,
+    /// The geometry at rest, in model space. Projection coordinates are in
+    /// the units the part's texture bindings place their canvases in,
+    /// which the type's builder documents.
+    pub mesh: Mesh,
+    /// How the part follows the skeleton.
+    pub skin: Skin,
+    /// The face slot a face texture on the part fills: [`NO_FACE`] when
+    /// none lies on it, [`FACE`] for the creature's face, and 2 and 3 for
+    /// a small robot's left and right stalk eyes. A renderer shows the
+    /// slot's texture, as the pose chooses it, on the part's
+    /// textured-front triangles.
+    pub face_slot: u32,
+}
+
+impl Part {
+    /// A part with no face slot.
+    pub fn new(name: impl Into<String>, material: usize, mesh: Mesh, skin: Skin) -> Self {
+        Self {
+            name: name.into(),
+            material,
+            mesh,
+            skin,
+            face_slot: NO_FACE,
+        }
+    }
+
+    /// This part showing face slot `slot`.
+    pub fn with_face_slot(self, slot: u32) -> Self {
+        Self {
+            face_slot: slot,
+            ..self
+        }
+    }
+}
+
+/// One bone of the skeleton.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Bone {
+    /// The bone's name, unique within the model, such as `head` or
+    /// `upperarm.L` (`.L` is −x).
+    pub name: String,
+    /// Index of the parent bone; `None` only for `root`.
+    pub parent: Option<usize>,
+    /// The joint's rest position in model space.
+    pub joint: [f64; 3],
+    /// Rest matrix, joint to model, column-major: the translation to
+    /// `joint`, since every rest rotation is the identity.
+    pub rest: [f64; 16],
+}
+
+impl Bone {
+    /// A bone whose joint rests at `joint`, with the rest matrix that
+    /// translates to it.
+    pub fn new(name: impl Into<String>, parent: Option<usize>, joint: [f64; 3]) -> Self {
+        let j = joint;
+        Self {
+            name: name.into(),
+            parent,
+            joint: j,
+            rest: [
+                1.0, 0.0, 0.0, 0.0, //
+                0.0, 1.0, 0.0, 0.0, //
+                0.0, 0.0, 1.0, 0.0, //
+                j[0], j[1], j[2], 1.0,
+            ],
+        }
+    }
+}
+
+/// A named point that follows a bone.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Anchor {
+    /// `ground`, `headTop`, `face`, `hand.L` or `hand.R`.
+    pub name: &'static str,
+    /// The bone it follows; `None` for `ground`, which stays at the
+    /// contact point whatever the root does.
+    pub bone: Option<usize>,
+    /// Offset from the bone's joint at rest, in model units; for `ground`
+    /// the point itself.
+    pub offset: [f64; 3],
+}
+
+impl Anchor {
+    /// An anchor at `offset` from `bone`'s joint, or at `offset` itself
+    /// when it follows no bone.
+    pub fn new(name: &'static str, bone: Option<usize>, offset: [f64; 3]) -> Self {
+        Self { name, bone, offset }
+    }
+}
+
+/// One square RGBA8 texture and where it lies.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Texture {
+    /// Where the texture is sampled.
+    pub binding: TextureBinding,
+    /// The texture's edge in pixels, which every texture of the model
+    /// shares: [`BuildOptions::texture_px`] of its build.
+    pub px: u32,
+    /// `px` × `px` × 4 bytes, rows top first, sRGB premultiplied by alpha;
+    /// `None` when not rasterized: built without textures, or a face of a
+    /// mood outside [`BuildOptions::moods`].
+    pub pixels: Option<Vec<u8>>,
+}
+
+impl Texture {
+    /// A texture of `px` pixels a side at `binding`, with its pixels when
+    /// they were drawn.
+    pub fn new(binding: TextureBinding, px: u32, pixels: Option<Vec<u8>>) -> Self {
+        Self {
+            binding,
+            px,
+            pixels,
+        }
+    }
+}
+
+/// What a texture shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TextureContent {
+    /// The face in a mood, as drawn or blinking.
+    Face {
+        /// The mood the face is drawn in.
+        mood: Mood,
+        /// Whether every open eye is drawn shut.
+        blinking: bool,
+    },
+    /// One of a small robot's stalk eyes in a mood: 0 is the left (−x)
+    /// eye.
+    StalkEye {
+        /// Which eye.
+        eye: usize,
+        /// The mood it is drawn in.
+        mood: Mood,
+        /// Whether it is drawn shut.
+        blinking: bool,
+    },
+    /// Surface marks, shaded like the paint under them: a small robot's
+    /// hull marks.
+    Marks,
+    /// A small robot's chest fitting's drawing on the front of its plate,
+    /// shaded like the paint under it. Only chests drawn on a plate have
+    /// one; a lamp, gauge or LED chest is geometry that moves or lights up
+    /// instead.
+    Chest,
+}
+
+impl TextureContent {
+    /// Whether the texture is a face texture, which a part's face slot
+    /// shows unlit as the pose chooses it, rather than a shaded layer.
+    pub fn is_face(self) -> bool {
+        matches!(self, Self::Face { .. } | Self::StalkEye { .. })
+    }
+
+    /// The mood a face texture is drawn in; `None` for a shaded layer,
+    /// which every mood shares.
+    pub fn mood(self) -> Option<Mood> {
+        match self {
+            Self::Face { mood, .. } | Self::StalkEye { mood, .. } => Some(mood),
+            _ => None,
+        }
+    }
+}
+
+/// Which triangles of its part a texture may cover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TextureSurface {
+    /// Only triangles tagged textured front ([`Mesh::textured_front`]).
+    TexturedFront,
+    /// Every triangle whose outward normal has z > 0.
+    FacingFront,
+    /// Every triangle whose outward normal has z < 0: the back, which a
+    /// drawing projected along −z covers. A shaded layer bound so fades by
+    /// the rest normal's −z.
+    FacingBack,
+}
+
+impl TextureSurface {
+    /// Whether a triangle may show a texture bound with this surface, from
+    /// its textured-front tag and which way its outward normal points at
+    /// rest ([`facing`]).
+    pub fn admits(self, textured_front: bool, facing: Facing) -> bool {
+        match self {
+            Self::TexturedFront => textured_front,
+            Self::FacingFront => facing == Facing::Front,
+            Self::FacingBack => facing == Facing::Back,
+        }
+    }
+
+    /// Whether the drawing was projected onto the back, along −z, so it
+    /// fades by the rest normal's −z rather than its z.
+    pub fn is_back(self) -> bool {
+        self == Self::FacingBack
+    }
+}
+
+/// Where a texture lies: `uv = (projection − origin) / extent` on both
+/// axes, over the part's projection coordinates. On one surface shaded
+/// layers draw over the paint (shaded like it) and faces over them
+/// (unlit).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct TextureBinding {
+    /// Index into [`Model::parts`].
+    pub part: usize,
+    /// What the texture shows.
+    pub content: TextureContent,
+    /// Which triangles may show it.
+    pub surface: TextureSurface,
+    /// The canvas's top-left corner in the part's projection coordinates
+    /// (y down).
+    pub origin: [f64; 2],
+    /// The canvas edge C in projection units; the canvas is square.
+    pub extent: u32,
+}
+
+impl TextureBinding {
+    /// A binding of `content` to part `part`, on the triangles `surface`
+    /// admits, over the square canvas with top-left corner `origin` and
+    /// edge `extent`.
+    pub fn new(
+        part: usize,
+        content: TextureContent,
+        surface: TextureSurface,
+        origin: [f64; 2],
+        extent: u32,
+    ) -> Self {
+        Self {
+            part,
+            content,
+            surface,
+            origin,
+            extent,
+        }
+    }
+
+    /// The texture coordinate of a projection coordinate, or `None` outside
+    /// the canvas, where the texture contributes nothing.
+    pub fn uv(&self, projection: [f64; 2]) -> Option<[f64; 2]> {
+        let c = f64::from(self.extent);
+        let uv = [
+            (projection[0] - self.origin[0]) / c,
+            (projection[1] - self.origin[1]) / c,
+        ];
+        uv.iter().all(|v| (0.0..=1.0).contains(v)).then_some(uv)
+    }
+}

@@ -4,9 +4,9 @@
 
 use std::sync::Arc;
 
+use avatar_3d::model::{Model, Skin};
 use avatar_3d::motion::math::m_apply;
 use avatar_3d::motion::Pose;
-use avatar_3d::robot::{Robot, Skin};
 use avatar_3d_wgpu::frame;
 use avatar_3d_wgpu::view::{Projector, View};
 
@@ -74,7 +74,7 @@ pub(crate) struct HitShape {
 }
 
 impl HitShape {
-    pub fn of(robot: &Robot) -> Arc<Self> {
+    pub fn of(robot: &Model) -> Arc<Self> {
         let parts = robot
             .parts
             .iter()
@@ -116,7 +116,7 @@ impl HitShape {
 /// One drawn robot, as the frame's screen data needs it.
 pub(crate) struct Drawn<'a> {
     pub key: &'a str,
-    pub robot: &'a Robot,
+    pub robot: &'a Model,
     pub shape: &'a HitShape,
     pub pose: &'a Pose,
     pub offset: [f64; 3],

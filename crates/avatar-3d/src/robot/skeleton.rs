@@ -4,7 +4,8 @@ use avatar_small_robots::layout::Frame;
 
 use super::build::Builder;
 use super::solids::V3;
-use super::{Anchor, Bone, UNIT};
+use super::UNIT;
+use crate::model::{Anchor, Bone};
 
 /// The extra height of `headTop` above the highest rest point, in model
 /// units: a little headroom for a label or mark drawn there.
@@ -80,20 +81,7 @@ pub(super) fn anchors(b: &Builder) -> Vec<Anchor> {
 pub(super) fn finish(bones: &[(String, Option<usize>, V3)]) -> Vec<Bone> {
     bones
         .iter()
-        .map(|(name, parent, joint)| {
-            let j = scale(*joint);
-            Bone {
-                name: name.clone(),
-                parent: *parent,
-                joint: j,
-                rest: [
-                    1.0, 0.0, 0.0, 0.0, //
-                    0.0, 1.0, 0.0, 0.0, //
-                    0.0, 0.0, 1.0, 0.0, //
-                    j[0], j[1], j[2], 1.0,
-                ],
-            }
-        })
+        .map(|(name, parent, joint)| Bone::new(name.clone(), *parent, scale(*joint)))
         .collect()
 }
 

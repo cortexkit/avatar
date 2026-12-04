@@ -2,8 +2,9 @@
 //! poses depend on nothing but the events and the time, and the pinned
 //! pose digests match.
 
+use avatar_3d::model::{BuildOptions, Model, Skin};
 use avatar_3d::motion::{pose_bytes, Actor, Pose};
-use avatar_3d::robot::{build_with, BuildOptions, Robot, Skin};
+use avatar_3d::robot::build_with;
 use avatar_small_robots::{mood_name, Mood, MOODS};
 
 use crate::cases;
@@ -19,7 +20,7 @@ pub fn apply(m: &M4, p: V3) -> V3 {
 
 /// The point `p` relative to bone `j`'s joint: what the inverse of its rest
 /// matrix, a pure translation, makes of it.
-pub fn local(robot: &Robot, j: usize, p: V3) -> V3 {
+pub fn local(robot: &Model, j: usize, p: V3) -> V3 {
     let r = &robot.bones[j].rest;
     assert_eq!(
         &r[..12],
@@ -31,7 +32,7 @@ pub fn local(robot: &Robot, j: usize, p: V3) -> V3 {
 
 /// Every vertex of one part, posed: `M_b · R_b⁻¹ · v` for a rigid part,
 /// `Σ w_j · M_j · R_j⁻¹ · v` for a skinned one.
-pub fn posed(robot: &Robot, pose: &Pose, part: usize) -> Vec<V3> {
+pub fn posed(robot: &Model, pose: &Pose, part: usize) -> Vec<V3> {
     let p = &robot.parts[part];
     match &p.skin {
         Skin::Rigid { bone } => p
@@ -58,7 +59,7 @@ pub fn posed(robot: &Robot, pose: &Pose, part: usize) -> Vec<V3> {
 }
 
 /// The corpus robots, untextured, with their project ids.
-pub fn corpus_robots() -> Vec<(String, Robot)> {
+pub fn corpus_robots() -> Vec<(String, Model)> {
     cases::corpus()
         .into_iter()
         .map(|(id, g)| (id, build_with(&g, BuildOptions::untextured())))

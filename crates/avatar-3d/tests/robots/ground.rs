@@ -2,7 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use avatar_3d::robot::{build_with, BuildOptions};
+use avatar_3d::model::BuildOptions;
+use avatar_3d::robot::{build_with, extension};
 
 use crate::cases;
 
@@ -26,12 +27,9 @@ fn on_floor(kind: &str) -> (&'static [&'static str], bool) {
 fn grounded_parts_match_the_gear_table_and_nothing_sinks() {
     for (label, genome) in cases::cases(cases::committed_prefix()) {
         let robot = build_with(&genome, BuildOptions::untextured());
-        let (roles, hover) = on_floor(robot.gear.kind);
-        assert_eq!(
-            robot.gear.hover, hover,
-            "{label}: {} hover",
-            robot.gear.kind
-        );
+        let ext = extension(&robot);
+        let (roles, hover) = on_floor(ext.gear.kind);
+        assert_eq!(ext.gear.hover, hover, "{label}: {} hover", ext.gear.kind);
         let lowest = |i: usize| {
             robot.parts[i]
                 .mesh
@@ -42,19 +40,19 @@ fn grounded_parts_match_the_gear_table_and_nothing_sinks() {
         };
         let want: BTreeSet<usize> = (0..robot.parts.len())
             .filter(|&i| {
-                let p = &robot.parts[i];
+                let p = &ext.parts[i];
                 roles.contains(&p.role)
                     && (p.entry.0 == "gear" || p.entry.0 == "foot")
                     && lowest(i) <= 1e-9
             })
             .collect();
         let got: BTreeSet<usize> = robot.grounded.iter().copied().collect();
-        assert_eq!(got, want, "{label}: grounded parts of {}", robot.gear.kind);
+        assert_eq!(got, want, "{label}: grounded parts of {}", ext.gear.kind);
         assert_eq!(
             got.is_empty(),
             hover,
             "{label}: {} grounding",
-            robot.gear.kind
+            ext.gear.kind
         );
         for &i in &got {
             assert!(

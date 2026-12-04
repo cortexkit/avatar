@@ -1,9 +1,9 @@
-//! The canonical bytes a robot's mesh digest hashes.
+//! The canonical bytes a model's mesh digest hashes.
 
-use super::{Robot, Skin};
+use super::{Model, Skin};
 use crate::mesh::MeshError;
 
-/// A robot's rest geometry as canonical bytes, for hashing. For each part
+/// A model's rest geometry as canonical bytes, for hashing. For each part
 /// in order: its mesh's canonical bytes ([`crate::mesh::Mesh::canonical_bytes`]:
 /// positions, normals, projection coordinates, triangle indices and one
 /// textured-front flag per triangle), then its skin: for a rigid part the
@@ -13,7 +13,7 @@ use crate::mesh::MeshError;
 /// pixels are left out: the rasterizer may differ slightly between
 /// platforms. Integers are little-endian u32 and floats little-endian f64
 /// with −0.0 written as +0.0; a non-finite value is an error.
-pub fn mesh_bytes(robot: &Robot) -> Result<Vec<u8>, MeshError> {
+pub fn mesh_bytes(model: &Model) -> Result<Vec<u8>, MeshError> {
     let mut out = Vec::new();
     let u32le = |out: &mut Vec<u8>, v: u32| out.extend_from_slice(&v.to_le_bytes());
     let f64le = |out: &mut Vec<u8>, v: f64| -> Result<(), MeshError> {
@@ -24,7 +24,7 @@ pub fn mesh_bytes(robot: &Robot) -> Result<Vec<u8>, MeshError> {
         out.extend_from_slice(&v.to_le_bytes());
         Ok(())
     };
-    for part in &robot.parts {
+    for part in &model.parts {
         out.extend(part.mesh.canonical_bytes()?);
         match &part.skin {
             Skin::Rigid { bone } => {
@@ -44,7 +44,7 @@ pub fn mesh_bytes(robot: &Robot) -> Result<Vec<u8>, MeshError> {
             }
         }
     }
-    for texture in &robot.textures {
+    for texture in &model.textures {
         let b = &texture.binding;
         u32le(&mut out, b.part as u32);
         f64le(&mut out, b.origin[0])?;

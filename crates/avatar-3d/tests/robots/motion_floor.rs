@@ -2,8 +2,9 @@
 //! any sample of any script, and a landed hover robot's exhaust shrinks
 //! instead of sinking.
 
+use avatar_3d::model::{BuildOptions, Model, Skin};
 use avatar_3d::motion::{Actor, Pose};
-use avatar_3d::robot::{build_with, BuildOptions, Robot, Skin};
+use avatar_3d::robot::{build_with, extension};
 use avatar_small_robots::{Mood, MOODS};
 
 use crate::cases;
@@ -23,7 +24,7 @@ struct Bounds {
 }
 
 impl Bounds {
-    fn new(robot: &Robot) -> Self {
+    fn new(robot: &Model) -> Self {
         let n = robot.bones.len();
         let mut boxes: Vec<Option<[V3; 2]>> = vec![None; n];
         let mut parts = vec![Vec::new(); n];
@@ -62,7 +63,7 @@ impl Bounds {
     }
 
     /// Panics naming the first part with a vertex below the floor.
-    fn check(&self, robot: &Robot, pose: &Pose, label: &str) {
+    fn check(&self, robot: &Model, pose: &Pose, label: &str) {
         for (j, bx) in self.boxes.iter().enumerate() {
             let Some([lo, hi]) = bx else { continue };
             let m = &pose.bones[j];
@@ -119,11 +120,11 @@ fn the_floor_holds_through_mood_changes() {
 }
 
 /// The hover robots among the corpus and coverage genomes.
-fn hover_robots() -> Vec<(String, Robot)> {
-    let out: Vec<(String, Robot)> = cases::cases(cases::committed_prefix())
+fn hover_robots() -> Vec<(String, Model)> {
+    let out: Vec<(String, Model)> = cases::cases(cases::committed_prefix())
         .into_iter()
         .map(|(label, g)| (label, build_with(&g, BuildOptions::untextured())))
-        .filter(|(_, r)| r.gear.hover)
+        .filter(|(_, r)| extension(r).gear.hover)
         .collect();
     assert!(!out.is_empty(), "the cases include hover robots");
     out

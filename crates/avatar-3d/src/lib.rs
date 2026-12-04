@@ -7,9 +7,12 @@
 //! the portable sine and cosine of [`avatar_svg::wild::math`], so the same
 //! inputs give the same bytes everywhere.
 //!
-//! [`mesh`] makes the solids the creatures are built from; [`robot`]
-//! builds the small robots from their 2D type, and [`motion`] poses them.
+//! [`mesh`] makes the solids the creatures are built from; [`model`] is the
+//! one creature model every type builds and every renderer draws;
+//! [`robot`] builds the small robots from their 2D type, and [`motion`]
+//! poses a model.
 
 pub mod mesh;
+pub mod model;
 pub mod motion;
 pub mod robot;

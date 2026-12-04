@@ -6,12 +6,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
-use avatar_3d::robot::{build_with, BuildOptions, MoodSet, Robot};
+use avatar_3d::model::{BuildOptions, Model, MoodSet};
+use avatar_3d::robot::build_with;
 use avatar_3d_wgpu::plaza::{Footprint, Plaza};
 use avatar_small_robots::{Mood, GENOME_LEN};
 
 use crate::layout::{rest_footprint, LaidOut, LayoutJob, LayoutRequest};
 use crate::memory::Memory;
+use crate::spec::is_small_robot;
 
 /// Where robots are built.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -48,7 +50,7 @@ impl Default for StageOptions {
     }
 }
 
-/// One robot to build.
+/// One creature to build.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct BuildRequest<'a> {
@@ -56,28 +58,38 @@ pub struct BuildRequest<'a> {
     pub key: &'a str,
     /// The build's generation: a number no other build of the stage has.
     pub generation: u64,
+    /// The creature type of the key's latest row, such as
+    /// [`crate::SMALL_ROBOTS`], which picks how it is built.
+    pub avatar_type: &'a str,
+    /// The version of that type the row is drawn at.
+    pub avatar_version: u32,
     /// The genome.
     pub genome: &'a [u8; GENOME_LEN],
     /// The key's latest mood when the build was asked for. Its face set is
-    /// the only one the build rasterizes, and the robot is first drawn
+    /// the only one the build rasterizes, and the creature is first drawn
     /// with it.
     pub mood: Mood,
-    /// The edge in pixels every texture of the robot is rasterized at: a
-    /// power of two from 64 to 512.
+    /// The edge in pixels every texture of the creature is rasterized at:
+    /// a power of two from 64 to 512.
     pub texture_px: u32,
 }
 
-/// One mood's face set to rasterize for a robot already built: the head
-/// face and each stalk eye, as drawn and blinking; or that mood's talking
-/// faces ([`Builder::talking_faces`]).
+/// One mood's face set to rasterize for a creature already built: on a
+/// robot the head face and each stalk eye, as drawn and blinking; or that
+/// mood's talking faces ([`Builder::talking_faces`]).
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct FaceRequest<'a> {
     /// The creature's key.
     pub key: &'a str,
-    /// The generation of the robot the set is for.
+    /// The generation of the creature the set is for.
     pub generation: u64,
-    /// The robot's genome.
+    /// The creature type that creature was built as, which picks how its
+    /// faces are drawn.
+    pub avatar_type: &'a str,
+    /// The version of that type it was built at.
+    pub avatar_version: u32,
+    /// The creature's genome.
     pub genome: &'a [u8; GENOME_LEN],
     /// The mood whose face set to rasterize.
     pub mood: Mood,
@@ -85,52 +97,74 @@ pub struct FaceRequest<'a> {
     pub texture_px: u32,
 }
 
-/// Every layer a robot keeps on the GPU, rasterized again at a new edge:
-/// its marks, its chest drawing and the face sets of some moods.
+/// Every layer a creature keeps on the GPU, rasterized again at a new edge:
+/// its shaded layers (a robot's marks and chest drawing) and the face sets
+/// of some moods.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct LayersRequest<'a> {
     /// The creature's key.
     pub key: &'a str,
-    /// The generation of the robot the layers are for.
+    /// The generation of the creature the layers are for.
     pub generation: u64,
-    /// The robot's genome.
+    /// The creature type that creature was built as, which picks how its
+    /// layers are drawn.
+    pub avatar_type: &'a str,
+    /// The version of that type it was built at.
+    pub avatar_version: u32,
+    /// The creature's genome.
     pub genome: &'a [u8; GENOME_LEN],
-    /// The moods whose face sets to rasterize with the marks and chest.
+    /// The moods whose face sets to rasterize with the shaded layers.
     pub moods: MoodSet,
     /// The new edge in pixels: a power of two from 64 to 512.
     pub texture_px: u32,
 }
 
-/// Builds robots for a stage, and rasterizes their textures again when a
-/// face set or a new edge is needed. [`RobotBuilder`] is the one hosts
+/// Builds creatures for a stage, and rasterizes their textures again when
+/// a face set or a new edge is needed. [`RobotBuilder`] is the one hosts
 /// use; tests put another in front of it to hold or count the work.
+///
+/// Every request names the creature type and version it is for: a build
+/// the key's latest row's, and a face set, talking faces or layers the
+/// ones the creature they land on was built as. The provided methods draw
+/// a small robot's textures and nothing for any other type.
 ///
 /// Every call may block; each runs on a worker thread unless the stage
 /// builds inline. Textures come as `(binding index, pixels)` pairs: the
-/// index into [`Robot::textures`] and `px` × `px` RGBA8 pixels, as
-/// [`avatar_3d::robot::Texture::pixels`] holds them.
+/// index into [`Model::textures`] and `px` × `px` RGBA8 pixels, as
+/// [`avatar_3d::model::Texture::pixels`] holds them.
 pub trait Builder: Send + Sync + 'static {
-    /// Builds one robot, with the textures of [`BuildRequest::mood`] at
+    /// Builds one creature, with the textures of [`BuildRequest::mood`] at
     /// [`BuildRequest::texture_px`].
-    fn build(&self, request: &BuildRequest<'_>) -> Robot;
+    fn build(&self, request: &BuildRequest<'_>) -> Model;
 
-    /// Rasterizes one mood's face set, as [`avatar_3d::robot::face_set`]
-    /// does.
+    /// Rasterizes one mood's face set: for a small robot as
+    /// [`avatar_3d::robot::face_set`] does, and nothing for another type.
     fn face_set(&self, request: &FaceRequest<'_>) -> Vec<(usize, Vec<u8>)> {
+        if !is_small_robot(request.avatar_type, request.avatar_version) {
+            return Vec::new();
+        }
         avatar_3d::robot::face_set(request.genome, request.mood, request.texture_px)
     }
 
-    /// Rasterizes one mood's talking faces, as
-    /// [`avatar_3d::robot::talking_faces`] does: each comes with its talk
-    /// index ([`avatar_3d::robot::talk_index`]) in place of a binding index.
+    /// Rasterizes one mood's talking faces: for a small robot as
+    /// [`avatar_3d::robot::talking_faces`] does, and nothing for another
+    /// type. Each comes with its talk index
+    /// ([`avatar_3d::model::talk_index`]) in place of a binding index.
     fn talking_faces(&self, request: &FaceRequest<'_>) -> Vec<(usize, Vec<u8>)> {
+        if !is_small_robot(request.avatar_type, request.avatar_version) {
+            return Vec::new();
+        }
         avatar_3d::robot::talking_faces(request.genome, request.mood, request.texture_px)
     }
 
-    /// Rasterizes the marks, the chest drawing and the face sets of
-    /// [`LayersRequest::moods`] at a new edge.
+    /// Rasterizes the shaded layers and the face sets of
+    /// [`LayersRequest::moods`] at a new edge: for a small robot its marks,
+    /// chest drawing and those face sets, and nothing for another type.
     fn layers(&self, request: &LayersRequest<'_>) -> Vec<(usize, Vec<u8>)> {
+        if !is_small_robot(request.avatar_type, request.avatar_version) {
+            return Vec::new();
+        }
         let options = BuildOptions::default()
             .with_texture_px(request.texture_px)
             .with_moods(request.moods);
@@ -175,16 +209,28 @@ pub trait Builder: Send + Sync + 'static {
     }
 }
 
-/// Builds each robot from its genome with the face set of its mood drawn at
-/// the edge asked for, and works out its reach box and stage camera on the
-/// same thread, so nothing that reads the stage ever waits for them. Other
-/// face sets and new edges are rasterized from the genome as
-/// [`Builder`]'s provided methods do.
+/// The stage's own builder. It builds each creature by its type and
+/// version, with the face set of its mood drawn at the edge asked for, and
+/// works out its reach box and stage camera on the same thread, so nothing
+/// that reads the stage ever waits for them. Other face sets and new edges
+/// are rasterized from the genome as [`Builder`]'s provided methods do.
+///
+/// It draws the small robots ([`crate::SMALL_ROBOTS`] version
+/// [`crate::SMALL_ROBOTS_VERSION`]). The stage never asks it to build a row
+/// of another type or version, which its row check skips; asked anyway,
+/// the build panics, which the stage contains as a build that made
+/// nothing.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RobotBuilder;
 
 impl Builder for RobotBuilder {
-    fn build(&self, request: &BuildRequest<'_>) -> Robot {
+    fn build(&self, request: &BuildRequest<'_>) -> Model {
+        assert!(
+            is_small_robot(request.avatar_type, request.avatar_version),
+            "the stage builds no {} version {} creature",
+            request.avatar_type,
+            request.avatar_version
+        );
         let options = BuildOptions::default()
             .with_texture_px(request.texture_px)
             .with_moods(MoodSet::NONE.with(request.mood));
@@ -244,9 +290,14 @@ pub struct JobInfo<'a> {
 }
 
 /// Work waiting for a worker.
+/// Work waiting for a worker.
 pub(crate) struct Job {
     pub key: String,
     pub generation: u64,
+    /// The creature type and version the work is for: for a build the
+    /// key's latest row's, for textures those of the creature they land on.
+    pub avatar_type: &'static str,
+    pub avatar_version: u32,
     pub genome: Arc<[u8; GENOME_LEN]>,
     /// The edge the textures are rasterized at.
     pub texture_px: u32,
@@ -269,8 +320,8 @@ impl Job {
 
 /// What a finished job made.
 pub(crate) enum Output {
-    /// Boxed, as a robot is much larger than a set of pixel buffers.
-    Robot(Box<Robot>),
+    /// Boxed, as a model is much larger than a set of pixel buffers.
+    Model(Box<Model>),
     Faces {
         mood: Mood,
         pixels: Vec<(usize, Vec<u8>)>,
@@ -298,7 +349,7 @@ impl Built {
     fn pixel_bytes(&self) -> u64 {
         let sum = |pixels: &[(usize, Vec<u8>)]| pixels.iter().map(|(_, p)| p.len() as u64).sum();
         match &self.output {
-            Output::Robot(robot) => robot
+            Output::Model(robot) => robot
                 .textures
                 .iter()
                 .filter_map(|t| t.pixels.as_ref())
@@ -512,14 +563,17 @@ fn work(
 }
 
 /// Runs one job. A job that panics yields nothing, rather than the panic
-/// taking the thread down: its robot stays unbuilt, or the face set or
+/// taking the thread down: its creature stays unbuilt, or the face set or
 /// new edge it was making never lands and is not asked for again.
 fn run(builder: &dyn Builder, job: &Job) -> Option<Built> {
     let (key, generation, genome, px) = (&job.key, job.generation, &*job.genome, job.texture_px);
+    let (avatar_type, avatar_version) = (job.avatar_type, job.avatar_version);
     let output = panic::catch_unwind(AssertUnwindSafe(|| match job.task {
-        Work::Build { mood } => Some(Output::Robot(Box::new(builder.build(&BuildRequest {
+        Work::Build { mood } => Some(Output::Model(Box::new(builder.build(&BuildRequest {
             key,
             generation,
+            avatar_type,
+            avatar_version,
             genome,
             mood,
             texture_px: px,
@@ -529,6 +583,8 @@ fn run(builder: &dyn Builder, job: &Job) -> Option<Built> {
             pixels: builder.face_set(&FaceRequest {
                 key,
                 generation,
+                avatar_type,
+                avatar_version,
                 genome,
                 mood,
                 texture_px: px,
@@ -538,6 +594,8 @@ fn run(builder: &dyn Builder, job: &Job) -> Option<Built> {
             pixels: builder.layers(&LayersRequest {
                 key,
                 generation,
+                avatar_type,
+                avatar_version,
                 genome,
                 moods,
                 texture_px: px,
@@ -548,6 +606,8 @@ fn run(builder: &dyn Builder, job: &Job) -> Option<Built> {
             pixels: builder.talking_faces(&FaceRequest {
                 key,
                 generation,
+                avatar_type,
+                avatar_version,
                 genome,
                 mood,
                 texture_px: px,

@@ -2,8 +2,9 @@
 //! and the stage camera, which holds the robot through everything it does
 //! from rest in each mood.
 
+use avatar_3d::model::{BuildOptions, Model, Skin, FILL, REACH_SAMPLES_PER_SECOND};
 use avatar_3d::motion::{Actor, LOOP_BLEND, MOOD_BLEND, REACTIONS, STATUS_LOOPS};
-use avatar_3d::robot::{build_with, BuildOptions, Robot, Skin, FILL, REACH_SAMPLES_PER_SECOND};
+use avatar_3d::robot::build_with;
 use avatar_small_robots::MOODS;
 
 use crate::cases;
@@ -44,7 +45,7 @@ fn inverse_rest(m: &M4) -> M4 {
 }
 
 /// Whether bone `j` is `ancestor` or below it.
-fn under(robot: &Robot, mut j: usize, ancestor: usize) -> bool {
+fn under(robot: &Model, mut j: usize, ancestor: usize) -> bool {
     loop {
         if j == ancestor {
             return true;
@@ -58,7 +59,7 @@ fn under(robot: &Robot, mut j: usize, ancestor: usize) -> bool {
 
 /// Model-space joint matrices for a pose that turns `body` a quarter turn
 /// about +z round its joint, carrying every bone below it.
-fn quarter_turn(robot: &Robot) -> (Vec<M4>, V3) {
+fn quarter_turn(robot: &Model) -> (Vec<M4>, V3) {
     let body = robot.bone("body").unwrap();
     let b = robot.bones[body].joint;
     let turn = [
@@ -179,7 +180,7 @@ const PINNED_EYE: V3 = [1.8849265912048008, 3.4131230571087903, 9.78639321055582
 const PINNED_TARGET: V3 = [-0.017355546406308653, 1.2940272057890838, 0.0];
 
 /// Every vertex of a robot in a pose, posed from the exported data alone.
-fn posed_vertices(robot: &Robot, joints: &[M4]) -> Vec<V3> {
+fn posed_vertices(robot: &Model, joints: &[M4]) -> Vec<V3> {
     let skin = |j: usize| mul(&joints[j], &inverse_rest(&robot.bones[j].rest));
     let skins: Vec<M4> = (0..robot.bones.len()).map(skin).collect();
     let mut out = Vec::new();
@@ -203,7 +204,7 @@ fn posed_vertices(robot: &Robot, joints: &[M4]) -> Vec<V3> {
 /// each reaction to its end, each status loop through its fade-in and one
 /// period, each reaction played over each status loop once the loop has
 /// faded in, and the blend to each other mood.
-fn stage_poses(robot: &Robot) -> Vec<Vec<M4>> {
+fn stage_poses(robot: &Model) -> Vec<Vec<M4>> {
     let mut poses = Vec::new();
     let mut sample = |actor: &Actor, end: f64| {
         let steps = (end * REACH_SAMPLES_PER_SECOND).floor() as u32;

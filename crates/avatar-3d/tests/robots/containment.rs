@@ -26,10 +26,11 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Instant;
 
+use avatar_3d::model::camera::{frame_box, Camera};
+use avatar_3d::model::{BuildOptions, Model, Skin, AZIMUTH, ELEVATION};
 use avatar_3d::motion::math::{m_apply, M4};
 use avatar_3d::motion::{Actor, LOOP_BLEND, REACTIONS, STATUS_LOOPS};
-use avatar_3d::robot::camera::{frame_box, Camera};
-use avatar_3d::robot::{build_with, BuildOptions, Robot, Skin, AZIMUTH, ELEVATION};
+use avatar_3d::robot::build_with;
 use avatar_small_robots::{mood_name, Mood, MOODS};
 use avatar_svg::wild::math::{cos, sin};
 
@@ -135,7 +136,7 @@ fn corners(lo: [f64; 3], hi: [f64; 3]) -> [[f64; 3]; 8] {
 /// For each part and each bone it follows, the bone and the corners of
 /// the part's rest bounding box relative to the bone's joint, so that a
 /// pose's bone matrix carries them straight to model space.
-fn carried_boxes(robot: &Robot) -> Vec<(usize, [[f64; 3]; 8])> {
+fn carried_boxes(robot: &Model) -> Vec<(usize, [[f64; 3]; 8])> {
     let mut out = Vec::new();
     for part in &robot.parts {
         let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
@@ -176,7 +177,7 @@ fn carried_boxes(robot: &Robot) -> Vec<(usize, [[f64; 3]; 8])> {
 /// fade-in and two periods; each reaction cut at its peak by the next one
 /// in `REACTIONS` order; and each reaction played over each status loop
 /// once the loop has faded in. The idle layer is on throughout.
-fn motions(robot: &Robot, mood: Mood) -> Vec<(String, Actor<'_>, f64)> {
+fn motions(robot: &Model, mood: Mood) -> Vec<(String, Actor<'_>, f64)> {
     let m = &robot.motion;
     let mut out = Vec::new();
     for r in REACTIONS {
@@ -242,7 +243,7 @@ enum Vertex {
 }
 
 /// Every distinct rest vertex of the robot, ready to pose.
-fn vertices(robot: &Robot) -> Vec<Vertex> {
+fn vertices(robot: &Model) -> Vec<Vertex> {
     let (mut rigid, mut skinned) = (BTreeSet::new(), BTreeSet::new());
     let mut out = Vec::new();
     for part in &robot.parts {
@@ -268,7 +269,7 @@ fn vertices(robot: &Robot) -> Vec<Vertex> {
 }
 
 /// Every vertex in a pose, skinned as [`avatar_3d::robot`] describes.
-fn posed(robot: &Robot, vertices: &[Vertex], bones: &[M4]) -> Vec<[f64; 3]> {
+fn posed(robot: &Model, vertices: &[Vertex], bones: &[M4]) -> Vec<[f64; 3]> {
     vertices
         .iter()
         .map(|v| match v {

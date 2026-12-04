@@ -3,8 +3,8 @@
 //! frames show the key's latest mood; and a face set no frame has drawn or
 //! needed for ten seconds is released.
 
+use avatar_3d::model::{Model, TextureContent};
 use avatar_3d::motion::{Reaction, StatusLoop, REACTIONS};
-use avatar_3d::robot::{Robot, TextureContent};
 use avatar_3d_stage::fake::face_bindings;
 use avatar_3d_stage::{BuildMode, Target, LATE_AFTER, RELEASE_AFTER, SHUT};
 use avatar_small_robots::{Mood, MOODS};
@@ -26,7 +26,7 @@ fn index(mood: Mood) -> usize {
 
 /// Whether every face binding of `mood`, open and blinking, is resident
 /// for the robot `key` draws in the latest frame.
-fn resident(h: &Harness, robot: &Robot, key: &str, mood: Mood) -> bool {
+fn resident(h: &Harness, robot: &Model, key: &str, mood: Mood) -> bool {
     let generation = h.item(key).generation;
     let layers = h
         .fake
@@ -39,7 +39,7 @@ fn resident(h: &Harness, robot: &Robot, key: &str, mood: Mood) -> bool {
 }
 
 /// The number of stalk eyes `robot` has.
-fn stalk_eyes(robot: &Robot) -> usize {
+fn stalk_eyes(robot: &Model) -> usize {
     robot
         .textures
         .iter()
@@ -74,7 +74,7 @@ fn ahead(h: &Harness, dt: f64, n: usize) -> Vec<f64> {
 /// the checks need from one frame to the next.
 struct Watch {
     key: &'static str,
-    robot: Robot,
+    robot: Model,
     /// The drawn mood of the frame before.
     drawn: Mood,
     /// The face the pose asks for, and the stage time of the first frame

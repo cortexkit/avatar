@@ -4,11 +4,12 @@
 //! instant settle holds at once; and forgetting old events changes none
 //! of it.
 
+use avatar_3d::model::{BuildOptions, Model};
 use avatar_3d::motion::{
     pose_bytes, Actor, ActorState, Pose, Reaction, Rest, StatusLoop, ASLEEP_FACE, ASLEEP_LAMP,
     RESTS, WAKE_LIFT,
 };
-use avatar_3d::robot::{build_with, BuildOptions, Robot};
+use avatar_3d::robot::build_with;
 use avatar_small_robots::{mood_name, Mood, MOODS};
 
 use crate::cases;
@@ -16,7 +17,7 @@ use crate::rests;
 use crate::scripts::next_mood;
 
 /// Every corpus robot, untextured.
-fn robots() -> Vec<(String, Robot)> {
+fn robots() -> Vec<(String, Model)> {
     cases::corpus()
         .into_iter()
         .map(|(id, genome)| (id, build_with(&genome, BuildOptions::untextured())))
@@ -54,7 +55,7 @@ const BEFORE: [Before; 5] = [
 const SETTLE_AT: f64 = 2.0;
 
 /// An actor for `robot` in `mood` with `before`'s events.
-fn actor(robot: &Robot, mood: Mood, before: Before) -> Actor<'_> {
+fn actor(robot: &Model, mood: Mood, before: Before) -> Actor<'_> {
     let mut a = Actor::new(robot, mood);
     if matches!(before, Before::Loop | Before::Both) {
         a.set_loop(0.0, Some(StatusLoop::Working));
@@ -336,7 +337,7 @@ enum Call {
     Wake,
 }
 
-fn send(robot: &Robot, state: &mut ActorState, at: f64, call: Call) {
+fn send(robot: &Model, state: &mut ActorState, at: f64, call: Call) {
     match call {
         Call::ToMood(m) => state.set_mood(at, m),
         Call::ToLoop(l) => state.set_loop(at, l),

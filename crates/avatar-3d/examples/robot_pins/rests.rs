@@ -19,8 +19,9 @@
 // The example and the tests each use only part of this module.
 #![allow(dead_code)]
 
+use avatar_3d::model::{BuildOptions, Model};
 use avatar_3d::motion::{Actor, Reaction, Rest, StatusLoop};
-use avatar_3d::robot::{build_with, BuildOptions, Robot};
+use avatar_3d::robot::build_with;
 use avatar_small_robots::{mood_name, Mood, MOODS};
 
 use crate::cases;
@@ -68,7 +69,7 @@ impl RestScript {
     }
 
     /// An actor for `robot` starting in `mood` with the script's events.
-    pub fn actor(self, robot: &Robot, mood: Mood) -> Actor<'_> {
+    pub fn actor(self, robot: &Model, mood: Mood) -> Actor<'_> {
         let mut actor = Actor::new(robot, mood);
         match self {
             RestScript::Settle(rest) => {
@@ -93,7 +94,7 @@ impl RestScript {
     }
 
     /// When a settle script's settle starts: once hello has ended.
-    pub fn settle_start(robot: &Robot) -> f64 {
+    pub fn settle_start(robot: &Model) -> f64 {
         SETTLE_AT.max(HELLO_AT + robot.motion.reaction(Reaction::Hello).duration)
     }
 

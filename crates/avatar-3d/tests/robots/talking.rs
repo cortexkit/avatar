@@ -4,10 +4,11 @@
 
 use std::collections::BTreeMap;
 
-use avatar_3d::robot::{
-    build_with, face_set, talk_index, talk_opening, talk_slot, talking_faces, texture_slots,
-    BuildOptions, TextureContent, TALK_FACES, TALK_OPENINGS,
+use avatar_3d::model::{
+    talk_index, talk_opening, talk_slot, texture_slots, BuildOptions, TextureContent, TALK_FACES,
+    TALK_OPENINGS,
 };
+use avatar_3d::robot::{build_with, face_set, talking_faces};
 use avatar_small_robots::layout::Layout;
 use avatar_small_robots::{decode, MouthKind, Tech, GENOME_LEN, MOODS};
 

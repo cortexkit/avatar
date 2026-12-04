@@ -5,11 +5,9 @@
 //! cargo test -p cortexkit-avatar-3d-wgpu --test render gpu -- --ignored
 //! ```
 
+use avatar_3d::model::{texture_slots, BuildOptions, Model, MoodSet, TextureContent, TEXTURE_PX};
 use avatar_3d::motion::Actor;
-use avatar_3d::robot::{
-    build, build_with, face_set, texture_slots, BuildOptions, MoodSet, Robot, TextureContent,
-    TEXTURE_PX,
-};
+use avatar_3d::robot::{build, build_with, face_set};
 use avatar_3d_wgpu::layers::{layer_bytes, Residency};
 use avatar_3d_wgpu::view::View;
 use avatar_3d_wgpu::{
@@ -131,7 +129,7 @@ const BACKGROUND: Rgb = Rgb {
 };
 
 /// A robot in `mood` at rest, drawn alone at 288 × 288 px.
-fn draw(renderer: &Renderer, view: View, robot: &Robot, gpu: &GpuRobot, mood: Mood) -> Image {
+fn draw(renderer: &Renderer, view: View, robot: &Model, gpu: &GpuRobot, mood: Mood) -> Image {
     let pose = Actor::new(robot, mood).evaluate(0.0);
     ok(
         renderer,
@@ -164,7 +162,7 @@ fn worst(a: &Image, b: &Image) -> u8 {
 }
 
 /// The indices of a robot's textures whose content passes `want`.
-fn textures(robot: &Robot, want: impl Fn(TextureContent) -> bool) -> Vec<usize> {
+fn textures(robot: &Model, want: impl Fn(TextureContent) -> bool) -> Vec<usize> {
     robot
         .textures
         .iter()
@@ -175,7 +173,7 @@ fn textures(robot: &Robot, want: impl Fn(TextureContent) -> bool) -> Vec<usize> 
 }
 
 /// The face and stalk-eye textures of one mood, open and blinking.
-fn face_textures(robot: &Robot, mood: Mood) -> Vec<usize> {
+fn face_textures(robot: &Model, mood: Mood) -> Vec<usize> {
     textures(robot, |c| match c {
         TextureContent::Face { mood: m, .. } | TextureContent::StalkEye { mood: m, .. } => {
             m == mood
@@ -185,7 +183,7 @@ fn face_textures(robot: &Robot, mood: Mood) -> Vec<usize> {
 }
 
 /// The marks and chest textures, which every mood shows.
-fn shared_textures(robot: &Robot) -> Vec<usize> {
+fn shared_textures(robot: &Model) -> Vec<usize> {
     textures(robot, |c| {
         matches!(c, TextureContent::Marks | TextureContent::Chest)
     })
@@ -194,7 +192,7 @@ fn shared_textures(robot: &Robot) -> Vec<usize> {
 /// Every texture resident at its own index, at `px`, and the talking
 /// faces' slots after them not resident: what an upload of a robot whose
 /// textures all have pixels lays out.
-fn own_layers(robot: &Robot, px: u32) -> Residency {
+fn own_layers(robot: &Model, px: u32) -> Residency {
     let own: Vec<usize> = (0..robot.textures.len()).collect();
     Residency::packed(texture_slots(robot), px, &own)
 }
@@ -384,7 +382,7 @@ fn a_128_px_build_of_two_moods_uploads_at_its_edge_with_layers_left_to_fill() {
 /// with `alpha`, or as [`Renderer::render`] reads it back when `None`.
 fn transparent(
     renderer: &Renderer,
-    robot: &Robot,
+    robot: &Model,
     gpu: &GpuRobot,
     shadows: bool,
     alpha: Option<Alpha>,

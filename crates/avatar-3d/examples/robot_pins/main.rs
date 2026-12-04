@@ -27,7 +27,8 @@ mod speech;
 use std::process::ExitCode;
 use std::{env, fs};
 
-use avatar_3d::robot::{build_with, BuildOptions};
+use avatar_3d::model::BuildOptions;
+use avatar_3d::robot::build_with;
 
 fn main() -> ExitCode {
     let mode = env::args().nth(1).unwrap_or_default();

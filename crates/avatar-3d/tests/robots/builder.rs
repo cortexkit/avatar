@@ -1,6 +1,7 @@
 //! The builder returns a robot for every genome it is given.
 
-use avatar_3d::robot::{build_with, BuildOptions, Robot};
+use avatar_3d::model::{BuildOptions, Model};
+use avatar_3d::robot::{build_with, extension};
 
 use crate::cases;
 
@@ -12,13 +13,10 @@ const RANDOM_COUNT: u64 = 1_000;
 
 /// Checks what every robot must have: parts with geometry and finite
 /// values, a bone for every rigid part, weights that sum to one.
-pub fn sound(label: &str, robot: &Robot) {
+pub fn sound(label: &str, robot: &Model) {
     assert!(!robot.parts.is_empty(), "{label}: no parts");
-    assert!(
-        robot.stand_ins.is_empty(),
-        "{label}: stand-ins {:?}",
-        robot.stand_ins
-    );
+    let stand_ins = &extension(robot).stand_ins;
+    assert!(stand_ins.is_empty(), "{label}: stand-ins {stand_ins:?}");
     for part in &robot.parts {
         let m = &part.mesh;
         assert!(
@@ -36,8 +34,8 @@ pub fn sound(label: &str, robot: &Robot) {
             part.name
         );
         match &part.skin {
-            avatar_3d::robot::Skin::Rigid { bone } => assert!(*bone < robot.bones.len()),
-            avatar_3d::robot::Skin::Skinned { joints, weights } => {
+            avatar_3d::model::Skin::Rigid { bone } => assert!(*bone < robot.bones.len()),
+            avatar_3d::model::Skin::Skinned { joints, weights } => {
                 assert_eq!(joints.len(), m.positions.len(), "{label}: {}", part.name);
                 for (j, w) in joints.iter().zip(weights) {
                     assert!(j.iter().all(|j| (*j as usize) < robot.bones.len()));

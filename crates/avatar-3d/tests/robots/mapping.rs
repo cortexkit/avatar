@@ -3,8 +3,9 @@
 
 use std::collections::BTreeSet;
 
+use avatar_3d::model::{BuildOptions, TextureContent, FINISHES};
 use avatar_3d::robot::mapping::{entry, Kind, Texture, MAPPING};
-use avatar_3d::robot::{build_with, BuildOptions, TextureContent, FINISHES};
+use avatar_3d::robot::{build_with, extension};
 use avatar_small_robots::layout::{Layout, CATALOGUES};
 use avatar_small_robots::{decode, Mood};
 
@@ -68,9 +69,10 @@ fn every_entry_holds_on_the_robots_that_show_it() {
         let creature = decode(&genome);
         let layout = Layout::new(&creature);
         let robot = build_with(&genome, BuildOptions::untextured());
+        let ext = extension(&robot);
         let shown: BTreeSet<(&str, &str)> = cases::values(&layout).into_iter().collect();
-        for part in &robot.parts {
-            let e = entry(part.entry.0, part.entry.1)
+        for (part, r) in robot.parts.iter().zip(&ext.parts) {
+            let e = entry(r.entry.0, r.entry.1)
                 .unwrap_or_else(|| panic!("{label}: part {} has no entry", part.name));
             assert!(
                 matches!(e.kind, Kind::Drawable { .. } | Kind::Assembly { .. }),
@@ -79,10 +81,10 @@ fn every_entry_holds_on_the_robots_that_show_it() {
                 e.kind
             );
             assert!(
-                shown.contains(&part.entry),
+                shown.contains(&r.entry),
                 "{label}: part {} realises {:?}, which the robot does not show",
                 part.name,
-                part.entry
+                r.entry
             );
         }
         for &(field, value) in &shown {
@@ -92,7 +94,8 @@ fn every_entry_holds_on_the_robots_that_show_it() {
             let parts: Vec<_> = robot
                 .parts
                 .iter()
-                .filter(|p| p.entry == (field, value))
+                .zip(&ext.parts)
+                .filter(|(_, r)| r.entry == (field, value))
                 .collect();
             match e.kind {
                 Kind::Drawable { .. } => {
@@ -100,15 +103,15 @@ fn every_entry_holds_on_the_robots_that_show_it() {
                         !parts.is_empty(),
                         "{label}: drawable {field}={value} has no part"
                     );
-                    assert!(parts.iter().all(|p| !p.mesh.triangles.is_empty()));
+                    assert!(parts.iter().all(|(p, _)| !p.mesh.triangles.is_empty()));
                 }
                 Kind::Assembly { members } => {
-                    for p in &parts {
+                    for (p, r) in &parts {
                         assert!(
-                            members.contains(&p.role),
+                            members.contains(&r.role),
                             "{label}: {field}={value} has a part {} of role {} outside its members",
                             p.name,
-                            p.role
+                            r.role
                         );
                     }
                     for m in members {
@@ -116,7 +119,8 @@ fn every_entry_holds_on_the_robots_that_show_it() {
                             robot
                                 .parts
                                 .iter()
-                                .any(|p| p.role == *m && !p.mesh.triangles.is_empty()),
+                                .zip(&ext.parts)
+                                .any(|(p, r)| r.role == *m && !p.mesh.triangles.is_empty()),
                             "{label}: {field}={value} lacks its member {m}"
                         );
                     }

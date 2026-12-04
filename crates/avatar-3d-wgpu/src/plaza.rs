@@ -9,9 +9,8 @@
 //! vertices of every textured-front triangle a face texture lies on (the
 //! head's front, and stalk eyes).
 
-use avatar_3d::motion::math::m_apply;
+use avatar_3d::model::{Model, NO_FACE};
 use avatar_3d::motion::Pose;
-use avatar_3d::robot::{Robot, Skin};
 
 use crate::frame;
 use crate::view::{framing, View};
@@ -47,30 +46,17 @@ pub struct Footprint {
     pub hi: [f64; 3],
 }
 
-/// A robot's footprint in a pose.
-pub fn footprint(robot: &Robot, pose: &Pose) -> Footprint {
+/// A model's footprint in a pose.
+pub fn footprint(robot: &Model, pose: &Pose) -> Footprint {
     let skins = frame::skin_matrices(robot, pose);
     let mut vertices = Vec::new();
     let mut face = Vec::new();
-    for (index, part) in robot.parts.iter().enumerate() {
+    for part in &robot.parts {
         let start = vertices.len();
         for (i, v) in part.mesh.positions.iter().enumerate() {
-            vertices.push(match &part.skin {
-                Skin::Rigid { bone } => m_apply(&skins[*bone], *v),
-                Skin::Skinned { joints, weights } => {
-                    let mut p = [0.0; 3];
-                    for (j, w) in joints[i].iter().zip(&weights[i]) {
-                        let q = m_apply(&skins[*j as usize], *v);
-                        for k in 0..3 {
-                            p[k] += w * q[k];
-                        }
-                    }
-                    p
-                }
-                _ => *v,
-            });
+            vertices.push(part.skin.pose(i, *v, &skins));
         }
-        if frame::face_slot(robot, index) > 0 {
+        if part.face_slot != NO_FACE {
             for (t, tri) in part.mesh.triangles.iter().enumerate() {
                 if part.mesh.textured_front[t] {
                     face.extend(tri.iter().map(|v| vertices[start + *v as usize]));

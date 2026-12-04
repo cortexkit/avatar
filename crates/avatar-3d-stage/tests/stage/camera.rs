@@ -1,10 +1,10 @@
 //! The stage camera and what a frame publishes on screen: orbit and zoom,
 //! their clamps and framing; taps and anchors in view points.
 
+use avatar_3d::model::camera::{frame_box, AZIMUTH, ELEVATION, FILL};
+use avatar_3d::model::{Model, Skin};
 use avatar_3d::motion::math::m_apply;
 use avatar_3d::motion::{ActorState, Reaction};
-use avatar_3d::robot::camera::{frame_box, AZIMUTH, ELEVATION, FILL};
-use avatar_3d::robot::{Robot, Skin};
 use avatar_3d_stage::{
     BuildMode, Event, InvalidArgument, StageView, Target, View, ANCHOR_NAMES, MAX_PITCH, MAX_ZOOM,
     MIN_PITCH, MIN_ZOOM,
@@ -15,7 +15,7 @@ use avatar_small_robots::Mood;
 use crate::support::{genome, harness, robot, spec, warm_reach, Harness};
 
 /// The robot of `seed`, with its reach box worked out.
-fn reaching(seed: u32) -> Robot {
+fn reaching(seed: u32) -> Model {
     warm_reach(&genome(seed));
     robot(&genome(seed))
 }
@@ -114,7 +114,7 @@ fn a_non_finite_orbit_or_zoom_is_refused_and_changes_nothing() {
 /// device coordinates, moved by each bone the part follows in `pose` and
 /// seen through `view`; `None` for a corner behind the camera.
 fn part_corners(
-    robot: &Robot,
+    robot: &Model,
     pose: &avatar_3d::motion::Pose,
     view: &View,
 ) -> Vec<Option<[f64; 2]>> {

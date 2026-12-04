@@ -1,11 +1,11 @@
 //! The stage camera: a three-quarter view from slightly right of and above
-//! the robot, framing it whole through everything it does.
+//! the creature, framing it whole through everything it does.
 //!
-//! A robot works out the box it reaches ([`super::Robot::reach`]) and its
+//! A model works out the box it reaches ([`super::Model::reach`]) and its
 //! camera when first asked, and [`frame_box`] frames that box from any yaw
 //! and pitch, on any frame shape and at any zoom; from [`AZIMUTH`] and
-//! [`ELEVATION`] on a square frame, unzoomed, it gives the robot's own
-//! camera ([`super::Robot::camera`]).
+//! [`ELEVATION`] on a square frame, unzoomed, it gives the model's own
+//! camera ([`super::Model::camera`]).
 
 use std::collections::HashSet;
 use std::f64::consts::PI;
@@ -13,7 +13,7 @@ use std::f64::consts::PI;
 use avatar_small_robots::MOODS;
 use avatar_svg::wild::math;
 
-use super::{Robot, Skin};
+use super::{Model, Skin};
 use crate::motion::math::{m_apply, M4};
 use crate::motion::{Actor, Pose, LOOP_BLEND, MOOD_BLEND, REACTIONS, STATUS_LOOPS};
 
@@ -27,12 +27,12 @@ pub const FOV_Y: f64 = 20.0;
 /// The frame's height in pixels; the frame is square.
 pub const FRAME_PX: u32 = 288;
 /// How far from the frame's centre, as a share of the half frame, the box
-/// the robot reaches ([`super::Robot::reach`]) may reach. The rest of the
+/// the creature reaches ([`super::Model::reach`]) may reach. The rest of the
 /// frame is margin for what that box does not sample: the idle layer,
 /// poses between samples, and one reaction cutting another short.
 pub const FILL: f64 = 0.9;
 /// How often the poses that bound the stage are sampled
-/// ([`super::Robot::reach`]). Thirty a second keeps the first call to
+/// ([`super::Model::reach`]). Thirty a second keeps the first call to
 /// `reach` short; the robot tests check, 120 times a second, that no posed
 /// vertex of 33 test robots leaves the frame through every mood, reaction
 /// and status loop with the idle layer on, which is what the margin outside
@@ -103,29 +103,29 @@ impl Bounds {
     }
 }
 
-/// The box holding every vertex of the robot at rest and in each pose
+/// The box holding every vertex of the model at rest and in each pose
 /// sampled [`REACH_SAMPLES_PER_SECOND`] times a second through every
 /// motion that starts from rest in a mood, with the idle layer off: in
 /// each mood, its posture, every reaction from its start to its end, every
 /// status loop through its fade-in and one whole period, every reaction
 /// played over every status loop once the loop has faded in, and the blend
 /// to each other mood.
-fn reach(robot: &Robot) -> Bounds {
-    let points = Points::new(robot);
+fn reach(model: &Model) -> Bounds {
+    let points = Points::new(model);
     let mut bounds = Bounds::empty();
-    for p in robot.parts.iter().flat_map(|p| p.mesh.positions.iter()) {
+    for p in model.parts.iter().flat_map(|p| p.mesh.positions.iter()) {
         bounds.hold(*p);
     }
     let mut sample = |actor: &Actor<'_>, end: f64| {
         let steps = (end * REACH_SAMPLES_PER_SECOND).floor() as u32;
         for k in 0..=steps {
             let pose = actor.evaluate(f64::from(k) / REACH_SAMPLES_PER_SECOND);
-            points.hold(robot, &pose, &mut bounds);
+            points.hold(model, &pose, &mut bounds);
         }
     };
-    let motion = &robot.motion;
+    let motion = &model.motion;
     for mood in MOODS {
-        let still = || Actor::new(robot, mood).without_idle();
+        let still = || Actor::new(model, mood).without_idle();
         sample(&still(), 0.0);
         for reaction in REACTIONS {
             let mut actor = still();
@@ -152,7 +152,7 @@ fn reach(robot: &Robot) -> Bounds {
     bounds
 }
 
-/// A robot's rest vertices, ready to pose many times: the vertices of the
+/// A model's rest vertices, ready to pose many times: the vertices of the
 /// rigid parts gathered by bone, each relative to its bone's joint and
 /// without repeats, and each skinned vertex once. Meshes repeat a position
 /// wherever they split a vertex at a crease or seam; dropping the repeats
@@ -223,15 +223,15 @@ impl Extent {
 }
 
 impl Points {
-    fn new(robot: &Robot) -> Self {
+    fn new(model: &Model) -> Self {
         let mut rigid: Vec<(usize, Vec<[f64; 3]>)> = Vec::new();
         let mut skinned: Vec<([u32; 4], Vec<Weighted>)> = Vec::new();
         let mut seen = HashSet::new();
         let mut kept = HashSet::new();
-        for part in &robot.parts {
+        for part in &model.parts {
             match &part.skin {
                 Skin::Rigid { bone } => {
-                    let j = robot.bones[*bone].joint;
+                    let j = model.bones[*bone].joint;
                     let at = rigid.iter().position(|g| g.0 == *bone).unwrap_or_else(|| {
                         rigid.push((*bone, Vec::new()));
                         rigid.len() - 1
@@ -277,7 +277,7 @@ impl Points {
                     {
                         continue;
                     }
-                    let j = robot.bones[bone].joint;
+                    let j = model.bones[bone].joint;
                     let offsets: Vec<[f64; 3]> = vertices
                         .iter()
                         .map(|(_, v)| [v[0] - j[0], v[1] - j[1], v[2] - j[2]])
@@ -306,7 +306,7 @@ impl Points {
     /// carried by their bones, might reach past `bounds`; elsewhere none of
     /// them can grow it, so the result is the same as carrying every
     /// vertex.
-    fn hold(&self, robot: &Robot, pose: &Pose, bounds: &mut Bounds) {
+    fn hold(&self, model: &Model, pose: &Pose, bounds: &mut Bounds) {
         for g in &self.rigid {
             let m = &pose.bones[g.bone];
             if !g.extent.inside(m, bounds) {
@@ -316,7 +316,7 @@ impl Points {
             }
         }
         let carry = |bone: usize, v: [f64; 3]| {
-            let j = robot.bones[bone].joint;
+            let j = model.bones[bone].joint;
             m_apply(&pose.bones[bone], [v[0] - j[0], v[1] - j[1], v[2] - j[2]])
         };
         for b in &self.skinned {
@@ -343,10 +343,10 @@ impl Points {
     }
 }
 
-/// A robot's reach box and its stage camera: [`frame_box`] of that box
+/// A model's reach box and its stage camera: [`frame_box`] of that box
 /// from [`AZIMUTH`] and [`ELEVATION`] on a square frame, unzoomed.
-pub(super) fn stage(robot: &Robot) -> (Bounds, Camera) {
-    let reach = reach(robot);
+pub(super) fn stage(model: &Model) -> (Bounds, Camera) {
+    let reach = reach(model);
     let camera = frame_box(reach.lo, reach.hi, AZIMUTH, ELEVATION, 1.0, 1.0);
     (reach, camera)
 }
@@ -365,9 +365,9 @@ pub(super) fn stage(robot: &Robot) -> (Bounds, Camera) {
 /// eye from the target. Last, it multiplies the distance by `zoom`. The
 /// camera's up is +y and its frame height [`FRAME_PX`].
 ///
-/// A robot's [`camera`](super::Robot::camera) is
+/// A model's [`camera`](super::Model::camera) is
 /// `frame_box(reach.lo, reach.hi, AZIMUTH, ELEVATION, 1.0, 1.0)` of its
-/// [`reach`](super::Robot::reach), bit for bit.
+/// [`reach`](super::Model::reach), bit for bit.
 ///
 /// # Panics
 ///

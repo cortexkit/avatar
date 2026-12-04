@@ -14,8 +14,9 @@
 // The example and the tests each use only part of this module.
 #![allow(dead_code)]
 
+use avatar_3d::model::{BuildOptions, Model};
 use avatar_3d::motion::{Actor, Reaction, Rest, SPEECH_HUSH};
-use avatar_3d::robot::{build_with, BuildOptions, Robot};
+use avatar_3d::robot::build_with;
 use avatar_small_robots::{mood_name, Mood};
 
 use crate::cases;
@@ -48,7 +49,7 @@ pub fn hushed_at() -> f64 {
 }
 
 /// An actor for `robot` starting in `mood` with the script's events.
-pub fn actor(robot: &Robot, mood: Mood) -> Actor<'_> {
+pub fn actor(robot: &Model, mood: Mood) -> Actor<'_> {
     let mut actor = Actor::new(robot, mood);
     for (i, level) in LEVELS.iter().enumerate() {
         actor.speak(SPEAK_FROM + 0.1 * i as f64, *level);

@@ -1,0 +1,144 @@
+//! Materials: a 2D colour with a 3D finish (how the surface shines), and
+//! whether it gives light of its own.
+
+use avatar_small_robots::Rgb;
+
+/// How a surface shines under the shading model the renderer implements:
+/// a wrapped key light, a fill, darkening at grazing angles and a
+/// highlight. A builder takes one of the named presets ([`Finish::new`]),
+/// whose `gloss` moves the shine within the preset's range, or sets every
+/// value itself ([`Finish::from_values`]); a renderer reads only the
+/// numbers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Finish {
+    /// The finish's name: one of [`FINISHES`] for a preset, or the label a
+    /// builder gave its own values.
+    pub name: &'static str,
+    /// Strength of the highlight.
+    pub specular: f64,
+    /// Sharpness of the highlight (a Phong exponent).
+    pub shininess: f64,
+    /// How much grazing angles darken toward the dark tone.
+    pub edge: f64,
+    /// How much the highlight takes the base colour (0 white, 1 tinted).
+    pub metal: f64,
+    /// How far the shadow side moves toward the colour's own dark tone.
+    pub dark: f64,
+}
+
+/// The preset finishes' names: enamel paint, soft vinyl, metal, rubber,
+/// ink, glass and glowing lamps.
+pub const FINISHES: [&str; 7] = ["paint", "vinyl", "metal", "rubber", "ink", "glass", "glow"];
+
+fn lerp(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
+}
+
+impl Finish {
+    /// The preset finish named `name` at `gloss`, or `None` for an unknown
+    /// name. These are the small robots' finishes.
+    pub fn new(name: &str, gloss: f64) -> Option<Self> {
+        let f = Self::from_values;
+        Some(match name {
+            "paint" => f(
+                "paint",
+                lerp(0.25, 0.42, gloss),
+                lerp(48.0, 76.0, gloss),
+                0.3,
+                0.0,
+                0.5,
+            ),
+            "vinyl" => f(
+                "vinyl",
+                lerp(0.12, 0.2, gloss),
+                lerp(28.0, 40.0, gloss),
+                0.3,
+                0.0,
+                0.45,
+            ),
+            "metal" => f(
+                "metal",
+                lerp(0.35, 0.55, gloss),
+                lerp(44.0, 70.0, gloss),
+                0.42,
+                0.55,
+                0.6,
+            ),
+            "rubber" => f("rubber", 0.05, 14.0, 0.35, 0.0, 0.5),
+            "ink" => f("ink", 0.08, 20.0, 0.1, 0.0, 0.3),
+            "glass" => f("glass", 0.7, 90.0, 0.15, 0.0, 0.3),
+            "glow" => f("glow", 0.35, 60.0, 0.05, 0.0, 0.0),
+            _ => return None,
+        })
+    }
+
+    /// A finish with exactly these values, labelled `name`: highlight
+    /// strength `specular` and sharpness `shininess`, grazing darkening
+    /// `edge`, highlight tint `metal` and shadow depth `dark`, as the
+    /// fields of the same names document them.
+    pub fn from_values(
+        name: &'static str,
+        specular: f64,
+        shininess: f64,
+        edge: f64,
+        metal: f64,
+        dark: f64,
+    ) -> Self {
+        Self {
+            name,
+            specular,
+            shininess,
+            edge,
+            metal,
+            dark,
+        }
+    }
+}
+
+/// What makes a material give light of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Emission {
+    /// Lit only by the scene.
+    None,
+    /// A small robot's status light: its colour comes from entry `light`
+    /// of the robot's status table
+    /// ([`crate::robot::StatusTable`], in [`crate::model::Model::robot`]),
+    /// and the pose's glow scales its strength.
+    Status {
+        /// Index into [`crate::robot::StatusTable::lights`].
+        light: usize,
+    },
+    /// A jet's flame: the pose's thrust scales its strength.
+    Thrust,
+}
+
+/// A material: a 2D colour with a finish.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Material {
+    /// Which palette colour or light it is, such as `paint`, `metal` or
+    /// `bulb`.
+    pub name: &'static str,
+    /// The sRGB base colour, exactly the 2D colour. A status light's base
+    /// is its colour in the neutral mood; its table entry gives the rest.
+    pub base: Rgb,
+    /// How it shines.
+    pub finish: Finish,
+    /// Whether and how it glows.
+    pub emission: Emission,
+}
+
+impl Material {
+    /// A material of colour `base` with `finish`, named `name`, giving
+    /// `emission`.
+    pub fn new(name: &'static str, base: Rgb, finish: Finish, emission: Emission) -> Self {
+        Self {
+            name,
+            base,
+            finish,
+            emission,
+        }
+    }
+}

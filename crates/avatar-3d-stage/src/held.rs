@@ -9,8 +9,8 @@
 
 use std::collections::VecDeque;
 
+use avatar_3d::model::Model;
 use avatar_3d::motion::{ActorState, Reaction, Rest, StatusLoop, ASLEEP_FACE};
-use avatar_3d::robot::Robot;
 use avatar_small_robots::Mood;
 
 use crate::faces::HOLD_AT_MOST;
@@ -37,7 +37,7 @@ impl FaceCommand {
     /// The face set the command needs on `robot` driven by `actor`: the
     /// new mood's for a mood change, the reaction's face for a reaction
     /// that shows one, the face an instant settle rests with, else none.
-    pub fn needs(&self, robot: &Robot, actor: &ActorState) -> Option<Mood> {
+    pub fn needs(&self, robot: &Model, actor: &ActorState) -> Option<Mood> {
         match *self {
             Self::SetState { mood, .. } => {
                 let current = actor
@@ -58,7 +58,7 @@ impl FaceCommand {
 
     /// Gives the command to the actor at `t`. A `set_state` or `play`
     /// wakes a resting actor first.
-    pub fn apply(&self, robot: &Robot, actor: &mut ActorState, t: f64) {
+    pub fn apply(&self, robot: &Model, actor: &mut ActorState, t: f64) {
         match *self {
             Self::SetState { mood, status_loop } => {
                 actor.wake(t);

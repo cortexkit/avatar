@@ -2,8 +2,9 @@
 //! report: face sets released after ten seconds unused, and the layer edge
 //! following the size a robot is drawn at.
 
+use avatar_3d::model::{BuildOptions, MoodSet};
 use avatar_3d::motion::{Actor, Reaction};
-use avatar_3d::robot::{build_with, BuildOptions, MoodSet};
+use avatar_3d::robot::build_with;
 use avatar_3d_stage::{Alpha, Background, Stage, StageView, WgpuRenderer};
 use avatar_3d_wgpu::layers::layer_bytes;
 use avatar_small_robots::{Mood, GENOME_LEN};

@@ -2,8 +2,8 @@
 //! index, which robots they show, the colour behind them, and where the
 //! plaza's robots stand.
 
+use avatar_3d::model::Model;
 use avatar_3d::motion::Actor;
-use avatar_3d::robot::Robot;
 use avatar_3d_wgpu::plaza::{self, Footprint, Plaza};
 use avatar_small_robots::{Mood, Rgb, GENOME_LEN};
 
@@ -41,7 +41,7 @@ pub fn genome(seed: u64, index: u64) -> Box<[u8; GENOME_LEN]> {
 /// from each robot's footprint in its neutral rest pose without idle, with
 /// those footprints. A placement that breaks the plaza's rules is reported
 /// and used all the same.
-pub fn place_plaza<'r>(robots: impl IntoIterator<Item = &'r Robot>) -> (Vec<Footprint>, Plaza) {
+pub fn place_plaza<'r>(robots: impl IntoIterator<Item = &'r Model>) -> (Vec<Footprint>, Plaza) {
     let prints: Vec<Footprint> = robots
         .into_iter()
         .map(|robot| {

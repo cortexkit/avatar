@@ -4,8 +4,8 @@
 //! Matrices are column-major, right-handed, looking down −z in view space,
 //! with wgpu's clip depth from 0 at the near plane to 1 at the far plane.
 
+use avatar_3d::model::Camera;
 use avatar_3d::motion::math::{cos, sin};
-use avatar_3d::robot::Camera;
 
 /// A perspective camera in model units.
 #[derive(Clone, Copy, Debug, PartialEq)]

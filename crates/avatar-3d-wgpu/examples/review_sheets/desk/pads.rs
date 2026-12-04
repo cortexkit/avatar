@@ -20,9 +20,9 @@
 //! The trunk is taken as each of its parts' bounding boxes, which errs on
 //! the side of keeping the pads away.
 
+use avatar_3d::model::Model;
 use avatar_3d::motion::math::{add, distance, length, lerp3, normalize, V3};
 use avatar_3d::motion::Pose;
-use avatar_3d::robot::Robot;
 
 use super::station::posed_some;
 use super::typing::Rig;
@@ -139,7 +139,7 @@ impl PadSize {
 
 /// The search's view of the robot and the station.
 pub struct Search<'a> {
-    pub robot: &'a Robot,
+    pub robot: &'a Model,
     pub rig: &'a Rig,
     /// The working posture the hands type in.
     pub pose: &'a Pose,

@@ -33,12 +33,13 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use avatar_3d::mesh::{capsule, extrude, Axis, Extrusion, Mesh, Outline};
+use avatar_3d::model::{Emission, Finish, Material, Model, Part, Skin};
 use avatar_3d::motion::math::{
     compose, cos, distance, hash_unit, m_apply, m_mul, q_from_axis_angle, q_from_unit_vectors,
     q_rotate, sin, smooth, DEG, V3,
 };
 use avatar_3d::motion::Pose;
-use avatar_3d::robot::{Emission, Finish, Material, Part, Robot, Skin};
+use avatar_3d::robot::extension;
 use avatar_3d_wgpu::frame;
 use avatar_small_robots::Rgb;
 
@@ -175,7 +176,7 @@ struct Screen {
 /// A robot's workstation.
 pub struct Station {
     /// The station as a robot, for the renderer.
-    pub robot: Robot,
+    pub robot: Model,
     /// Each arm's place on the keys, or `None` where it has none; in the
     /// rig's arm order.
     pub homes: Vec<Option<Home>>,
@@ -278,7 +279,7 @@ fn merged(meshes: Vec<Mesh>) -> Mesh {
 }
 
 /// Every part's vertices where the pose puts them.
-pub fn posed_parts(robot: &Robot, pose: &Pose) -> Vec<Vec<V3>> {
+pub fn posed_parts(robot: &Model, pose: &Pose) -> Vec<Vec<V3>> {
     let skins = frame::skin_matrices(robot, pose);
     (0..robot.parts.len())
         .map(|i| posed_part(robot, &skins, i))
@@ -286,7 +287,7 @@ pub fn posed_parts(robot: &Robot, pose: &Pose) -> Vec<Vec<V3>> {
 }
 
 /// The vertices of some of the parts, where the pose puts them.
-pub fn posed_some(robot: &Robot, pose: &Pose, parts: &[usize]) -> Vec<V3> {
+pub fn posed_some(robot: &Model, pose: &Pose, parts: &[usize]) -> Vec<V3> {
     let skins = frame::skin_matrices(robot, pose);
     parts
         .iter()
@@ -295,7 +296,7 @@ pub fn posed_some(robot: &Robot, pose: &Pose, parts: &[usize]) -> Vec<V3> {
 }
 
 /// Part `index`'s vertices carried by the bones' skin matrices `skins`.
-fn posed_part(robot: &Robot, skins: &[[f64; 16]], index: usize) -> Vec<V3> {
+fn posed_part(robot: &Model, skins: &[[f64; 16]], index: usize) -> Vec<V3> {
     let part = &robot.parts[index];
     part.mesh
         .positions
@@ -321,20 +322,21 @@ fn posed_part(robot: &Robot, skins: &[[f64; 16]], index: usize) -> Vec<V3> {
 /// Builds the station's parts, materials and bones into a copy of the
 /// robot.
 struct Kit<'r> {
-    robot: Robot,
-    template: &'r Part,
+    robot: Model,
     template_material: &'r Material,
 }
 
 impl<'r> Kit<'r> {
-    fn new(robot: &'r Robot) -> Self {
+    fn new(robot: &'r Model) -> Self {
         let mut copy = robot.clone();
         copy.parts.clear();
         copy.materials.clear();
         copy.textures.clear();
         copy.anchors.clear();
         copy.grounded.clear();
-        copy.gear.hover = false;
+        // The station is no robot: it has no gear and casts the shadow of
+        // something standing on the floor.
+        copy.robot = None;
         let mut root = robot.bones[0].clone();
         root.name = "root".to_owned();
         root.parent = None;
@@ -343,7 +345,6 @@ impl<'r> Kit<'r> {
         copy.bones = vec![root];
         Self {
             robot: copy,
-            template: &robot.parts[0],
             template_material: &robot.materials[0],
         }
     }
@@ -378,15 +379,9 @@ impl<'r> Kit<'r> {
     }
 
     fn part(&mut self, name: &str, material: usize, mesh: Mesh, bone: usize) {
-        let mut p = self.template.clone();
-        p.name = format!("station.{name}");
-        p.entry = ("station", "station");
-        p.role = "station";
-        p.class = "";
-        p.material = material;
-        p.mesh = mesh;
-        p.skin = Skin::Rigid { bone };
-        self.robot.parts.push(p);
+        let name = format!("station.{name}");
+        let part = Part::new(name, material, mesh, Skin::Rigid { bone });
+        self.robot.parts.push(part);
     }
 }
 
@@ -413,7 +408,7 @@ impl Station {
     /// comes to the hands: a pad under each hand, or one tray under both
     /// (see the `pads` module). Only a robot no pad fits types by radio, on
     /// a keyboard on the desk.
-    pub fn fit(robot: &Robot, rig: &Rig, postures: &Postures<'_>) -> Self {
+    pub fn fit(robot: &Model, rig: &Rig, postures: &Postures<'_>) -> Self {
         let pose = postures.typing;
         let height = robot.motion.height;
         let gap = 0.015 * height;
@@ -452,7 +447,7 @@ impl Station {
                 .fold(0.0, f64::max)
         };
         let face = frame::anchor(robot, pose, "face").expect("every robot has a face anchor");
-        let kind = if robot.gear.hover || ROLLING.contains(&robot.gear.kind) {
+        let kind = if extension(robot).gear.hover || ROLLING.contains(&extension(robot).gear.kind) {
             Kind::Stand
         } else {
             Kind::Desk

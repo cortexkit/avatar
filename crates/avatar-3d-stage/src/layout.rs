@@ -14,8 +14,8 @@
 
 use std::sync::Arc;
 
+use avatar_3d::model::Model;
 use avatar_3d::motion::Actor;
-use avatar_3d::robot::Robot;
 use avatar_3d_wgpu::plaza::{self, Footprint, Plaza};
 use avatar_3d_wgpu::view::View;
 use avatar_small_robots::Mood;
@@ -26,7 +26,7 @@ pub const LAYOUT_INTERVAL: f64 = 0.5;
 
 /// A robot's footprint as the plaza lays it out: in its neutral rest pose,
 /// without the idle layer.
-pub fn rest_footprint(robot: &Robot) -> Footprint {
+pub fn rest_footprint(robot: &Model) -> Footprint {
     let pose = Actor::new(robot, Mood::Neutral)
         .without_idle()
         .evaluate(0.0);
@@ -69,7 +69,7 @@ pub(crate) struct LayoutJob {
     /// The robots to place, in cast order.
     pub robots: Vec<(String, u64)>,
     /// The same robots as built.
-    pub bodies: Vec<Arc<Robot>>,
+    pub bodies: Vec<Arc<Model>>,
 }
 
 /// A finished layout job.
@@ -150,7 +150,7 @@ impl Layouts {
         t: f64,
         width_px: u32,
         height_px: u32,
-        eligible: Vec<(String, u64, Arc<Robot>)>,
+        eligible: Vec<(String, u64, Arc<Model>)>,
     ) -> Option<LayoutJob> {
         if self.running.is_some()
             || eligible.is_empty()

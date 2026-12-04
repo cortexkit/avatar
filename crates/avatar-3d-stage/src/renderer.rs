@@ -9,8 +9,8 @@
 use std::fmt;
 use std::time::Duration;
 
+use avatar_3d::model::Model;
 use avatar_3d::motion::Pose;
-use avatar_3d::robot::Robot;
 use avatar_3d_wgpu::view::View;
 use avatar_small_robots::Mood;
 
@@ -80,11 +80,11 @@ pub struct Image {
 /// A change to which of a robot's texture layers the GPU holds, made at the
 /// start of a frame through [`Renderer::set_layers`].
 ///
-/// Every texture binding of [`Robot::textures`] keeps its place whatever is
+/// Every texture binding of [`Model::textures`] keeps its place whatever is
 /// resident: a resident binding is drawn from its layer, and a binding not
 /// resident is never drawn, because the stage draws only the face sets it
 /// keeps resident. The robot's talking-face slots follow its textures
-/// ([`avatar_3d::robot::texture_slots`]): the stage makes them resident with
+/// ([`avatar_3d::model::texture_slots`]): the stage makes them resident with
 /// the talking faces of one mood, and they are indices past the textures in
 /// `resident` and `fresh`.
 #[derive(Debug)]
@@ -100,7 +100,7 @@ pub struct LayerChange {
     /// The pixels of each binding that needs them, in binding order: every
     /// binding resident after the change and not before, or, when the edge
     /// changes, every resident binding. Each is `edge` × `edge` RGBA8, as
-    /// [`avatar_3d::robot::Texture::pixels`] holds them. A binding resident
+    /// [`avatar_3d::model::Texture::pixels`] holds them. A binding resident
     /// before and after at the same edge keeps the layer it has on the GPU.
     /// The renderer takes the pixels and keeps no copy once uploaded.
     pub fresh: Vec<(usize, Vec<u8>)>,
@@ -115,7 +115,7 @@ pub struct DrawItem<'a, G> {
     /// The build of the key this robot is.
     pub generation: u64,
     /// The robot as built.
-    pub robot: &'a Robot,
+    pub robot: &'a Model,
     /// The same robot as [`Renderer::upload`] returned it.
     pub gpu: &'a G,
     /// Its pose this frame, as drawn: `face` is the robot's drawn mood,
@@ -171,7 +171,7 @@ pub struct Frame<'a, G> {
 /// [`Renderer::read_back`] as the target is.
 pub trait Renderer: Send + 'static {
     /// A robot's resources on the GPU.
-    type Robot: Send + 'static;
+    type Model: Send + 'static;
 
     /// Where the renderer's frames go.
     fn target(&self) -> Target;
@@ -197,21 +197,21 @@ pub trait Renderer: Send + 'static {
         &mut self,
         key: &str,
         generation: u64,
-        robot: &mut Robot,
-    ) -> Result<Self::Robot, Failure>;
+        robot: &mut Model,
+    ) -> Result<Self::Model, Failure>;
 
     /// Changes which of a robot's texture layers are resident, and their
     /// edge, without waiting for the GPU: the layers drawn by frames
     /// already submitted stay until those frames are done. Called at the
     /// start of a frame, before the frame is drawn.
-    fn set_layers(&mut self, robot: &mut Self::Robot, change: LayerChange) -> Result<(), Failure>;
+    fn set_layers(&mut self, robot: &mut Self::Model, change: LayerChange) -> Result<(), Failure>;
 
     /// Gives back a robot no later frame draws. Its resources are freed
     /// once the GPU has finished the frames already submitted with it.
-    fn retire(&mut self, robot: Self::Robot);
+    fn retire(&mut self, robot: Self::Model);
 
     /// Draws a frame and submits it to the GPU.
-    fn submit(&mut self, frame: &Frame<'_, Self::Robot>) -> Result<(), Failure>;
+    fn submit(&mut self, frame: &Frame<'_, Self::Model>) -> Result<(), Failure>;
 
     /// Presents the submitted frame on the surface.
     fn present(&mut self) -> Result<(), Failure>;

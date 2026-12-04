@@ -1,115 +1,10 @@
-//! Materials: the 2D colours with 3D finishes (how each surface shines),
-//! and the status
-//! colour table.
+//! The robots' materials: the 2D colours with the preset finishes, and the
+//! status colour table.
 
 use avatar_small_robots::layout::{MoodLayout, PaletteLayout, Status};
 use avatar_small_robots::Rgb;
 
-/// How a surface shines under the shading model the renderer implements:
-/// a wrapped key light, a fill, darkening at grazing angles and a
-/// highlight. `gloss` (a
-/// depth trait) moves the shine within each finish's range.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[non_exhaustive]
-pub struct Finish {
-    /// The finish's name, one of [`FINISHES`].
-    pub name: &'static str,
-    /// Strength of the highlight.
-    pub specular: f64,
-    /// Sharpness of the highlight (a Phong exponent).
-    pub shininess: f64,
-    /// How much grazing angles darken toward the dark tone.
-    pub edge: f64,
-    /// How much the highlight takes the base colour (0 white, 1 tinted).
-    pub metal: f64,
-    /// How far the shadow side moves toward the colour's own dark tone.
-    pub dark: f64,
-}
-
-/// The finish names: enamel paint, soft vinyl, metal, rubber, ink, glass and
-/// glowing lamps.
-pub const FINISHES: [&str; 7] = ["paint", "vinyl", "metal", "rubber", "ink", "glass", "glow"];
-
-fn lerp(a: f64, b: f64, t: f64) -> f64 {
-    a + (b - a) * t
-}
-
-impl Finish {
-    /// The finish named `name` at `gloss`, or `None` for an unknown name.
-    pub fn new(name: &str, gloss: f64) -> Option<Self> {
-        let f = |name, specular, shininess, edge, metal, dark| Self {
-            name,
-            specular,
-            shininess,
-            edge,
-            metal,
-            dark,
-        };
-        Some(match name {
-            "paint" => f(
-                "paint",
-                lerp(0.25, 0.42, gloss),
-                lerp(48.0, 76.0, gloss),
-                0.3,
-                0.0,
-                0.5,
-            ),
-            "vinyl" => f(
-                "vinyl",
-                lerp(0.12, 0.2, gloss),
-                lerp(28.0, 40.0, gloss),
-                0.3,
-                0.0,
-                0.45,
-            ),
-            "metal" => f(
-                "metal",
-                lerp(0.35, 0.55, gloss),
-                lerp(44.0, 70.0, gloss),
-                0.42,
-                0.55,
-                0.6,
-            ),
-            "rubber" => f("rubber", 0.05, 14.0, 0.35, 0.0, 0.5),
-            "ink" => f("ink", 0.08, 20.0, 0.1, 0.0, 0.3),
-            "glass" => f("glass", 0.7, 90.0, 0.15, 0.0, 0.3),
-            "glow" => f("glow", 0.35, 60.0, 0.05, 0.0, 0.0),
-            _ => return None,
-        })
-    }
-}
-
-/// What makes a material give light of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Emission {
-    /// Lit only by the scene.
-    None,
-    /// A status light: its colour comes from [`StatusTable`] entry `light`,
-    /// and the pose's glow scales its strength.
-    Status {
-        /// Index into [`StatusTable::lights`].
-        light: usize,
-    },
-    /// A jet's flame: the pose's thrust scales its strength.
-    Thrust,
-}
-
-/// A material: a 2D colour with a finish.
-#[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
-pub struct Material {
-    /// Which palette colour or light it is, such as `paint`, `metal` or
-    /// `bulb`.
-    pub name: &'static str,
-    /// The sRGB base colour, exactly the 2D colour. A status light's base
-    /// is its colour in the neutral mood; its table entry gives the rest.
-    pub base: Rgb,
-    /// How it shines.
-    pub finish: Finish,
-    /// Whether and how it glows.
-    pub emission: Emission,
-}
+use crate::model::{Emission, Finish, Material};
 
 /// Which 2D rule a status light's colour follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,7 +29,7 @@ pub enum LightKind {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct StatusLight {
-    /// Index into [`super::Robot::materials`].
+    /// Index into [`crate::model::Model::materials`].
     pub material: usize,
     /// The 2D rule it follows.
     pub kind: LightKind,

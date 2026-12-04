@@ -55,8 +55,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use avatar_3d::model::Model;
 use avatar_3d::motion::{Actor, Pose, REACTIONS};
-use avatar_3d::robot::{build, Robot};
+use avatar_3d::robot::build;
 use avatar_3d_wgpu::plaza::Plaza;
 use avatar_3d_wgpu::view::View;
 use avatar_3d_wgpu::{Background, GpuRobot, Image, Item, Renderer, Scene};
@@ -74,7 +75,7 @@ const FRAME: u32 = 288;
 struct Built {
     seed: u64,
     index: u64,
-    robot: Robot,
+    robot: Model,
     gpu: GpuRobot,
 }
 

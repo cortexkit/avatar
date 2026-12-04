@@ -55,12 +55,21 @@ pub enum SkipReason {
     DuplicateKey,
 }
 
-/// An accepted row. Only one type and version are accepted, so the genome
-/// alone tells two accepted specs of one key apart.
+/// An accepted row: its key, its type and version, which pick the builder
+/// that draws it, and its genome.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Accepted {
     pub key: String,
+    /// One of the types the stage draws: [`SMALL_ROBOTS`].
+    pub avatar_type: &'static str,
+    pub avatar_version: u32,
     pub genome: Arc<[u8; GENOME_LEN]>,
+}
+
+/// Whether a row of `avatar_type` at `avatar_version` is a small robot the
+/// stage draws.
+pub(crate) fn is_small_robot(avatar_type: &str, avatar_version: u32) -> bool {
+    avatar_type == SMALL_ROBOTS && avatar_version == SMALL_ROBOTS_VERSION
 }
 
 /// A checked batch: the new cast in batch order, and every skipped row with
@@ -107,6 +116,10 @@ pub(crate) fn check(specs: &[CreatureSpec]) -> Cast {
                 .expect("the length was checked");
             cast.rows.push(Accepted {
                 key: spec.key.clone(),
+                // The one type the check accepts, kept as the stage's own
+                // name for it.
+                avatar_type: SMALL_ROBOTS,
+                avatar_version: spec.avatar_version,
                 genome,
             });
         }
@@ -189,5 +202,18 @@ mod tests {
         let cast = check(&[robot("c", 3), robot("a", 1), robot("b", 2)]);
         assert_eq!(keys(&cast), [("c", 3), ("a", 1), ("b", 2)]);
         assert!(cast.skipped.is_empty());
+    }
+
+    #[test]
+    fn an_accepted_row_keeps_its_type_and_version() {
+        let cast = check(&[robot("a", 1)]);
+        let row = &cast.rows[0];
+        assert_eq!(
+            (row.avatar_type, row.avatar_version),
+            (SMALL_ROBOTS, SMALL_ROBOTS_VERSION)
+        );
+        assert!(is_small_robot(row.avatar_type, row.avatar_version));
+        assert!(!is_small_robot("creature.wild", SMALL_ROBOTS_VERSION));
+        assert!(!is_small_robot(SMALL_ROBOTS, SMALL_ROBOTS_VERSION + 1));
     }
 }

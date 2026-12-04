@@ -233,7 +233,7 @@ pub(super) fn build(b: &mut Builder) -> Vec<usize> {
                         solids::transform(frame, &Affine::translate(centre)),
                     );
                 } else {
-                    let n = b.parts.iter().filter(|p| p.role == "wheel").count();
+                    let n = b.robot_parts.iter().filter(|p| p.role == "wheel").count();
                     let bone = b.bone(format!("wheel.{n}"), Some(root), centre);
                     // Each road wheel stands proud of both belt faces, with a
                     // domed hub on each side, as the 2D draws wheels in the

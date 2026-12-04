@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use arc_swap::ArcSwap;
+use avatar_3d::model::{talk_binding, Model};
 use avatar_3d::motion::{loudness, ActorState, Pose, Reaction, Rest, StatusLoop, ASLEEP_FACE};
-use avatar_3d::robot::{talk_binding, Robot};
 use avatar_3d_wgpu::view::View;
 use avatar_small_robots::{Mood, GENOME_LEN};
 use crossbeam_queue::SegQueue;
@@ -25,7 +25,7 @@ use crate::layout::Layouts;
 use crate::memory::Memory;
 use crate::renderer::{DrawItem, Failure, Frame, Image, Renderer, Target};
 use crate::screen::{Drawn, HitShape, Projection, Screen};
-use crate::spec::Cast;
+use crate::spec::{Accepted, Cast};
 use crate::stats::{FrameStats, Window};
 use crate::{RenderStatus, StageView};
 
@@ -120,6 +120,10 @@ impl Shared {
 
 /// One key of the cast.
 struct Creature<G> {
+    /// The type and version of the key's latest accepted spec, which its
+    /// next build is made as.
+    avatar_type: &'static str,
+    avatar_version: u32,
     /// The genome of the key's latest accepted spec.
     genome: Arc<[u8; GENOME_LEN]>,
     /// The latest mood and status loop asked for, which a robot that
@@ -156,10 +160,13 @@ impl<G> Creature<G> {
         }
     }
 
-    /// A key first listed, whose first build is rasterized at `edge`.
-    fn new(genome: Arc<[u8; GENOME_LEN]>, edge: u32) -> Self {
+    /// A key first listed as `row`, whose first build is rasterized at
+    /// `edge`.
+    fn new(row: Accepted, edge: u32) -> Self {
         Self {
-            genome,
+            avatar_type: row.avatar_type,
+            avatar_version: row.avatar_version,
+            genome: row.genome,
             mood: Mood::Neutral,
             status_loop: None,
             rest: None,
@@ -194,9 +201,12 @@ impl<G> Creature<G> {
 /// A robot uploaded for a key.
 struct Body<G> {
     generation: u64,
-    robot: Arc<Robot>,
-    /// The genome it was built from, which its other face sets and new
-    /// edges are rasterized from.
+    robot: Arc<Model>,
+    /// The type and version it was built as, and the genome it was built
+    /// from: its other face sets and new edges are rasterized from these,
+    /// whatever the key's latest spec is.
+    avatar_type: &'static str,
+    avatar_version: u32,
     genome: Arc<[u8; GENOME_LEN]>,
     /// Its parts as a tap sees them.
     shape: Arc<HitShape>,
@@ -216,6 +226,8 @@ impl<G> Body<G> {
             builds.request(Job {
                 key: key.to_owned(),
                 generation: self.generation,
+                avatar_type: self.avatar_type,
+                avatar_version: self.avatar_version,
                 genome: Arc::clone(&self.genome),
                 texture_px,
                 task,
@@ -249,7 +261,7 @@ impl<G> Shown<G> {
 }
 
 /// Gives a robot back to the renderer and cancels its queued work.
-fn retire<R: Renderer>(renderer: &mut R, body: Body<R::Robot>) {
+fn retire<R: Renderer>(renderer: &mut R, body: Body<R::Model>) {
     body.faces.cancel.store(true, Ordering::Release);
     renderer.retire(body.gpu);
 }
@@ -259,7 +271,7 @@ fn retire<R: Renderer>(renderer: &mut R, body: Body<R::Robot>) {
 /// level opens the mouth only once `faces` holds the drawn mood's talking
 /// faces; until then the mouth is the face set's own, and only the head
 /// and the lights, already in the pose, move with the speech.
-fn as_drawn(robot: &Robot, mut pose: Pose, drawn: Mood, faces: &Faces) -> Pose {
+fn as_drawn(robot: &Model, mut pose: Pose, drawn: Mood, faces: &Faces) -> Pose {
     let lights = robot.motion.mood(drawn);
     pose.face = drawn;
     pose.status = lights.status;
@@ -311,7 +323,7 @@ pub(crate) struct Core<R: Renderer> {
     next_generation: u64,
     /// The cast's keys in the order the host listed them.
     order: Vec<String>,
-    creatures: HashMap<String, Creature<R::Robot>>,
+    creatures: HashMap<String, Creature<R::Model>>,
     /// Scene commands taken from the queue, waiting for a drawn frame.
     pending: VecDeque<SceneCommand>,
     cpu: Window,
@@ -471,7 +483,7 @@ impl<R: Renderer> Core<R> {
             self.clock.rest();
         }
 
-        let bodies: Vec<&Body<R::Robot>> = drawn
+        let bodies: Vec<&Body<R::Model>> = drawn
             .iter()
             .map(|key| {
                 &self.creatures[key]
@@ -506,7 +518,7 @@ impl<R: Renderer> Core<R> {
             }
             None => Screen::default(),
         });
-        let items: Vec<DrawItem<'_, R::Robot>> = drawn
+        let items: Vec<DrawItem<'_, R::Model>> = drawn
             .iter()
             .zip(&bodies)
             .zip(poses.iter().zip(&offsets))
@@ -811,11 +823,17 @@ impl<R: Renderer> Core<R> {
         }
         self.order.clear();
         for row in cast.rows {
-            match self.creatures.get_mut(&row.key) {
+            let key = row.key.clone();
+            match self.creatures.get_mut(&key) {
                 Some(creature) => {
-                    if creature.genome != row.genome {
+                    let same = creature.avatar_type == row.avatar_type
+                        && creature.avatar_version == row.avatar_version
+                        && creature.genome == row.genome;
+                    if !same {
                         // The shown robot stays until the new build can
                         // take over; a build of an older spec never does.
+                        creature.avatar_type = row.avatar_type;
+                        creature.avatar_version = row.avatar_version;
                         creature.genome = row.genome;
                         creature.cancel_build();
                         if let Some(landed) = creature.landed.take() {
@@ -828,11 +846,10 @@ impl<R: Renderer> Core<R> {
                     // robots were last aimed at, the size it is likely to
                     // be drawn at.
                     let edge = self.plaza_edge.unwrap_or(FIRST_EDGE);
-                    self.creatures
-                        .insert(row.key.clone(), Creature::new(row.genome, edge));
+                    self.creatures.insert(key.clone(), Creature::new(row, edge));
                 }
             }
-            self.order.push(row.key);
+            self.order.push(key);
         }
     }
 
@@ -855,6 +872,8 @@ impl<R: Renderer> Core<R> {
             self.builds.request(Job {
                 key: key.clone(),
                 generation,
+                avatar_type: creature.avatar_type,
+                avatar_version: creature.avatar_version,
                 genome: Arc::clone(&creature.genome),
                 texture_px: creature.edge,
                 task: Work::Build {
@@ -874,7 +893,7 @@ impl<R: Renderer> Core<R> {
                 continue;
             };
             let mut robot = match built.output {
-                Output::Robot(robot) => *robot,
+                Output::Model(robot) => *robot,
                 Output::Faces { mood, pixels } => {
                     if let Some(body) = creature.body(built.generation) {
                         body.faces.land_faces(mood, built.texture_px, pixels);
@@ -910,6 +929,8 @@ impl<R: Renderer> Core<R> {
                         generation: built.generation,
                         shape: HitShape::of(&robot),
                         robot: Arc::new(robot),
+                        avatar_type: creature.avatar_type,
+                        avatar_version: creature.avatar_version,
                         genome: Arc::clone(&creature.genome),
                         gpu,
                         faces,
@@ -1153,7 +1174,7 @@ impl<R: Renderer> Core<R> {
     /// The robots eligible for the plaza, in cast order: each key's shown
     /// robot, and its newly built robot once the face set of the key's
     /// latest mood is drawable.
-    fn eligible(&self) -> Vec<(String, u64, Arc<Robot>)> {
+    fn eligible(&self) -> Vec<(String, u64, Arc<Model>)> {
         let mut out = Vec::new();
         for key in &self.order {
             let creature = &self.creatures[key];
@@ -1351,7 +1372,8 @@ impl<R: Renderer> Core<R> {
 
 #[cfg(test)]
 mod tests {
-    use avatar_3d::robot::{build_with, BuildOptions, TextureContent};
+    use avatar_3d::model::{BuildOptions, TextureContent};
+    use avatar_3d::robot::build_with;
 
     use super::*;
     use crate::build::{BuildMode, BuildRequest, Builder, FaceRequest, StageOptions};
@@ -1362,7 +1384,7 @@ mod tests {
     /// textures a build or a face set would rasterize.
     struct StandIn;
 
-    fn stand_in(robot: &Robot, mood: Mood, px: u32, marks: bool) -> Vec<(usize, Vec<u8>)> {
+    fn stand_in(robot: &Model, mood: Mood, px: u32, marks: bool) -> Vec<(usize, Vec<u8>)> {
         robot
             .textures
             .iter()
@@ -1378,7 +1400,7 @@ mod tests {
     }
 
     impl Builder for StandIn {
-        fn build(&self, request: &BuildRequest<'_>) -> Robot {
+        fn build(&self, request: &BuildRequest<'_>) -> Model {
             let mut robot = build_with(request.genome, BuildOptions::untextured());
             let px = request.texture_px;
             for (i, pixels) in stand_in(&robot, request.mood, px, true) {

@@ -1,11 +1,11 @@
-//! Motion: an actor turns a robot, the events it is given (each with its
+//! Motion: an actor turns a model, the events it is given (each with its
 //! start time) and a time into a pose.
 //!
 //! A pose has these outputs:
 //!
 //! - model-space bone matrices, joint to model, in bone order: a rigid part
 //!   follows `M_b · R_b⁻¹`, a skinned vertex `Σ w_j M_j R_j⁻¹` (see
-//!   [`crate::robot`]);
+//!   [`crate::model`]);
 //! - the face set: the mood whose face and stalk-eye textures show;
 //! - blink, 0 to 1: the blinking textures show when it is at least 0.5,
 //!   on the face and the stalk eyes together, and the face set changes only
@@ -100,7 +100,7 @@ pub struct Pose {
     /// The smoothed level of the voice the robot speaks with, 0 to 1
     /// ([`speech`]): 0 for a robot not talking. The head and the glow
     /// already move with it; a renderer shows the talking face whose
-    /// opening is nearest it ([`crate::robot::talk_opening`]).
+    /// opening is nearest it ([`crate::model::talk_opening`]).
     pub speech: f64,
 }
 

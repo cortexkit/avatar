@@ -11,8 +11,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use avatar_3d::model::{Model, TextureContent};
 use avatar_3d::motion::Pose;
-use avatar_3d::robot::{Robot, TextureContent};
 use avatar_3d_wgpu::view::View;
 use avatar_small_robots::Mood;
 
@@ -249,7 +249,7 @@ fn layer_len(edge: u32) -> usize {
 
 /// The bindings of `robot`'s head face and stalk eyes in `mood`, blinking
 /// or not, in binding order.
-pub fn face_bindings(robot: &Robot, mood: Mood, blinking: bool) -> Vec<usize> {
+pub fn face_bindings(robot: &Model, mood: Mood, blinking: bool) -> Vec<usize> {
     robot
         .textures
         .iter()
@@ -320,7 +320,7 @@ impl FakeRenderer {
 }
 
 impl Renderer for FakeRenderer {
-    type Robot = FakeRobot;
+    type Model = FakeRobot;
 
     fn target(&self) -> Target {
         self.target
@@ -356,7 +356,7 @@ impl Renderer for FakeRenderer {
         &mut self,
         key: &str,
         generation: u64,
-        robot: &mut Robot,
+        robot: &mut Model,
     ) -> Result<FakeRobot, Failure> {
         let mut log = self.shared.log();
         log.fault(Step::Upload)?;

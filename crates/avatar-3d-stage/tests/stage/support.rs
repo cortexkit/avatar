@@ -5,8 +5,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use avatar_3d::model::{texture_slots, BuildOptions, Model, MoodSet, TextureContent};
 use avatar_3d::motion::{ActorState, Pose};
-use avatar_3d::robot::{build_with, texture_slots, BuildOptions, MoodSet, Robot, TextureContent};
+use avatar_3d::robot::build_with;
 use avatar_3d_stage::fake::{FakeControl, FakeFrame, FakeItem, FakeRenderer};
 use avatar_3d_stage::{
     BuildMode, BuildRequest, Builder, CreatureSpec, Event, FaceRequest, Footprint, JobInfo,
@@ -50,12 +51,12 @@ pub fn spec(key: &str, seed: u32) -> CreatureSpec {
 }
 
 /// The untextured robot a genome builds, built once per genome.
-pub fn robot(genome: &[u8]) -> Robot {
+pub fn robot(genome: &[u8]) -> Model {
     (*cached(genome)).clone()
 }
 
-fn cached(genome: &[u8]) -> Arc<Robot> {
-    static CACHE: OnceLock<Mutex<HashMap<Vec<u8>, Arc<Robot>>>> = OnceLock::new();
+fn cached(genome: &[u8]) -> Arc<Model> {
+    static CACHE: OnceLock<Mutex<HashMap<Vec<u8>, Arc<Model>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     let lock = || cache.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(robot) = lock().get(genome) {
@@ -84,7 +85,7 @@ pub fn binding_mood(content: TextureContent) -> Option<Mood> {
 /// Stand-in pixels, `px` × `px` RGBA8 of zeros, for each binding of
 /// `robot` that is a mark, a chest, or a head face or stalk eye of one of
 /// `moods`.
-pub fn stand_in_pixels(robot: &Robot, moods: MoodSet, px: u32) -> Vec<(usize, Vec<u8>)> {
+pub fn stand_in_pixels(robot: &Model, moods: MoodSet, px: u32) -> Vec<(usize, Vec<u8>)> {
     robot
         .textures
         .iter()
@@ -97,7 +98,7 @@ pub fn stand_in_pixels(robot: &Robot, moods: MoodSet, px: u32) -> Vec<(usize, Ve
 /// The robot a genome builds with stand-in pixels at `px` for its marks,
 /// its chest and the face sets (head face and stalk eyes) of `moods`, as a
 /// build rasterizing those moods at that edge has.
-pub fn textured(genome: &[u8], moods: MoodSet, px: u32) -> Robot {
+pub fn textured(genome: &[u8], moods: MoodSet, px: u32) -> Model {
     let mut robot = robot(genome);
     let pixels = stand_in_pixels(&robot, moods, px);
     for texture in &mut robot.textures {
@@ -131,6 +132,8 @@ pub fn fresh_pose(
 pub struct BuildCall {
     pub key: String,
     pub generation: u64,
+    /// The creature type and version the request named.
+    pub kind: (String, u32),
     pub tag: [u8; 8],
     pub mood: Mood,
     pub px: u32,
@@ -154,6 +157,8 @@ pub enum TextureWork {
 pub struct TextureCall {
     pub key: String,
     pub generation: u64,
+    /// The creature type and version the request named.
+    pub kind: (String, u32),
     pub work: TextureWork,
     pub px: u32,
     /// Whether its pixels wait in the stage's queue, or were taken.
@@ -294,12 +299,13 @@ impl BuilderState {
 }
 
 impl Builder for TestBuilder {
-    fn build(&self, request: &BuildRequest<'_>) -> Robot {
+    fn build(&self, request: &BuildRequest<'_>) -> Model {
         {
             let mut state = self.lock();
             state.calls.push(BuildCall {
                 key: request.key.to_owned(),
                 generation: request.generation,
+                kind: (request.avatar_type.to_owned(), request.avatar_version),
                 tag: tag(request.genome),
                 mood: request.mood,
                 px: request.texture_px,
@@ -357,6 +363,7 @@ impl Builder for TestBuilder {
         self.texture_work(
             request.key,
             request.generation,
+            (request.avatar_type, request.avatar_version),
             work,
             request.texture_px,
             || {
@@ -374,6 +381,7 @@ impl Builder for TestBuilder {
         self.texture_work(
             request.key,
             request.generation,
+            (request.avatar_type, request.avatar_version),
             work,
             request.texture_px,
             || stand_in_pixels(&robot(request.genome), request.moods, request.texture_px),
@@ -386,6 +394,7 @@ impl Builder for TestBuilder {
         self.texture_work(
             request.key,
             request.generation,
+            (request.avatar_type, request.avatar_version),
             work,
             request.texture_px,
             || {
@@ -609,6 +618,7 @@ impl TestBuilder {
         &self,
         key: &str,
         generation: u64,
+        kind: (&str, u32),
         work: TextureWork,
         px: u32,
         make: impl FnOnce() -> Vec<(usize, Vec<u8>)>,
@@ -618,6 +628,7 @@ impl TestBuilder {
             state.texture_calls.push(TextureCall {
                 key: key.to_owned(),
                 generation,
+                kind: (kind.0.to_owned(), kind.1),
                 work,
                 px,
                 finished: false,

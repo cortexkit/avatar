@@ -3,8 +3,8 @@
 //! a level above silence wakes a settled robot; a settle waits until the
 //! speech has been quiet; and a robot that never speaks asks for nothing.
 
+use avatar_3d::model::{talk_slot, texture_slots};
 use avatar_3d::motion::{Rest, SPEECH_HUSH};
-use avatar_3d::robot::{talk_slot, texture_slots};
 use avatar_3d_stage::{BuildMode, Event, Target};
 use avatar_small_robots::Mood;
 

@@ -1,9 +1,10 @@
 //! Textures and their bindings, from the exported data alone.
 
-use avatar_3d::robot::{
-    build, build_with, face_set, BuildOptions, MoodSet, Robot, TextureBinding, TextureContent,
-    TextureSurface, TEXTURE_BYTES, TEXTURE_PX,
+use avatar_3d::model::{
+    BuildOptions, Model, MoodSet, TextureBinding, TextureContent, TextureSurface, TEXTURE_BYTES,
+    TEXTURE_PX,
 };
+use avatar_3d::robot::{build, build_with, face_set};
 use avatar_small_robots::layout::{Layout, LAYER_MARGIN};
 use avatar_small_robots::{decode, Mood, MOODS};
 
@@ -116,7 +117,7 @@ fn face_and_marks_bindings_map_their_canvases_by_hand() {
     assert_eq!(uv(&marks, [0.07, -46.73]), None);
 }
 
-fn count(robot: &Robot, marks: bool) -> usize {
+fn count(robot: &Model, marks: bool) -> usize {
     robot
         .textures
         .iter()
@@ -192,7 +193,7 @@ fn built_textures_hold_their_pixels() {
     }
     let untextured = build_with(&corpus("wild-port-0031"), BuildOptions::untextured());
     assert!(untextured.textures.iter().all(|t| t.pixels.is_none()));
-    let bindings = |r: &Robot| r.textures.iter().map(|t| t.binding).collect::<Vec<_>>();
+    let bindings = |r: &Model| r.textures.iter().map(|t| t.binding).collect::<Vec<_>>();
     assert_eq!(bindings(&robot), bindings(&untextured));
 }
 
@@ -270,7 +271,7 @@ fn face_mood(content: TextureContent) -> Option<Mood> {
 }
 
 /// The indices of a robot's textures that belong to one mood's face set.
-fn set_indices(robot: &Robot, mood: Mood) -> Vec<usize> {
+fn set_indices(robot: &Model, mood: Mood) -> Vec<usize> {
     (0..robot.textures.len())
         .filter(|i| face_mood(robot.textures[*i].binding.content) == Some(mood))
         .collect()
@@ -358,7 +359,7 @@ fn a_build_with_some_moods_keeps_every_binding_and_draws_only_their_faces() {
     ] {
         let robot = build_with(&genome, options);
         let untextured = build_with(&genome, BuildOptions::untextured());
-        let bindings = |r: &Robot| r.textures.iter().map(|t| t.binding).collect::<Vec<_>>();
+        let bindings = |r: &Model| r.textures.iter().map(|t| t.binding).collect::<Vec<_>>();
         assert_eq!(bindings(&robot), bindings(&untextured), "{label}");
         let (mut drawn_faces, mut undrawn_faces) = (0, 0);
         for t in &robot.textures {
