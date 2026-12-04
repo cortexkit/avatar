@@ -114,7 +114,7 @@ fn per_row_refusals_return_ok_and_arrive_as_skipped_events() {
     // type, never a malformed row.
     unknown_type.genome.truncate(100);
     let mut unknown_version = Row::robot("c", 3);
-    unknown_version.version = 2;
+    unknown_version.version = 3;
     let mut short = Row::robot("d", 4);
     short.genome.pop();
     let mut empty = Row::robot("e", 5);
