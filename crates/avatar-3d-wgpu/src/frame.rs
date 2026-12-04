@@ -5,7 +5,9 @@
 //! The renderer uploads these as they are, so every choice a frame makes
 //! can be checked here without a GPU.
 
-use avatar_3d::model::{talk_opening, talk_slot, Emission, Model, TextureContent};
+use avatar_3d::model::{
+    talk_opening, talk_slot, Emission, Material, Model, TextureContent, STEP_LINE,
+};
 use avatar_3d::motion::math::{m_apply, m_mul, M4};
 use avatar_3d::motion::Pose;
 use avatar_3d::robot::LightKind;
@@ -180,6 +182,27 @@ pub fn material_lanes(robot: &Model, material: usize, pose: &Pose) -> [f64; 12] 
     ]
 }
 
+/// The number of values [`pixel_lanes`] gives for one material.
+pub const PIXEL_LANES: usize = 28;
+
+/// A material's colours under the pixel finish as the renderer uploads
+/// them, in the order the shader reads them: each direction's linear
+/// colour and a 0, in the order of [`avatar_3d::mesh::Direction::ALL`],
+/// then the outline's linear colour and the step lines' width in voxels,
+/// [`STEP_LINE`]. All zeros for a material without per-direction colours.
+/// They do not change with the pose: the pixel finish has no lighting or
+/// glow.
+pub fn pixel_lanes(material: &Material) -> [f64; PIXEL_LANES] {
+    let mut out = [0.0; PIXEL_LANES];
+    if let Some(set) = &material.directions {
+        for (k, colour) in set.colours.iter().chain([&set.outline]).enumerate() {
+            out[4 * k..4 * k + 3].copy_from_slice(&linear(*colour));
+        }
+        out[PIXEL_LANES - 1] = STEP_LINE;
+    }
+    out
+}
+
 /// An anchor's position in a pose, in model space: a bone's anchor follows
 /// its bone, `M_b · R_b⁻¹ · (joint + offset)`, and `ground` stays at its
 /// offset whatever the root does.
@@ -284,6 +307,31 @@ mod tests {
         assert_eq!(lanes[4..7], dark_ratio(base, 0.4));
         assert_eq!(lanes[..3], linear(base));
         assert_eq!(lanes[3], 0.0);
+    }
+
+    /// A material's pixel-finish colours reach the renderer as each
+    /// direction's linear colour in the order of the directions, then the
+    /// outline's with the step lines' width; a material without them gives
+    /// zeros.
+    #[test]
+    fn the_pixel_colours_are_uploaded_in_direction_order() {
+        use avatar_3d::mesh::Direction;
+        use avatar_3d::model::{DirectionColours, Material};
+
+        let rgb = |r, g, b| Rgb { r, g, b };
+        let (front, surface, outline) = (rgb(250, 10, 10), rgb(40, 160, 90), rgb(20, 30, 25));
+        let set = DirectionColours::stepped(front, surface, outline);
+        let finish = Finish::new("vinyl", 0.0).expect("a preset");
+        let plain = Material::new("body", front, finish, Emission::None);
+        assert_eq!(pixel_lanes(&plain), [0.0; PIXEL_LANES]);
+        let lanes = pixel_lanes(&plain.with_directions(set));
+        for (k, d) in Direction::ALL.into_iter().enumerate() {
+            assert_eq!(lanes[4 * k..4 * k + 3], linear(set.colour(d)), "{d:?}");
+            assert_eq!(lanes[4 * k + 3], 0.0);
+        }
+        assert_eq!(lanes[..3], linear(front));
+        assert_eq!(lanes[24..27], linear(outline));
+        assert_eq!(lanes[27], STEP_LINE);
     }
 
     #[test]

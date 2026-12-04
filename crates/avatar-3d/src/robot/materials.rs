@@ -88,12 +88,12 @@ impl<'a> Materials<'a> {
         if let Some(i) = self.list.iter().position(|m| m.name == name) {
             return i;
         }
-        self.list.push(Material {
+        self.list.push(Material::new(
             name,
             base,
-            finish: Finish::new(finish, self.gloss).expect("finish names come from FINISHES"),
+            Finish::new(finish, self.gloss).expect("finish names come from FINISHES"),
             emission,
-        });
+        ));
         self.list.len() - 1
     }
 

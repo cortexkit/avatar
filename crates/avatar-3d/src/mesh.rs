@@ -22,6 +22,10 @@
 //! front cap and nothing of the bevel or sides; on every other solid it marks
 //! each triangle whose outward face normal has z > 0.
 //!
+//! A mesh of flat, axis-aligned quads may also carry the pixel finish's
+//! per-vertex data ([`Mesh::pixel_finish`], [`QuadCorner`]). No solid this
+//! module builds carries it.
+//!
 //! Each solid's documentation states whether it is closed or which boundary
 //! loops it leaves open. No triangle has an area below [`AREA_EPSILON`]: an
 //! input that would need one is rejected.
@@ -38,6 +42,7 @@ mod extrude;
 mod inflate;
 mod mirror;
 mod outline;
+mod quad;
 mod region;
 mod revolve;
 mod spine;
@@ -49,6 +54,7 @@ pub use extrude::{extrude, Extrusion};
 pub use inflate::{inflate, DepthScale, Inflation, Solid};
 pub use mirror::mirror_pair;
 pub use outline::Outline;
+pub use quad::{Direction, QuadCorner};
 pub use region::Region;
 pub use revolve::{capsule, cylinder, dome, lathe, sphere, torus};
 pub use spine::{spine_tube, SpineTube, ROOT_DOME, TIP_LENGTH, TIP_POINT};
@@ -86,13 +92,21 @@ pub struct Mesh {
     pub triangles: Vec<[u32; 3]>,
     /// Whether each triangle belongs to the textured front surface.
     pub textured_front: Vec<bool>,
+    /// The pixel finish's data, one entry per vertex, on a mesh of flat
+    /// quads that a renderer draws with the pixel finish; `None` on every
+    /// other mesh.
+    pub pixel_finish: Option<Vec<QuadCorner>>,
 }
 
 impl Mesh {
     /// The mesh's canonical bytes for hashing: positions, normals and
     /// projection coordinates as f64 little-endian with -0.0 written as +0.0,
     /// then the triangle indices and one textured-front flag per triangle as
-    /// u32 little-endian. A non-finite value is an error.
+    /// u32 little-endian. A mesh with the pixel finish's data then gives, for
+    /// each vertex, its direction's index in [`Direction::ALL`], its `at`,
+    /// its `extent` and its steps as bits ([`QuadCorner::step_bits`]), each a
+    /// u32 little-endian; a mesh without it adds nothing. A non-finite value
+    /// is an error.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, MeshError> {
         let mut out = Vec::new();
         for value in self
@@ -113,6 +127,20 @@ impl Mesh {
         }
         for front in &self.textured_front {
             out.extend_from_slice(&u32::from(*front).to_le_bytes());
+        }
+        for corner in self.pixel_finish.iter().flatten() {
+            let [u, v] = corner.at;
+            let [w, h] = corner.extent;
+            for value in [
+                corner.direction.index() as u32,
+                u,
+                v,
+                w,
+                h,
+                corner.step_bits(),
+            ] {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
         }
         Ok(out)
     }
@@ -297,6 +325,7 @@ impl Builder {
             normals,
             triangles: self.triangles,
             textured_front,
+            pixel_finish: None,
         })
     }
 }

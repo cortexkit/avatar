@@ -21,6 +21,16 @@
 // out as that direction's share of the rest normal falls from 0.42 to
 // 0.12: the rest normal's z for the face and for a layer drawn on the
 // front, and its -z for a layer drawn on the back.
+//
+// A part a builder draws with the pixel finish is not lit at all. Each
+// face takes its material's flat colour for the direction it faced at
+// rest, whatever the pose turns it to; its textures are read
+// nearest-neighbour, so texels keep their square edges; and a line in the
+// outline colour, a set width in voxels, runs along each of its quad's
+// edges that the builder marks as a step between faces of different
+// directions. Each vertex carries its distance in voxels from its quad's
+// four edges, so the interpolated distances say how far a fragment lies
+// from each edge.
 
 // Lights in view space, fixed to the camera: the key from above right in
 // front, the fill from the left.
@@ -36,6 +46,13 @@ const FLAG_TEXTURED_FRONT: u32 = 1u;
 const FLAG_FACING_FRONT: u32 = 2u;
 // The vertex's shaded layer is drawn on the back, projected along -z.
 const FLAG_BACK_LAYER: u32 = 4u;
+// The vertex is drawn with the pixel finish. Its flags then hold its rest
+// direction's index (front, top, right, left, back, underside) in three
+// bits from DIRECTION_SHIFT, and in four bits from STEPS_SHIFT which of
+// its quad's edges are steps, in the order of its edge distances.
+const FLAG_PIXEL: u32 = 8u;
+const DIRECTION_SHIFT: u32 = 4u;
+const STEPS_SHIFT: u32 = 8u;
 const NO_TEXTURE: u32 = 0xffffffffu;
 
 // The ground shadow's colour: sRGB (0.18, 0.14, 0.2) in linear terms.
@@ -71,6 +88,14 @@ struct Material {
     finish: vec4<f32>,
 };
 
+struct PixelColours {
+    // Linear colour for each rest direction: front, top, right, left, back,
+    // underside.
+    faces: array<vec4<f32>, 6>,
+    // The step lines' linear colour, and in w their width in voxels.
+    line: vec4<f32>,
+};
+
 @group(0) @binding(0) var<uniform> frame: Frame;
 
 @group(1) @binding(0) var<uniform> robot: RobotUniform;
@@ -81,6 +106,10 @@ struct Material {
 @group(1) @binding(3) var<storage, read> bindings: array<vec4<f32>>;
 @group(1) @binding(4) var layers: texture_2d_array<f32>;
 @group(1) @binding(5) var layer_sampler: sampler;
+// Per material, its colours under the pixel finish.
+@group(1) @binding(6) var<storage, read> pixel_colours: array<PixelColours>;
+// The nearest-neighbour sampler of the pixel finish's textures.
+@group(1) @binding(7) var texel_sampler: sampler;
 
 struct VertexIn {
     @location(0) position: vec3<f32>,
@@ -91,6 +120,9 @@ struct VertexIn {
     // Material, flags, face slot (0 for none) and the shaded layer drawn
     // like the paint (marks or a chest drawing), or NO_TEXTURE.
     @location(5) info: vec4<u32>,
+    // On a pixel-finish vertex, its distance in voxels from each of its
+    // quad's four edges; zeros elsewhere.
+    @location(6) edges: vec4<u32>,
 };
 
 struct VertexOut {
@@ -101,6 +133,8 @@ struct VertexOut {
     @location(3) @interpolate(flat) info: vec4<u32>,
     // The rest normal's z, which projected textures fade by.
     @location(4) rest_nz: f32,
+    // The distances in voxels from the quad's four edges.
+    @location(5) edges: vec4<f32>,
 };
 
 @vertex
@@ -123,6 +157,7 @@ fn vs_robot(v: VertexIn) -> VertexOut {
     out.projection = v.projection;
     out.info = v.info;
     out.rest_nz = v.normal.z;
+    out.edges = vec4<f32>(v.edges);
     return out;
 }
 
@@ -139,10 +174,74 @@ fn layer_sample(index: u32, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<
     return textureSampleGrad(layers, layer_sampler, uv, layer, dx / b.z, dy / b.z);
 }
 
+// `layer_sample` read nearest-neighbour, for the pixel finish.
+fn texel_sample(index: u32, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+    let b = bindings[index];
+    let layer = i32(b.w);
+    let uv = (p - b.xy) / b.z;
+    if (layer < 0 || any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
+        return vec4<f32>(0.0);
+    }
+    return textureSampleGrad(layers, texel_sampler, uv, layer, dx / b.z, dy / b.z);
+}
+
+// The distance in voxels to the nearest of a quad's edges that `steps`
+// marks, or a distance past any line's width when none is marked.
+fn step_distance(edges: vec4<f32>, steps: u32) -> f32 {
+    var d = 1e30;
+    if ((steps & 1u) != 0u) {
+        d = min(d, edges.x);
+    }
+    if ((steps & 2u) != 0u) {
+        d = min(d, edges.y);
+    }
+    if ((steps & 4u) != 0u) {
+        d = min(d, edges.z);
+    }
+    if ((steps & 8u) != 0u) {
+        d = min(d, edges.w);
+    }
+    return d;
+}
+
+// A pixel-finish fragment's colour: the flat colour of its rest direction,
+// the shaded layer and then the face over it, unlit, and the step line
+// over everything.
+fn pixel_finish(in: VertexOut, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
+    let flags = in.info.y;
+    let material = in.info.x;
+    var col = pixel_colours[material].faces[(flags >> DIRECTION_SHIFT) & 7u].rgb;
+    let fade = smoothstep(FADE.x, FADE.y, in.rest_nz);
+    if (in.info.w != NO_TEXTURE) {
+        var layer_fade = fade;
+        if ((flags & FLAG_BACK_LAYER) != 0u) {
+            layer_fade = smoothstep(FADE.x, FADE.y, -in.rest_nz);
+        }
+        let t = texel_sample(in.info.w, in.projection, dx, dy) * layer_fade;
+        col = t.rgb + col * (1.0 - t.a);
+    }
+    let slot = in.info.z;
+    if ((flags & FLAG_TEXTURED_FRONT) != 0u && slot > 0u) {
+        let face = robot.faces[slot];
+        if (face >= 0) {
+            let t = texel_sample(u32(face), in.projection, dx, dy) * fade;
+            col = t.rgb + col * (1.0 - t.a);
+        }
+    }
+    let line = pixel_colours[material].line;
+    if (step_distance(in.edges, (flags >> STEPS_SHIFT) & 15u) < line.w) {
+        col = line.rgb;
+    }
+    return col;
+}
+
 @fragment
 fn fs_robot(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let dx = dpdx(in.projection);
     let dy = dpdy(in.projection);
+    if ((in.info.y & FLAG_PIXEL) != 0u) {
+        return vec4<f32>(pixel_finish(in, dx, dy), 1.0);
+    }
     let m = materials[in.info.x];
     let flags = in.info.y;
     let fade = smoothstep(FADE.x, FADE.y, in.rest_nz);

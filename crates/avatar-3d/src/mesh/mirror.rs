@@ -6,7 +6,8 @@ use super::{plus_zero, Mesh, MeshError};
 /// limbs is built from one: the image has a vertex at (2·axis − x, y, z)
 /// for each vertex of the mesh at (x, y, z), mirrored normals and
 /// projection coordinates, and each triangle's winding reversed so that it
-/// still faces out.
+/// still faces out. Pixel-finish data keeps each corner's place in its
+/// quad, and a quad facing left or right faces the other way.
 ///
 /// The reflection is exact both ways: 2·axis − x of each image vertex gives
 /// back the first mesh's x, bit for bit. Where rounding 2·axis − x would
@@ -40,6 +41,9 @@ pub fn mirror_pair(mesh: &Mesh, axis: f64) -> Result<[Mesh; 2], MeshError> {
     }
     for p in &mut image.projection {
         p[0] = twice - p[0] + 0.0;
+    }
+    for corner in image.pixel_finish.iter_mut().flatten() {
+        corner.direction = corner.direction.mirrored();
     }
     for t in &mut image.triangles {
         t.swap(1, 2);

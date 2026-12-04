@@ -443,6 +443,7 @@ fn assemble(half: nets::Half, axis: Option<f64>) -> Result<(Solid, Vec<Crease>),
             normals,
             triangles,
             textured_front,
+            pixel_finish: None,
         },
         rough: crease.iter().map(|c| *c != Crease::None).collect(),
     };

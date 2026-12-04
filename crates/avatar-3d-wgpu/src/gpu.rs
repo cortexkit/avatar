@@ -12,6 +12,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 
+use avatar_3d::mesh::QuadCorner;
 use avatar_3d::model::{facing, texture_slots, Facing, Model, TextureSurface};
 use avatar_3d::motion::Pose;
 use avatar_small_robots::Rgb;
@@ -171,6 +172,9 @@ pub struct Renderer {
     robot_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
+    /// The nearest-neighbour sampler the pixel finish's textures are read
+    /// with, so each texel keeps its square edges.
+    texel_sampler: wgpu::Sampler,
     frame_buffer: wgpu::Buffer,
     frame_group: wgpu::BindGroup,
     targets: Mutex<Option<Targets>>,
@@ -286,6 +290,9 @@ pub struct GpuRobot {
     uniform: wgpu::Buffer,
     joints: wgpu::Buffer,
     materials: wgpu::Buffer,
+    /// Per material, its colours under the pixel finish
+    /// ([`frame::pixel_lanes`]), written once at upload.
+    pixel_colours: wgpu::Buffer,
     /// Per texture, its canvas and its layer ([`layers::binding_data`]).
     bindings: wgpu::Buffer,
     /// Per texture, its canvas as `bindings` holds it.
@@ -303,7 +310,8 @@ pub struct GpuRobot {
     /// Bytes of the array texture holding the resident textures, mip
     /// levels included.
     pub texture_bytes: u64,
-    /// Bytes of vertex and index memory.
+    /// Bytes of vertex and index memory, and of the pixel-finish colours
+    /// written with them.
     pub geometry_bytes: u64,
     /// Bytes of the buffers rewritten every frame (placement, skin
     /// matrices, material colours) and of the texture bindings.
@@ -408,7 +416,7 @@ fn grow(
 }
 
 /// One vertex as the robot pipeline reads it.
-const VERTEX_BYTES: u64 = 80;
+const VERTEX_BYTES: u64 = 88;
 /// One shadow instance: centre, radii, opacity.
 const SHADOW_BYTES: u64 = 24;
 /// The no-texture marker of a vertex's shaded-layer slot.
@@ -421,6 +429,15 @@ const FLAG_FACING_FRONT: u32 = 2;
 /// ([`avatar_3d::model::TextureSurface::FacingBack`]), so the shader fades
 /// it by the rest normal's −z.
 const FLAG_BACK_LAYER: u32 = 4;
+/// A vertex flag: its part is drawn with the pixel finish, and the flags
+/// also hold its quad's rest direction and step edges.
+const FLAG_PIXEL: u32 = 8;
+/// Where a pixel-finish vertex's flags hold its rest direction's index
+/// ([`avatar_3d::mesh::Direction::index`]), in three bits.
+const DIRECTION_SHIFT: u32 = 4;
+/// Where a pixel-finish vertex's flags hold its quad's step edges
+/// ([`avatar_3d::mesh::QuadCorner::step_bits`]), in four bits.
+const STEPS_SHIFT: u32 = 8;
 /// The format a frame with a transparent background is converted into
 /// before it is read back: plain RGBA8, as the alpha pass encodes sRGB
 /// itself.
@@ -800,6 +817,13 @@ impl Renderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                storage(6, frag),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: frag,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
+                    count: None,
+                },
             ],
         });
         let robot_pipeline_layout =
@@ -821,6 +845,7 @@ impl Renderer {
             3 => Uint32x4,
             4 => Float32x4,
             5 => Uint32x4,
+            6 => Uint16x4,
         ];
         let shadow_attributes = wgpu::vertex_attr_array![
             0 => Float32x3,
@@ -924,6 +949,19 @@ impl Renderer {
             anisotropy_clamp: 4,
             ..Default::default()
         });
+        // The pixel finish reads each texel whole, within a mip level and
+        // between levels, so a texel's edges stay where the texture's
+        // binding puts them.
+        let texel_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("texels"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("frame"),
             size: 128,
@@ -979,6 +1017,7 @@ impl Renderer {
             robot_pipeline,
             shadow_pipeline,
             sampler,
+            texel_sampler,
             frame_buffer,
             frame_group,
             targets: Mutex::new(None),
@@ -1121,7 +1160,13 @@ impl Renderer {
         // in one submission, after every frame already submitted.
         self.queue.submit([encoder.finish()]);
         gpu.group = self.robot_group(
-            [&gpu.uniform, &gpu.joints, &gpu.materials, &gpu.bindings],
+            [
+                &gpu.uniform,
+                &gpu.joints,
+                &gpu.materials,
+                &gpu.bindings,
+                &gpu.pixel_colours,
+            ],
             &texture,
         );
         let old = std::mem::replace(&mut gpu.texture, texture);
@@ -1224,10 +1269,18 @@ impl Renderer {
             wgpu::BufferUsages::STORAGE,
             &layers::canvas_data(&canvases, &residency),
         );
-        let group = self.robot_group([&uniform, &joints, &materials, &bindings], &texture);
+        let pixel_colours = self.buffer_with(
+            "robot pixel colours",
+            wgpu::BufferUsages::STORAGE,
+            &pixel_colour_data(robot),
+        );
+        let group = self.robot_group(
+            [&uniform, &joints, &materials, &bindings, &pixel_colours],
+            &texture,
+        );
         GpuRobot {
             index_count: indices.len() as u32,
-            geometry_bytes: (vertices.len() + 4 * indices.len()) as u64,
+            geometry_bytes: (vertices.len() + 4 * indices.len()) as u64 + pixel_colours.size(),
             frame_bytes: uniform.size() + joints.size() + materials.size() + bindings.size(),
             triangles: (indices.len() / 3) as u32,
             vertices: vertex_buffer,
@@ -1235,6 +1288,7 @@ impl Renderer {
             uniform,
             joints,
             materials,
+            pixel_colours,
             bindings,
             canvases,
             group,
@@ -1277,14 +1331,15 @@ impl Renderer {
         buffer
     }
 
-    /// A robot's bind group over its uniform, joints, materials and
-    /// bindings buffers, in that order, and its array texture.
-    fn robot_group(&self, buffers: [&wgpu::Buffer; 4], texture: &wgpu::Texture) -> wgpu::BindGroup {
+    /// A robot's bind group over its uniform, joints, materials, bindings
+    /// and pixel-colour buffers, in that order, its array texture and the
+    /// two samplers.
+    fn robot_group(&self, buffers: [&wgpu::Buffer; 5], texture: &wgpu::Texture) -> wgpu::BindGroup {
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         });
-        let [uniform, joints, materials, bindings] = buffers;
+        let [uniform, joints, materials, bindings, pixel_colours] = buffers;
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("robot"),
             layout: &self.robot_layout,
@@ -1312,6 +1367,14 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 5,
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: pixel_colours.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::Sampler(&self.texel_sampler),
                 },
             ],
         })
@@ -1877,9 +1940,9 @@ impl Renderer {
 }
 
 /// The most values any of the renderer's shaders passes from its vertex
-/// stage to its fragment stage: the robot shader's five locations
+/// stage to its fragment stage: the robot shader's six locations
 /// (`VertexOut` in `shader.wgsl`).
-const INTER_STAGE_VARIABLES: u32 = 5;
+const INTER_STAGE_VARIABLES: u32 = 6;
 
 /// The limits the renderer asks the adapter's device for: WebGPU's
 /// defaults, except that the inter-stage shader variables are lowered to
@@ -1936,6 +1999,19 @@ fn watch(device: &wgpu::Device, lost: &Arc<Lost>) {
 /// [`Model::shaded_layer`] picks for the triangle, or none. A vertex shared
 /// by triangles with different flags or shaded layers is split, so every
 /// triangle's flags and layer hold over its whole surface.
+///
+/// A vertex of a part drawn with the pixel finish
+/// ([`avatar_3d::mesh::Mesh::pixel_finish`]) also has the pixel flag, its
+/// quad's rest direction and step edges in its flags, and last its
+/// distance in voxels from each of its quad's four edges as u16
+/// ([`avatar_3d::mesh::QuadCorner::edge_distances`]), which every other
+/// vertex has as zeros.
+///
+/// # Panics
+///
+/// When a part's pixel-finish data does not have one entry per vertex, a
+/// corner lies beyond its quad or a quad is wider than u16 counts, or the
+/// part's material has no per-direction colours.
 pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
@@ -1943,6 +2019,20 @@ pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
     for (index, part) in robot.parts.iter().enumerate() {
         let mesh = &part.mesh;
         let slot = part.face_slot;
+        let pixel = mesh.pixel_finish.as_deref();
+        if let Some(corners) = pixel {
+            assert_eq!(
+                corners.len(),
+                mesh.positions.len(),
+                "part {}: the pixel finish's data has one entry per vertex",
+                part.name
+            );
+            assert!(
+                robot.materials[part.material].directions.is_some(),
+                "part {}: a part drawn with the pixel finish has a material with per-direction colours",
+                part.name
+            );
+        }
         // The part's shaded layers, in texture order: a triangle shows the
         // first its surface admits.
         let layers: Vec<(u32, TextureSurface)> = robot
@@ -1972,6 +2062,10 @@ pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
             }
             let shaded = layer.map_or(NO_TEXTURE, |(i, _)| *i);
             for &v in tri {
+                let (flags, edges) = match pixel {
+                    Some(corners) => pixel_vertex(&corners[v as usize], flags, &part.name),
+                    None => (flags, [0; 4]),
+                };
                 let copies = &mut split[v as usize];
                 if let Some(&(_, _, at)) =
                     copies.iter().find(|(f, s, _)| *f == flags && *s == shaded)
@@ -2007,11 +2101,55 @@ pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
                 for i in [part.material as u32, flags, slot, shaded] {
                     vertices.extend_from_slice(&i.to_le_bytes());
                 }
+                for d in edges {
+                    vertices.extend_from_slice(&d.to_le_bytes());
+                }
             }
         }
     }
     debug_assert_eq!(vertices.len() as u64, u64::from(count) * VERTEX_BYTES);
     (vertices, indices)
+}
+
+/// A pixel-finish vertex's flags, its triangle's `flags` with the pixel
+/// flag, its rest direction and its quad's step edges added, and its
+/// distances from its quad's edges.
+fn pixel_vertex(corner: &QuadCorner, flags: u32, part: &str) -> (u32, [u16; 4]) {
+    let edges = corner
+        .edge_distances()
+        .unwrap_or_else(|| panic!("part {part}: a corner lies beyond its quad: {corner:?}"))
+        .map(|d| {
+            u16::try_from(d)
+                .unwrap_or_else(|_| panic!("part {part}: a quad wider than u16 counts: {corner:?}"))
+        });
+    let flags = flags
+        | FLAG_PIXEL
+        | (corner.direction.index() as u32) << DIRECTION_SHIFT
+        | corner.step_bits() << STEPS_SHIFT;
+    (flags, edges)
+}
+
+/// Each material's colours under the pixel finish as the shader's
+/// `PixelColours` reads them ([`frame::pixel_lanes`]) in f32, in material
+/// order. A model none of whose materials has them gets a single entry of
+/// zeros, which no vertex reads, as the binding needs one.
+fn pixel_colour_data(robot: &Model) -> Vec<u8> {
+    let entries = if robot.materials.iter().any(|m| m.directions.is_some()) {
+        robot.materials.len()
+    } else {
+        1
+    };
+    let mut out = Vec::with_capacity(entries * 4 * frame::PIXEL_LANES);
+    for i in 0..entries {
+        let lanes = robot
+            .materials
+            .get(i)
+            .map_or([0.0; frame::PIXEL_LANES], frame::pixel_lanes);
+        for v in lanes {
+            out.extend_from_slice(&(v as f32).to_le_bytes());
+        }
+    }
+    out
 }
 
 fn push_matrix(out: &mut Vec<u8>, m: &[f64; 16]) {

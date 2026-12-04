@@ -1,7 +1,10 @@
-//! Materials: a 2D colour with a 3D finish (how the surface shines), and
-//! whether it gives light of its own.
+//! Materials: a 2D colour with a 3D finish (how the surface shines),
+//! whether it gives light of its own, and its flat colours under the pixel
+//! finish.
 
 use avatar_small_robots::Rgb;
+
+use super::DirectionColours;
 
 /// How a surface shines under the shading model the renderer implements:
 /// a wrapped key light, a fill, darkening at grazing angles and a
@@ -128,17 +131,35 @@ pub struct Material {
     pub finish: Finish,
     /// Whether and how it glows.
     pub emission: Emission,
+    /// Its flat colours under the pixel finish, one for each direction a
+    /// face faced at rest, with its step lines' colour; `None` for a
+    /// material only ever shaded. The front colour is the material's 2D
+    /// colour, which [`Self::base`] holds too. A renderer draws a part
+    /// with the pixel finish when its mesh carries the per-vertex data
+    /// ([`crate::mesh::Mesh::pixel_finish`]), and that part's material
+    /// then has these colours.
+    pub directions: Option<DirectionColours>,
 }
 
 impl Material {
     /// A material of colour `base` with `finish`, named `name`, giving
-    /// `emission`.
+    /// `emission`, without per-direction colours.
     pub fn new(name: &'static str, base: Rgb, finish: Finish, emission: Emission) -> Self {
         Self {
             name,
             base,
             finish,
             emission,
+            directions: None,
+        }
+    }
+
+    /// This material with `directions` as its colours under the pixel
+    /// finish.
+    pub fn with_directions(self, directions: DirectionColours) -> Self {
+        Self {
+            directions: Some(directions),
+            ..self
         }
     }
 }

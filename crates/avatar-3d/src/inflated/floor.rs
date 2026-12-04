@@ -74,6 +74,7 @@ pub fn clip_floor(solid: &Solid, cut: f64) -> Option<Solid> {
         projection: Vec::new(),
         triangles: Vec::new(),
         textured_front: Vec::new(),
+        pixel_finish: None,
     };
     let mut rough = Vec::new();
     let push = |out: &mut Mesh, rough: &mut Vec<bool>, p: [f64; 3], n: [f64; 3], r: bool| {

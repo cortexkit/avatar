@@ -240,6 +240,7 @@ pub fn spine_tube(spec: &SpineTube) -> Result<Solid, MeshError> {
             normals: normals.into_iter().map(plus_zero).collect(),
             triangles,
             textured_front,
+            pixel_finish: None,
         },
         rough,
     })
