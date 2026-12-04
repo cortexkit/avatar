@@ -63,7 +63,7 @@ class CrossPlatformComparisonTests(unittest.TestCase):
 
     def test_every_type_has_its_own_corpus(self):
         self.assertEqual(list(self.trees), [compare.WILD, *compare.STEMS])
-        self.assertEqual(len(self.names), 33)
+        self.assertEqual(len(self.names), 57)
         for stem in compare.STEMS:
             self.assertEqual(len(self.trees[stem]), 18, stem)
             self.assertIn(SHARED_NAME, self.trees[stem], stem)
