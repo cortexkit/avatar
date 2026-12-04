@@ -132,6 +132,37 @@ pub fn resolve_tog(tog: &super::tog::TogColour) -> Colors {
     }
 }
 
+/// The turns, in degrees, from the identity hue that a matching background
+/// can sit at, in the order byte 16,000 picks them.
+const MATCHING_TURNS: [f64; 5] = [120.0, 150.0, 180.0, 210.0, 240.0];
+
+/// The colour an app draws behind a creature: a light tint, at 65%
+/// saturation and 92% lightness, whose hue follows `identity`, the colour
+/// that identifies the creature (`avatar::identity_colour`).
+///
+/// Let H be the hue [`super::tog::rgb_to_hsl`] gives for `identity`,
+/// unrounded; a grey's is 0. Byte 16,001 of the genome, modulo 3, picks the
+/// background's hue:
+///
+/// - 0, its own colour: H;
+/// - 1, the opposite colour: H + 180 degrees;
+/// - 2, a matching colour: H turned by 120, 150, 180, 210 or 240 degrees,
+///   which byte 16,000 modulo 5 picks in that order.
+///
+/// Byte 16,000 plays no part in the other two choices. The colour is built
+/// the way every colour here is: the CSS `hsl()` string, with the hue
+/// brought into 0 to 360 and printed to whole degrees, converted to 8-bit
+/// RGB by [`super::render::css_rgb`].
+pub fn background(identity: crate::Rgb, b16000: u8, b16001: u8) -> crate::Rgb {
+    let [hue, _, _] = super::tog::rgb_to_hsl(identity);
+    let hue = match b16001 % 3 {
+        0 => hue,
+        1 => hue + 180.0,
+        _ => hue + MATCHING_TURNS[usize::from(b16000 % 5)],
+    };
+    super::render::css_rgb(&hsl(hue, 65.0, 92.0))
+}
+
 /// recipe index x base hue -> colors.
 pub fn resolve(recipe: usize, h: f64) -> Colors {
     match recipe {
@@ -207,5 +238,137 @@ pub fn resolve(recipe: usize, h: f64) -> Colors {
             pupil: "#241f26".into(),
             sclera: None,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::background;
+    use crate::Rgb;
+
+    fn rgb(r: u8, g: u8, b: u8) -> Rgb {
+        Rgb { r, g, b }
+    }
+
+    /// Byte 16,001 values that pick each choice, modulo 3, including values
+    /// of 128 and above.
+    const OWN: [u8; 4] = [0, 129, 252, 255];
+    const OPPOSITE: [u8; 3] = [1, 130, 253];
+    const MATCHING: [u8; 4] = [2, 128, 200, 254];
+
+    /// Byte 16,000 values that pick turn `index` (0 to 4), modulo 5,
+    /// including values of 128 and above.
+    fn turn_bytes(index: u8) -> [u8; 3] {
+        [index, 130 + index, 250 + index]
+    }
+
+    /// Checks every choice for one identity colour against hand-computed
+    /// RGBs: `own`, `opposite`, then `matching`, one per turn of 120, 150,
+    /// 180, 210 and 240 degrees.
+    fn check(identity: Rgb, own: Rgb, opposite: Rgb, matching: [Rgb; 5]) {
+        for b16001 in OWN {
+            // Byte 16,000 plays no part in this choice.
+            for b16000 in [0, 3, 128, 255] {
+                assert_eq!(
+                    background(identity, b16000, b16001),
+                    own,
+                    "{identity:?} own, bytes {b16000} and {b16001}"
+                );
+            }
+        }
+        for b16001 in OPPOSITE {
+            for b16000 in [0, 3, 128, 255] {
+                assert_eq!(
+                    background(identity, b16000, b16001),
+                    opposite,
+                    "{identity:?} opposite, bytes {b16000} and {b16001}"
+                );
+            }
+        }
+        for (index, expected) in (0_u8..).zip(matching) {
+            for b16001 in MATCHING {
+                for b16000 in turn_bytes(index) {
+                    assert_eq!(
+                        background(identity, b16000, b16001),
+                        expected,
+                        "{identity:?} matching turn {index}, bytes {b16000} and {b16001}"
+                    );
+                }
+            }
+        }
+    }
+
+    // At 65% saturation and 92% lightness the CSS conversion gives a chroma
+    // of (1 - |2 * 0.92 - 1|) * 0.65 = 0.104. The largest channel is
+    // 0.92 + 0.052 = 0.972 of 255, 247.86, so 248; the smallest is 0.868 of
+    // 255, 221.34, so 221. The middle channel is 221.34 plus
+    // 255 * 0.104 * (1 - |(h / 60) mod 2 - 1|) at whole-degree hue h.
+
+    /// A grey has hue 0, so own is hue 0, opposite is 180, and the turns
+    /// give 120, 150, 180, 210 and 240. At a multiple of 60 the middle
+    /// channel is the smallest (221) or the largest (248); at 150 and 210 it
+    /// is 221.34 + 13.26 = 234.6, so 235.
+    #[test]
+    fn a_grey_takes_hue_0() {
+        check(
+            rgb(128, 128, 128),
+            rgb(248, 221, 221),
+            rgb(221, 248, 248),
+            [
+                rgb(221, 248, 221),
+                rgb(221, 248, 235),
+                rgb(221, 248, 248),
+                rgb(221, 235, 248),
+                rgb(221, 221, 248),
+            ],
+        );
+    }
+
+    /// rgb(0, 110, 214) has blue largest, so its hue is
+    /// 60 * ((0 - 110) / 214 + 4) = 209.159 degrees, unrounded. Each sum is
+    /// brought into 0 to 360 before it is printed to whole degrees:
+    ///
+    /// - own: 209, middle (green) 221.34 + 26.52 * (1 - 0.4833) = 235.04;
+    /// - opposite and the 180 turn: 389.159 is 29, middle (green)
+    ///   221.34 + 26.52 * 0.4833 = 234.16;
+    /// - 120: 329, middle (blue) 221.34 + 26.52 * 0.5167 = 235.04;
+    /// - 150: 359, middle (blue) 221.34 + 26.52 * 0.0167 = 221.78;
+    /// - 210: 419.159 is 59, middle (green) 221.34 + 26.52 * 0.9833 = 247.42;
+    /// - 240: 449.159 is 89, middle (red) 221.34 + 26.52 * 0.5167 = 235.04.
+    #[test]
+    fn an_unrounded_hue_is_turned_then_printed_to_whole_degrees() {
+        check(
+            rgb(0, 110, 214),
+            rgb(221, 235, 248),
+            rgb(248, 234, 221),
+            [
+                rgb(248, 221, 235),
+                rgb(248, 221, 222),
+                rgb(248, 234, 221),
+                rgb(248, 247, 221),
+                rgb(235, 248, 221),
+            ],
+        );
+    }
+
+    /// rgb(255, 0, 2) has hue 360 - 60 * 2 / 255 = 359.53 degrees. Own
+    /// prints as 360, the same colour as 0. Opposite is 179.53, which prints
+    /// as 180, rgb(221, 248, 248); cutting it to 179 would give
+    /// rgb(221, 248, 247). The turns print as 120, 150, 180, 210 and 240,
+    /// like a grey's.
+    #[test]
+    fn a_hue_near_360_rounds_to_the_nearest_degree() {
+        check(
+            rgb(255, 0, 2),
+            rgb(248, 221, 221),
+            rgb(221, 248, 248),
+            [
+                rgb(221, 248, 221),
+                rgb(221, 248, 235),
+                rgb(221, 248, 248),
+                rgb(221, 235, 248),
+                rgb(221, 221, 248),
+            ],
+        );
     }
 }

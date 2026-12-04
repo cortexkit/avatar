@@ -325,14 +325,20 @@ pub fn render_image(
 /// Wild at versions 1 to 3, and the six newer types at version 1, return
 /// wild's body colour for the genome: the solid fill of the body silhouette
 /// that `creature.wild` draws, decoded from the palette bytes all seven
-/// types share. The result is therefore the same whichever of these types
-/// the row names, so a creature keeps its colour when its type changes, even
-/// where the newer type softens or quantizes that colour when drawing it.
+/// types share.
 ///
 /// Wild version 4 returns the colour it fills its body with, in the colours
 /// bit 0 of byte 16,002 picks: today's colours when the bit is 0, so the
 /// same colour as versions 1 to 3, and the TOG colours when it is 1. The six
 /// newer types at version 2 return the same colour as wild version 4.
+///
+/// The result is therefore the same whichever type the row names within one
+/// scheme generation: wild at versions 1 to 3 with the six newer types at
+/// version 1, or wild version 4 with the six newer types at version 2. So a
+/// creature keeps its colour when its type changes within a generation,
+/// even where the newer type softens or quantizes that colour when drawing
+/// it. A change from one generation to the other keeps the colour when bit
+/// 0 of byte 16,002 is 0, and may change it when the bit is 1.
 ///
 /// Classic returns its body's base colour: the palette's primary colour,
 /// which fills the body's first, outlined layer. The shading drawn over it
@@ -360,6 +366,61 @@ pub fn identity_colour(
     version: u32,
 ) -> Result<Rgb, DispatchError> {
     Ok(route(genome_bytes, avatar_type, version)?.identity_colour())
+}
+
+/// The colour an app draws behind a stored avatar: a light tint whose hue
+/// follows the row's [`identity_colour`], at the turn genome bytes 16,000
+/// and 16,001 pick. [`avatar_svg::wild::palette::background`] documents the
+/// rule; this call passes it the identity colour and those two bytes.
+///
+/// Only the types [`types`] lists have a background. The row is checked as
+/// [`identity_colour`] checks it: type, then version, then the genome length
+/// that type requires, with the same errors, and no genome byte is read
+/// before those checks pass.
+///
+/// [`CLASSIC`] has no background: it is refused as
+/// [`DispatchError::UnsupportedType`] at every version and genome length,
+/// although [`identity_colour`] accepts it at version 2. An app draws no
+/// background for it, as for any type it cannot draw.
+///
+/// Like the other calls, this is a pure function of its arguments.
+///
+/// ```
+/// use avatar::{background_colour, identity_colour, DispatchError, CLASSIC, WILD};
+///
+/// let mut genome = vec![7_u8; 16_384];
+/// let identity = identity_colour(&genome, WILD, 3).expect("wild version 3 is known");
+/// // Byte 16,001 is 7, and 7 modulo 3 is 1: the hue opposite the identity's.
+/// let opposite = background_colour(&genome, WILD, 3).expect("wild version 3 is known");
+/// // 9 modulo 3 is 0: the identity's own hue.
+/// genome[16_001] = 9;
+/// assert_ne!(background_colour(&genome, WILD, 3), Ok(opposite));
+/// // The byte changes the background, never the identity colour.
+/// assert_eq!(identity_colour(&genome, WILD, 3), Ok(identity));
+///
+/// assert_eq!(
+///     background_colour(&[0; 1_024], CLASSIC, 2),
+///     Err(DispatchError::UnsupportedType { requested: CLASSIC.to_owned() })
+/// );
+/// ```
+pub fn background_colour(
+    genome_bytes: &[u8],
+    avatar_type: &str,
+    version: u32,
+) -> Result<Rgb, DispatchError> {
+    let unsupported = || DispatchError::UnsupportedType {
+        requested: avatar_type.to_owned(),
+    };
+    // The type is checked against the catalogue before `route` runs, because
+    // `route` accepts classic at version 2 and would refuse it at other
+    // versions or lengths as a version or length error. Classic has no
+    // background at all, so its type is what is refused.
+    if !TYPES.iter().any(|info| info.wire == avatar_type) {
+        return Err(unsupported());
+    }
+    route(genome_bytes, avatar_type, version)?
+        .background_colour()
+        .ok_or_else(unsupported)
 }
 
 /// A stored row whose type, version and genome length have been accepted,
@@ -543,6 +604,33 @@ impl Route<'_> {
             | Self::SmallRobotsV1(bytes)
             | Self::DrawnHeadsV1(bytes) => wild_body_colour(bytes),
         }
+    }
+
+    /// The accepted row's background colour, as [`background_colour`]
+    /// documents, or `None` for classic, which has none.
+    fn background_colour(self) -> Option<Rgb> {
+        let bytes = match self {
+            Self::ClassicV2(_) => return None,
+            Self::Wild(bytes, _)
+            | Self::WildPlusV1(bytes)
+            | Self::WildPlusV2(bytes)
+            | Self::SproutsV1(bytes)
+            | Self::SproutsV2(bytes)
+            | Self::PixelCrittersV1(bytes)
+            | Self::PixelCrittersV2(bytes)
+            | Self::KnittedToysV1(bytes)
+            | Self::KnittedToysV2(bytes)
+            | Self::SmallRobotsV1(bytes)
+            | Self::SmallRobotsV2(bytes)
+            | Self::DrawnHeadsV1(bytes)
+            | Self::DrawnHeadsV2(bytes) => bytes,
+        };
+        let (b16000, b16001) = (bytes[16_000], bytes[16_001]);
+        Some(wild::palette::background(
+            self.identity_colour(),
+            b16000,
+            b16001,
+        ))
     }
 }
 
