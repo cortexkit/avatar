@@ -30,7 +30,13 @@
 //! stay in the silhouette. Its front is [`Depth::front`] times the radius
 //! of the largest disc inside the trunk (the body ring before limbs are
 //! welded on) deep: a disc-shaped body becomes a ball as deep as
-//! [`Depth::front`] makes it. Its back is [`Depth::back`] times the front.
+//! [`Depth::front`] makes it. A wide, short body, whose largest disc is
+//! small for its width, is at least [`DEPTH_FLOOR`] times half the trunk's
+//! widest row deep in front instead; it keeps the depth it would have
+//! without that floor near its rim and swells to the floor's depth toward
+//! its middle ([`crate::mesh::Inflation::swell`]), so that its face's rim
+//! turns toward the viewer as before. Its back is [`Depth::back`] times
+//! the front.
 //! Welded limbs are part of the outline and so of the body. The spec's
 //! height cap is realised as a smooth depth scale built from the layout
 //! alone ([`scale`]): it holds each welded limb, away from the trunk, to a
@@ -108,7 +114,7 @@ mod rig;
 pub mod scale;
 mod textures;
 
-pub use body::{Shape, Tube, LEVELS, SEGMENTS, TUBE_BACK, TUBE_TUCK};
+pub use body::{Shape, Tube, DEPTH_FLOOR, LEVELS, SEGMENTS, TUBE_BACK, TUBE_TUCK};
 pub use depth::{Depth, FIRST_BYTE as FIRST_DEPTH_BYTE, LAST_BYTE as LAST_DEPTH_BYTE};
 pub use ground::{ground_cut, ground_cut_of, CUT_FALLBACK, CUT_SPAN};
 pub use materials::{finish, GLOSS};

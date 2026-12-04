@@ -19,13 +19,24 @@
 //! reaches overlap, their factors combine so that the depth is never
 //! scaled below [`LEAST_FACTOR`] by limbs.
 //!
+//! On a body the depth floor thickens ([`super::DEPTH_FLOOR`]), the
+//! field's depth is the swelled one ([`crate::mesh::Inflation::swell`]),
+//! deeper than without the floor by `1 + (growth − 1)·h/h_max`, where
+//! `growth` is the floor's growth of the front depth. A welded limb's
+//! factor is measured against that depth, and its blend widens to
+//! [`BLEND`] times the cube of that ratio at the limb's root, its last
+//! spine point inside the trunk: the thicker trunk steps down to the limb
+//! over a longer reach, without the creases a steeper step leaves where
+//! the limb meets the trunk.
+//!
 //! Under the face box, the field turns near-vertical within a few units of
 //! the outline, where face ink would be seen edge-on. There the scale
 //! flattens the depth to [`FACE_SCALE`] from the outline to [`FACE_FLAT`]
 //! units inside it, across the steep band, and rises by a smooth step to 1
 //! at [`FACE_BAND`] units inside it, where the surface is gentle enough to
 //! take the climb; it fades to 1 by a smooth step over [`FACE_MARGIN`]
-//! units outside the face box.
+//! units outside the face box, times the floor's growth on a body the floor
+//! thickens, up to [`MARGIN_GROWTH`] times.
 //!
 //! Everywhere else, over the rest of the trunk included, the scale is
 //! exactly 1. It is built from the layout alone (the outline, the trunk,
@@ -50,7 +61,8 @@ pub const STEP: f64 = 2.0;
 pub const TARGET: f64 = 0.95;
 
 /// How far outside the trunk a welded limb's factor takes full effect, in
-/// the limb's half-widths at the nearest spine point.
+/// the limb's half-widths at the nearest spine point, on a body the depth
+/// floor leaves alone.
 pub const BLEND: f64 = 1.0;
 
 /// How far across a welded limb its factor keeps full effect, in its
@@ -87,6 +99,14 @@ pub const FACE_BAND: f64 = 16.0;
 /// fades out.
 pub const FACE_MARGIN: f64 = 4.0;
 
+/// The most the face's fade outside the face box widens on a body the depth
+/// floor thickens, as a multiple of [`FACE_MARGIN`]. The fade widens with
+/// the floor's growth, so that the deeper body's flattening eases out as
+/// gently as before at the face box's edges; at twice, the flattening still
+/// ends within [`FACE_MARGIN`] and four grid steps of the face box once the
+/// grid's smoothing is counted.
+pub const MARGIN_GROWTH: f64 = 2.0;
+
 /// The smooth step from 0 at `e0` to 1 at `e1`.
 pub(super) fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
@@ -101,6 +121,10 @@ struct Strip {
     factor: f64,
     /// The box beyond which the limb's factor has no effect.
     bounds: [f64; 4],
+    /// How far outside the trunk its factor takes full effect, in its
+    /// half-widths at the nearest spine point: [`BLEND`], widened on a
+    /// body the depth floor thickens.
+    blend: f64,
 }
 
 impl Strip {
@@ -159,22 +183,36 @@ impl Scale {
     }
 
     /// The scale of the creature `layout` describes, inflated `front` deep
-    /// in front and `back` behind at its deepest and cut at canvas height
-    /// `cut`, whose field's relative height (`√(h/h_max)`) is `height`.
+    /// in front and `back` behind at its deepest, swelled by `swell` (see
+    /// [`crate::mesh::Inflation::swell`]) and cut at canvas height `cut`,
+    /// whose field's relative height (`√(h/h_max)`) is `height`.
     pub fn new(
         layout: &Layout,
         front: f64,
         back: f64,
         cut: f64,
+        swell: Option<f64>,
         height: &dyn Fn([f64; 2]) -> f64,
     ) -> Self {
+        // How much deeper the body is at a point than it would be without
+        // the depth floor: the floor's growth of the front depth times the
+        // swell's factor there, `1 + (growth − 1)·h/h_max`. It is exactly 1
+        // everywhere on a body the floor leaves alone.
+        let growth = swell.map_or(1.0, |s| 1.0 / (1.0 - s));
+        let deeper = |p: [f64; 2]| -> f64 {
+            let r = height(p);
+            1.0 + (growth - 1.0) * r * r
+        };
+        let face_margin = FACE_MARGIN * growth.min(MARGIN_GROWTH);
         let inside = Edges::new([layout.trunk()], 0.0);
         let widest = layout
             .drawn_limbs()
             .filter(|l| l.welded)
             .flat_map(|l| l.half_widths.iter().copied())
             .fold(0.0, f64::max);
-        let trunk = Edges::new([layout.trunk()], BLEND * widest + STEP);
+        // No limb's blend is wider than at the body's deepest.
+        let farthest = BLEND * growth * growth * growth;
+        let trunk = Edges::new([layout.trunk()], farthest * widest + STEP);
         let outline = Edges::new([layout.outline()], FACE_BAND + STEP);
         let strips: Vec<Strip> = layout
             .drawn_limbs()
@@ -182,7 +220,10 @@ impl Scale {
             .filter_map(|limb| {
                 let spine: Vec<[f64; 2]> = limb.spine.iter().map(|&(x, y)| [x, y]).collect();
                 // A limb that never leaves the trunk needs no holding down.
-                spine.iter().position(|p| !inside.contains(*p))?;
+                let leaves = spine.iter().position(|p| !inside.contains(*p))?;
+                // The limb's root: its last spine point inside the trunk.
+                let root = deeper(spine[leaves.saturating_sub(1)]);
+                let blend = BLEND * root * root * root;
                 let mut factor: f64 = 1.0;
                 let n = spine.len();
                 for (k, (p, w)) in spine.iter().zip(&limb.half_widths).enumerate() {
@@ -195,7 +236,9 @@ impl Scale {
                     if !middle || -trunk.signed(*p) < 0.5 * w || outline.signed(*p) < 0.5 * w {
                         continue;
                     }
-                    let depth = (front + back) * height(*p);
+                    // The swell's factor on the depth there.
+                    let swelled = deeper(*p) / growth;
+                    let depth = (front + back) * height(*p) * swelled;
                     if depth > 0.0 {
                         factor = factor.min(TARGET * 2.0 * w / depth);
                     }
@@ -222,6 +265,7 @@ impl Scale {
                     half_widths: limb.half_widths.clone(),
                     factor,
                     bounds,
+                    blend,
                 })
             })
             .collect();
@@ -261,7 +305,7 @@ impl Scale {
                             continue;
                         }
                         let (d, w) = strip.nearest(p);
-                        let weight = smoothstep(0.0, BLEND * w, outside)
+                        let weight = smoothstep(0.0, strip.blend * w, outside)
                             * (1.0 - smoothstep(SIDE_IN, SIDE_OUT, d / w));
                         if weight > 0.0 {
                             let term = 1.0 - weight * (1.0 - strip.factor);
@@ -274,7 +318,7 @@ impl Scale {
                     }
                 }
                 if let Some(face) = face {
-                    let near = 1.0 - smoothstep(0.0, FACE_MARGIN, box_distance(p, face));
+                    let near = 1.0 - smoothstep(0.0, face_margin, box_distance(p, face));
                     if near > 0.0 {
                         let rim = 1.0 - smoothstep(FACE_FLAT, FACE_BAND, outline.signed(p));
                         scale *= 1.0 - near * rim * (1.0 - FACE_SCALE);

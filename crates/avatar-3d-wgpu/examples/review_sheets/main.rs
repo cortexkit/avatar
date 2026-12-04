@@ -13,7 +13,7 @@
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
 //!     --wild DIR [--only wild-random-a,wild-random-b,wild-dark,wild-moods,wild-faces,
 //!                        wild-talking,wild-forehead,wild-hide,wild-exceptions,
-//!                        wild-strips]
+//!                        wild-strips,wild-depth-floor,wild-thickened]
 //! ```
 //!
 //! With `--numbers` it draws no sheet and prints the first numbers of the

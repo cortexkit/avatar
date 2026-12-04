@@ -48,6 +48,7 @@ fn spec(cell: f64, front: f64, back: f64) -> Inflation<'static> {
         cap: None,
         scale: None,
         levels: None,
+        swell: None,
     }
 }
 
@@ -185,6 +186,57 @@ fn a_scale_of_one_changes_nothing_and_a_smooth_scale_keeps_the_disc_sound() {
     };
     let ratio = near_rim(&solid.mesh) / near_rim(&plain.mesh);
     assert!((0.45..0.65).contains(&ratio), "{ratio}");
+}
+
+/// A disc swelled by 0.4 and inflated 80 deep in front and 75 behind is as
+/// deep at the middle as that, and near the rim about as deep as the plain
+/// disc inflated 48 and 45 deep, six tenths of it: the swell keeps the rim
+/// and deepens the middle, and the solid stays sound, smooth and
+/// mirror-exact.
+#[test]
+fn a_swell_keeps_the_rim_and_deepens_the_middle() {
+    let (region, spec) = disc();
+    let plain = inflate(&region, &spec).unwrap();
+    let swelled_spec = Inflation {
+        front: 80.0,
+        back: 75.0,
+        swell: Some(0.4),
+        ..spec
+    };
+    let solid = inflate(&region, &swelled_spec).unwrap();
+    assert_sound("swelled disc", &solid.mesh);
+    check::mirror_exact(&solid.mesh, 0.0).unwrap();
+    check::smooth_inflated(&solid, &region, &swelled_spec).unwrap();
+    let top = solid
+        .mesh
+        .positions
+        .iter()
+        .map(|p| p[2])
+        .fold(0.0, f64::max);
+    let bottom = solid
+        .mesh
+        .positions
+        .iter()
+        .map(|p| p[2])
+        .fold(0.0, f64::min);
+    assert!(
+        (top - 80.0).abs() < 1.0 && (bottom + 75.0).abs() < 1.0,
+        "{top} {bottom}"
+    );
+    // The front's depth over the plain disc's is 1 + (2/3)·h/h_max: barely
+    // above 1 three units inside the rim, where the field is low, and
+    // clearly above it halfway out, on the way to 5/3 at the middle.
+    let front_at = |m: &Mesh, x: f64| {
+        m.positions
+            .iter()
+            .filter(|p| (p[0] - x).abs() < 2.0 && p[1].abs() < 2.0)
+            .map(|p| p[2])
+            .fold(0.0, f64::max)
+    };
+    let rim = front_at(&solid.mesh, 57.0) / front_at(&plain.mesh, 57.0);
+    assert!((1.0..1.15).contains(&rim), "{rim}");
+    let halfway = front_at(&solid.mesh, 45.0) / front_at(&plain.mesh, 45.0);
+    assert!((1.15..1.5).contains(&halfway), "{halfway}");
 }
 
 #[test]
@@ -445,6 +497,12 @@ fn inflation_rejects_inputs_outside_its_domain() {
     assert_eq!(error(&|s| s.cell = 1e-4), parameter("cell"));
     assert_eq!(error(&|s| s.front = -1.0), parameter("front"));
     assert_eq!(error(&|s| s.back = f64::NAN), Some(MeshError::NonFinite));
+    assert_eq!(error(&|s| s.swell = Some(1.0)), parameter("swell"));
+    assert_eq!(error(&|s| s.swell = Some(-0.1)), parameter("swell"));
+    assert_eq!(
+        error(&|s| s.swell = Some(f64::NAN)),
+        Some(MeshError::NonFinite)
+    );
     assert_eq!(error(&|s| s.base = Some(-70.0)), Some(MeshError::ZeroArea));
     let flat = |_: [f64; 2]| [0.0, 1.0];
     let mut spec = disc;
