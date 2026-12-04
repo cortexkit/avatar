@@ -26,6 +26,16 @@
 //! [`render_tree`] draws a genome in one mood. It draws the same tree at
 //! every output size: the reference changes nothing but the size of its
 //! picture.
+//!
+//! # Versions
+//!
+//! Version 1 ([`render_tree`]) draws every creature in today's colours,
+//! built from wild's colour recipes. Version 2 ([`render_tree_v2`]) draws
+//! exactly what version 1 draws, except that bit 0 of byte 16,002 picks the
+//! colours: today's (0), or the TOG colours (1) that `avatar_svg::wild::tog`
+//! describes, with the body taken from the classic creature's palette
+//! table. A stored row names its version, and each version keeps drawing
+//! what it drew when it shipped.
 
 mod body;
 mod creature;
@@ -42,6 +52,8 @@ mod render;
 mod roots;
 mod skin;
 
+use avatar_svg::wild::tog::TogColour;
+use avatar_svg::wild::Scheme;
 use avatar_svg::{Mood, RenderTree, Rgb};
 
 pub use crate::reader::GENOME_LEN;
@@ -49,12 +61,49 @@ pub use crate::reader::GENOME_LEN;
 /// The creature type this crate draws.
 pub const TYPE: &str = "creature.sprouts";
 
-/// Draws a genome in one mood, on the 240-unit canvas with no background.
+/// Draws a genome in one mood, on the 240-unit canvas with no background,
+/// as version 1 draws it: in today's colours, whatever bytes 16,000 to
+/// 16,002 hold.
 ///
 /// This is the generator itself, with no type or version routing.
 pub fn render_tree(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
-    let creature = creature::creature(genome);
+    let creature = creature::creature(genome, version_1_tog(genome));
     render::render(&creature, mood_index(mood))
+}
+
+/// Draws a genome in one mood as version 2 draws it: exactly the creature
+/// [`render_tree`] draws, in the colours bit 0 of byte 16,002 picks
+/// ([`Scheme::of_genome`]).
+///
+/// When the bit is 0, the colours are today's, and the tree is the version
+/// 1 tree. When it is 1, they are the TOG colours: the body from the classic
+/// creature's palette table, and the other colours from that body's hue and
+/// the wild colour recipe nearest it (`avatar_svg::wild::tog` describes the
+/// rules). The cheeks are then made from the body colour and drawn
+/// see-through. No other bit of bytes 16,000 to 16,002 changes the tree. The
+/// arguments mean what they mean for [`render_tree`].
+pub fn render_tree_v2(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
+    let tog = match Scheme::of_genome(genome) {
+        Scheme::Today => None,
+        Scheme::Tog => Some(TogColour::from_hue_bytes(genome[161], genome[162])),
+    };
+    let creature = creature::creature(genome, tog);
+    render::render(&creature, mood_index(mood))
+}
+
+/// The TOG colours version 1 draws in: none, so today's colours. With the
+/// `experimental-colour-schemes` feature, the colour-scheme preview can ask
+/// for the TOG colours instead, through its per-thread setting (see
+/// `avatar_svg::colour_scheme`).
+#[cfg(feature = "experimental-colour-schemes")]
+fn version_1_tog(genome: &[u8; GENOME_LEN]) -> Option<TogColour> {
+    avatar_svg::colour_scheme::tog_colour(genome[161], genome[162])
+}
+
+/// The TOG colours version 1 draws in: none, so today's colours.
+#[cfg(not(feature = "experimental-colour-schemes"))]
+fn version_1_tog(_genome: &[u8; GENOME_LEN]) -> Option<TogColour> {
+    None
 }
 
 fn mood_index(mood: Mood) -> usize {
@@ -111,9 +160,10 @@ pub struct Sprout {
     pub mouth: &'static str,
 }
 
-/// Decodes a genome into its discrete traits.
+/// Decodes a genome into the discrete traits of the creature version 1
+/// draws.
 pub fn decode(genome: &[u8; GENOME_LEN]) -> Sprout {
-    let c = creature::creature(genome);
+    let c = creature::creature(genome, version_1_tog(genome));
     Sprout {
         body: c.b.kind.name(),
         recipe: c.p.recipe,

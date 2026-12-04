@@ -1,6 +1,7 @@
 //! A whole creature: built from its genome, posed in each mood and fitted
 //! into the 240-unit frame.
 
+use avatar_svg::wild::tog::TogColour;
 use avatar_svg::Rgb;
 
 use crate::body::{build_body, Body, Weld};
@@ -112,10 +113,14 @@ struct Plain {
     bare: bool,
 }
 
-fn build(bytes: &[u8; GENOME_LEN], plain: Plain) -> Result<Creature, Again> {
+fn build(
+    bytes: &[u8; GENOME_LEN],
+    plain: Plain,
+    tog: Option<TogColour>,
+) -> Result<Creature, Again> {
     let Plain { shy, lone, bare } = plain;
     let r = Reader::new(bytes);
-    let mut p = build_palette(&r);
+    let mut p = build_palette(&r, tog);
     let b = build_body(&r);
     let g = build_rules(&r);
     let hb = build_habit(&r);
@@ -237,11 +242,13 @@ fn build(bytes: &[u8; GENOME_LEN], plain: Plain) -> Result<Creature, Again> {
 }
 
 /// Builds a creature, building it again with plainer pairs when a flower, a
-/// fruit or a bunch sat too close beside the head.
-pub(crate) fn creature(bytes: &[u8; GENOME_LEN]) -> Creature {
+/// fruit or a bunch sat too close beside the head. The creature is drawn in
+/// the TOG colours `tog` when it is set, and in today's colours when it is
+/// `None`.
+pub(crate) fn creature(bytes: &[u8; GENOME_LEN], tog: Option<TogColour>) -> Creature {
     let mut plain = Plain::default();
     loop {
-        match build(bytes, plain) {
+        match build(bytes, plain, tog) {
             Ok(c) => return c,
             Err(Again::Shy) => plain.shy = true,
             // The single leaves are a new pair: the flower at its tip is

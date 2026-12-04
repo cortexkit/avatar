@@ -12,9 +12,10 @@ description = "Draws the creature.sprouts avatar type: a stored 16,384-byte geno
 name = "avatar_sprouts"
 
 [features]
-# Unstable preview, with no compatibility promise: draws this type in
-# another colour scheme (see avatar-svg's colour_scheme module). Off by
-# default; with it off, nothing it adds is compiled.
+# Unstable preview, with no compatibility promise: draws version 1 of this
+# type in another colour scheme (see avatar-svg's colour_scheme module). Off
+# by default; with it off, nothing it adds is compiled. Version 2 picks its
+# colours from its genome and is drawn the same either way.
 experimental-colour-schemes = ["avatar-svg/experimental-colour-schemes"]
 
 [dependencies]

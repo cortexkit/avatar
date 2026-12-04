@@ -1,6 +1,7 @@
 //! Colours: the body takes the colour creature.wild gives the genome, the
 //! leaves a green of their own, and flowers and fruit new colours.
 
+use avatar_svg::wild::tog::{cheek, TogColour, CHEEK_ALPHA};
 use avatar_svg::Rgb;
 
 use crate::maths::{clamp, lerp, max, min};
@@ -129,9 +130,15 @@ pub(crate) struct Palette {
     pub(crate) fruit: Rgb,
     pub(crate) fruit_dark: Rgb,
     pub(crate) thorn: Rgb,
+    /// The TOG colours the creature is drawn in, or `None` for today's
+    /// colours. When set, `recipe` and `hue` are already the TOG body's
+    /// nearest recipe and hue.
+    pub(crate) tog: Option<TogColour>,
 }
 
-pub(crate) fn build_palette(r: &Reader<'_>) -> Palette {
+/// The palette, drawn in the TOG colours `tog` when it is set and in today's
+/// colours when it is `None`.
+pub(crate) fn build_palette(r: &Reader<'_>, tog: Option<TogColour>) -> Palette {
     let rsel = r.u8(160) % 8;
     let recipe = if rsel <= 2 {
         0
@@ -143,16 +150,12 @@ pub(crate) fn build_palette(r: &Reader<'_>) -> Palette {
         3
     };
     let h = (f64::from(r.u8(161)) / 255.0 + f64::from(r.u8(162)) / 65535.0) * 360.0;
-    // The TOG preview scheme swaps in the recipe nearest its body colour, and
-    // that colour's hue, saturation and lightness for the body and the tones
-    // made from it (see avatar_svg::colour_scheme).
-    #[cfg(feature = "experimental-colour-schemes")]
-    let tog = avatar_svg::colour_scheme::tog_colour(r.u8(161), r.u8(162));
-    #[cfg(feature = "experimental-colour-schemes")]
+    // The TOG colours swap in the recipe nearest their body colour, and that
+    // colour's hue, saturation and lightness for the body and the tones made
+    // from it (see avatar_svg::wild::tog).
     let (recipe, h) = tog.map_or((recipe, h), |tog| (tog.recipe, tog.hue));
     let dark = recipe == 3;
     let ([s, l], [so, lo]) = recipe_tones(recipe);
-    #[cfg(feature = "experimental-colour-schemes")]
     let [s, l] = tog.map_or([s, l], |tog| [tog.saturation, tog.lightness]);
     let body = hsl(h, s, l);
     let outline = hsl(h, so, lo);
@@ -180,12 +183,10 @@ pub(crate) fn build_palette(r: &Reader<'_>) -> Palette {
         hsl(h + 20.0, 35.0, 58.0)
     };
     let blush_alpha = if dark { 0.32 } else { 0.8 };
-    // In the TOG preview scheme the cheeks are made from the body colour and
-    // drawn see-through, at the opacity a light body's cheeks take today.
-    #[cfg(feature = "experimental-colour-schemes")]
+    // In the TOG colours the cheeks are made from the body colour and drawn
+    // see-through, at the opacity a light body's cheeks take today.
     let (blush, blush_alpha) = match tog {
         Some(_) => {
-            use avatar_svg::colour_scheme::{cheek, CHEEK_ALPHA};
             let [ch, cs, cl] = cheek(h, s, l);
             (hsl(ch, cs, cl), 0.8 * CHEEK_ALPHA)
         }
@@ -247,6 +248,7 @@ pub(crate) fn build_palette(r: &Reader<'_>) -> Palette {
         fruit: body,
         fruit_dark: body,
         thorn: body,
+        tog,
     }
 }
 
@@ -262,10 +264,8 @@ pub(crate) fn build_accents(
     let o = dna::COLOUR;
     let h = p.hue;
     let l = recipe_tones(p.recipe).0[1];
-    // In the TOG preview scheme the body's lightness is the TOG body's.
-    #[cfg(feature = "experimental-colour-schemes")]
-    let l =
-        avatar_svg::colour_scheme::tog_colour(r.u8(161), r.u8(162)).map_or(l, |tog| tog.lightness);
+    // In the TOG colours the body's lightness is the TOG body's.
+    let l = p.tog.map_or(l, |tog| tog.lightness);
     if flowers {
         let scheme = r.pick(o + 4, &[3, 2, 2, 3, 3, 2, 2, 2, 2, 1]);
         let [mut ph, ps, pl] = [
