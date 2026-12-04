@@ -54,9 +54,10 @@
 //!   neutral mood, six frames a row from the three-quarter view (see
 //!   [`strips`]): each reaction, then hello and done from the side, each
 //!   status loop, a settle awake and a settle asleep, talking, and the hop
-//!   into the happy mood. These frames are posed by the actor, idle
-//!   included where noted, not at rest, and their critters keep every
-//!   mood's faces, so a reaction's face shows.
+//!   into the happy mood, then the camera-side hand zoomed on its joint at
+//!   rest and at each reaction's peak. These frames are posed by the
+//!   actor, idle included where noted, not at rest, and their critters keep
+//!   every mood's faces, so a reaction's face shows.
 
 use std::f64::consts::PI;
 use std::fs;
@@ -255,9 +256,34 @@ impl Critter {
         pose: &Pose,
         view: (&str, f64, f64),
     ) -> avatar_3d_wgpu::Image {
+        self.render_in(renderer, pose, self.stage.orbit(view.1, view.2))
+    }
+
+    /// The critter in `pose` from `view`, zoomed `factor` times on the
+    /// rest joint of `bone`, looking from the side it is on, at [`SMALL`]
+    /// px.
+    fn render_zoomed(
+        &self,
+        renderer: &Renderer,
+        pose: &Pose,
+        view: (&str, f64, f64),
+        bone: usize,
+        factor: f64,
+    ) -> avatar_3d_wgpu::Image {
+        let target = self.model.bones[bone].joint;
+        let azimuth = if target[0] < 0.0 { -view.1 } else { view.1 };
+        let zoomed = View {
+            target,
+            fov_y_degrees: self.stage.fov_y_degrees / factor,
+            ..self.stage
+        };
+        self.render_in(renderer, pose, zoomed.orbit(azimuth, view.2))
+    }
+
+    fn render_in(&self, renderer: &Renderer, pose: &Pose, view: View) -> avatar_3d_wgpu::Image {
         renderer
             .render(&Scene {
-                view: self.stage.orbit(view.1, view.2),
+                view,
                 width: SMALL,
                 height: SMALL,
                 background: Background::Opaque(BACKGROUND),
@@ -476,8 +502,37 @@ fn strips(renderer: &Renderer, critter: &mut Critter) -> (Sheet, String) {
     let times = vec![0.2, 0.3, 0.42, 0.5, 0.62, 1.0];
     rows.push(("happy".into(), THREE_QUARTER, hop, times));
 
-    let mut sheet = Sheet::grid(6, rows.len() as u32, SMALL, SMALL);
+    // The camera-side hand, zoomed on its joint: at rest, then at the peak
+    // of each reaction.
+    let hand = model.anchor("hand.R").and_then(|a| a.bone);
+    let mut close: Vec<(String, Actor, f64)> = vec![("rest".into(), still(), 0.0)];
+    for r in REACTIONS {
+        let mut actor = still();
+        actor.play(0.0, r);
+        let peak = model.motion.reaction(r).peak.expect("a peak");
+        close.push((format!("{} hand", r.name()), actor, peak));
+    }
+    let extra = u32::from(hand.is_some());
+    let mut sheet = Sheet::grid(6, rows.len() as u32 + extra, SMALL, SMALL);
     let mut tsv = String::from("cell\tcritter\tstrip\tview\ttime\tface\tblink\tspeech\n");
+    if let Some(bone) = hand {
+        let row = rows.len();
+        for (column, (name, actor, t)) in close.iter().enumerate() {
+            let pose = actor.evaluate(*t);
+            let image = critter.render_zoomed(renderer, &pose, THREE_QUARTER, bone, 3.0);
+            let (x, y) = Sheet::cell_origin(column as u32, row as u32, SMALL, SMALL);
+            sheet.blit(&image, x, y);
+            let cell = row * 6 + column;
+            sheet.label(&format!("{cell:02}"), i64::from(x) + 2, i64::from(y) + 2, 2);
+            tsv.push_str(&format!(
+                "{cell:02}\t{}\t{name}\tthree-quarter, the hand zoomed 3 times\t{t:.3}\t{}\t{:.2}\t{:.2}\n",
+                critter.label,
+                mood_name(pose.face),
+                pose.blink,
+                pose.speech
+            ));
+        }
+    }
     for (row, (name, view, actor, times)) in rows.iter().enumerate() {
         for (column, &t) in times.iter().enumerate() {
             let pose = actor.evaluate(t);
