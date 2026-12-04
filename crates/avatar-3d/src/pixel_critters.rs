@@ -40,13 +40,16 @@
 //! faces take, named `<part>#<k>` after the grid part, all on the
 //! anatomical part's bone. Only the frontmost front face of a column that
 //! the cell's owner shows takes the cell's front slot; every other face
-//! takes the base level of its own surface slot. Each part's material has
-//! the pixel finish's colours ([`crate::model::DirectionColours`]): the
-//! front slot's colour in front and the other five directions stepped from
-//! the surface slot's colour, with the critter's dark outline colour for
-//! the step lines. Greedy meshing merges unit faces only within one part,
-//! one pair of slots and one rest direction, and every part is drawn with
-//! the pixel finish.
+//! takes the base level of its own surface slot. A patch the sprite paints
+//! on a part (a belly, a chest or face patch) is the surface slot only of
+//! the part's faces turned to the front; faces turned any other way take
+//! the part's own ramp, so a patch never shows through on the back or
+//! sides. Each part's material has the pixel finish's colours
+//! ([`crate::model::DirectionColours`]): the front slot's colour in front
+//! and the other five directions stepped from the surface slot's colour,
+//! with the critter's dark outline colour for the step lines. Greedy
+//! meshing merges unit faces only within one part, one pair of slots and
+//! one rest direction, and every part is drawn with the pixel finish.
 //!
 //! # Face
 //!

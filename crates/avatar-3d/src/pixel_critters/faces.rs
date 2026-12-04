@@ -8,10 +8,13 @@
 //!
 //! Only the frontmost front face of a column, where the part it belongs to
 //! is the part the cell shows, takes the cell's front slot. Every other
-//! face — sides, top, back, underside, front faces behind another, faces
-//! of hidden cells, bridges and caps — takes the base level of its own
-//! surface slot: the ramp the part's grid mask gives the cell, or the
-//! part's base ramp outside its mask. On a face host's footprint the
+//! face takes the base level of its own surface slot. A face turned to the
+//! front — one behind another, of a hidden cell, of a bridge or a cap —
+//! takes the ramp the part's grid mask gives the cell, so a patch the part
+//! paints there (a belly, a chest or face patch) shows on its front. A
+//! face turned any other way (sides, top, back, underside) takes the
+//! part's own ramp, so no patch shows through on the back or sides; so
+//! does every face outside the part's mask. On a face host's footprint the
 //! frontmost front faces belong to the face, which a texture covers.
 //!
 //! Greedy meshing merges unit faces into quads only within one anatomical
@@ -142,7 +145,11 @@ impl Surface<'_> {
     fn unit_face(&self, part: &GridPart, a: usize, v: [i32; 3], d: Direction) -> UnitFace {
         let c = cell(v[0], v[1]);
         let cap = self.occ.get(v) != Some(a);
-        let surface = if part.mask[c] {
+        // A patch the sprite paints on the part (a belly, a chest or face
+        // patch) lies on its front: only faces turned to the front take the
+        // patch's ramp, and every other face the part's own, so the patch
+        // never shows through on the back or sides.
+        let surface = if part.mask[c] && d == Direction::Front {
             part.surface[c].unwrap_or(part.ramp)
         } else {
             part.ramp

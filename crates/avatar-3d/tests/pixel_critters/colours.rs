@@ -14,10 +14,13 @@ use crate::support::{cases, models, quads, shapes};
 /// The slots the unit face of part `a` at voxel `v` facing `d` takes: the
 /// cell's front slot on the frontmost front face of a column the part
 /// shows, else the base level of its surface slot; and its surface slot.
+/// The surface slot of a face turned to the front is the ramp the part's
+/// mask gives the cell, a front patch's included; every other face's is
+/// the part's own ramp.
 fn slots(shape: &Shape, a: usize, v: [i32; 3], d: Direction, cap: bool) -> (Slot, Slot) {
     let part = &shape.grid.parts()[a];
     let c = (v[1] * 24 + v[0]) as usize;
-    let surface = if part.mask[c] {
+    let surface = if part.mask[c] && d == Direction::Front {
         part.surface[c].expect("a mask cell has a surface slot")
     } else {
         part.ramp
@@ -80,6 +83,63 @@ fn every_face_takes_its_slots() {
     for ((case, shape), model) in cases().iter().zip(shapes()).zip(models()) {
         check_slots(&case.label, shape, model);
     }
+}
+
+/// A patch the sprite paints on the front of a part (a belly, a chest or
+/// face patch: any surface slot other than the part's own ramp) shows only
+/// on faces turned to the front. Every face turned any other way, the back
+/// above all, takes the part's own ramp: in its unit face, and in the
+/// colour its quad's material gives that direction. The cases hold such
+/// faces in patch cells, so the check is not empty.
+#[test]
+fn front_patches_show_only_on_faces_turned_to_the_front() {
+    let mut in_patches = 0;
+    for ((case, shape), model) in cases().iter().zip(shapes()).zip(models()) {
+        let parts = shape.grid.parts();
+        for f in shape
+            .faces
+            .iter()
+            .filter(|f| f.direction != Direction::Front)
+        {
+            let part = &parts[f.part];
+            let c = (f.voxel[1] * 24 + f.voxel[0]) as usize;
+            if part.mask[c] && part.surface[c].is_some_and(|r| r != part.ramp) {
+                in_patches += 1;
+            }
+            assert_eq!(
+                f.surface, part.ramp,
+                "{}: {} at {:?} facing {:?} takes a front patch",
+                case.label, part.name, f.voxel, f.direction
+            );
+        }
+        let ext = extension(model);
+        let palette = shape.grid.palette();
+        let outline = palette.slot_colour(Slot::OutlineDark);
+        for quad in quads(model) {
+            let Some(a) = ext.part_of[quad.part] else {
+                continue;
+            };
+            if quad.direction == Direction::Front {
+                continue;
+            }
+            let own = palette.slot_colour(base(parts[a].ramp));
+            let want = DirectionColours::stepped(own, own, outline).colour(quad.direction);
+            let got = model.materials[model.parts[quad.part].material]
+                .directions
+                .expect("pixel colours")
+                .colour(quad.direction);
+            assert_eq!(
+                got, want,
+                "{}: a quad of {} facing {:?}",
+                case.label, parts[a].name, quad.direction
+            );
+        }
+    }
+    println!("faces turned away from the front in patch cells: {in_patches}");
+    assert!(
+        in_patches > 0,
+        "the cases have patches with faces behind the front"
+    );
 }
 
 /// The overlap fixture: the first probe genome whose wing is partly hidden
