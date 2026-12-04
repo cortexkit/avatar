@@ -15,6 +15,7 @@ pub mod render;
 #[path = "wild.rs"]
 pub mod shape;
 pub mod surface;
+mod talking;
 pub mod tog;
 use shape as wild;
 
