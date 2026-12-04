@@ -27,15 +27,15 @@ WILD = "wild"
 # versions its rows are drawn at, its row count and its tree count. Each is
 # registered as creature.<stem>, and its corpus list and committed trees
 # live in vectors/<stem>/. Every newer type pins 12 genomes at version 1,
-# one of them in all seven moods. Wild-plus, sprouts, pixel critters and
-# knitted toys also pin, at version 2, the 12 genomes and the genome derived
-# from each, in neutral.
+# one of them in all seven moods. Wild-plus, sprouts, pixel critters,
+# knitted toys and small robots also pin, at version 2, the 12 genomes and
+# the genome derived from each, in neutral.
 STEM_CORPORA = {
     "wild-plus": ({1, 2}, 36, 42),
     "sprouts": ({1, 2}, 36, 42),
     "pixel-critters": ({1, 2}, 36, 42),
     "knitted-toys": ({1, 2}, 36, 42),
-    "small-robots": ({1}, 12, 18),
+    "small-robots": ({1, 2}, 36, 42),
     "drawn-heads": ({1}, 12, 18),
 }
 STEMS = tuple(STEM_CORPORA)

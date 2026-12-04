@@ -1,13 +1,20 @@
 //! The committed golden corpus in `vectors/small-robots/`, and checks that
 //! hold for every robot.
+//!
+//! The corpus is the 42 trees `corpus.tsv` lists, each genome read from the
+//! committed `vectors/wild/<id>.hex` and drawn at its row's version. Version
+//! 1 draws twelve genomes in neutral and one of them in all seven moods;
+//! version 2 draws, in neutral, each of those twelve genomes followed by its
+//! derived genome `<id>-flip`. A version 1 tree is named `<id>__<mood>`, and
+//! a later version adds the version, as in `<id>__v2__<mood>`.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use avatar_svg::{serialize_tree, serialize_tree_json, Role, Shape};
+use avatar_svg::{serialize_tree, serialize_tree_json, RenderTree, Role, Shape};
 
-use crate::{decode, mood_name, render_tree, Mood, GENOME_LEN, MOODS};
+use crate::{decode, mood_name, render_tree, render_tree_v2, Mood, GENOME_LEN, MOODS};
 
 const TYPE: &str = "creature.small-robots";
 
@@ -19,19 +26,37 @@ fn root() -> PathBuf {
     vectors().join("small-robots")
 }
 
-/// One committed tree: the genome it is drawn from and its mood.
+/// One committed tree: the genome it is drawn from, its mood and the
+/// version it is drawn at.
 struct Case {
     project_id: String,
     mood: Mood,
+    version: u32,
 }
 
 impl Case {
+    /// Version 1 trees keep the names they shipped with. Later versions add
+    /// a version infix, as wild's trees do, so one genome's trees from two
+    /// versions can sit side by side.
     fn name(&self) -> String {
-        format!("{}__{}", self.project_id, mood_name(self.mood))
+        match self.version {
+            1 => format!("{}__{}", self.project_id, mood_name(self.mood)),
+            version => format!("{}__v{version}__{}", self.project_id, mood_name(self.mood)),
+        }
+    }
+
+    /// The tree this case's version draws for `genome`, at full detail.
+    fn render(&self, genome: &[u8; GENOME_LEN]) -> RenderTree {
+        match self.version {
+            1 => render_tree(genome, self.mood, None),
+            2 => render_tree_v2(genome, self.mood, None),
+            version => panic!("{TYPE} has no version {version}"),
+        }
     }
 }
 
-/// The corpus rows: each genome at version 1 in the moods its row names.
+/// The corpus rows: each genome at its row's version in the moods its row
+/// names.
 fn corpus() -> Vec<Case> {
     let text = fs::read_to_string(root().join("corpus.tsv")).expect("read the corpus list");
     let mut cases = Vec::new();
@@ -43,10 +68,11 @@ fn corpus() -> Vec<Case> {
         let [project_id, moods, version] = fields[..] else {
             panic!("corpus row is not project_id, moods and version: {line:?}")
         };
-        assert_eq!(
-            version, "1",
-            "every small-robots corpus row is at version 1"
-        );
+        let version = match version {
+            "1" => 1,
+            "2" => 2,
+            other => panic!("{TYPE} has versions 1 and 2, not {other:?}"),
+        };
         for mood in moods.split(',') {
             let mood = MOODS
                 .into_iter()
@@ -55,15 +81,21 @@ fn corpus() -> Vec<Case> {
             cases.push(Case {
                 project_id: project_id.to_owned(),
                 mood,
+                version,
             });
         }
     }
     cases
 }
 
+/// The genomes of the version 1 rows, each once. The layout checks read
+/// them through `decode`, which describes the version 1 robot; a version 2
+/// row's derived genome decodes to the same robot as its reference genome,
+/// so the version 2 rows would add no new robot.
 pub(crate) fn corpus_ids() -> impl Iterator<Item = String> {
     corpus()
         .into_iter()
+        .filter(|case| case.version == 1)
         .map(|case| case.project_id)
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -82,14 +114,19 @@ pub(crate) fn genome(project_id: &str) -> Box<[u8; GENOME_LEN]> {
 }
 
 /// Every committed file the corpus mints, by path under `vectors/small-robots/`.
+///
+/// The manifest's top-level `version` is the version the type shipped with,
+/// and an entry without a `version` of its own is drawn at it. Entries drawn
+/// at a later version carry that version, so the entries listed before it
+/// existed keep their bytes.
 fn minted() -> Vec<(String, Vec<u8>)> {
     let mut files = Vec::new();
     let mut trees = Vec::new();
     for case in corpus() {
-        let tree = render_tree(&genome(&case.project_id), case.mood, None);
+        let tree = case.render(&genome(&case.project_id));
         let json = serialize_tree_json(&tree).into_bytes();
         let svg = serialize_tree(&tree);
-        trees.push(serde_json::json!({
+        let mut entry = serde_json::json!({
             "name": case.name(),
             "project_id": case.project_id,
             "mood": mood_name(case.mood),
@@ -97,7 +134,11 @@ fn minted() -> Vec<(String, Vec<u8>)> {
             "tree_blake3": blake3::hash(&json).to_hex().as_str(),
             "svg_bytes": svg.len(),
             "svg_blake3": blake3::hash(&svg).to_hex().as_str(),
-        }));
+        });
+        if case.version != 1 {
+            entry["version"] = serde_json::json!(case.version);
+        }
+        trees.push(entry);
         files.push((format!("tree/{}.json", case.name()), json));
         files.push((format!("tree-svg/{}.svg", case.name()), svg));
     }
@@ -181,16 +222,92 @@ fn golden_corpus_matches() {
     assert_eq!(entry_names(&root()), top);
     assert_eq!(entry_names(&root().join("tree")), trees);
     assert_eq!(entry_names(&root().join("tree-svg")), svgs);
-    assert_eq!(trees.len(), 18, "the corpus is 18 trees");
+    assert_eq!(
+        trees.len(),
+        42,
+        "at version 1, twelve genomes in neutral plus six more moods of one; at version 2, \
+         the twelve genomes and the genome derived from each, in neutral"
+    );
+}
+
+/// The byte whose bit 0 picks the colours version 2 draws in.
+const SCHEME_BIT_BYTE: usize = 16_002;
+
+/// The version 2 rows draw, in neutral, each reference genome (a version 1
+/// row of `vectors/wild/corpus.tsv`) followed by its derived genome
+/// `<id>-flip`, which differs from it only in bit 0 of byte 16,002. The
+/// version 1 rows draw the reference genomes only.
+#[test]
+fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
+    let wild = fs::read_to_string(vectors().join("wild").join("corpus.tsv"))
+        .expect("read the wild corpus list");
+    let references: Vec<String> = wild
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.is_empty())
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let [project_id, _moods, version] = fields[..] else {
+                panic!("wild corpus row is not project_id, moods and version: {line:?}")
+            };
+            (version == "1").then(|| project_id.to_owned())
+        })
+        .collect();
+    assert_eq!(references.len(), 12, "twelve reference genomes");
+
+    let text = fs::read_to_string(root().join("corpus.tsv")).expect("read the corpus list");
+    let row_count = text
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.is_empty())
+        .count();
+    assert_eq!(row_count, 36, "12 rows at version 1 and 24 at version 2");
+
+    let cases = corpus();
+    let version_1: Vec<&str> = cases
+        .iter()
+        .filter(|case| case.version == 1 && case.mood == Mood::Neutral)
+        .map(|case| case.project_id.as_str())
+        .collect();
+    assert_eq!(version_1, references);
+    let version_2: Vec<(&str, Mood)> = cases
+        .iter()
+        .filter(|case| case.version == 2)
+        .map(|case| (case.project_id.as_str(), case.mood))
+        .collect();
+    let expected: Vec<String> = references
+        .iter()
+        .flat_map(|id| [id.clone(), format!("{id}-flip")])
+        .collect();
+    assert_eq!(
+        version_2,
+        expected
+            .iter()
+            .map(|id| (id.as_str(), Mood::Neutral))
+            .collect::<Vec<_>>()
+    );
+
+    for id in &references {
+        let reference = genome(id);
+        let derived = genome(&format!("{id}-flip"));
+        let differing: Vec<usize> = (0..GENOME_LEN)
+            .filter(|&i| reference[i] != derived[i])
+            .collect();
+        assert_eq!(differing, [SCHEME_BIT_BYTE], "{id}-flip");
+        assert_eq!(
+            reference[SCHEME_BIT_BYTE] ^ derived[SCHEME_BIT_BYTE],
+            1,
+            "{id}-flip"
+        );
+    }
 }
 
 /// The reference draws a ground shadow under every robot in every mood:
 /// one ellipse under it, before everything else. That primitive, and only
-/// it, carries the ground-shadow role.
+/// it, carries the ground-shadow role, in every committed tree at its own
+/// version.
 #[test]
 fn only_the_shadow_is_a_ground_shadow() {
     for case in corpus() {
-        let tree = render_tree(&genome(&case.project_id), case.mood, None);
+        let tree = case.render(&genome(&case.project_id));
         let tagged: Vec<usize> = tree
             .primitives
             .iter()
@@ -214,11 +331,16 @@ fn only_the_shadow_is_a_ground_shadow() {
     }
 }
 
-/// The hull is painted the body colour the genome's creature.wild has.
+/// The hull is painted the body colour the genome's creature.wild has. The
+/// unversioned `decode` describes the version 1 robot, so this checks the
+/// version 1 rows.
 #[test]
 fn body_is_the_wild_body_colour() {
     use avatar_svg::wild::{decode_genome, palette, render::css_rgb};
-    for case in corpus().iter().filter(|c| c.mood == Mood::Neutral) {
+    for case in corpus()
+        .iter()
+        .filter(|c| c.version == 1 && c.mood == Mood::Neutral)
+    {
         let bytes = genome(&case.project_id);
         let wild = decode_genome(&bytes);
         let expected = css_rgb(&palette::resolve(wild.recipe, wild.hue).body);

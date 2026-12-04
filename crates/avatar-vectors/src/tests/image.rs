@@ -61,7 +61,13 @@ const NEWER_TYPE_VERSION: u32 = 1;
 const NEWER_TYPE_OPTIONS_GENOME: &str = "wild-port-0005";
 /// The newer types whose version 2 has golden images, in the order their
 /// images were appended to the manifest.
-const NEWER_TYPES_AT_VERSION_2: [&str; 4] = [WILD_PLUS, SPROUTS, PIXEL_CRITTERS, KNITTED_TOYS];
+const NEWER_TYPES_AT_VERSION_2: [&str; 5] = [
+    WILD_PLUS,
+    SPROUTS,
+    PIXEL_CRITTERS,
+    KNITTED_TOYS,
+    SMALL_ROBOTS,
+];
 const MINT_COMMAND: &str = "UPDATE_IMAGE_GOLDEN=1 cargo test -p avatar-vectors tests::image::mint_images -- --exact --nocapture --ignored";
 
 /// One image in the golden matrix.
@@ -692,7 +698,7 @@ struct CommittedManifest {
 }
 
 /// Adding images never drops or changes an earlier one. Every image the
-/// manifest listed before knitted toys version 2's images were added is still
+/// manifest listed before small robots version 2's images were added is still
 /// listed under the key its file name spells out, and its file is still in
 /// `vectors/image`.
 #[test]
@@ -709,8 +715,8 @@ fn every_earlier_image_keeps_its_key_and_file() {
         .collect::<Vec<_>>();
     assert_eq!(
         earlier.len(),
-        187,
-        "the manifest listed 187 images before knitted toys version 2's"
+        199,
+        "the manifest listed 199 images before small robots version 2's"
     );
     for file in earlier {
         let entry = manifest

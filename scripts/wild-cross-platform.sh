@@ -3,8 +3,8 @@
 #
 #   scripts/wild-cross-platform.sh
 #       Mint every type's corpus trees, wild's 57, wild-plus's, sprouts',
-#       pixel critters' and knitted toys' 42 each and each other newer
-#       type's 18, natively on macOS and in Linux arm64 and x86_64
+#       pixel critters', knitted toys' and small robots' 42 each and drawn
+#       heads' 18, natively on macOS and in Linux arm64 and x86_64
 #       containers, and compare them byte for byte, one type at a time:
 #       each platform's trees with the macOS mint, and the macOS mint with
 #       the type's committed trees. Trees must be identical everywhere.
