@@ -49,7 +49,7 @@ use avatar_svg::wild::GENOME_LEN;
 use avatar_svg::Mood;
 
 use super::rig::{HandKind, Role};
-use crate::gesture::{Class, Gestures, Limb};
+use crate::gesture::{elevation, Class, Gestures, Limb};
 use crate::model::{Bone, Part};
 use crate::motion::math::{clamp, DEG, V3};
 use crate::motion::{
@@ -169,11 +169,13 @@ impl Rig<'_> {
                     (_, Some(_)) => Class::Top,
                     _ => Class::Still,
                 };
+                let root = self.bones[c.bones[0]].joint;
                 Limb {
                     class,
                     side: c.side,
                     bones: c.bones.clone(),
                     raise: c.side,
+                    elevation: elevation(root, c.tip, c.side),
                     hand_share: if c.hand == Some(HandKind::Side) {
                         1.0
                     } else {

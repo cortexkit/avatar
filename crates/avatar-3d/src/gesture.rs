@@ -12,10 +12,11 @@
 //! cap; head keys are scaled by the gain and the head's share.
 //!
 //! A limb turns about z on its root bone, raised for a positive angle on
-//! either side ([`Limb::raise`]). A gesture made with a hand uses the
-//! limb the type picked on that side, turned by its own share of the
-//! angle ([`Limb::hand_share`]); with none there, the body plays the
-//! gesture alone. A hand with three bones waves on its middle bone; a hand
+//! either side ([`Limb::raise`]), never past [`ELEVATION_RANGE`], so a part
+//! that already points up is raised only a little. A gesture made with a
+//! hand uses the limb the type picked on that side, turned by its own
+//! share of the angle ([`Limb::hand_share`]); with none there, the body
+//! plays the gesture alone. A hand with three bones waves on its middle bone; a hand
 //! with one bone carries its wave in the track that lifts it, since a
 //! track that sets a bone's turn takes over whatever else turns it.
 //! One-sided gestures are made on the camera's side, +x.
@@ -30,6 +31,8 @@
 //! - poke: the startled blink.
 
 use avatar_svg::Mood;
+
+use avatar_svg::wild::math::atan2;
 
 use crate::motion::math::{DEG, V3};
 use crate::motion::{Channel, Clip, Keys, Mode, Track, TrackPath};
@@ -68,6 +71,46 @@ pub(crate) struct Limb {
     pub raise: f64,
     /// The share of a gesture's angle it turns when it serves as a hand.
     pub hand_share: f64,
+    /// The angle in degrees, above the horizontal, at which it points from
+    /// its root to its tip at rest, measured toward the side a raise turns
+    /// it ([`elevation`]); 0 for a part on the axis.
+    pub elevation: f64,
+}
+
+/// The highest a raise turns a part's tip, and the lowest a drop does, in
+/// degrees above the horizontal on its raised side: a little past straight
+/// up and straight down, so a part that already stands up is not swung
+/// over the head, nor one that hangs down tucked under the body.
+pub(crate) const ELEVATION_RANGE: [f64; 2] = [-100.0, 100.0];
+
+/// The largest turn, in degrees, of a part on the axis serving as a hand.
+pub(crate) const CENTRED_TURN: f64 = 45.0;
+
+/// The angle in degrees above the horizontal at which the direction from
+/// `root` to `tip` points, measured toward the side a turn of sign `raise`
+/// about +z raises it: toward +x for +1, toward −x for −1.
+pub(crate) fn elevation(root: V3, tip: V3, raise: f64) -> f64 {
+    let (dx, dy) = (tip[0] - root[0], tip[1] - root[1]);
+    if dx == 0.0 && dy == 0.0 {
+        return 0.0;
+    }
+    atan2(dy, dx * raise) / DEG
+}
+
+impl Limb {
+    /// A turn of `a` degrees raising the limb (negative: dropping it), cut
+    /// to what keeps its tip within [`ELEVATION_RANGE`], or within
+    /// [`CENTRED_TURN`] for a part on the axis.
+    fn within(&self, a: f64) -> f64 {
+        if self.raise == 0.0 {
+            return a.clamp(-CENTRED_TURN, CENTRED_TURN);
+        }
+        let [low, high] = ELEVATION_RANGE;
+        a.clamp(
+            (low - self.elevation).min(0.0),
+            (high - self.elevation).max(0.0),
+        )
+    }
 }
 
 /// What a creature's gestures are made from.
@@ -149,7 +192,7 @@ impl Gestures<'_> {
         };
         let r = Self::raise_for(limb, side);
         let share = limb.hand_share;
-        let z = |a: f64| [0.0, 0.0, a * share * r];
+        let z = |a: f64| [0.0, 0.0, limb.within(a * share) * r];
         if limb.bones.len() >= 2 || wave.is_empty() {
             let keys: Vec<(f64, V3)> = lift.iter().map(|&(t, a)| (t, z(a))).collect();
             let mut out = vec![track(limb.bones[0], TrackPath::Rotation, Mode::Set, &keys)];
@@ -175,7 +218,7 @@ impl Gestures<'_> {
             .map(|&t| {
                 let a = lifted.sample(t, false, 0.0)[0];
                 let w = waved.sample(t, false, 0.0)[0];
-                (t, [0.0, 0.0, (a * share + w) * r])
+                (t, [0.0, 0.0, (limb.within(a * share) + w) * r])
             })
             .collect();
         vec![track(limb.bones[0], TrackPath::Rotation, Mode::Set, &keys)]
@@ -199,7 +242,7 @@ impl Gestures<'_> {
             .map(|(_, l)| {
                 let keys: Vec<(f64, V3)> = k
                     .iter()
-                    .map(|&(t, a, b)| (t, [b, 0.0, a * l.raise]))
+                    .map(|&(t, a, b)| (t, [b, 0.0, l.within(a) * l.raise]))
                     .collect();
                 track(l.bones[0], TrackPath::Rotation, mode, &keys)
             })

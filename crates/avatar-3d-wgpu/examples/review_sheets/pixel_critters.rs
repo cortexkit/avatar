@@ -49,15 +49,22 @@
 //! - `pixel-critters-anatomy`: the first probe critter with wings and a
 //!   tail, and the first whose sprite has crab legs (thin legs drawn as
 //!   lines), from the three-quarter view, the side, the back and behind
-//!   and above, then zoomed on the tail's or a leg's hinge.
+//!   and above, then zoomed on the tail's or a leg's hinge;
+//! - `pixel-critters-strips-<critter>`: [`STRIP_SEEDS`] in motion, in the
+//!   neutral mood, six frames a row from the three-quarter view (see
+//!   [`strips`]): each reaction, then hello and done from the side, each
+//!   status loop, a settle awake and a settle asleep, talking, and the hop
+//!   into the happy mood. These frames are posed by the actor, idle
+//!   included where noted, not at rest, and their critters keep every
+//!   mood's faces, so a reaction's face shows.
 
 use std::f64::consts::PI;
 use std::fs;
 use std::path::Path;
 
-use avatar_3d::model::{BuildOptions, Model, MoodSet};
+use avatar_3d::model::{texture_slots, BuildOptions, Model, MoodSet, TEXTURE_PX};
 use avatar_3d::motion::math::{compose, m_mul, q_from_axis_angle, M4};
-use avatar_3d::motion::{Actor, Pose};
+use avatar_3d::motion::{Actor, Pose, Rest, LOOP_BLEND, REACTIONS, STATUS_LOOPS};
 use avatar_3d::pixel_critters::{self, Version};
 use avatar_3d_wgpu::view::View;
 use avatar_3d_wgpu::{Background, GpuRobot, Item, Renderer, Scene};
@@ -76,6 +83,19 @@ const CLOSE: u32 = 576;
 const TURN: f64 = 45.0;
 /// How many probe genomes, from seed 0, a sheet's critter is looked for in.
 const SEARCH: u64 = 10_000;
+
+/// The probe critters `pixel-critters-strips-*` shows: an arm for a hand,
+/// a fallback hand (a wing or a part on top), a part with no mirror
+/// partner for a hand, and no hand at all (the motion tests' hand
+/// fixtures), then probe 3, whose arm lies flush with its body's front and
+/// comes forward as it turns.
+const STRIP_SEEDS: [u64; 5] = [1, 0, 150, 16, 3];
+
+/// The voice levels the talking strip speaks with, one every 0.1 s from
+/// 0.1 s, then silence.
+const STRIP_LEVELS: [f64; 14] = [
+    0.2, 0.6, 0.9, 0.4, 0.8, 1.0, 0.3, 0.7, 0.5, 0.9, 0.6, 0.2, 0.8, 0.4,
+];
 
 /// The views: name, azimuth and elevation in degrees. The plaza's is the
 /// plaza camera's: straight on, from its elevation.
@@ -194,6 +214,62 @@ impl Critter {
             gpu,
             ..whole
         }
+    }
+
+    /// Probe genome `seed`, neutral, with every mood's faces, for the
+    /// strips.
+    fn moving(renderer: &Renderer, seed: u64) -> Self {
+        let genome = Box::new(probe_genome(seed));
+        let options = BuildOptions::default().with_moods(MoodSet::ALL);
+        let model = pixel_critters::build_with(&genome, VERSION, options);
+        let gpu = renderer.upload(&model);
+        let stage = View::from(&model.camera());
+        Self {
+            label: format!("probe/{seed}"),
+            genome,
+            mood: Mood::Neutral,
+            model,
+            gpu,
+            stage,
+        }
+    }
+
+    /// Makes `mood`'s talking faces resident in the talking slots.
+    fn talk(&mut self, renderer: &Renderer, mood: Mood) {
+        let faces = pixel_critters::talking_faces(&self.genome, VERSION, mood, TEXTURE_PX);
+        let base = self.model.textures.len();
+        let keep: Vec<usize> = (0..base)
+            .filter(|i| self.model.textures[*i].pixels.is_some())
+            .collect();
+        let fresh: Vec<(usize, Vec<u8>)> = faces.into_iter().map(|(i, p)| (base + i, p)).collect();
+        assert!(fresh
+            .iter()
+            .all(|(slot, _)| *slot < texture_slots(&self.model)));
+        renderer.restock(&mut self.gpu, TEXTURE_PX, &keep, fresh);
+    }
+
+    /// The whole critter in `pose` from `view` at [`SMALL`] px.
+    fn render_pose(
+        &self,
+        renderer: &Renderer,
+        pose: &Pose,
+        view: (&str, f64, f64),
+    ) -> avatar_3d_wgpu::Image {
+        renderer
+            .render(&Scene {
+                view: self.stage.orbit(view.1, view.2),
+                width: SMALL,
+                height: SMALL,
+                background: Background::Opaque(BACKGROUND),
+                shadows: true,
+                items: &[Item {
+                    robot: &self.model,
+                    gpu: &self.gpu,
+                    pose,
+                    offset: [0.0; 3],
+                }],
+            })
+            .unwrap_or_else(|e| panic!("render {}: {e}", self.label))
     }
 
     /// Probe genome `seed`, neutral.
@@ -323,6 +399,104 @@ impl Critter {
             })
             .unwrap_or_else(|e| panic!("render {}: {e}", self.label))
     }
+}
+
+/// A reaction's strip times: a quarter, a half and all of the way to the
+/// peak, then a quarter, a half and three quarters of the way on to the
+/// end.
+fn strip_times(peak: f64, end: f64) -> Vec<f64> {
+    vec![
+        0.25 * peak,
+        0.5 * peak,
+        peak,
+        peak + 0.25 * (end - peak),
+        peak + 0.5 * (end - peak),
+        peak + 0.75 * (end - peak),
+    ]
+}
+
+/// One strip: its name, view, actor and frame times.
+type StripRow<'a> = (String, (&'static str, f64, f64), Actor<'a>, Vec<f64>);
+
+/// One critter's motion strips, as Wild's are drawn; see the module
+/// documentation. Reactions, loops and the hop are posed with the idle
+/// layer off; the settles, whose idle fades out, and talking with it on. A
+/// loop's frames are a sixth of its period apart once it has faded in; the
+/// settles start at 0.5 s over the working loop; talking speaks
+/// [`STRIP_LEVELS`]; the hop enters the happy mood at 0.2 s.
+fn strips(renderer: &Renderer, critter: &mut Critter) -> (Sheet, String) {
+    critter.talk(renderer, Mood::Neutral);
+    let model = &critter.model;
+    let still = || Actor::new(model, Mood::Neutral).without_idle();
+    let mut rows: Vec<StripRow> = Vec::new();
+    for r in REACTIONS {
+        let clip = model.motion.reaction(r);
+        let mut actor = still();
+        actor.play(0.0, r);
+        let times = strip_times(clip.peak.expect("a peak"), clip.duration);
+        rows.push((r.name().into(), THREE_QUARTER, actor, times));
+    }
+    for r in [REACTIONS[0], REACTIONS[2]] {
+        let clip = model.motion.reaction(r);
+        let mut actor = still();
+        actor.play(0.0, r);
+        let times = strip_times(clip.peak.expect("a peak"), clip.duration);
+        rows.push((r.name().into(), SIDE, actor, times));
+    }
+    for l in STATUS_LOOPS {
+        let period = model.motion.status_loop(l).duration;
+        let mut actor = still();
+        actor.set_loop(0.0, Some(l));
+        let times = (0..6)
+            .map(|k| LOOP_BLEND + period * f64::from(k) / 6.0)
+            .collect();
+        rows.push((format!("loop.{}", l.name()), THREE_QUARTER, actor, times));
+    }
+    for rest in [Rest::Awake, Rest::Asleep] {
+        let mut actor = Actor::new(model, Mood::Neutral);
+        actor.set_loop(0.0, Some(STATUS_LOOPS[0]));
+        actor.settle(0.5, rest);
+        let times = vec![0.25, 0.75, 1.25, 1.75, 2.5, 4.0];
+        rows.push((
+            format!("settle.{}", rest.name()),
+            THREE_QUARTER,
+            actor,
+            times,
+        ));
+    }
+    let mut talking = Actor::new(model, Mood::Neutral);
+    for (i, level) in STRIP_LEVELS.iter().enumerate() {
+        talking.speak(0.1 * (i + 1) as f64, *level);
+    }
+    talking.speak(0.1 * (STRIP_LEVELS.len() + 1) as f64, 0.0);
+    let times = vec![0.3, 0.55, 0.8, 1.05, 1.3, 2.4];
+    rows.push(("talking".into(), THREE_QUARTER, talking, times));
+    let mut hop = still();
+    hop.set_mood(0.2, Mood::Happy);
+    let times = vec![0.2, 0.3, 0.42, 0.5, 0.62, 1.0];
+    rows.push(("happy".into(), THREE_QUARTER, hop, times));
+
+    let mut sheet = Sheet::grid(6, rows.len() as u32, SMALL, SMALL);
+    let mut tsv = String::from("cell\tcritter\tstrip\tview\ttime\tface\tblink\tspeech\n");
+    for (row, (name, view, actor, times)) in rows.iter().enumerate() {
+        for (column, &t) in times.iter().enumerate() {
+            let pose = actor.evaluate(t);
+            let image = critter.render_pose(renderer, &pose, *view);
+            let (x, y) = Sheet::cell_origin(column as u32, row as u32, SMALL, SMALL);
+            sheet.blit(&image, x, y);
+            let cell = row * 6 + column;
+            sheet.label(&format!("{cell:02}"), i64::from(x) + 2, i64::from(y) + 2, 2);
+            tsv.push_str(&format!(
+                "{cell:02}\t{}\t{name}\t{}\t{t:.3}\t{}\t{:.2}\t{:.2}\n",
+                critter.label,
+                view.0,
+                mood_name(pose.face),
+                pose.blink,
+                pose.speech
+            ));
+        }
+    }
+    (sheet, tsv)
 }
 
 /// Grid part `part`'s name in `model`.
@@ -587,6 +761,13 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
             "pixel-critters-anatomy".into(),
             sheet(&renderer, &cells, 5, SMALL),
         ));
+    }
+    if wanted("pixel-critters-strips") {
+        for seed in STRIP_SEEDS {
+            let mut critter = Critter::moving(&renderer, seed);
+            let name = format!("pixel-critters-strips-probe-{seed}");
+            out.push((name, strips(&renderer, &mut critter)));
+        }
     }
     for (name, (sheet, tsv)) in &out {
         let png = dir.join(format!("{name}.png"));

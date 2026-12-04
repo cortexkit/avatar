@@ -9,7 +9,8 @@
 //!
 //! - arm, wing, tail and ear carriages turn those parts' bones as the 2D
 //!   carriage holds them ([`ARM_CARRIAGES`], [`EAR_CARRIAGES`],
-//!   [`WING_CARRIAGES`], [`TAIL_CARRIAGES`]), the sprite's own settling
+//!   [`WING_CARRIAGES`], [`TAIL_CARRIAGES`]), a raise or drop never taking
+//!   the tip past [`ELEVATION_RANGE`], the sprite's own settling
 //!   included: arms held in front where there is no torso are half raised,
 //!   arms crossed where there is no torso or the critter does not cross
 //!   them are held out, and one raised arm or one cocked ear goes on the
@@ -36,7 +37,8 @@
 //! The reactions and status loops are those every gesturing type shares
 //! ([`crate::gesture`]), the trunk's turns on `body` and the head's on the
 //! glancing bone (halved on a critter of one lobe, whose head gestures turn
-//! its whole body). A gesture made with a hand uses, on its side, the part
+//! its whole body), both scaled by Wild's gain and the trunk's roll further
+//! by [`TRUNK_ROLL`]. A gesture made with a hand uses, on its side, the part
 //! [`super::HANDS`] picks: an arm turns by [`ARM_HAND_SHARE`] of the angle,
 //! as it hangs down at rest where Wild's side limbs stand out, a wing by
 //! the whole angle and an ear, horn, antler or antenna by
@@ -67,7 +69,7 @@ use avatar_svg::Mood;
 
 use super::rig::HandKind;
 use super::VOXEL;
-use crate::gesture::{Class, Gestures, Limb};
+use crate::gesture::{elevation, Class, Gestures, Limb, ELEVATION_RANGE};
 use crate::model::{Bone, Part};
 use crate::motion::math::{DEG, V3};
 use crate::motion::{
@@ -88,6 +90,11 @@ pub const FLUSH_FORWARD: f64 = 0.5;
 
 /// The largest turn, in degrees, of a moving part with no joint cap.
 pub const CAPLESS_TURN: f64 = 30.0;
+
+/// The share of a gesture's trunk roll a critter takes: carried rigidly, it
+/// rocks onto the edge of its base as its trunk rolls, which a whole roll
+/// would tip too far.
+pub const TRUNK_ROLL: f64 = 0.5;
 
 /// The share of a gesture's angle an arm turns when it serves as a hand.
 pub const ARM_HAND_SHARE: f64 = 1.6;
@@ -271,6 +278,12 @@ fn asin(s: f64) -> f64 {
 }
 
 impl Rig<'_> {
+    /// The trunk and head gain, as Wild's: `clamp(1.1 · H / W, 0.3, 1)` of
+    /// the sprite's height over its width, so a wide critter turns less.
+    fn gain(&self) -> f64 {
+        (1.1 * self.drawn[0] / self.drawn[1]).clamp(0.3, 1.0)
+    }
+
     /// The turn, in degrees as [`Carriages`] gives it, of `part` in
     /// `pose`.
     fn carriage_of(&self, part: &RigPart, pose: &Pose) -> [f64; 3] {
@@ -325,6 +338,7 @@ impl Rig<'_> {
                     side: p.side,
                     bones: vec![p.bone],
                     raise: p.raise(),
+                    elevation: elevation(p.hinge, p.tip, p.raise()),
                     hand_share: match p.hand {
                         Some(HandKind::Arm) => ARM_HAND_SHARE,
                         Some(HandKind::Wing) => 1.0,
@@ -347,8 +361,8 @@ pub(super) fn motion(rig: &Rig) -> Motion {
         squash: rig.body,
         trunk: vec![rig.body],
         head: rig.glance,
-        gain: 1.0,
-        roll: 1.0,
+        gain: rig.gain(),
+        roll: TRUNK_ROLL,
         head_share: if rig.one_lobe { 0.5 } else { 1.0 },
         lead: params.lead,
         limbs: &limbs,
@@ -403,9 +417,7 @@ pub(super) fn motion(rig: &Rig) -> Motion {
 /// glancing bone, and ears, antennae and wings swaying about z, the tail
 /// about y and the arms about x on their bones.
 fn idle(rig: &Rig) -> Idle {
-    // A tall, narrow critter sways and glances less, as a Wild creature
-    // does.
-    let g = (1.1 * rig.drawn[0] / rig.drawn[1]).clamp(0.3, 1.0);
+    let g = rig.gain();
     let mut extra = Vec::new();
     for (i, p) in rig.moving.iter().enumerate() {
         if p.detached {
@@ -530,6 +542,11 @@ fn mood_pose(rig: &Rig, mood: Mood, pose: &Pose) -> MoodPose {
             continue;
         }
         let r = p.raise();
+        // As a gesture's raise, a carriage keeps the tip within the
+        // elevation range.
+        let e = elevation(p.hinge, p.tip, r);
+        let [low, high] = ELEVATION_RANGE;
+        let up = up.clamp((low - e).min(0.0), (high - e).max(0.0));
         offsets.push(BoneOffset {
             bone: p.bone,
             rotation: [back * DEG, swing * r * DEG, up * r * DEG],
