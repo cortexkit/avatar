@@ -2111,6 +2111,90 @@ fn bytes_u32(values: &[u32]) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    /// The flags and shaded layer of every corner of part 0's triangles,
+    /// in triangle order, from a model's vertex data.
+    fn corners_of_part_zero(model: &Model) -> Vec<[(u32, u32); 3]> {
+        let (vertices, indices) = vertex_data(model);
+        let info = |v: u32| {
+            let at = v as usize * VERTEX_BYTES as usize + 64;
+            let lane = |k: usize| {
+                u32::from_le_bytes(vertices[at + 4 * k..at + 4 * k + 4].try_into().unwrap())
+            };
+            (lane(1), lane(3))
+        };
+        let triangles = model.parts[0].mesh.triangles.len();
+        indices[..3 * triangles]
+            .chunks(3)
+            .map(|c| [info(c[0]), info(c[1]), info(c[2])])
+            .collect()
+    }
+
+    /// A layer bound to the back lies only on the triangles facing away
+    /// from the front, flagged to fade by the rest normal's −z, and a layer
+    /// bound to the front of the same part only on those facing it. A
+    /// robot's own layers never carry the back flag.
+    #[test]
+    fn a_back_layer_lies_only_on_back_facing_triangles() {
+        use avatar_3d::model::{BuildOptions, Texture, TextureBinding, TextureContent, TEXTURE_PX};
+        use avatar_small_robots::GENOME_LEN;
+
+        let robot = avatar_3d::robot::build_with(&[7; GENOME_LEN], BuildOptions::untextured());
+        let (vertices, _) = vertex_data(&robot);
+        for v in vertices.chunks(VERTEX_BYTES as usize) {
+            let flags = u32::from_le_bytes(v[68..72].try_into().unwrap());
+            assert_eq!(
+                flags & FLAG_BACK_LAYER,
+                0,
+                "a robot draws no layer on a back"
+            );
+        }
+
+        let mut model = robot.clone();
+        model.textures.retain(|t| t.binding.part != 0);
+        let layer = |surface| {
+            let binding =
+                TextureBinding::new(0, TextureContent::Marks, surface, [-500.0, -500.0], 1000);
+            Texture::new(binding, TEXTURE_PX, None)
+        };
+        model.textures.push(layer(TextureSurface::FacingFront));
+        model.textures.push(layer(TextureSurface::FacingBack));
+        let (front, back) = (model.textures.len() - 2, model.textures.len() - 1);
+        let mesh = &model.parts[0].mesh;
+        let mut seen = [0; 3];
+        for (t, corners) in corners_of_part_zero(&model).into_iter().enumerate() {
+            let want = match facing(mesh, t) {
+                Facing::Front => {
+                    seen[0] += 1;
+                    (FLAG_FACING_FRONT, front as u32)
+                }
+                Facing::Back => {
+                    seen[1] += 1;
+                    (FLAG_BACK_LAYER, back as u32)
+                }
+                Facing::Edge => {
+                    seen[2] += 1;
+                    (0, NO_TEXTURE)
+                }
+            };
+            for (flags, shaded) in corners {
+                let flags = flags & (FLAG_FACING_FRONT | FLAG_BACK_LAYER);
+                assert_eq!((flags, shaded), want, "triangle {t}");
+            }
+        }
+        assert!(seen[0] > 0 && seen[1] > 0, "{seen:?}");
+
+        // Bound to the back alone, the layer leaves the front bare.
+        model.textures.remove(front);
+        let back = model.textures.len() as u32 - 1;
+        for (t, corners) in corners_of_part_zero(&model).into_iter().enumerate() {
+            let behind = facing(mesh, t) == Facing::Back;
+            for (flags, shaded) in corners {
+                assert_eq!(flags & FLAG_BACK_LAYER != 0, behind, "triangle {t}");
+                assert_eq!(shaded, if behind { back } else { NO_TEXTURE });
+            }
+        }
+    }
+
     /// The limits Apple's iOS simulator GPU offers, as wgpu 30's Metal
     /// backend reports them: every WebGPU default or better, but 15
     /// inter-stage shader variables where the default is 16.

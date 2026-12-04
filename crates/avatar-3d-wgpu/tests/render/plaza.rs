@@ -2,8 +2,9 @@
 //! another robot's face, and no label touches another label or another
 //! robot.
 
-use avatar_3d::model::BuildOptions;
-use avatar_3d::motion::Actor;
+use avatar_3d::model::{BuildOptions, Skin};
+use avatar_3d::motion::math::m_apply;
+use avatar_3d::motion::{Actor, Reaction};
 use avatar_3d::robot::build_with;
 use avatar_3d_wgpu::plaza::{self, Clash, Plaza};
 use avatar_small_robots::Mood;
@@ -42,4 +43,61 @@ fn the_plaza_hides_no_face_and_no_label_touches_anything() {
     let found = plaza::clashes(&crowd, &prints);
     assert!(found.iter().any(|c| matches!(c, Clash::Face { .. })));
     assert!(found.iter().any(|c| matches!(c, Clash::Labels(..))));
+}
+
+/// A footprint poses each skinned vertex on the CPU as the skinning
+/// formula `Σ w_j · M_j · R_j⁻¹ · v` gives it over the bones the vertex
+/// keeps: one pulled by six bones keeps its four strongest, and one pulled
+/// by two leaves its unused slots on bone 0 with weight 0.
+#[test]
+fn a_footprint_poses_skinned_vertices_by_the_skinning_formula() {
+    let mut robot = build_with(&genomes::random(SEED, 0), BuildOptions::untextured());
+    let n = robot.bones.len();
+    assert!(n > 6, "{n} bones");
+    let positions = robot.parts[0].mesh.positions.clone();
+    let influences: Vec<Vec<(usize, f64)>> = (0..positions.len())
+        .map(|i| match i % 2 {
+            0 => vec![(n - 1, 0.7), (1, 0.3)],
+            _ => (0..6).map(|k| ((i + k) % n, 1.0 + k as f64)).collect(),
+        })
+        .collect();
+    robot.parts[0].skin = Skin::blended(&positions, &influences);
+    let Skin::Skinned { joints, weights } = robot.parts[0].skin.clone() else {
+        panic!("a blended skin is skinned");
+    };
+    assert!(joints.iter().any(|j| j[2] == 0 && j[3] == 0));
+    assert!(weights.iter().any(|w| w.iter().all(|w| *w > 0.0)));
+
+    let mut actor = Actor::new(&robot, Mood::Happy);
+    actor.play(0.0, Reaction::Done);
+    let pose = actor.evaluate(0.6);
+    let print = plaza::footprint(&robot, &pose);
+    for (i, v) in positions.iter().enumerate() {
+        let mut want = [0.0; 3];
+        let mut sum = 0.0;
+        for (j, w) in joints[i].iter().zip(&weights[i]) {
+            sum += w;
+            if *w == 0.0 {
+                continue;
+            }
+            // Every rest matrix is the translation to the bone's joint.
+            let joint = robot.bones[*j as usize].joint;
+            let local = [v[0] - joint[0], v[1] - joint[1], v[2] - joint[2]];
+            let q = m_apply(&pose.bones[*j as usize], local);
+            for k in 0..3 {
+                want[k] += w * q[k];
+            }
+        }
+        assert!(
+            (sum - 1.0).abs() <= 1e-12,
+            "vertex {i} weights sum to {sum}"
+        );
+        let got = print.vertices[i];
+        for k in 0..3 {
+            assert!(
+                (got[k] - want[k]).abs() < 1e-12,
+                "vertex {i}: {got:?}, the formula gives {want:?}"
+            );
+        }
+    }
 }

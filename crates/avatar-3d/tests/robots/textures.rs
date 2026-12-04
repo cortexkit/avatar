@@ -36,6 +36,32 @@ fn close(a: [f64; 2], b: [f64; 2]) -> bool {
     (a[0] - b[0]).abs() < 1e-12 && (a[1] - b[1]).abs() < 1e-12
 }
 
+/// Each part's face slot is the one its face textures fill: 1 on the part
+/// carrying the head's face, 2 and 3 on the left and right stalk eyes'
+/// pods, and 0 on every part no face texture lies on.
+#[test]
+fn every_part_carries_the_face_slot_its_face_textures_fill() {
+    let mut slots_seen = [false; 4];
+    for (label, genome) in cases::cases(cases::committed_prefix()) {
+        let robot = build_with(&genome, BuildOptions::untextured());
+        for (index, part) in robot.parts.iter().enumerate() {
+            let want = robot
+                .textures
+                .iter()
+                .filter(|t| t.binding.part == index)
+                .find_map(|t| match t.binding.content {
+                    TextureContent::Face { .. } => Some(1),
+                    TextureContent::StalkEye { eye, .. } => Some(2 + eye as u32),
+                    _ => None,
+                })
+                .unwrap_or(0);
+            assert_eq!(part.face_slot, want, "{label}: part {}", part.name);
+            slots_seen[want as usize] = true;
+        }
+    }
+    assert_eq!(slots_seen, [true; 4], "the cases show every slot");
+}
+
 #[test]
 fn face_and_marks_bindings_map_their_canvases_by_hand() {
     // wild-port-0031's head carries a face canvas and a smaller marks canvas

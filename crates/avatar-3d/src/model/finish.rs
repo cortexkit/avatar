@@ -142,3 +142,72 @@ impl Material {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The presets keep the values the small robots were drawn with: at
+    /// gloss 0 each takes its low end, at gloss 1 its high end.
+    #[test]
+    fn the_presets_keep_the_robots_values() {
+        let values = |f: Finish| [f.specular, f.shininess, f.edge, f.metal, f.dark];
+        let want: [(&str, [f64; 5], [f64; 5]); 7] = [
+            (
+                "paint",
+                [0.25, 48.0, 0.3, 0.0, 0.5],
+                [0.42, 76.0, 0.3, 0.0, 0.5],
+            ),
+            (
+                "vinyl",
+                [0.12, 28.0, 0.3, 0.0, 0.45],
+                [0.2, 40.0, 0.3, 0.0, 0.45],
+            ),
+            (
+                "metal",
+                [0.35, 44.0, 0.42, 0.55, 0.6],
+                [0.55, 70.0, 0.42, 0.55, 0.6],
+            ),
+            (
+                "rubber",
+                [0.05, 14.0, 0.35, 0.0, 0.5],
+                [0.05, 14.0, 0.35, 0.0, 0.5],
+            ),
+            (
+                "ink",
+                [0.08, 20.0, 0.1, 0.0, 0.3],
+                [0.08, 20.0, 0.1, 0.0, 0.3],
+            ),
+            (
+                "glass",
+                [0.7, 90.0, 0.15, 0.0, 0.3],
+                [0.7, 90.0, 0.15, 0.0, 0.3],
+            ),
+            (
+                "glow",
+                [0.35, 60.0, 0.05, 0.0, 0.0],
+                [0.35, 60.0, 0.05, 0.0, 0.0],
+            ),
+        ];
+        for (name, low, high) in want {
+            assert!(FINISHES.contains(&name));
+            let at_low = Finish::new(name, 0.0).expect("a preset");
+            assert_eq!(at_low.name, name);
+            assert_eq!(values(at_low), low, "{name} at gloss 0");
+            let at_high = values(Finish::new(name, 1.0).expect("a preset"));
+            for (got, want) in at_high.iter().zip(high) {
+                assert!((got - want).abs() < 1e-12, "{name} at gloss 1: {at_high:?}");
+            }
+        }
+        assert_eq!(Finish::new("chrome", 0.5), None);
+    }
+
+    #[test]
+    fn a_finish_from_values_holds_exactly_those_values() {
+        let f = Finish::from_values("soft", 0.137, 31.25, 0.21, 0.05, 0.4);
+        assert_eq!(
+            (f.name, [f.specular, f.shininess, f.edge, f.metal, f.dark]),
+            ("soft", [0.137, 31.25, 0.21, 0.05, 0.4])
+        );
+    }
+}

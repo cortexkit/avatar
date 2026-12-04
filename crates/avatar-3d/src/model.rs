@@ -672,3 +672,84 @@ impl TextureBinding {
         uv.iter().all(|v| (0.0..=1.0).contains(v)).then_some(uv)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use avatar_small_robots::GENOME_LEN;
+
+    use super::*;
+    use crate::robot::build_with;
+
+    /// A part may carry a layer on its front and another on its back: each
+    /// triangle shows the first its surface admits, the back layer only on
+    /// triangles facing away from the front, and an edge-on triangle
+    /// neither.
+    #[test]
+    fn a_part_shows_its_front_layer_in_front_and_its_back_layer_behind() {
+        let mut model = build_with(&[7; GENOME_LEN], BuildOptions::untextured());
+        let part = 0;
+        model.textures.retain(|t| t.binding.part != part);
+        let layer = |surface| {
+            let binding =
+                TextureBinding::new(part, TextureContent::Marks, surface, [-500.0, -500.0], 1000);
+            Texture::new(binding, TEXTURE_PX, None)
+        };
+        model.textures.push(layer(TextureSurface::FacingFront));
+        model.textures.push(layer(TextureSurface::FacingBack));
+        let (front, back) = (model.textures.len() - 2, model.textures.len() - 1);
+        let mesh = &model.parts[part].mesh;
+        let mut seen = [0; 2];
+        for t in 0..mesh.triangles.len() {
+            let want = match facing(mesh, t) {
+                Facing::Front => Some(front),
+                Facing::Back => Some(back),
+                Facing::Edge => None,
+            };
+            assert_eq!(model.shaded_layer(part, t), want, "triangle {t}");
+            match want {
+                Some(i) if i == front => seen[0] += 1,
+                Some(_) => seen[1] += 1,
+                None => {}
+            }
+        }
+        assert!(seen[0] > 0 && seen[1] > 0, "{seen:?}");
+        // With the back layer alone, the front shows nothing.
+        model.textures.remove(front);
+        let back = model.textures.len() - 1;
+        let mesh = &model.parts[part].mesh;
+        for t in 0..mesh.triangles.len() {
+            let want = (facing(mesh, t) == Facing::Back).then_some(back);
+            assert_eq!(model.shaded_layer(part, t), want, "triangle {t}");
+        }
+    }
+
+    #[test]
+    fn each_surface_admits_its_own_triangles() {
+        use Facing::{Back, Edge, Front};
+        let admits = |s: TextureSurface| {
+            [
+                (true, Front),
+                (false, Front),
+                (false, Back),
+                (true, Back),
+                (false, Edge),
+            ]
+            .map(|(tagged, facing)| s.admits(tagged, facing))
+        };
+        assert_eq!(
+            admits(TextureSurface::TexturedFront),
+            [true, false, false, true, false]
+        );
+        assert_eq!(
+            admits(TextureSurface::FacingFront),
+            [true, true, false, false, false]
+        );
+        assert_eq!(
+            admits(TextureSurface::FacingBack),
+            [false, false, true, true, false]
+        );
+        assert!(TextureSurface::FacingBack.is_back());
+        assert!(!TextureSurface::FacingFront.is_back());
+        assert!(!TextureSurface::TexturedFront.is_back());
+    }
+}

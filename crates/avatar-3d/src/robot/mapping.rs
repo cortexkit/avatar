@@ -65,7 +65,7 @@ pub enum Kind {
         solid: Solid,
         /// How it follows the skeleton.
         binding: Binding,
-        /// One of [`super::FINISHES`]; `metal` means the robot's metal
+        /// One of [`crate::model::FINISHES`]; `metal` means the robot's metal
         /// finish.
         finish: &'static str,
     },
@@ -83,7 +83,7 @@ pub enum Kind {
     },
     /// A material choice: the finish a metal kind selects.
     Finish {
-        /// One of [`super::FINISHES`].
+        /// One of [`crate::model::FINISHES`].
         finish: &'static str,
     },
     /// Nothing: no geometry and no texture.

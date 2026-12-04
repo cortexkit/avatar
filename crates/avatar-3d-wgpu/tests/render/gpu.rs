@@ -5,7 +5,11 @@
 //! cargo test -p cortexkit-avatar-3d-wgpu --test render gpu -- --ignored
 //! ```
 
-use avatar_3d::model::{texture_slots, BuildOptions, Model, MoodSet, TextureContent, TEXTURE_PX};
+use avatar_3d::model::camera::frame_box;
+use avatar_3d::model::{
+    texture_slots, BuildOptions, Model, MoodSet, Texture, TextureBinding, TextureContent,
+    TextureSurface, TEXTURE_PX,
+};
 use avatar_3d::motion::Actor;
 use avatar_3d::robot::{build, build_with, face_set};
 use avatar_3d_wgpu::layers::{layer_bytes, Residency};
@@ -573,4 +577,54 @@ fn uploads_and_frames_after_the_device_is_lost_report_the_loss() {
         }
     }
     assert_eq!(renderer.finish_uploads(), Err(RenderError::DeviceLost));
+}
+
+/// A layer bound to the back of a part shows on its back and nothing on its
+/// front. The head of a corpus robot, its own textures taken off, is drawn
+/// with and without an opaque red layer bound to its back over a canvas
+/// that covers it: straight from the front, where only triangles facing
+/// the front show, the two frames are the same; straight from behind, the
+/// red shows on the head's back.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn a_layer_bound_to_the_back_shows_only_from_behind() {
+    let renderer = Renderer::new().expect("a GPU adapter and device");
+    let mut bare = build(&genomes::corpus()[0]);
+    bare.textures.retain(|t| t.binding.part != 0);
+    assert_eq!(bare.parts[0].name, "head");
+    let mut backed = bare.clone();
+    let red: Vec<u8> = [0xff, 0, 0, 0xff].repeat((TEXTURE_PX * TEXTURE_PX) as usize);
+    let binding = TextureBinding::new(
+        0,
+        TextureContent::Marks,
+        TextureSurface::FacingBack,
+        [-1000.0, -1000.0],
+        2000,
+    );
+    backed
+        .textures
+        .push(Texture::new(binding, TEXTURE_PX, Some(red)));
+    let bare_gpu = renderer.upload(&bare);
+    let backed_gpu = renderer.upload(&backed);
+    let reach = bare.reach();
+    let view_from = |yaw: f64| View::from(&frame_box(reach.lo, reach.hi, yaw, 0.0, 1.0, 1.0));
+
+    let front = view_from(0.0);
+    let without = draw(&renderer, front, &bare, &bare_gpu, Mood::Neutral);
+    let with = draw(&renderer, front, &backed, &backed_gpu, Mood::Neutral);
+    assert_eq!(worst(&without, &with), 0, "the back layer shows in front");
+
+    let behind = view_from(180.0);
+    let without = draw(&renderer, behind, &bare, &bare_gpu, Mood::Neutral);
+    let with = draw(&renderer, behind, &backed, &backed_gpu, Mood::Neutral);
+    let reddened = without
+        .pixels
+        .chunks(4)
+        .zip(with.pixels.chunks(4))
+        .filter(|(a, b)| b[0] > a[0].saturating_add(32) && b[1] < a[1])
+        .count();
+    assert!(
+        reddened > 500,
+        "{reddened} pixels turned red on the head's back"
+    );
 }

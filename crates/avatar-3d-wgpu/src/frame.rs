@@ -257,12 +257,33 @@ pub fn shadow_within(robot: &Model, pose: &Pose, bounds: &[[f64; 3]; 2]) -> Shad
 
 #[cfg(test)]
 mod tests {
-    use avatar_3d::model::BuildOptions;
+    use avatar_3d::model::{BuildOptions, Finish};
     use avatar_3d::motion::{Actor, Rest, ASLEEP_LAMP};
     use avatar_3d::robot::build_with;
     use avatar_small_robots::{Mood, GENOME_LEN};
 
     use super::*;
+
+    /// A finish a builder makes from its own values reaches the renderer's
+    /// material lanes as exactly those values, beside the colour it shades.
+    #[test]
+    fn a_finish_from_values_is_drawn_with_those_values() {
+        let mut robot = build_with(&[3; GENOME_LEN], BuildOptions::untextured());
+        let i = robot
+            .materials
+            .iter()
+            .position(|m| m.emission == Emission::None)
+            .expect("a material that does not glow");
+        let finish = Finish::from_values("soft", 0.137, 31.25, 0.21, 0.05, 0.4);
+        robot.materials[i].finish = finish;
+        let pose = Actor::new(&robot, Mood::Neutral).evaluate(0.0);
+        let lanes = material_lanes(&robot, i, &pose);
+        assert_eq!(lanes[8..], [0.137, 31.25, 0.21, 0.05]);
+        let base = robot.materials[i].base;
+        assert_eq!(lanes[4..7], dark_ratio(base, 0.4));
+        assert_eq!(lanes[..3], linear(base));
+        assert_eq!(lanes[3], 0.0);
+    }
 
     #[test]
     fn the_lamp_dims_the_status_lights_alone() {

@@ -1,7 +1,7 @@
 //! Same individual: the 3D robot agrees with its 2D layout in its parts,
 //! colours, silhouettes and depth.
 
-use avatar_3d::model::{BuildOptions, Emission, Model, Skin};
+use avatar_3d::model::{BuildOptions, Emission, Finish, Model, Skin};
 use avatar_3d::robot::{build_with, extension, UNIT};
 use avatar_small_robots::layout::{BackLayout, Frame, GearShape, Layout, Status};
 use avatar_small_robots::{decode, render_tree, Rgb, MOODS};
@@ -618,6 +618,22 @@ fn depth_bytes_change_their_hulls_and_not_the_2d_tree() {
                 depths[0] < depths[1],
                 "{label}: byte {byte} did not change the {name}'s depth"
             );
+        }
+    }
+}
+
+/// Every material's finish is the named preset of [`Finish::new`] at the
+/// robot's gloss, value for value: the model's finishes are the robots'
+/// own, whatever else may build a finish from values.
+#[test]
+fn every_material_finish_is_its_preset_at_the_robots_gloss() {
+    for (label, genome) in cases::cases(cases::committed_prefix()) {
+        let robot = build_with(&genome, BuildOptions::untextured());
+        let gloss = extension(&robot).depth.gloss;
+        for m in &robot.materials {
+            let preset = Finish::new(m.finish.name, gloss)
+                .unwrap_or_else(|| panic!("{label}: {} is no preset", m.finish.name));
+            assert_eq!(m.finish, preset, "{label}: material {}", m.name);
         }
     }
 }
