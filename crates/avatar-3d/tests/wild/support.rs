@@ -436,63 +436,6 @@ pub fn rough_triangles_tube(solid: &avatar_3d::mesh::Solid) -> usize {
         .count()
 }
 
-/// How many triangles [`avatar_3d::mesh::check::well_shaped`] would refuse:
-/// smaller than a millionth of the squared diagonal of the mesh's box, or
-/// with an angle under 1 degree.
-pub fn slivers(mesh: &Mesh) -> usize {
-    let mut lo = [f64::INFINITY; 3];
-    let mut hi = [f64::NEG_INFINITY; 3];
-    for p in &mesh.positions {
-        for k in 0..3 {
-            lo[k] = lo[k].min(p[k]);
-            hi[k] = hi[k].max(p[k]);
-        }
-    }
-    let d = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
-    let least = 1e-6 * (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-    (0..mesh.triangles.len())
-        .filter(|&t| {
-            let f = face_cross(mesh, t);
-            let area = 0.5 * (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
-            let p = mesh.triangles[t].map(|i| mesh.positions[i as usize]);
-            let thin = (0..3).any(|c| {
-                let (a, b, o) = (p[(c + 1) % 3], p[(c + 2) % 3], p[c]);
-                let cos = cos_between(
-                    [a[0] - o[0], a[1] - o[1], a[2] - o[2]],
-                    [b[0] - o[0], b[1] - o[1], b[2] - o[2]],
-                );
-                cos.is_nan() || cos > COS_1
-            });
-            area.is_nan() || area < least || thin
-        })
-        .count()
-}
-
-/// The cosine of 1 degree.
-const COS_1: f64 = 0.999_847_695_156_391_3;
-
-/// The volume a closed mesh encloses, positive when it faces out.
-pub fn signed_volume(mesh: &Mesh) -> f64 {
-    avatar_3d::mesh::check::signed_volume(mesh)
-}
-
-/// How many vertex normals point against a triangle at the vertex, which
-/// [`avatar_3d::mesh::check::outward`] allows none of.
-pub fn inward_normals(mesh: &Mesh) -> usize {
-    let mut bad = vec![false; mesh.positions.len()];
-    for t in 0..mesh.triangles.len() {
-        let face = face_cross(mesh, t);
-        for v in mesh.triangles[t] {
-            let n = mesh.normals[v as usize];
-            let agreement = n[0] * face[0] + n[1] * face[1] + n[2] * face[2];
-            if agreement.is_nan() || agreement <= 0.0 {
-                bad[v as usize] = true;
-            }
-        }
-    }
-    bad.iter().filter(|b| **b).count()
-}
-
 /// The cosine of 20 degrees.
 const COS_20: f64 = 0.939_692_620_785_908_4;
 /// The cosine of 30 degrees.

@@ -8,12 +8,15 @@
 //! front to back than it is wide: up to about twice as deep on the corpus.
 //! For each welded limb whose spine leaves the trunk, the scale takes the
 //! smallest factor that brings the field's depth front to back down to
-//! [`TARGET`] times the limb's full width at each spine point at least
-//! half a half-width outside the trunk. That factor applies in full from
+//! [`TARGET`] times the limb's full width at the spine points of the
+//! middle half of its length that lie at least half a half-width outside
+//! the trunk and inside the outline, but no smaller than [`LEAST_FACTOR`].
+//! That factor applies in full from
 //! [`BLEND`] half-widths outside the trunk and across the limb to
 //! [`SIDE_IN`] half-widths from its spine, fading by a smooth step to 1 at
 //! the trunk's outline and at [`SIDE_OUT`] half-widths; where limbs'
-//! reaches overlap, their factors multiply.
+//! reaches overlap, their factors combine so that the depth is never
+//! scaled below [`LEAST_FACTOR`] by limbs.
 //!
 //! Under the face box, the field turns near-vertical within a few units of
 //! the outline, where face ink would be seen edge-on. There the scale
@@ -56,6 +59,12 @@ pub const SIDE_IN: f64 = 1.5;
 /// How far across a welded limb its factor reaches at all, in its
 /// half-widths at the nearest spine point.
 pub const SIDE_OUT: f64 = 2.5;
+
+/// The smallest factor a welded limb's depth is scaled by: the field makes
+/// a limb at most about twice as deep as wide on the corpus, which needs
+/// about 0.48, and a stronger squeeze would fold the surface where the
+/// limb meets the trunk.
+pub const LEAST_FACTOR: f64 = 0.4;
 
 /// The depth's scale near the outline under the face box. A stronger
 /// flattening keeps more face ink on surface turned toward the viewer, but
@@ -164,6 +173,7 @@ impl Scale {
             .flat_map(|l| l.half_widths.iter().copied())
             .fold(0.0, f64::max);
         let trunk = Edges::new([layout.trunk()], BLEND * widest + STEP);
+        let outline = Edges::new([layout.outline()], FACE_BAND + STEP);
         let strips: Vec<Strip> = layout
             .drawn_limbs()
             .filter(|l| l.welded)
@@ -172,8 +182,15 @@ impl Scale {
                 // A limb that never leaves the trunk needs no holding down.
                 spine.iter().position(|p| !inside.contains(*p))?;
                 let mut factor: f64 = 1.0;
-                for (p, w) in spine.iter().zip(&limb.half_widths) {
-                    if -trunk.signed(*p) < 0.5 * w {
+                let n = spine.len();
+                for (k, (p, w)) in spine.iter().zip(&limb.half_widths).enumerate() {
+                    // The middle half of the spine, clear of the trunk and
+                    // inside the outline: near the root the body's field
+                    // swells the limb, and near the tip the outline's
+                    // rounding leaves a half-width that says nothing of the
+                    // depth the field gives there.
+                    let middle = 4 * k >= n && 4 * k <= 3 * n;
+                    if !middle || -trunk.signed(*p) < 0.5 * w || outline.signed(*p) < 0.5 * w {
                         continue;
                     }
                     let depth = (front + back) * height(*p);
@@ -181,6 +198,7 @@ impl Scale {
                         factor = factor.min(TARGET * 2.0 * w / depth);
                     }
                 }
+                let factor = factor.max(LEAST_FACTOR);
                 let widest = limb.half_widths.iter().copied().fold(0.0, f64::max);
                 let reach = SIDE_OUT * widest + STEP;
                 let mut bounds = [
@@ -206,7 +224,6 @@ impl Scale {
             })
             .collect();
         let face = layout.face_box();
-        let outline = Edges::new([layout.outline()], FACE_BAND + STEP);
 
         let (mut x1, mut y0, mut y1) = (AXIS, f64::INFINITY, cut);
         for &(x, y) in layout.outline() {
@@ -226,6 +243,16 @@ impl Scale {
                 // limb's factor applies.
                 let outside = -trunk.signed(p);
                 if outside > 0.0 {
+                    // Where limbs' reaches overlap their factors combine so
+                    // that the result never falls below LEAST_FACTOR: each
+                    // limb's term, between its factor and 1, is mapped from
+                    // [LEAST_FACTOR, 1] onto [0, 1], the mapped terms
+                    // multiply, and the product is mapped back. One limb
+                    // alone keeps its own term. Multiplying the terms
+                    // directly let three overlapping horns squeeze the depth
+                    // to a twentieth, which folded the surface there.
+                    let mut product = 1.0;
+                    let mut touched = false;
                     for strip in &strips {
                         let b = strip.bounds;
                         if p[0] < b[0] || p[1] < b[1] || p[0] > b[2] || p[1] > b[3] {
@@ -235,8 +262,13 @@ impl Scale {
                         let weight = smoothstep(0.0, BLEND * w, outside)
                             * (1.0 - smoothstep(SIDE_IN, SIDE_OUT, d / w));
                         if weight > 0.0 {
-                            scale *= 1.0 - weight * (1.0 - strip.factor);
+                            let term = 1.0 - weight * (1.0 - strip.factor);
+                            product *= (term - LEAST_FACTOR) / (1.0 - LEAST_FACTOR);
+                            touched = true;
                         }
+                    }
+                    if touched {
+                        scale = LEAST_FACTOR + (1.0 - LEAST_FACTOR) * product;
                     }
                 }
                 if let Some(face) = face {

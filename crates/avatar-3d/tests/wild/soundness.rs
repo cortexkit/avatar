@@ -10,40 +10,27 @@ use crate::support::{cases, layout, model};
 /// its triangles break them, which it may not exceed. They await the
 /// head's visual review.
 const BODY_EXCEPTIONS: &[(&str, usize)] = &[
-    ("corpus/wild-port-0031", 50),
-    ("corpus/wild-port-0077", 52),
-    ("corpus/wild-port-0007", 24),
-    ("corpus/wild-port-0869", 142),
-    ("probe/1", 50),
-    ("probe/4", 226),
-    ("probe/5", 56),
-    ("probe/17", 4),
-    ("probe/21", 196),
+    ("corpus/wild-port-0031", 32),
+    ("corpus/wild-port-0077", 34),
+    ("corpus/wild-port-0007", 20),
+    ("corpus/wild-port-0869", 64),
+    ("probe/1", 42),
+    ("probe/4", 210),
+    ("probe/5", 4),
+    ("probe/21", 82),
     ("probe/25", 14),
-    ("probe/26", 24),
-    ("probe/27", 100),
+    ("probe/26", 4),
+    ("probe/27", 96),
     ("probe/28", 4),
     ("probe/30", 4),
     ("probe/32", 4),
     ("probe/42", 8),
-    ("probe/52", 488),
-    ("probe/53", 10),
-    ("probe/59", 36),
+    ("probe/52", 334),
+    ("probe/59", 34),
 ];
 
 /// The tubes, as `case/limb`, that break the smoothness rules, likewise.
 const TUBE_EXCEPTIONS: &[(&str, usize)] = &[];
-
-/// The cases whose body has vertex normals pointing against a triangle at
-/// the vertex, each with how many, which it may not exceed. They await the
-/// head's visual review.
-/// Model parts are listed as `case/part`.
-const INWARD_EXCEPTIONS: &[(&str, usize)] = &[("probe/21", 2), ("probe/21/body", 2)];
-
-/// The cases whose body has triangles the mesh module's shape check
-/// refuses, each with how many, which it may not exceed. They await the
-/// head's visual review.
-const SLIVER_EXCEPTIONS: &[(&str, usize)] = &[("probe/21", 2)];
 
 /// How many rough triangles `label` may have: its listed count, else none.
 fn ceiling(exceptions: &[(&str, usize)], label: &str) -> usize {
@@ -57,12 +44,13 @@ fn ceiling(exceptions: &[(&str, usize)], label: &str) -> usize {
 const TRIANGLE_BUDGET: usize = 12_000;
 
 /// Over every case, in canvas units as built with the depth scale in place:
-/// each body and tube is watertight, faces out and is well shaped; each
-/// body is mirror-exact and each mirrored pair of tubes mirror each other;
-/// and each is smooth by the mesh module's rules with its exemptions, but
-/// for the listed exceptions, which may not get rougher. The finished
-/// model's parts, leaned and in model space, stay watertight and outward,
-/// and the whole creature keeps within the triangle budget.
+/// each body and tube is watertight, faces out and is well shaped, with no
+/// exceptions; each body is mirror-exact and each mirrored pair of tubes
+/// mirror each other; and each is smooth by the mesh module's rules with
+/// its exemptions, but for the listed exceptions, which may not get
+/// rougher. The finished model's parts, leaned and in model space, stay
+/// watertight and outward, and the whole creature keeps within the
+/// triangle budget.
 #[test]
 fn every_body_and_tube_is_sound() {
     let mut failures = Vec::new();
@@ -70,28 +58,15 @@ fn every_body_and_tube_is_sound() {
         let layout = layout(&genome);
         let shape = wild::shape(&layout, &Depth::new(&genome)).expect("every case builds");
         let body = &shape.body;
-        let slivers = crate::support::slivers(&body.mesh);
-        let most = ceiling(SLIVER_EXCEPTIONS, &label);
-        if slivers > most {
-            failures.push(format!("{label} body: {slivers} slivers, more than {most}"));
-        }
         for (what, result) in [
             ("watertight", check::watertight(&body.mesh)),
+            ("outward", check::outward(&body.mesh)),
+            ("well shaped", check::well_shaped(&body.mesh)),
             ("mirror", check::mirror_exact(&body.mesh, AXIS)),
         ] {
             if let Err(e) = result {
                 failures.push(format!("{label} body {what}: {e}"));
             }
-        }
-        if crate::support::signed_volume(&body.mesh) <= 0.0 {
-            failures.push(format!("{label} body: not facing out"));
-        }
-        let inward = crate::support::inward_normals(&body.mesh);
-        let most = ceiling(INWARD_EXCEPTIONS, &label);
-        if inward > most {
-            failures.push(format!(
-                "{label} body: {inward} inward normals, more than {most}"
-            ));
         }
         let base = shape.spec.base.expect("a Wild body has a base");
         let rough =
@@ -136,19 +111,8 @@ fn every_body_and_tube_is_sound() {
         }
         let model = model(&genome, BuildOptions::untextured());
         for part in &model.parts {
-            if let Err(e) = check::watertight(&part.mesh) {
+            if let Err(e) = check::watertight(&part.mesh).and_then(|_| check::outward(&part.mesh)) {
                 failures.push(format!("{label} model part {}: {e}", part.name));
-            }
-            if crate::support::signed_volume(&part.mesh) <= 0.0 {
-                failures.push(format!("{label} model part {}: not facing out", part.name));
-            }
-            let inward = crate::support::inward_normals(&part.mesh);
-            let most = ceiling(INWARD_EXCEPTIONS, &format!("{label}/{}", part.name));
-            if inward > most {
-                failures.push(format!(
-                    "{label} model part {}: {inward} inward normals",
-                    part.name
-                ));
             }
         }
         if model.triangle_count() > TRIANGLE_BUDGET {

@@ -10,7 +10,7 @@ use crate::support::{self, barycentric, cases, floor_of, layout, model};
 /// The cases whose silhouette above the ground cut matches the 2D one less
 /// than [`IOU`] does, each with its measured IoU there as its floor. They
 /// await the head's visual review.
-const IOU_EXCEPTIONS: &[(&str, f64)] = &[("probe/18", 0.9415), ("probe/21", 0.9395)];
+const IOU_EXCEPTIONS: &[(&str, f64)] = &[("probe/18", 0.9415)];
 
 /// The least intersection over union of the front silhouette above the
 /// ground cut with the 2D body-and-limbs mask.

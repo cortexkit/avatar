@@ -11,11 +11,10 @@ use crate::support::{self, cases, floor_of, layout, model};
 const INK_EXCEPTIONS: &[(&str, f64)] = &[
     ("corpus/wild-port-0009", 0.8393),
     ("corpus/wild-port-0002", 0.8820),
-    ("probe/21", 0.7110),
     ("probe/31", 0.8826),
-    ("probe/32", 0.8762),
+    ("probe/32", 0.8752),
     ("probe/55", 0.8823),
-    ("probe/59", 0.8754),
+    ("probe/59", 0.8750),
     ("probe/62", 0.8535),
 ];
 
