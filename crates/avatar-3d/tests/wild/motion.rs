@@ -402,8 +402,8 @@ fn a_speech_across_a_mood_swap_shows_one_set_with_the_eyes_shut() {
     }
 }
 
-/// A probe genome whose face has no room for a mouth: the first of the
-/// version 3 layout tests' mouthless seeds.
+/// A probe genome whose face has no room for a mouth (the first such seed
+/// the 2D Wild layout's own tests pin).
 const MOUTHLESS_SEED: u64 = 231;
 
 /// A creature whose face draws no mouth speaks with the nod alone: its

@@ -63,9 +63,11 @@
 //! A Wild model lists, in order: for each mood its face pair (as drawn,
 //! then blinking) on the body's face canvas ([`Layout::face_canvas`]),
 //! when the creature has a face; then the marks on the front (hide pattern,
-//! belly and blush) on the whole canvas, bound [`TextureSurface::FacingFront`];
+//! belly and blush) on the whole canvas, bound
+//! [`FacingFront`](crate::model::TextureSurface::FacingFront);
 //! then the hide pattern alone on the whole canvas, bound
-//! [`TextureSurface::FacingBack`], when the creature has one. Only body
+//! [`FacingBack`](crate::model::TextureSurface::FacingBack), when the
+//! creature has one. Only body
 //! triangles facing the front whose projection overlaps the face canvas
 //! are tagged textured front, so the face is drawn nowhere else.
 //! [`face_set`] and [`talking_faces`] draw a mood's faces from the genome
@@ -89,9 +91,10 @@
 //! the larger of the rest width and depth, since leans shear the skin
 //! between the planted base and the head in proportion to the body's width
 //! over its height. A reaction's or loop's trunk roll is further scaled by
-//! `clamp(0.5 · plant · H / R / 10°, 0.3, 1)`, plant the planted band's
-//! share of the height, so the far edge of a wide base lifts by less than
-//! half the band; posture rolls are halved. Squash is capped in the pose
+//! `clamp(0.5 · plant · H / R / 10°, 0.3, 1)`, plant the share of the
+//! height, from the floor up, whose skin follows `root` rather than the
+//! trunk (the planted band), so the far edge of a wide base lifts by less
+//! than half the band; posture rolls are halved. Squash is capped in the pose
 //! ([`SQUASH_CAP`]).
 #![deny(missing_docs)]
 

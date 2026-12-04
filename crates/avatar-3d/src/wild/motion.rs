@@ -18,13 +18,15 @@
 //! head in proportion to the body's width over its height, so every trunk
 //! and head turn, in postures, clips and the idle, is scaled by the gain
 //! `clamp(1.1 · H / 2R, 0.3, 1)`, H the rest height and R half the larger
-//! of the rest width and depth. A reaction's or loop's trunk roll lifts a
-//! wide base's far edge by about R times its angle just above the planted
-//! band, so it is further scaled by `clamp(0.5 · plant · H / R / 10°, 0.3,
-//! 1)`, plant the planted band's share of the height: the rolls are written
-//! for 10° and the lift stays under half the band. Squash is capped in the
-//! pose by the floor rule: each of the trunk's scale factors stays within
-//! [`SQUASH_CAP`] of 1.
+//! of the rest width and depth. The planted band is the bottom of the
+//! body, from the floor up to a share `plant` of the height, whose skin
+//! hands over from `root` to the trunk (see the `rig` module), so the base
+//! stays on the floor. A reaction's or loop's trunk roll lifts a wide
+//! base's far edge by about R times its angle just above that band, so it
+//! is further scaled by `clamp(0.5 · plant · H / R / 10°, 0.3, 1)`: the
+//! rolls are written for 10° and the lift stays under half the band.
+//! Squash is capped in the pose by the floor rule: each of the trunk's
+//! scale factors stays within [`SQUASH_CAP`] of 1.
 //!
 //! # Limbs and the hand
 //!
