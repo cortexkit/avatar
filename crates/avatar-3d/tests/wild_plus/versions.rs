@@ -125,3 +125,126 @@ fn version_2_with_the_bit_set_differs_only_in_colour_and_face_backing() {
     }
     println!("genomes whose face backing changes the structure: {differing:#?}");
 }
+
+/// The named pieces of a layout's 2D structure, everything it draws but
+/// its colours: its body plan and masses, its welded outline and axis,
+/// its ground, each part's name, kind, side, group, draw order, root,
+/// stalk eye, turns and shapes (geometry, stroke width, opacity), the stalk
+/// eyes, the face box and canvas, the postures and the temper.
+fn structure_2d(layout: &Layout) -> Vec<(&'static str, String)> {
+    use avatar_small_robots::MOODS;
+    let parts: Vec<String> = layout
+        .parts()
+        .iter()
+        .map(|p| {
+            let shapes: Vec<String> = p
+                .shapes
+                .iter()
+                .map(|s| {
+                    format!(
+                        "{} {:?} {:?} {}",
+                        s.piece,
+                        s.geometry,
+                        s.outline.map(|o| o.width),
+                        s.opacity
+                    )
+                })
+                .collect();
+            let turns: Vec<f64> = MOODS.iter().map(|&m| p.turn(m)).collect();
+            format!(
+                "{} {} {:?} {} {:?} {:?} {:?} {turns:?} {shapes:?}",
+                p.name, p.kind, p.side, p.pair, p.order, p.root, p.stalk_eye
+            )
+        })
+        .collect();
+    let postures: Vec<String> = MOODS
+        .iter()
+        .map(|&m| format!("{:?}", layout.posture(m)))
+        .collect();
+    vec![
+        ("plan", layout.plan().to_owned()),
+        ("masses", format!("{:?}", layout.masses())),
+        ("outline", format!("{:?}", layout.outline().polygon(6))),
+        ("axis", format!("{} {}", layout.axis_x(), layout.shift())),
+        ("ground", format!("{}", layout.ground_y())),
+        ("parts", format!("{parts:?}")),
+        ("stalk eyes", format!("{:?}", layout.stalk_eyes())),
+        ("face box", format!("{:?}", layout.face_box())),
+        ("face canvas", format!("{:?}", layout.face_canvas())),
+        ("postures", format!("{postures:?}")),
+        ("temper", format!("{:?}", layout.temper())),
+    ]
+}
+
+/// With the bit set, version 2 builds the creature its own 2D drawing
+/// draws: its body plan, and kind for kind as many parts recorded as its
+/// own layout builds, with its stalk eyes. Against version 1 it matches
+/// what the two 2D drawings share: where their anatomy is the same, so are
+/// the parts' kinds and counts and the layout part each model part
+/// records. Every genome whose 2D structure differs between the schemes is
+/// listed with what differs. Over the corpus rows drawn with the bit set
+/// and the probe genomes.
+#[test]
+fn a_bit_set_build_follows_its_own_2d_drawing() {
+    use crate::same_individual::{layout_counts, model_counts};
+    use crate::support::{cases, models, SCHEME_BYTE};
+    let built: Vec<_> = cases().iter().zip(models()).collect();
+    let mut failures = Vec::new();
+    let mut differing = Vec::new();
+    let mut compared = 0;
+    for &(case, model) in &built {
+        if case.version != Version::V2 || case.genome[SCHEME_BYTE] & 1 == 0 {
+            continue;
+        }
+        compared += 1;
+        let at = &case.label;
+        let own = case.layout();
+        let ext = wild_plus::extension(model);
+        if ext.plan != own.plan() || !ext.tog {
+            failures.push(format!("{at}: plan {} against {}", ext.plan, own.plan()));
+        }
+        if model_counts(&own, model) != layout_counts(&own, true) {
+            failures.push(format!(
+                "{at}: the model records {:?}, its own layout builds {:?}",
+                model_counts(&own, model),
+                layout_counts(&own, true)
+            ));
+        }
+        let eyes = model.parts.iter().filter(|p| p.face_slot >= 2).count();
+        if eyes != own.stalk_eyes().len() {
+            failures.push(format!("{at}: {eyes} stalk eyes against its own layout's"));
+        }
+        // Version 1 of the same genome, as the other cases build it.
+        let cleared = with_scheme(&case.genome, false);
+        let Some(&(_, v1_model)) = built
+            .iter()
+            .find(|(c, _)| c.version == Version::V1 && *with_scheme(&c.genome, false) == *cleared)
+        else {
+            failures.push(format!("{at}: no version 1 case of the same genome"));
+            continue;
+        };
+        let v1 = Layout::from_genome(&case.genome, Version::V1);
+        let what: Vec<&str> = structure_2d(&v1)
+            .into_iter()
+            .zip(structure_2d(&own))
+            .filter(|(a, b)| a.1 != b.1)
+            .map(|(a, _)| a.0)
+            .collect();
+        if !what.is_empty() {
+            differing.push(format!("{at}: {}", what.join(", ")));
+        }
+        if !what.contains(&"parts") {
+            let v1_ext = wild_plus::extension(v1_model);
+            if model_counts(&v1, v1_model) != model_counts(&own, model)
+                || v1_ext.part_of != ext.part_of
+            {
+                failures.push(format!(
+                    "{at}: the 2D parts are the same at version 1 but the model's differ"
+                ));
+            }
+        }
+    }
+    assert!(compared > 64, "{compared} bit-set cases");
+    println!("genomes whose 2D structure differs between the schemes: {differing:#?}");
+    assert!(failures.is_empty(), "{failures:#?}");
+}

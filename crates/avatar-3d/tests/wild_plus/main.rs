@@ -5,9 +5,15 @@
 //! `avatar_svg::wild::probe_genome(0..PROBES)`, each at version 1 and at
 //! version 2 with bit 0 of byte 16,002 clear and set.
 
+/// The pinned rest models' cases and digests, shared with the
+/// `wild_plus_pins` example that writes the pins.
+#[path = "../../examples/wild_plus_pins/pins.rs"]
+mod pinned;
+
 mod contact;
 mod depth_bytes;
 mod faces;
+mod pins;
 mod rig;
 mod same_individual;
 mod soundness;

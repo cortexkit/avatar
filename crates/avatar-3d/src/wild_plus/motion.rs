@@ -33,8 +33,12 @@ pub(super) struct Rig<'a> {
     pub bones: &'a [Bone],
     /// The rest height in model units.
     pub height: f64,
-    /// Half the larger of the rest width and depth, in model units.
-    pub radius: f64,
+    /// The 2D drawing's height above the ground cut and its width, body
+    /// and parts, in model units: the build the idle's weight shift and
+    /// glances are scaled by. They come from the 2D drawing, not the 3D
+    /// meshes, so the depth bytes, which reshape the creature only in
+    /// depth, change no idle value.
+    pub drawn: [f64; 2],
     /// The `body` and `head` bones.
     pub body: usize,
     pub head: usize,
@@ -64,9 +68,10 @@ fn still(name: &'static str, duration: f64, looping: bool) -> Clip {
 
 /// The stand-in motion; see the module documentation.
 pub(super) fn motion(rig: &Rig) -> Motion {
-    // As Wild's gain: leans and glances shear the skin between the planted
-    // base and the head in proportion to the body's width over its height.
-    let g = clamp(1.1 * rig.height / (2.0 * rig.radius), 0.3, 1.0);
+    // Leans and glances shear the skin between the planted base and the
+    // head in proportion to the body's width over its height, as Wild's
+    // gain does, with the 2D drawing's height and width.
+    let g = clamp(1.1 * rig.drawn[0] / rig.drawn[1], 0.3, 1.0);
     let moods = MOODS
         .iter()
         .map(|&mood| MoodPose {

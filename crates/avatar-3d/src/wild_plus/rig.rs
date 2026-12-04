@@ -285,6 +285,26 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
     })
 }
 
+/// The 2D drawing's height above the ground cut `cut` and its width, in
+/// model units: the welded outline's and every part shape's extent. The 2D
+/// drawing reads no depth byte, so neither does this.
+fn drawn_build(layout: &Layout, cut: f64) -> [f64; 2] {
+    let mut points: Vec<[f64; 2]> = body::outline_polygon(layout)
+        .into_iter()
+        .map(|(x, y)| [x, y])
+        .collect();
+    for part in layout.parts() {
+        for shape in &part.shapes {
+            shape_points(shape, &mut points);
+        }
+    }
+    let (mut x0, mut x1, mut top) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY);
+    for p in &points {
+        (x0, x1, top) = (x0.min(p[0]), x1.max(p[0]), top.min(p[1]));
+    }
+    [super::SCALE * (cut - top), super::SCALE * (x1 - x0)]
+}
+
 /// `mesh`, in canvas units, leaned by `lean` and moved to model space for a
 /// creature mirrored about `axis` and cut at `cut`: positions as
 /// [`to_model`] gives them after the lean, normals turned to match, and
@@ -625,14 +645,11 @@ pub(super) fn build(
         }
     }
 
-    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-    for p in parts.iter().flat_map(|p| p.mesh.positions.iter()) {
-        for k in 0..3 {
-            lo[k] = lo[k].min(p[k]);
-            hi[k] = hi[k].max(p[k]);
-        }
-    }
-    let top_model = hi[1];
+    let top_model = parts
+        .iter()
+        .flat_map(|p| p.mesh.positions.iter())
+        .map(|p| p[1])
+        .fold(f64::NEG_INFINITY, f64::max);
     // The face anchor lies at the face box's centre on the body's front,
     // or for a faceless creature at the body vertex nearest the axis with
     // the largest rest z.
@@ -671,7 +688,7 @@ pub(super) fn build(
         parts: &parts,
         bones: &bones,
         height: top_model,
-        radius: 0.5 * (hi[0] - lo[0]).max(hi[2] - lo[2]),
+        drawn: drawn_build(layout, cut),
         body,
         head,
         chains: infos
