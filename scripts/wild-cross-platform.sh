@@ -37,16 +37,23 @@
 #       cameras.tsv, rests.tsv and speech.tsv, in that order. The digests
 #       leave out texture pixels, which come from the rasterizer, so they
 #       are exact everywhere.
+#   scripts/wild-cross-platform.sh wild-3d
+#       Run the 3D Wild pins example (crates/avatar-3d, wild_pins) on the
+#       same three platforms. Each prints the grid cell size, then the
+#       labelled SHA-256 digests of the inflated bodies and limb tubes of
+#       the Wild corpus genomes and probe genomes 0 to 63; the output must be
+#       identical on every platform and equal to the committed
+#       vectors/wild-3d/meshes.tsv.
 set -euo pipefail
 usage() {
-    echo "usage: $0 [image [WINDOWS_HASHES [WINDOWS_DUMP]] | robots-3d]" >&2
+    echo "usage: $0 [image [WINDOWS_HASHES [WINDOWS_DUMP]] | robots-3d | wild-3d]" >&2
     exit 2
 }
 mode=${1:-trees}
 windows_hashes=
 windows_dump=
 case $mode:$# in
-    trees:0 | image:1 | robots-3d:1) ;;
+    trees:0 | image:1 | robots-3d:1 | wild-3d:1) ;;
     image:2 | image:3)
         # Resolve the paths before changing directory, so relative ones work.
         [[ -f $2 ]] || { echo "No such file: $2" >&2; exit 2; }
@@ -91,14 +98,26 @@ export CARGO_INCREMENTAL=0
 CARGO_TARGET_DIR="$root/target/wild-cross-platform"
 export CARGO_TARGET_DIR
 
-if [[ $mode == robots-3d ]]; then
-    # The example writes every pins file's lines to standard output, rest
-    # meshes, poses, cameras, then rest poses, and each robot's triangle
-    # count and texture bytes to standard error.
+if [[ $mode == robots-3d || $mode == wild-3d ]]; then
+    # Each example writes every pins file's lines to standard output and
+    # its statistics to standard error: for robot_pins, rest meshes, poses,
+    # cameras, then rest poses, and each robot's triangle count and texture
+    # bytes; for wild_pins, the grid cell size and the mesh digests, and
+    # each body's and its tubes' triangle counts.
+    if [[ $mode == robots-3d ]]; then
+        example=robot_pins
+        pins=(vectors/robots-3d/digests.tsv vectors/robots-3d/poses.tsv vectors/robots-3d/cameras.tsv
+            vectors/robots-3d/rests.tsv vectors/robots-3d/speech.tsv)
+        what="3D robot"
+    else
+        example=wild_pins
+        pins=(vectors/wild-3d/meshes.tsv)
+        what="3D Wild"
+    fi
     host="macos-$(uname -m)"
     mkdir "$run/$host"
-    cargo run --locked -j 4 -p cortexkit-avatar-3d --example robot_pins \
-        >"$run/$host/robots-3d.tsv" 2>"$run/$host/robots-3d.stats"
+    cargo run --locked -j 4 -p cortexkit-avatar-3d --example "$example" \
+        >"$run/$host/$mode.tsv" 2>"$run/$host/$mode.stats"
     for arch in arm64 amd64; do
         mkdir "$run/linux-$arch"
         # Source is read-only. Cargo artifacts live only in the container's
@@ -106,32 +125,31 @@ if [[ $mode == robots-3d ]]; then
         docker run --rm --platform "linux/$arch" --cpus 4 --memory 14g \
             --mount "type=bind,source=$src,target=/src,readonly" \
             --mount "type=bind,source=$run/linux-$arch,target=/out" \
-            -e CARGO_TARGET_DIR=/tmp/robots-3d-target -e CARGO_INCREMENTAL=0 \
+            -e CARGO_TARGET_DIR="/tmp/$mode-target" -e CARGO_INCREMENTAL=0 \
             rust:1.99 bash -euc '
                 echo "Container architecture: $(uname -m)"
                 case "$1:$(uname -m)" in arm64:aarch64|amd64:x86_64) ;; *) exit 1 ;; esac
                 rustc --version --verbose
                 cargo run --manifest-path /src/Cargo.toml --locked -j 4 -p cortexkit-avatar-3d \
-                    --example robot_pins >/out/robots-3d.tsv 2>/out/robots-3d.stats
-            ' bash "$arch"
+                    --example "$2" >"/out/$3.tsv" 2>"/out/$3.stats"
+            ' bash "$arch" "$example" "$mode"
     done
-    cat vectors/robots-3d/digests.tsv vectors/robots-3d/poses.tsv vectors/robots-3d/cameras.tsv \
-        vectors/robots-3d/rests.tsv vectors/robots-3d/speech.tsv | grep -v '^#' >"$run/committed.tsv"
+    cat "${pins[@]}" | grep -v '^#' >"$run/committed.tsv"
     status=0
     for platform in "$host" linux-arm64 linux-amd64; do
-        if cmp -s "$run/committed.tsv" "$run/$platform/robots-3d.tsv"; then
-            echo "$platform: $(wc -l <"$run/$platform/robots-3d.tsv" | tr -d ' ') lines identical to the committed pins"
+        if cmp -s "$run/committed.tsv" "$run/$platform/$mode.tsv"; then
+            echo "$platform: $(wc -l <"$run/$platform/$mode.tsv" | tr -d ' ') lines identical to the committed pins"
         else
             echo "$platform: DIFFERS from the committed pins:"
-            diff "$run/committed.tsv" "$run/$platform/robots-3d.tsv" || true
+            diff "$run/committed.tsv" "$run/$platform/$mode.tsv" || true
             status=1
         fi
     done
     if [[ $status -ne 0 ]]; then
-        echo "Cross-platform 3D robot digest comparison FAILED; full log: $run/output.log"
+        echo "Cross-platform $what digest comparison FAILED; full log: $run/output.log"
         exit 1
     fi
-    echo "Cross-platform 3D robot digest comparison passed; full log: $run/output.log"
+    echo "Cross-platform $what digest comparison passed; full log: $run/output.log"
     exit 0
 fi
 

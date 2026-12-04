@@ -571,6 +571,7 @@ mod tests {
             "tree-features".to_owned(),
             "tree-svg".to_owned(),
             "wild".to_owned(),
+            "wild-3d".to_owned(),
             "wild-plus".to_owned(),
         ]);
         assert_directory_entry_names("vectors", &expected_root);

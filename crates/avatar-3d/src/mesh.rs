@@ -1,6 +1,8 @@
 //! Deterministic solids: extrusions of a 2D outline with bevelled
 //! edges, lathes of a half outline, and cylinders, capsules, tubes along a
-//! path, domes, spheres, tori and belts.
+//! path, domes, spheres, tori and belts; and, for creatures drawn in 2D,
+//! filled regions inflated into rounded solids and tubes swept along a
+//! limb's spine.
 //!
 //! Every solid is a pure function of its inputs and returns a [`Mesh`] in the
 //! inputs' own units, or a [`MeshError`] when an input lies outside the
@@ -23,18 +25,33 @@
 //! Each solid's documentation states whether it is closed or which boundary
 //! loops it leaves open. No triangle has an area below [`AREA_EPSILON`]: an
 //! input that would need one is rejected.
+//!
+//! Inflated solids and spine tubes compute with only the operations IEEE 754
+//! rounds exactly on every platform (`+ − × ÷`, square roots and
+//! comparisons), iterating in a fixed order a fixed number of times or to a
+//! fixed threshold, so they are the same bit for bit everywhere. [`check`]
+//! holds the soundness checks their tests apply.
 #![deny(missing_docs)]
 
+pub mod check;
 mod extrude;
+mod inflate;
+mod mirror;
 mod outline;
+mod region;
 mod revolve;
+mod spine;
 mod sweep;
 #[cfg(test)]
 mod tests;
 
 pub use extrude::{extrude, Extrusion};
+pub use inflate::{inflate, Inflation, Solid};
+pub use mirror::mirror_pair;
 pub use outline::Outline;
+pub use region::Region;
 pub use revolve::{capsule, cylinder, dome, lathe, sphere, torus};
+pub use spine::{spine_tube, SpineTube, ROOT_DOME, TIP_LENGTH, TIP_POINT};
 pub use sweep::{belt, tube, Belt};
 
 use std::f64::consts::FRAC_PI_2;
