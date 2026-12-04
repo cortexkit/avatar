@@ -143,9 +143,9 @@ mod tests {
 
     // Including file names and lengths makes this pin sensitive to boundary
     // changes, not only to the concatenated SVG payloads.
-    const TREE_SVG_BOUNDARY_SIZE: usize = 1_165_925;
+    const TREE_SVG_BOUNDARY_SIZE: usize = 1_555_806;
     const TREE_SVG_BOUNDARY_HASH: &str =
-        "0ed71cfac49c8e3ee8791f6ffd31a6272c1305ca2d9a2bbef77e1c8ed2f3630e";
+        "3745777ab30d5df80660f9881731bca4b0ead50655e27f4a48339ab350e5ac80";
 
     /// Pins for the identity-derived wild corpus: at version 1, neutral for
     /// each of twelve genomes plus all seven moods for one of them; at
@@ -153,9 +153,13 @@ mod tests {
     /// where versions 1 and 2 differ, and neutral for the genome pinned at
     /// version 3; at version 3, all seven moods for one genome whose version
     /// 2 face sits off the axis on a lopsided welded body, so its trees show
-    /// what version 3 makes symmetric. Their gradient paint, masked gradients
-    /// and path fill rules must survive decoding in Swift and TypeScript,
-    /// even though classic trees do not exercise those primitives.
+    /// what version 3 makes symmetric; at version 4, neutral for each of the
+    /// twelve version 1 genomes and for its derived genome, `<id>-flip`,
+    /// which differs only in the bit that picks the colour scheme, so each
+    /// pair shows one creature in today's colours and in the TOG colours.
+    /// Their gradient paint, masked gradients and path fill rules must
+    /// survive decoding in Swift and TypeScript, even though classic trees
+    /// do not exercise those primitives.
     const WILD_TREE_FIXTURES: &[(&str, usize, &str)] = &[
         (
             "wild-port-0005__neutral.json",
@@ -321,6 +325,126 @@ mod tests {
             "wild-port-0869__v3__sleepy.json",
             22905,
             "bbad5ec94fa304d5227e8d68377ee181afcfe009260088cccccd9b1cf57430da",
+        ),
+        (
+            "wild-port-0005__v4__neutral.json",
+            56904,
+            "fa90bdfcabfc9ebe3e30e39e024fcc2b8cca508cef26dae7681fe53ece18f886",
+        ),
+        (
+            "wild-port-0005-flip__v4__neutral.json",
+            57688,
+            "c83d98214f4ef144079ede70c6ccaac482805e60e8c629a33300f5f2fda3d0d7",
+        ),
+        (
+            "wild-port-0031__v4__neutral.json",
+            22914,
+            "9ef9cfe6f74a782437d44849cf6d0a1963d4a496e5fee5bb584c21cf1510d8cc",
+        ),
+        (
+            "wild-port-0031-flip__v4__neutral.json",
+            22914,
+            "c9762164aff157dca3b5c29745dc0d83ef57edcdc0922f71b8dbd33163b09dcd",
+        ),
+        (
+            "wild-port-0009__v4__neutral.json",
+            59130,
+            "df4ee3339af940f9ab50ce768a110414d271192088567f0d04489504c3e87f5b",
+        ),
+        (
+            "wild-port-0009-flip__v4__neutral.json",
+            59128,
+            "ebc3f1012a40d51344e34111ee0ce8c9846fcd319ec6c77aa72d149eea612863",
+        ),
+        (
+            "wild-port-0022__v4__neutral.json",
+            27747,
+            "9066c16923da417cc8ba18f11b5a23bf73596d653cd95879fe5ba31607350b8b",
+        ),
+        (
+            "wild-port-0022-flip__v4__neutral.json",
+            27743,
+            "fb21dd6b2c89d861e3342e5c186a61ee52ac9fbb29fb71c72c92aa7210ef7fa8",
+        ),
+        (
+            "wild-port-0077__v4__neutral.json",
+            31860,
+            "fa0bd84f22671e28454400db8b98935ac633ded907df291eaa724e6d394f4eb6",
+        ),
+        (
+            "wild-port-0077-flip__v4__neutral.json",
+            31877,
+            "ca7a95eb4c254058640ecbceb501acc545e040f62643afd3bdcebf5f72c5135e",
+        ),
+        (
+            "wild-port-0043__v4__neutral.json",
+            28041,
+            "3d0384b62b416905d35568bdc40fbb546169198f13e628d3f9d0ee4b1a034ded",
+        ),
+        (
+            "wild-port-0043-flip__v4__neutral.json",
+            28041,
+            "6aaed617c0499cc4f90c5be9e815c84c38f28c7182d92cf177796bc08ad36248",
+        ),
+        (
+            "wild-port-0016__v4__neutral.json",
+            42415,
+            "413f4415be8dded4cfe049a2ca72d9a9e038f9e6a3e6e8269c3d4458252a7976",
+        ),
+        (
+            "wild-port-0016-flip__v4__neutral.json",
+            41613,
+            "3bd9747098e069d38aac997ed2d037e7be5d353721051cabdac0ab0edfc87735",
+        ),
+        (
+            "wild-port-0021__v4__neutral.json",
+            55565,
+            "1d0dfbfe1bca9bc5eae152e891054cdaf8ee2f650086e9ffef781f3e5444e1c8",
+        ),
+        (
+            "wild-port-0021-flip__v4__neutral.json",
+            55570,
+            "fa1f55f7b879e70865b21d044a2bb0a60bc823c412f15add06ab18206c624265",
+        ),
+        (
+            "wild-port-0000__v4__neutral.json",
+            50183,
+            "db0ae278d392dfbef5e237918c2dfae657b66281612a4a26eceac2024ff0c261",
+        ),
+        (
+            "wild-port-0000-flip__v4__neutral.json",
+            50165,
+            "0d9c74babfaae109bb21b21066fbbb052d42442557ffac51fcbeb19350e65931",
+        ),
+        (
+            "wild-port-0001__v4__neutral.json",
+            27090,
+            "a47a06575b0328238cadeda913a6f68a4adb57e2bcfad99982c60aa106fe8c2c",
+        ),
+        (
+            "wild-port-0001-flip__v4__neutral.json",
+            27093,
+            "7fc5d564bc6e890ebe55c4e6522367fed706c3e7b2f17c87065dbfe691450440",
+        ),
+        (
+            "wild-port-0002__v4__neutral.json",
+            54133,
+            "3f0f6b2a2d5746d0997f78e95662220f5e24a9539719c8ad8421f4dad25b84ea",
+        ),
+        (
+            "wild-port-0002-flip__v4__neutral.json",
+            54140,
+            "2da27f5815d9c62e5c51803f05ac89429e2dd72c2b9935bb68db590fe4738f16",
+        ),
+        (
+            "wild-port-0007__v4__neutral.json",
+            20729,
+            "9d0aff562987617fce9c1a37db0df3523531b2543c8fb1e5bd4a5f75e6bc50a0",
+        ),
+        (
+            "wild-port-0007-flip__v4__neutral.json",
+            20726,
+            "e11acb3d3a0f86157ac6cb7d0ee36ce4f4585c3b4ae9d532afeea312556a7739",
         ),
     ];
 

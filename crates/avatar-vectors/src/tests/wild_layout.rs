@@ -12,16 +12,18 @@ use avatar_svg::wild::layout::{Bounds, Layout};
 use avatar_svg::wild::{mood, probe_genome, Generation};
 use avatar_svg::RenderTree;
 
-use super::wild::{frozen_vectors, read_genome};
+use super::wild::{frozen_vectors, read_genome, WildVector};
 
 /// The image edge every check rasters at, in pixels, over the whole
 /// 240-unit canvas.
 const SIZE_PX: u32 = 256;
 
-/// The layouts of the corpus genomes, each named by its project id.
+/// The layouts of the corpus genomes, each named by its project id. Only
+/// rows at versions 1 to 3 are read, which draw the 13 reference genomes.
 fn corpus() -> Vec<(String, Layout)> {
     let ids: BTreeSet<String> = frozen_vectors()
         .into_iter()
+        .filter(WildVector::before_version_4)
         .map(|row| row.project_id)
         .collect();
     assert_eq!(ids.len(), 13, "the wild corpus has thirteen genomes");

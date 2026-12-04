@@ -926,6 +926,34 @@ mod tests {
             .collect()
     }
 
+    /// The wild reference genomes: those the rows of `vectors/wild/corpus.tsv`
+    /// at versions 1 to 3 draw, each once, read from its committed `.hex`
+    /// file. The version 4 rows add a derived genome for each version 1
+    /// genome, which this test leaves out.
+    fn wild_reference_genomes() -> Vec<(String, Vec<u8>)> {
+        let directory = vectors_root().join("wild");
+        let corpus = std::fs::read_to_string(directory.join("corpus.tsv"))
+            .expect("vectors/wild/corpus.tsv is readable");
+        let ids: std::collections::BTreeSet<&str> = corpus
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split('\t').collect();
+                let [id, _moods, version] = fields[..] else {
+                    panic!("corpus row is not project_id, moods and version: {line:?}")
+                };
+                let version: u32 = version.parse().expect("a corpus row's version");
+                (version <= 3).then_some(id)
+            })
+            .collect();
+        ids.into_iter()
+            .map(|id| {
+                let path = directory.join(format!("{id}.hex"));
+                (path.display().to_string(), read_genome(&path))
+            })
+            .collect()
+    }
+
     #[test]
     fn identity_colour_returns_the_dispatch_colour_for_every_corpus_genome() {
         let wild_rows = [
@@ -939,7 +967,7 @@ mod tests {
             (avatar::SMALL_ROBOTS, 1),
             (avatar::DRAWN_HEADS, 1),
         ];
-        let rows = corpus_genomes("wild")
+        let rows = wild_reference_genomes()
             .into_iter()
             .flat_map(|(label, genome)| {
                 wild_rows.map(|(avatar_type, version)| {

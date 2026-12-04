@@ -37,6 +37,23 @@ fn vectors() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors")
 }
 
+/// The genome committed as `directory/name`, a hex file, checked to be
+/// `length` bytes long.
+fn read_genome(directory: &Path, name: &str, length: usize) -> Vec<u8> {
+    let hex = std::fs::read_to_string(directory.join(name))
+        .unwrap_or_else(|error| panic!("read {name}: {error}"));
+    let hex = hex.trim().as_bytes();
+    let genome: Vec<u8> = hex
+        .chunks(2)
+        .map(|pair| {
+            u8::from_str_radix(std::str::from_utf8(pair).expect("ASCII hex"), 16)
+                .unwrap_or_else(|error| panic!("{name}: {error}"))
+        })
+        .collect();
+    assert_eq!(genome.len(), length, "{name}");
+    genome
+}
+
 /// The genomes committed as `.hex` files in one corpus directory, by file
 /// name, each checked to be `length` bytes long.
 fn corpus_genomes(directory: &str, length: usize) -> Vec<(String, Vec<u8>)> {
@@ -50,24 +67,39 @@ fn corpus_genomes(directory: &str, length: usize) -> Vec<(String, Vec<u8>)> {
     names
         .into_iter()
         .map(|name| {
-            let hex = std::fs::read_to_string(directory.join(&name))
-                .unwrap_or_else(|error| panic!("read {name}: {error}"));
-            let hex = hex.trim().as_bytes();
-            let genome: Vec<u8> = hex
-                .chunks(2)
-                .map(|pair| {
-                    u8::from_str_radix(std::str::from_utf8(pair).expect("ASCII hex"), 16)
-                        .unwrap_or_else(|error| panic!("{name}: {error}"))
-                })
-                .collect();
-            assert_eq!(genome.len(), length, "{name}");
+            let genome = read_genome(&directory, &name, length);
             (name, genome)
         })
         .collect()
 }
 
+/// The wild reference genomes, by file name: the genomes the rows of
+/// `vectors/wild/corpus.tsv` at versions 1 to 3 draw. The version 4 rows add
+/// a derived genome for each version 1 genome, which these tests leave out.
 fn wild_genomes() -> Vec<(String, Vec<u8>)> {
-    let genomes = corpus_genomes("wild", WILD_GENOME_BYTES);
+    let directory = vectors().join("wild");
+    let corpus = std::fs::read_to_string(directory.join("corpus.tsv"))
+        .expect("read vectors/wild/corpus.tsv");
+    let ids: BTreeSet<&str> = corpus
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let [id, _moods, version] = fields[..] else {
+                panic!("corpus row is not project_id, moods and version: {line:?}")
+            };
+            let version: u32 = version.parse().expect("a corpus row's version");
+            (version <= 3).then_some(id)
+        })
+        .collect();
+    let genomes: Vec<(String, Vec<u8>)> = ids
+        .into_iter()
+        .map(|id| {
+            let name = format!("{id}.hex");
+            let genome = read_genome(&directory, &name, WILD_GENOME_BYTES);
+            (name, genome)
+        })
+        .collect();
     assert_eq!(
         genomes.len(),
         13,

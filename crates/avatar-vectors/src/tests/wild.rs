@@ -10,6 +10,8 @@ const GENOME_LEN: usize = 16_384;
 // Reuse that list so every new golden has an original tree available for
 // visual comparison. The version 2 row reuses one of those genomes; the
 // genome pinned at version 3, and once at version 2 to compare, is added.
+// The version 4 rows draw the twelve version 1 genomes again, each beside a
+// genome derived from it that picks the other colour scheme (see `derive`).
 const FROZEN_CORPUS: &str = include_str!("../../../../vectors/wild/corpus.tsv");
 
 /// The wild reference corpus. Each vector records the `creature.wild`
@@ -35,6 +37,14 @@ pub(super) struct WildVector {
 }
 
 impl WildVector {
+    /// Whether this row is at version 1, 2 or 3. Those rows draw the 13
+    /// reference genomes. Version 4 rows also draw a derived genome for each
+    /// version 1 genome, so a reader written for the reference genomes skips
+    /// them.
+    pub(super) fn before_version_4(&self) -> bool {
+        self.version <= 3
+    }
+
     /// Version 1 trees keep the names they shipped with. Later versions add
     /// a version infix, so one genome's trees from two generations can sit
     /// side by side in `vectors/tree`.
@@ -84,6 +94,64 @@ fn wild_genomes_match_registered_derivation() {
     }
 }
 
+/// The version 4 rows draw, in neutral, each version 1 genome followed by
+/// its derived genome, and no other row draws a derived genome. Each
+/// derived genome's committed bytes differ from its reference genome's in
+/// bit 0 of byte 16,002 alone, so the pair draws one creature in both
+/// colour schemes.
+#[test]
+fn wild_version_4_rows_pair_each_reference_genome_with_its_derived_genome() {
+    let corpus = frozen_vectors();
+    let references = corpus
+        .iter()
+        .filter(|row| row.version == 1)
+        .map(|row| row.project_id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(references.len(), 12);
+    let expected = references
+        .iter()
+        .flat_map(|id| [(*id).to_owned(), format!("{id}{FLIP_SUFFIX}")])
+        .collect::<Vec<_>>();
+    let version_4 = corpus
+        .iter()
+        .filter(|row| row.version == 4)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        version_4
+            .iter()
+            .map(|row| row.project_id.clone())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    for row in &version_4 {
+        assert_eq!(row.moods, ["neutral"], "{}", row.project_id);
+    }
+    for row in &corpus {
+        assert!(
+            row.version == 4 || !row.project_id.ends_with(FLIP_SUFFIX),
+            "{} is a derived genome at version {}",
+            row.project_id,
+            row.version
+        );
+    }
+
+    let mut set = 0;
+    for id in references {
+        let reference = read_genome(id);
+        let derived = read_genome(&format!("{id}{FLIP_SUFFIX}"));
+        let differing = reference
+            .iter()
+            .zip(&derived)
+            .enumerate()
+            .filter(|(_, (left, right))| left != right)
+            .map(|(index, (left, right))| (index, left ^ right))
+            .collect::<Vec<_>>();
+        assert_eq!(differing, [(SCHEME_BIT_BYTE, 1)], "{id}");
+        set += usize::from(reference[SCHEME_BIT_BYTE] & 1);
+    }
+    println!("{set} of the 12 reference genomes have bit 0 of byte 16,002 set");
+}
+
 #[test]
 fn every_wild_tree_has_exactly_one_ground_shadow_role() {
     fn assert_shadow(tree: &avatar_svg::RenderTree, name: &str) {
@@ -119,7 +187,7 @@ fn every_wild_tree_has_exactly_one_ground_shadow_role() {
     for &(name, _, _) in WILD_TREE_FIXTURES {
         assert_shadow(&read_tree_fixture(name), name);
     }
-    assert_eq!(count, 105);
+    assert_eq!(count, 273);
     println!(
         "verified ground_shadow on {count} generated trees and {} saved trees",
         WILD_TREE_FIXTURES.len()
@@ -157,8 +225,8 @@ fn wild_trees_match_shipped_renderer() {
     }
     assert_eq!(
         (rendered_pairs, golden_pairs),
-        (105, 33),
-        "the frozen corpus requires fifteen rows (twelve genomes at version 1, two at version 2 and one at version 3), each rendered in seven moods, and thirty-three golden pairs"
+        (273, 57),
+        "the frozen corpus requires thirty-nine rows (twelve genomes at version 1, two at version 2, one at version 3, and at version 4 the twelve version 1 genomes and their twelve derived genomes), each rendered in seven moods, and fifty-seven golden pairs"
     );
     println!(
         "rendered {rendered_pairs} wild corpus/mood pairs; compared {golden_pairs} golden pairs"
@@ -189,6 +257,7 @@ fn wild_v2_differs_from_v1_only_in_lid_and_squint_placement() {
     let genomes = read_manifest()
         .vectors
         .into_iter()
+        .filter(WildVector::before_version_4)
         .map(|vector| vector.project_id)
         .collect::<BTreeSet<_>>();
     let (mut pairs, mut differing) = (0, 0);
@@ -321,6 +390,7 @@ fn wild_v3_draws_every_reference_genome_symmetric_with_its_face_on_the_axis() {
     let genomes = manifest
         .vectors
         .iter()
+        .filter(|vector| vector.before_version_4())
         .map(|vector| vector.project_id.clone())
         .collect::<BTreeSet<_>>();
     assert_eq!(genomes.len(), 13);
@@ -363,7 +433,11 @@ fn wild_corpus_covers_selectors_and_seven_moods() {
         return;
     }
     let mut covered = BTreeSet::new();
-    for vector in read_manifest().vectors {
+    for vector in read_manifest()
+        .vectors
+        .into_iter()
+        .filter(WildVector::before_version_4)
+    {
         // Observe the shipped decoder, not a second implementation of its byte
         // offsets: a decoder change must be able to invalidate corpus coverage.
         let creature = decode_genome(&read_genome(&vector.project_id));
@@ -519,13 +593,35 @@ pub(super) fn genome_path(project_id: &str) -> PathBuf {
     corpus_root().join("wild").join(format!("{project_id}.hex"))
 }
 
+/// The suffix of a derived genome's id: `<id>-flip` is the genome of `<id>`
+/// with bit 0 of [`SCHEME_BIT_BYTE`] flipped.
+const FLIP_SUFFIX: &str = "-flip";
+
+/// The genome byte whose bit 0 picks the colour scheme wild version 4 draws
+/// in: today's colours when it is 0, the TOG colours when it is 1.
+const SCHEME_BIT_BYTE: usize = 16_002;
+
+/// The committed genome of a corpus id. A plain id names the genome the
+/// registered seat derivation gives it. An id `<id>-flip` names a derived
+/// genome: the registered derivation of `<id>` with bit 0 of byte 16,002
+/// flipped, so that the corpus draws each reference genome in both colour
+/// schemes. Its file is a fixture, not the registered genome of the
+/// suffixed id, and the seat derivation itself knows nothing of it.
 fn derive(project_id: &str) -> Vec<u8> {
-    derive_genome_bytes(
+    let (registered, flip) = match project_id.strip_suffix(FLIP_SUFFIX) {
+        Some(reference) => (reference, true),
+        None => (project_id, false),
+    };
+    let mut genome = derive_genome_bytes(
         &SeatIdentity::Registered {
-            project_id: project_id.to_owned(),
+            project_id: registered.to_owned(),
         },
         GENOME_LEN,
-    )
+    );
+    if flip {
+        genome[SCHEME_BIT_BYTE] ^= 1;
+    }
+    genome
 }
 
 fn hex(bytes: &[u8]) -> String {

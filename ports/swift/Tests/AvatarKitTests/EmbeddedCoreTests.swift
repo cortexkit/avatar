@@ -75,7 +75,7 @@ final class EmbeddedCoreTests: XCTestCase {
         // The independent fixture inventory catches omitted or duplicated manifest pairs.
         XCTAssertEqual(names, wildTreeFixtureNames)
         XCTAssertEqual(count, wildTreeFixtureNames.count)
-        XCTAssertEqual(versions, [1, 2, 3])
+        XCTAssertEqual(versions, [1, 2, 3, 4])
         print("Embedded core compared \(count) wild fixture pairs across \(manifest.vectors.count) corpus rows")
     }
 

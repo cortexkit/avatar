@@ -26,14 +26,24 @@ fn picks_its_own_scheme(avatar_type: &str, version: u32) -> bool {
     avatar_type == WILD && version == 4
 }
 
-/// The wild reference genomes, by file name.
+/// The wild reference genomes, by file name: the genomes the rows of
+/// `vectors/wild/corpus.tsv` at versions 1 to 3 draw. The version 4 rows add
+/// a derived genome for each version 1 genome, which these tests leave out.
 fn reference_genomes() -> Vec<(String, Vec<u8>)> {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/wild");
-    let names: BTreeSet<String> = std::fs::read_dir(&directory)
-        .unwrap_or_else(|error| panic!("read {}: {error}", directory.display()))
-        .map(|entry| entry.expect("a directory entry").file_name())
-        .filter_map(|name| name.into_string().ok())
-        .filter(|name| name.ends_with(".hex"))
+    let corpus = std::fs::read_to_string(directory.join("corpus.tsv"))
+        .expect("read vectors/wild/corpus.tsv");
+    let names: BTreeSet<String> = corpus
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let [id, _moods, version] = fields[..] else {
+                panic!("corpus row is not project_id, moods and version: {line:?}")
+            };
+            let version: u32 = version.parse().expect("a corpus row's version");
+            (version <= 3).then(|| format!("{id}.hex"))
+        })
         .collect();
     let genomes: Vec<(String, Vec<u8>)> = names
         .into_iter()
@@ -53,7 +63,7 @@ fn reference_genomes() -> Vec<(String, Vec<u8>)> {
             (name, genome)
         })
         .collect();
-    assert!(genomes.len() >= 12, "expected the wild reference genomes");
+    assert_eq!(genomes.len(), 13, "expected the wild reference genomes");
     genomes
 }
 

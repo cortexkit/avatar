@@ -875,8 +875,8 @@ fn eight_threads_render_the_golden_matrix_like_a_sequential_run() {
 }
 
 /// Times the whole `render_image` call, from stored bytes to RGBA, at 288 px
-/// with the default options, on the wild corpus genome that draws the most
-/// primitives at neutral. Run it in release:
+/// with the default options, on the wild reference genome that draws the
+/// most primitives at neutral. Run it in release:
 /// `cargo test --release -p avatar-vectors tests::image::render_image_timing_at_288_px -- --exact --ignored --nocapture`.
 #[test]
 #[ignore = "timing probe; run in release"]
@@ -905,6 +905,7 @@ fn render_image_timing_at_288_px() {
 
     let project_ids = frozen_vectors()
         .into_iter()
+        .filter(WildVector::before_version_4)
         .map(|row| row.project_id)
         .collect::<BTreeSet<_>>();
     let (primitives, project_id, genome) = project_ids

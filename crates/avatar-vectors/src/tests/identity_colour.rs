@@ -12,7 +12,7 @@ use avatar::{
 };
 use serde::Serialize;
 
-use super::wild::{frozen_vectors, read_genome};
+use super::wild::{frozen_vectors, read_genome, WildVector};
 use super::*;
 
 const DIRECTORY: &str = "identity-colour";
@@ -107,10 +107,14 @@ impl Pair {
 /// The wild reference genomes, each once, in the order `corpus.tsv` first
 /// names them. The corpus lists a genome once for each wild version its
 /// trees are pinned at, but its identity colour is one fact about the genome.
+/// Only rows at versions 1 to 3 are read: the version 4 rows add each
+/// reference genome's derived genome, which this folder's 13 genomes leave
+/// out.
 fn wild_genomes() -> Vec<String> {
     let mut seen = BTreeSet::new();
     frozen_vectors()
         .into_iter()
+        .filter(WildVector::before_version_4)
         .map(|vector| vector.project_id)
         .filter(|project_id| seen.insert(project_id.clone()))
         .collect()
