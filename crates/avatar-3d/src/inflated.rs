@@ -1,6 +1,6 @@
 //! Shared pieces for the types whose bodies are inflated from a 2D
-//! outline: Wild creatures today, and the types after them that are built
-//! the same way.
+//! outline: Wild and Wild++ creatures today, and the types after them that
+//! are built the same way.
 //!
 //! Each piece works in canvas units (x across, y down, z toward the
 //! viewer) and knows nothing of any one type: the type passes in its
@@ -30,7 +30,9 @@ mod tube;
 pub use body::{front_z, half_width, inflate_body, thickness, Body, BodySpec, Silhouette, Welded};
 pub use floor::{clip_floor, ground_cut_of, CUT_FALLBACK, CUT_SPAN, FLOOR_SNAP};
 pub use hands::{anchors, choose_hand, faceless_face, HandCandidate, HandSide, HEAD_TOP_CLEARANCE};
-pub use textures::{bind, face_set, overlaps, tag_textured_front, talking_faces, Layers};
+pub use textures::{
+    bind, bind_with, face_set, overlaps, tag_textured_front, talking_faces, Layers,
+};
 pub use tube::{sweep, tilt, Sweep, Swept};
 
 pub(crate) use edges::Edges;

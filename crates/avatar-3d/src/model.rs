@@ -7,8 +7,9 @@
 //! the floor. Nothing in it belongs to one creature type, so a builder
 //! makes a valid part from a name, a material, a mesh, a skin and a face
 //! slot alone. What only one type has rides in that type's extension:
-//! [`Model::robot`] for the small robots ([`crate::robot`]) and
-//! [`Model::wild`] for Wild creatures ([`crate::wild`]).
+//! [`Model::robot`] for the small robots ([`crate::robot`]),
+//! [`Model::wild`] for Wild creatures ([`crate::wild`]) and
+//! [`Model::wild_plus`] for Wild++ creatures ([`crate::wild_plus`]).
 //!
 //! # Space and units
 //!
@@ -44,7 +45,9 @@
 //! unlit, on the part's textured-front triangles. Every other binding is a
 //! shaded layer, drawn under the light like the paint below it. Each
 //! triangle shows at most one shaded layer: the first binding of its part,
-//! in texture order, whose [`TextureSurface`] admits the triangle. A
+//! in texture order, whose [`TextureSurface`] admits the triangle, leaving
+//! out a layer that belongs to another face set than the one shown
+//! ([`TextureContent::Surface`], [`Model::shaded_layer_in`]). A
 //! shaded layer fades out where the rest surface turns away from the
 //! direction its drawing was projected along: by the rest normal's z for
 //! a front binding, and by −z for [`TextureSurface::FacingBack`].
@@ -88,6 +91,7 @@ use crate::mesh::Mesh;
 use crate::motion::Motion;
 use crate::robot::RobotExtension;
 use crate::wild::WildExtension;
+use crate::wild_plus::WildPlusExtension;
 
 /// The edge of every texture in pixels when built with the default
 /// [`BuildOptions`].
@@ -140,6 +144,9 @@ pub struct Model {
     /// What only a Wild creature has; `None` for a creature of another
     /// type.
     pub wild: Option<WildExtension>,
+    /// What only a Wild++ creature has; `None` for a creature of another
+    /// type.
+    pub wild_plus: Option<WildPlusExtension>,
     /// The reach box and the stage camera, worked out on first use.
     framing: OnceLock<(Bounds, Camera)>,
     /// A box holding the reach box, worked out on first use.
@@ -168,6 +175,7 @@ impl Model {
             motion,
             robot: None,
             wild: None,
+            wild_plus: None,
             framing: OnceLock::new(),
             bound: OnceLock::new(),
         }
@@ -251,22 +259,40 @@ impl Model {
         self.anchors.iter().find(|a| a.name == name)
     }
 
-    /// The shaded layer triangle `triangle` of part `part` shows, as an
-    /// index into [`Self::textures`]: the first texture bound to the part,
+    /// The shaded layer triangle `triangle` of part `part` shows while the
+    /// neutral face set shows: [`Self::shaded_layer_in`] for
+    /// [`Mood::Neutral`]. On a model whose shaded layers belong to no mood
+    /// (every type but Wild++) it is the first texture bound to the part,
     /// in texture order, that is not a face texture and whose surface
-    /// admits the triangle (see [`TextureSurface::admits`]). `None` when no
-    /// binding of the part admits it.
+    /// admits the triangle (see [`TextureSurface::admits`]), whatever the
+    /// face set. `None` when no binding of the part admits it.
     ///
     /// # Panics
     ///
     /// Panics when the part or the triangle does not exist.
     pub fn shaded_layer(&self, part: usize, triangle: usize) -> Option<usize> {
+        self.shaded_layer_in(part, triangle, Mood::Neutral)
+    }
+
+    /// The shaded layer triangle `triangle` of part `part` shows while the
+    /// face set of `mood` shows, as an index into [`Self::textures`]: the
+    /// first texture bound to the part, in texture order, that is not a
+    /// face texture, that belongs to no mood or to `mood` (a
+    /// [`TextureContent::Surface`] belongs to its mood), and whose surface
+    /// admits the triangle (see [`TextureSurface::admits`]). `None` when no
+    /// such binding admits it.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the part or the triangle does not exist.
+    pub fn shaded_layer_in(&self, part: usize, triangle: usize, mood: Mood) -> Option<usize> {
         let mesh = &self.parts[part].mesh;
         let textured_front = mesh.textured_front[triangle];
         let facing = facing(mesh, triangle);
         self.textures.iter().position(|t| {
             t.binding.part == part
                 && !t.binding.content.is_face()
+                && t.binding.content.mood().is_none_or(|m| m == mood)
                 && t.binding.surface.admits(textured_front, facing)
         })
     }
@@ -620,6 +646,19 @@ pub enum TextureContent {
     /// one; a lamp, gauge or LED chest is geometry that moves or lights up
     /// instead.
     Chest,
+    /// The paint on a body's front in a mood, shaded like the skin under
+    /// it: a Wild++ creature's flat paint, hide pattern, belly, creases
+    /// and that mood's skin paint (eye patches, blush, freckles). It is a
+    /// shaded layer, not a face texture, but it belongs to its mood's face
+    /// set. A renderer must take it from the same face set as the face: on
+    /// each triangle its surface admits it shows the surface of the face
+    /// set the pose shows ([`Model::shaded_layer_in`]), switching it on the
+    /// same frame as the face, and keeps a mood's surface resident exactly
+    /// while that mood's faces are.
+    Surface {
+        /// The mood the paint is drawn in.
+        mood: Mood,
+    },
 }
 
 impl TextureContent {
@@ -629,11 +668,14 @@ impl TextureContent {
         matches!(self, Self::Face { .. } | Self::StalkEye { .. })
     }
 
-    /// The mood a face texture is drawn in; `None` for a shaded layer,
-    /// which every mood shares.
+    /// The mood whose face set the texture belongs to: the mood a face
+    /// texture or a [`Self::Surface`] is drawn in; `None` for a shaded
+    /// layer every mood shares.
     pub fn mood(self) -> Option<Mood> {
         match self {
-            Self::Face { mood, .. } | Self::StalkEye { mood, .. } => Some(mood),
+            Self::Face { mood, .. } | Self::StalkEye { mood, .. } | Self::Surface { mood } => {
+                Some(mood)
+            }
             _ => None,
         }
     }

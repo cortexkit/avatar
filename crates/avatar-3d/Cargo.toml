@@ -17,6 +17,9 @@ avatar-svg = { version = "0.3.0", path = "../avatar-svg", package = "cortexkit-a
 # The 2D robot type: its layout view is the single source of every robot's
 # parts, proportions, colours and faces.
 avatar-small-robots = { version = "0.3.0", path = "../avatar-small-robots", package = "cortexkit-avatar-small-robots" }
+# The 2D Wild++ type: its layout view is the single source of every
+# Wild++ creature's outline, parts, colours, faces and skin paint.
+avatar-wild-plus = { version = "0.3.1", path = "../avatar-wild-plus", package = "cortexkit-avatar-wild-plus" }
 # Draws the face and marks layers into RGBA8 textures, the same way 2D
 # images are drawn.
 avatar-raster = { version = "0.3.0", path = "../avatar-raster", package = "cortexkit-avatar-raster" }
