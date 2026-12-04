@@ -100,8 +100,9 @@ pub(crate) fn mood_index(mood: Mood) -> usize {
     }
 }
 
-/// How a limb or the ears are carried in a pose. Each part reads only the
-/// carriages it has a drawing for and draws any other as at rest.
+/// How a limb or the ears are carried in a pose (their carriage). Each part
+/// has drawings for only some of these values and draws any other value as
+/// at rest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Car {
     /// As the creature stands at rest.
