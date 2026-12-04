@@ -106,6 +106,19 @@ background for it, as for any type it cannot draw.
 corpus genome at every listed type and version, with rows that override
 bytes 16,000 and 16,001 to reach every background.
 
+AvatarKit wraps the call as `backgroundColourViaCore`, as it wraps the
+identity colour call:
+
+```swift
+let background = try backgroundColourViaCore(
+    genomeBytes: genomeBytes, type: "creature.wild", version: 4)
+// background.r, background.g and background.b: sRGB 8-bit channels.
+```
+
+It throws the errors `identityColourViaCore` throws for the same row, and
+`unsupportedType` for `creature.classic` at every version, which an app
+takes as no background.
+
 An app that lets a person pick a creature type for a new avatar reads the
 list from the core, so every app offers the same names in the same order and
 writes the same version:
