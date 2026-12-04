@@ -6,10 +6,11 @@
 //! Critters are probe genomes (`probe/<seed>`,
 //! `avatar_svg::wild::probe_genome`), each built at version 2 in the
 //! colours its own genome picks: bit 0 of byte 16,002 clear draws today's
-//! colours, set the TOG colours. The eye fixtures are built with the bit
-//! set. No stored agent genome is drawn. Every frame is posed at rest in
-//! its mood with the idle layer off, at [`SMALL`] px unless it says
-//! otherwise, framed by the critter's own stage camera, from these views:
+//! colours, set the TOG colours (`avatar_svg::wild::tog`). The eye
+//! fixtures are built with the bit set. No stored agent genome is drawn.
+//! Every frame is posed at rest in its mood with the idle layer off, at
+//! [`SMALL`] px unless it says otherwise, framed by the critter's own
+//! stage camera, from these views:
 //!
 //! - `plaza`: the plaza camera's direction (straight on, 28 degrees up,
 //!   `avatar_3d_wgpu::plaza::ELEVATION`);
