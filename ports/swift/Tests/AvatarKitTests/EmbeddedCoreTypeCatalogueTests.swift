@@ -15,7 +15,7 @@ final class EmbeddedCoreTypeCatalogueTests: XCTestCase {
             wire: "creature.sprouts", label: "Sprouts", currentVersion: 1, versions: [1, 2]),
         AvatarTypeInfo(
             wire: "creature.pixel-critters", label: "Pixel critters", currentVersion: 1,
-            versions: [1]),
+            versions: [1, 2]),
         AvatarTypeInfo(
             wire: "creature.knitted-toys", label: "Knitted toys", currentVersion: 1,
             versions: [1]),

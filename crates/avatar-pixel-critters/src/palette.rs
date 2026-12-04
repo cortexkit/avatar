@@ -1,6 +1,7 @@
 //! Colour: the body colour creature.wild gives the genome, the ramps built
 //! round it, and the single inks of the face and the mood marks.
 
+use avatar_svg::wild::tog::{cheek, TogColour, CHEEK_ALPHA};
 use avatar_svg::Rgb;
 
 use crate::genes::Reader;
@@ -174,8 +175,10 @@ fn ramp_of(h: f64, s: f64, l: f64, d: [f64; 4], turn: f64) -> [Rgb; 5] {
 }
 
 /// Builds the palette, reading the body colour exactly as creature.wild
-/// reads it (bytes 160 to 162) and the rest from the colour genes.
-pub(crate) fn build_palette(reader: &mut Reader) -> Palette {
+/// reads it (bytes 160 to 162) and the rest from the colour genes. The
+/// palette is built round the TOG colours `tog` when it is set, and round
+/// today's colours when it is `None`.
+pub(crate) fn build_palette(reader: &mut Reader, tog: Option<TogColour>) -> Palette {
     reader.at(160);
     // creature.wild takes byte 160 modulo 8, so only its three low bits count.
     let rsel = reader.bits(3);
@@ -189,16 +192,12 @@ pub(crate) fn build_palette(reader: &mut Reader) -> Palette {
         _ => 3,
     };
     let h = (b161 / 255.0 + b162 / 65535.0) * 360.0;
-    // The TOG preview scheme swaps in the recipe nearest its body colour, and
-    // that colour's hue, saturation and lightness for the body and every ramp
-    // built from it (see avatar_svg::colour_scheme).
-    #[cfg(feature = "experimental-colour-schemes")]
-    let tog = avatar_svg::colour_scheme::tog_colour(b161 as u8, b162 as u8);
-    #[cfg(feature = "experimental-colour-schemes")]
+    // The TOG colours swap in the recipe nearest their body colour, and that
+    // colour's hue, saturation and lightness for the body and every ramp
+    // built from it (see avatar_svg::wild::tog).
     let (number, h) = tog.map_or((number, h), |tog| (tog.recipe, tog.hue));
     let dark = number == 3;
     let (_, [s, l], [so, lo]) = recipe(number);
-    #[cfg(feature = "experimental-colour-schemes")]
     let [s, l] = tog.map_or([s, l], |tog| [tog.saturation, tog.lightness]);
 
     reader.at(crate::genes::DNA_COLOUR);
@@ -379,13 +378,11 @@ pub(crate) fn build_palette(reader: &mut Reader) -> Palette {
     } else {
         hsl(h + 20.0, 46.0, 52.0)
     };
-    // In the TOG preview scheme the cheeks are made from the body colour. A
-    // pixel cell is opaque, so the see-through cheek is mixed into the body
-    // it sits on.
-    #[cfg(feature = "experimental-colour-schemes")]
+    // In the TOG colours the cheeks are made from the body colour. A pixel
+    // cell is opaque, so the see-through cheek is mixed into the body it
+    // sits on.
     let blush = match tog {
         Some(_) => {
-            use avatar_svg::colour_scheme::{cheek, CHEEK_ALPHA};
             let [ch, cs, cl] = cheek(h, s, l);
             let over = hsl(ch, cs, cl);
             let mix = |under: u8, over: u8| {
