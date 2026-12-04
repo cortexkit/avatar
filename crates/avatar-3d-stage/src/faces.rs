@@ -10,6 +10,7 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+use avatar_3d::model::camera::Bounds;
 use avatar_3d::model::{
     talk_binding, texture_slots, Model, MoodSet, TextureContent, TEXTURE_PX_MAX, TEXTURE_PX_MIN,
 };
@@ -45,32 +46,42 @@ pub const SHRINK_AFTER: f64 = 2.0;
 pub const SHUT: f64 = 0.5;
 
 /// The texture edge a robot drawn through `view` with its model origin at
-/// `offset` needs, on a frame `height_px` device pixels high. The stage
-/// aims each robot it draws at it: a robot shown alone through the stage
-/// camera, orbited and zoomed, at the origin; a robot in the plaza through
-/// the plaza's camera, at its place in the plaza layout.
+/// `offset` needs, on a frame `height_px` device pixels high, while it
+/// moves within `bounds`. The stage aims each robot it draws at it: a robot
+/// shown alone through the stage camera, orbited and zoomed, at the origin,
+/// within its reach box ([`Model::reach`]); a robot in the plaza through
+/// the plaza's camera, at its place in the plaza layout, within the box
+/// that holds its reach ([`Model::bound`]), which is never smaller and
+/// needs no posing.
 ///
 /// It is the smallest power of two from 64 to 512 at least as large as the
-/// largest canvas of the robot's texture bindings, projected: the canvas
-/// edge (in the part's projection units) times the model units per
+/// face's canvas, projected: the largest canvas edge of the robot's face
+/// bindings (its faces and stalk eyes; every binding for a creature without
+/// a face), in the part's projection units, times the model units per
 /// projection unit ([`UNIT`] for a small robot, [`avatar_3d::wild::SCALE`]
 /// for a Wild creature, whose canvases are its 2D drawing's) times the
 /// view's device pixels per model unit at the depth of the nearest corner
-/// of the robot's [`reach`](Model::reach) box placed at `offset`. A box
-/// reaching behind the camera needs the largest edge. The first call on a
-/// robot works out its reach box, which takes a while, so the stage asks
-/// only for robots whose builds already worked it out.
-pub fn edge_target(robot: &Model, view: &View, offset: [f64; 3], height_px: u32) -> u32 {
-    let reach = robot.reach();
+/// of `bounds` placed at `offset`. Every layer of the robot shares that
+/// edge, so its face is drawn at least as finely as the screen shows it,
+/// and its marks and chest, whose canvases may be larger than the face's,
+/// at the face's pixel count over their own canvas. A box reaching behind
+/// the camera needs the largest edge.
+pub fn edge_target(
+    robot: &Model,
+    bounds: Bounds,
+    view: &View,
+    offset: [f64; 3],
+    height_px: u32,
+) -> u32 {
     let projector = view.projector();
     let depth = (0..8)
         .map(|i| {
             let corner: [f64; 3] = std::array::from_fn(|k| {
                 offset[k]
                     + if i >> k & 1 == 0 {
-                        reach.lo[k]
+                        bounds.lo[k]
                     } else {
-                        reach.hi[k]
+                        bounds.hi[k]
                     }
             });
             // Behind the camera, or on its plane: no depth.
@@ -83,12 +94,7 @@ pub fn edge_target(robot: &Model, view: &View, offset: [f64; 3], height_px: u32)
                 a.min(b)
             }
         });
-    let extent = robot
-        .textures
-        .iter()
-        .map(|t| t.binding.extent)
-        .max()
-        .unwrap_or(0);
+    let extent = face_extent(robot);
     if extent == 0 {
         return TEXTURE_PX_MIN;
     }
@@ -98,6 +104,21 @@ pub fn edge_target(robot: &Model, view: &View, offset: [f64; 3], height_px: u32)
     let half = 0.5 * view.fov_y_degrees.to_radians();
     let per_unit = f64::from(height_px) * cos(half) / (2.0 * depth * sin(half));
     edge_for(f64::from(extent) * projection_unit(robot) * per_unit)
+}
+
+/// The largest canvas edge of a model's face bindings, its faces and stalk
+/// eyes, in projection units; of every binding when it has no face; 0
+/// without textures.
+pub(crate) fn face_extent(model: &Model) -> u32 {
+    let largest = |face_only: bool| {
+        model
+            .textures
+            .iter()
+            .filter(|t| !face_only || mood_of(t.binding.content).is_some())
+            .map(|t| t.binding.extent)
+            .max()
+    };
+    largest(true).or_else(|| largest(false)).unwrap_or(0)
 }
 
 /// Model units per projection unit of a model's parts: [`UNIT`] on a small

@@ -21,6 +21,7 @@ mod mesh {
     pub use avatar_3d::mesh::*;
 }
 
+mod bound;
 mod depth_bytes;
 mod faceless;
 mod faces;

@@ -77,6 +77,11 @@ pub struct FakeItem {
     /// Those of [`FakeItem::faces`] and [`FakeItem::talking`] that had no
     /// resident layer.
     pub missing: Vec<usize>,
+    /// Whether the drawn model's reach box and stage camera had been
+    /// worked out when the frame was submitted ([`Model::framed`]).
+    ///
+    /// [`Model::framed`]: avatar_3d::model::Model::framed
+    pub framed: bool,
 }
 
 /// The layers of one robot the fake holds.
@@ -463,6 +468,7 @@ impl Renderer for FakeRenderer {
                     faces,
                     talking,
                     missing,
+                    framed: item.robot.framed(),
                 }
             })
             .collect();

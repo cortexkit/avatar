@@ -10,6 +10,7 @@ mod scripts;
 mod speech;
 
 mod actor_state;
+mod bound;
 mod builder;
 mod cameras;
 mod containment;

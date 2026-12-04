@@ -212,6 +212,11 @@ struct Body<G> {
     shape: Arc<HitShape>,
     gpu: G,
     faces: Faces,
+    /// Whether its reach box and stage camera are worked out, so it can be
+    /// shown alone: built so, or framed by a job since that landed.
+    framed: bool,
+    /// Whether a job framing it has been asked for.
+    framing_asked: bool,
 }
 
 impl<G> Body<G> {
@@ -231,9 +236,32 @@ impl<G> Body<G> {
                 genome: Arc::clone(&self.genome),
                 texture_px,
                 task,
+                staged: false,
+                model: None,
                 cancelled: Arc::clone(&self.faces.cancel),
             });
         }
+    }
+
+    /// Asks a worker to work out its reach box and stage camera, unless it
+    /// has them or they were asked for.
+    fn frame(&mut self, builds: &Builds, key: &str) {
+        if self.framed || self.framing_asked {
+            return;
+        }
+        self.framing_asked = true;
+        builds.request(Job {
+            key: key.to_owned(),
+            generation: self.generation,
+            avatar_type: self.avatar_type,
+            avatar_version: self.avatar_version,
+            genome: Arc::clone(&self.genome),
+            texture_px: 0,
+            task: Work::Frame,
+            staged: true,
+            model: Some(Arc::clone(&self.robot)),
+            cancelled: Arc::clone(&self.faces.cancel),
+        });
     }
 }
 
@@ -302,7 +330,12 @@ pub(crate) struct Core<R: Renderer> {
     width_px: u32,
     height_px: u32,
     scale: f64,
+    /// The view the host asked for last.
     view: StageView,
+    /// The view frames draw: the host's, but while the creature it stages
+    /// is shown and not framed yet, the view drawn before, so no frame
+    /// shows it through any camera but its own.
+    drawn_view: StageView,
     /// The stage camera's orbit and zoom, kept across views.
     orbit: Orbit,
     /// The plaza's layouts.
@@ -358,6 +391,7 @@ impl<R: Renderer> Core<R> {
             height_px,
             scale,
             view: StageView::Plaza,
+            drawn_view: StageView::Plaza,
             orbit: Orbit::default(),
             layouts: Layouts::default(),
             plaza_edge: None,
@@ -435,14 +469,17 @@ impl<R: Renderer> Core<R> {
         let t = self.clock.time();
         self.apply_commands(shared, t, target_time);
         self.request_builds();
+        self.request_framing();
         self.land(t)?;
         // A robot waiting to take over needs the face set of the key's
         // latest mood first; built inline, it lands at once.
         self.ask_for_landed(t);
+        self.request_framing();
         self.land(t)?;
         self.change_layers(t)?;
         self.lay_out(t);
         self.take_over(t);
+        self.choose_view();
         self.serve_held(t);
         for creature in self.creatures.values_mut() {
             if let Some(shown) = &mut creature.shown {
@@ -869,6 +906,7 @@ impl<R: Renderer> Core<R> {
             let cancel = Arc::new(AtomicBool::new(false));
             creature.wanted = Some(generation);
             creature.cancel = Some(Arc::clone(&cancel));
+            let staged = matches!(&self.view, StageView::Stage { key: k } if k == key);
             self.builds.request(Job {
                 key: key.clone(),
                 generation,
@@ -879,8 +917,26 @@ impl<R: Renderer> Core<R> {
                 task: Work::Build {
                     mood: creature.face(),
                 },
+                staged,
+                model: None,
                 cancelled: cancel,
             });
+        }
+    }
+
+    /// Asks a worker to work out the reach box and stage camera of the
+    /// staged key's robots, shown or waiting to take over, that were built
+    /// for the plaza without them.
+    fn request_framing(&mut self) {
+        let StageView::Stage { key } = &self.view else {
+            return;
+        };
+        let Some(creature) = self.creatures.get_mut(key) else {
+            return;
+        };
+        let shown = creature.shown.as_mut().map(|s| &mut s.body);
+        for body in shown.into_iter().chain(creature.landed.as_mut()) {
+            body.frame(&self.builds, key);
         }
     }
 
@@ -912,6 +968,12 @@ impl<R: Renderer> Core<R> {
                     }
                     continue;
                 }
+                Output::Framed => {
+                    if let Some(body) = creature.body(built.generation) {
+                        body.framed = true;
+                    }
+                    continue;
+                }
             };
             if creature.wanted != Some(built.generation) {
                 continue;
@@ -925,6 +987,7 @@ impl<R: Renderer> Core<R> {
                 .upload(&built.key, built.generation, &mut robot)
             {
                 Ok(gpu) => {
+                    let framed = robot.framed();
                     let landed = Body {
                         generation: built.generation,
                         shape: HitShape::of(&robot),
@@ -934,6 +997,8 @@ impl<R: Renderer> Core<R> {
                         genome: Arc::clone(&creature.genome),
                         gpu,
                         faces,
+                        framed,
+                        framing_asked: false,
                     };
                     if let Some(old) = creature.landed.replace(landed) {
                         retire(&mut self.renderer, old);
@@ -999,20 +1064,38 @@ impl<R: Renderer> Core<R> {
     /// Lets each landed robot take over its key once the face set of the
     /// key's latest mood is drawable, with an actor in that mood and the
     /// key's status loop, or at once in the key's latest rest, so it first
-    /// draws the latest mood's face. In the
-    /// plaza it also waits for the installed layout to place it, so the
-    /// robot it replaces keeps drawing at its own place until then.
+    /// draws the latest mood's face. While the plaza is asked for or drawn
+    /// it also waits for the installed layout to place it, so the robot it
+    /// replaces keeps drawing at its own place until then; the staged key's
+    /// robot waits instead for its reach box and stage camera, so the robot
+    /// it replaces stays on the stage until then.
     fn take_over(&mut self, t: f64) {
-        let plaza = self.view == StageView::Plaza;
+        let plaza = self.view == StageView::Plaza || self.drawn_view == StageView::Plaza;
+        // The keys staged by the host's view and by the view drawn: a
+        // robot of either takes over only once framed, so the stage camera
+        // is never worked out on this thread.
+        let staged = |key: &str| {
+            [&self.view, &self.drawn_view]
+                .iter()
+                .any(|v| matches!(v, StageView::Stage { key: k } if k == key))
+        };
         for key in &self.order {
             let creature = self
                 .creatures
                 .get_mut(key)
                 .expect("every listed key has a creature");
-            if !creature.landed.as_ref().is_some_and(|l| {
-                l.faces.drawable(creature.face())
-                    && (!plaza || self.layouts.place(key, l.generation).is_some())
-            }) {
+            let ready = |l: &Body<R::Model>| {
+                if staged(key) {
+                    l.framed
+                } else {
+                    !plaza || self.layouts.place(key, l.generation).is_some()
+                }
+            };
+            if !creature
+                .landed
+                .as_ref()
+                .is_some_and(|l| l.faces.drawable(creature.face()) && ready(l))
+            {
                 continue;
             }
             let mut body = creature.landed.take().expect("checked above");
@@ -1084,6 +1167,7 @@ impl<R: Renderer> Core<R> {
         t: f64,
     ) {
         let height_px = self.height_px;
+        let plaza = self.drawn_view == StageView::Plaza;
         let mut largest = None;
         for (key, creature) in &mut self.creatures {
             let Some(shown) = &mut creature.shown else {
@@ -1114,10 +1198,17 @@ impl<R: Renderer> Core<R> {
                     .commands()
                     .filter_map(|c| c.needs(robot, &shown.actor)),
             );
-            // A robot not drawn keeps its edge.
+            // A robot not drawn keeps its edge. In the plaza the edge is
+            // sized by the box that holds the robot's reach; on the stage by
+            // the reach box itself, worked out before it is shown there.
+            let bounds = if plaza || !shown.body.framed {
+                robot.bound()
+            } else {
+                robot.reach()
+            };
             let target = drawn_at
                 .zip(view)
-                .map(|(i, view)| edge_target(robot, view, offsets[i], height_px));
+                .map(|(i, view)| edge_target(robot, bounds, view, offsets[i], height_px));
             largest = largest.max(target);
             shown.body.faces.aim(target, t);
             // A creature whose face draws a mouth needs its drawn mood's
@@ -1131,8 +1222,27 @@ impl<R: Renderer> Core<R> {
             shown.body.ask(&self.builds, key, asks);
             creature.edge = shown.body.faces.edge();
         }
-        if self.view == StageView::Plaza && largest.is_some() {
+        if plaza && largest.is_some() {
             self.plaza_edge = largest;
+        }
+    }
+
+    /// Chooses the view this frame draws: the host's, unless it stages a
+    /// creature that is shown but not framed yet, when the view drawn
+    /// before stays until a worker has framed it. A staged key with no
+    /// robot shown is drawn as before: an empty stage until its robot, built
+    /// framed or framed before it takes over, appears.
+    fn choose_view(&mut self) {
+        let waits = match &self.view {
+            StageView::Stage { key } => self
+                .creatures
+                .get(key)
+                .and_then(|c| c.shown.as_ref())
+                .is_some_and(|s| !s.body.framed),
+            StageView::Plaza => false,
+        };
+        if !waits {
+            self.drawn_view = self.view.clone();
         }
     }
 
@@ -1140,7 +1250,7 @@ impl<R: Renderer> Core<R> {
     /// each shown robot the installed layout places, in cast order, at its
     /// place; otherwise the staged key's robot alone, at the origin.
     fn drawn(&self) -> Vec<(String, [f64; 3])> {
-        match &self.view {
+        match &self.drawn_view {
             StageView::Plaza => self
                 .order
                 .iter()
@@ -1161,14 +1271,20 @@ impl<R: Renderer> Core<R> {
     }
 
     /// The frame's camera: the installed plaza layout's, or the stage
-    /// camera framing the staged robot; `None` before there is one.
+    /// camera framing the staged robot; `None` before there is one. The
+    /// staged robot is framed by the time it is drawn on the stage (see
+    /// [`Core::choose_view`] and [`Core::take_over`]); were it not, the
+    /// frame would have no camera rather than work one out here.
     fn frame_view(&self) -> Option<View> {
         let aspect = f64::from(self.width_px) / f64::from(self.height_px);
-        match &self.view {
+        match &self.drawn_view {
             StageView::Plaza => self.layouts.view(aspect),
             StageView::Stage { key } => {
                 let shown = self.creatures.get(key)?.shown.as_ref()?;
-                Some(self.orbit.view(&shown.body.robot, aspect))
+                shown
+                    .body
+                    .framed
+                    .then(|| self.orbit.view(&shown.body.robot, aspect))
             }
         }
     }
@@ -1315,7 +1431,8 @@ impl<R: Renderer> Core<R> {
                 settled.push((key.clone(), rest, shown.settles));
             }
         }
-        let in_view = match &self.view {
+        let in_view = self.drawn_view == self.view
+            && match &self.drawn_view {
             StageView::Plaza => {
                 let eligible: Vec<(String, u64)> = self
                     .eligible()
@@ -1327,8 +1444,8 @@ impl<R: Renderer> Core<R> {
                         .layouts
                         .steady(self.width_px, self.height_px, &eligible)
             }
-            StageView::Stage { key } => drawn.iter().any(|k| k == key),
-        };
+                StageView::Stage { key } => drawn.iter().any(|k| k == key),
+            };
         (settled, all && in_view && !drawn.is_empty())
     }
 

@@ -87,6 +87,21 @@ fn cached(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Arc<Model> {
     Arc::clone(lock().entry(id).or_insert(model))
 }
 
+/// The untextured creature a genome builds as `avatar_type` at
+/// `avatar_version`, built afresh, so no other test's call has worked out
+/// its reach box.
+pub fn fresh(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Model {
+    let genome: &[u8; GENOME_LEN] = genome.try_into().expect("a full genome");
+    match (avatar_type, avatar_version) {
+        (SMALL_ROBOTS, SMALL_ROBOTS_VERSION) => build_with(genome, BuildOptions::untextured()),
+        (WILD, 3) => {
+            avatar_3d::wild::build_with(genome, Generation::V3, BuildOptions::untextured())
+                .expect("the Wild creature builds")
+        }
+        other => panic!("the tests build no {other:?} creature"),
+    }
+}
+
 /// Works out the reach box of the robot `genome` builds once, so the
 /// robots the test builder makes from it carry it, as the stage's own
 /// builder's robots do, and the frame thread never works it out.
@@ -225,6 +240,8 @@ enum Hold {
     Textures,
     /// The hold on plaza layouts.
     Layouts,
+    /// The hold on framing jobs.
+    Frames,
 }
 
 /// A builder whose builds of a key, and whose texture work, can be held,
@@ -264,6 +281,18 @@ struct BuilderState {
     blocked_builds: HashMap<String, usize>,
     blocked_textures: usize,
     blocked_layouts: usize,
+    /// Whether builds leave the reach box and stage camera unknown unless
+    /// the request is staged, as the stage's own builder does, instead of
+    /// working them out for every build.
+    framed_only_staged: bool,
+    /// Framing jobs asked for, by key and generation; how many have landed;
+    /// whether they are held, and how many wait behind that hold.
+    frames_asked: Vec<(String, u64)>,
+    frames_landed: usize,
+    frames_held: bool,
+    blocked_frames: usize,
+    /// Each build's request: its key, generation and whether it was staged.
+    staged: Vec<(String, u64, bool)>,
 }
 
 impl BuilderState {
@@ -285,12 +314,21 @@ impl BuilderState {
         } else {
             0
         };
-        builds + textures + layouts
+        let frames = if self.frames_held {
+            self.blocked_frames
+        } else {
+            0
+        };
+        builds + textures + layouts + frames
     }
 
     /// Marks the call that made `job` finished: its result is in the
     /// stage's queue.
     fn finish(&mut self, job: &JobInfo<'_>) {
+        if job.work == Work::Frame {
+            self.frames_landed += 1;
+            return;
+        }
         let texture = match job.work {
             Work::Faces { mood } => Some(TextureWork::Faces(mood)),
             Work::Layers { moods } => Some(TextureWork::Layers(moods)),
@@ -339,11 +377,27 @@ impl Builder for TestBuilder {
             });
             self.changed.notify_all();
             let key = request.key.to_owned();
+            state
+                .staged
+                .push((key.clone(), request.generation, request.staged));
             self.wait_while(state, Hold::Build(key));
         }
-        // As the stage's own builder does, so no frame works the reach box
-        // out.
         let (avatar_type, avatar_version) = (request.avatar_type, request.avatar_version);
+        if self.lock().framed_only_staged {
+            // As the stage's own builder does: a model of its own, framed
+            // only when its key is staged.
+            let model = textured_model(
+                fresh(avatar_type, avatar_version, request.genome),
+                MoodSet::NONE.with(request.mood),
+                request.texture_px,
+            );
+            let _ = model.bound();
+            if request.staged {
+                let _ = model.camera();
+            }
+            return model;
+        }
+        // So no frame works the reach box out.
         warm_reach_of(avatar_type, avatar_version, request.genome);
         textured_model(
             model(avatar_type, avatar_version, request.genome),
@@ -441,9 +495,20 @@ impl Builder for TestBuilder {
         )
     }
 
+    fn frame(&self, model: &Model) {
+        let state = self.lock();
+        self.wait_while(state, Hold::Frames);
+        let _ = model.camera();
+    }
+
     fn asked(&self, job: &JobInfo<'_>) {
         let mut state = self.lock();
         state.pending += 1;
+        if job.work == Work::Frame {
+            state
+                .frames_asked
+                .push((job.key.to_owned(), job.generation));
+        }
         if job.work == Work::Layout {
             state.layouts_asked += 1;
             state.layouts_in_flight += 1;
@@ -510,6 +575,7 @@ impl TestBuilder {
             Hold::Build(key) => s.held.contains(key),
             Hold::Textures => s.textures_held,
             Hold::Layouts => s.layouts_held,
+            Hold::Frames => s.frames_held,
         };
         if !held(&state) {
             return;
@@ -518,6 +584,7 @@ impl TestBuilder {
             Hold::Build(key) => *state.blocked_builds.entry(key.clone()).or_default() += 1,
             Hold::Textures => state.blocked_textures += 1,
             Hold::Layouts => state.blocked_layouts += 1,
+            Hold::Frames => state.blocked_frames += 1,
         }
         self.changed.notify_all();
         while held(&state) {
@@ -535,6 +602,7 @@ impl TestBuilder {
             }
             Hold::Textures => state.blocked_textures -= 1,
             Hold::Layouts => state.blocked_layouts -= 1,
+            Hold::Frames => state.blocked_frames -= 1,
         }
     }
 
@@ -575,6 +643,7 @@ impl TestBuilder {
         state.held.clear();
         state.textures_held = false;
         state.layouts_held = false;
+        state.frames_held = false;
         drop(state);
         self.changed.notify_all();
     }
@@ -582,6 +651,35 @@ impl TestBuilder {
     /// Holds every plaza layout until [`TestBuilder::release_layouts`].
     pub fn hold_layouts(&self) {
         self.lock().layouts_held = true;
+    }
+
+    /// Builds every later model as the stage's own builder does: framed
+    /// only when its key is staged, from a model of its own.
+    pub fn frame_only_staged(&self) {
+        self.lock().framed_only_staged = true;
+    }
+
+    /// Holds every framing job until [`TestBuilder::release_frames`].
+    pub fn hold_frames(&self) {
+        self.lock().frames_held = true;
+    }
+
+    pub fn release_frames(&self) {
+        self.lock().frames_held = false;
+        self.changed.notify_all();
+    }
+
+    /// The framing jobs asked for so far, by key and generation, and how
+    /// many of them have landed.
+    pub fn frames(&self) -> (Vec<(String, u64)>, usize) {
+        let state = self.lock();
+        (state.frames_asked.clone(), state.frames_landed)
+    }
+
+    /// Each build's key, generation and whether it was asked for while its
+    /// key was staged.
+    pub fn staged_builds(&self) -> Vec<(String, u64, bool)> {
+        self.lock().staged.clone()
     }
 
     pub fn release_layouts(&self) {

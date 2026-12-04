@@ -71,6 +71,12 @@ pub struct BuildRequest<'a> {
     /// The edge in pixels every texture of the creature is rasterized at:
     /// a power of two from 64 to 512.
     pub texture_px: u32,
+    /// Whether the key was shown alone on the stage
+    /// ([`crate::StageView::Stage`]) when the build was asked for, so the
+    /// build works out the creature's reach box and stage camera
+    /// ([`Model::camera`]) too. A creature built for the plaza is framed
+    /// only once the host stages it, by [`Builder::frame`].
+    pub staged: bool,
 }
 
 /// One mood's face set to rasterize for a creature already built: on a
@@ -205,6 +211,15 @@ pub trait Builder: Send + Sync + 'static {
         request.lay_out()
     }
 
+    /// Works out the reach box and stage camera of `model`, a creature
+    /// built before without them ([`BuildRequest::staged`]), which the
+    /// host has just shown alone on the stage: [`Model::camera`]. They are
+    /// kept in the model, which the frame thread shares, so a frame never
+    /// works them out itself.
+    fn frame(&self, model: &Model) {
+        let _ = model.camera();
+    }
+
     /// Told on the frame thread when the stage asks for a job, before any
     /// worker can start it. Does nothing by default.
     ///
@@ -234,10 +249,13 @@ pub trait Builder: Send + Sync + 'static {
 /// The stage's own builder. It builds each creature by its type and
 /// version, a small robot with [`avatar_3d::robot`] and a Wild creature
 /// with [`avatar_3d::wild`], with the face set of its mood drawn at the
-/// edge asked for, and works out its reach box and stage camera on the same
-/// thread, so no render call, command or read ever waits for them. Other
-/// face sets and new edges are rasterized from the genome as
-/// [`Builder`]'s provided methods do.
+/// edge asked for. On the same thread it works out what frames read of the
+/// creature's motion, so no render call, command or read ever waits for
+/// it: for a creature built for the plaza the cheap box that holds its
+/// reach ([`Model::bound`]), and for one built while its key is staged
+/// ([`BuildRequest::staged`]) its reach box and stage camera as well. Other
+/// face sets, new edges and a staged creature's framing are made as
+/// [`Builder`]'s provided methods make them.
 ///
 /// The stage never asks it to build a row of a type or version it does
 /// not draw, which its row check skips; asked anyway, or given a genome
@@ -263,9 +281,13 @@ impl Builder for CreatureBuilder {
                 request.avatar_type, request.avatar_version
             ),
         };
-        // The first call samples every reaction and loop; later calls on
-        // the frame thread return the kept result.
-        let _ = model.camera();
+        // Each kept in the model, so the frame thread reads them at once:
+        // the bound the plaza sizes the layers by, and for a creature shown
+        // alone, the stage camera, which samples every reaction and loop.
+        let _ = model.bound();
+        if request.staged {
+            let _ = model.camera();
+        }
         model
     }
 }
@@ -300,6 +322,10 @@ pub enum Work {
     /// key, the layout job's number for a generation and a `texture_px` of
     /// 0.
     Layout,
+    /// The reach box and stage camera of a creature built before, now
+    /// shown alone: [`Builder::frame`]. Its [`JobInfo`] has a `texture_px`
+    /// of 0.
+    Frame,
 }
 
 /// A job the stage asked its [`Builder`] for, as the builder's hooks see
@@ -318,7 +344,6 @@ pub struct JobInfo<'a> {
 }
 
 /// Work waiting for a worker.
-/// Work waiting for a worker.
 pub(crate) struct Job {
     pub key: String,
     pub generation: u64,
@@ -330,6 +355,11 @@ pub(crate) struct Job {
     /// The edge the textures are rasterized at.
     pub texture_px: u32,
     pub task: Work,
+    /// For a build, whether its key is staged ([`BuildRequest::staged`]).
+    pub staged: bool,
+    /// For [`Work::Frame`], the creature to frame, which the frame thread
+    /// shares.
+    pub model: Option<Arc<Model>>,
     /// Set when the work is no longer wanted, so a worker skips it if it
     /// has not started.
     pub cancelled: Arc<AtomicBool>,
@@ -362,6 +392,8 @@ pub(crate) enum Output {
         mood: Mood,
         pixels: Vec<(usize, Vec<u8>)>,
     },
+    /// The creature's reach box and stage camera are worked out.
+    Framed,
 }
 
 /// A finished job.
@@ -386,6 +418,7 @@ impl Built {
             Output::Faces { pixels, .. }
             | Output::Layers { pixels }
             | Output::Talk { pixels, .. } => sum(pixels),
+            Output::Framed => 0,
         }
     }
 }
@@ -605,6 +638,7 @@ fn run(builder: &dyn Builder, job: &Job) -> Option<Built> {
             genome,
             mood,
             texture_px: px,
+            staged: job.staged,
         })))),
         Work::Faces { mood } => Some(Output::Faces {
             mood,
@@ -643,6 +677,10 @@ fn run(builder: &dyn Builder, job: &Job) -> Option<Built> {
         }),
         // Layouts run on their own queue, never as a job.
         Work::Layout => None,
+        Work::Frame => job.model.as_deref().map(|model| {
+            builder.frame(model);
+            Output::Framed
+        }),
     }))
     .ok()??;
     Some(Built {

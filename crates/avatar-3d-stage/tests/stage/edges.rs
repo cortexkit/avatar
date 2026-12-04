@@ -1,12 +1,17 @@
 //! Texture edges: the edge a robot's layers need where it is drawn, and how
 //! the stage moves a staged robot's layers to it.
 
-use avatar_3d::model::camera::{frame_box, AZIMUTH, ELEVATION};
-use avatar_3d::model::Model;
-use avatar_3d_stage::{edge_target, BuildMode, StageView, Target, View, FIRST_EDGE, SHRINK_AFTER};
+use avatar_3d::model::camera::{frame_box, Bounds, AZIMUTH, ELEVATION};
+use avatar_3d::model::{BuildOptions, Model, TextureContent};
+use avatar_3d::motion::math::{cos, sin};
+use avatar_3d_stage::{
+    edge_target, BuildMode, StageView, Target, View, FIRST_EDGE, SHRINK_AFTER, SMALL_ROBOTS,
+    SMALL_ROBOTS_VERSION, WILD,
+};
+use avatar_svg::wild::{decode_genome, probe_genome, Generation, Layout};
 
 use crate::support::{
-    genome, harness, harness_with, robot, spec, warm_reach, Harness, TextureWork,
+    fresh, genome, harness, harness_with, robot, spec, warm_reach, Harness, TextureWork,
 };
 
 /// The robot of seed 1 with its reach box worked out.
@@ -27,7 +32,7 @@ fn staged_target(robot: &Model, w: u32, h: u32) -> u32 {
         f64::from(w) / f64::from(h),
         1.0,
     );
-    edge_target(robot, &View::from(&camera), [0.0; 3], h)
+    edge_target(robot, reach, &View::from(&camera), [0.0; 3], h)
 }
 
 /// The smallest square frame edge, in steps of 8 px, whose target is `edge`.
@@ -44,7 +49,7 @@ fn the_edge_target_follows_the_projected_canvas() {
     let reach = robot.reach();
     let camera = frame_box(reach.lo, reach.hi, AZIMUTH, ELEVATION, 1.0, 1.0);
     let view = View::from(&camera);
-    let target = |offset: [f64; 3], h: u32| edge_target(&robot, &view, offset, h);
+    let target = |offset: [f64; 3], h: u32| edge_target(&robot, reach, &view, offset, h);
 
     // Powers of two from 64 to 512, growing with the frame.
     let mut last = 0;
@@ -176,14 +181,17 @@ fn a_smaller_target_moves_the_edge_after_two_seconds_at_or_below_half() {
 }
 
 /// The edge target of the robot of `key`, built from the genome of `seed`,
-/// at its place in the latest frame, through that frame's camera.
-fn target_in_frame(h: &Harness, key: &str, seed: u32) -> u32 {
+/// at its place in the latest frame, through that frame's camera: within
+/// its reach box when `staged`, within the box that holds it in the plaza.
+fn target_in_frame(h: &Harness, key: &str, seed: u32, staged: bool) -> u32 {
     warm_reach(&genome(seed));
     let robot = robot(&genome(seed));
     let frame = h.last().unwrap();
     let view = frame.view.expect("a frame drawing robots has a camera");
+    let bounds = if staged { robot.reach() } else { robot.bound() };
     edge_target(
         &robot,
+        bounds,
         &view,
         frame.item(key).unwrap().offset,
         frame.height_px,
@@ -203,7 +211,10 @@ fn staging_one_robot_changes_no_hidden_robots_edge() {
     for _ in 0..30 {
         h.step(0.1);
     }
-    let (plaza_a, plaza_b) = (target_in_frame(&h, "a", 1), target_in_frame(&h, "b", 2));
+    let (plaza_a, plaza_b) = (
+        target_in_frame(&h, "a", 1, false),
+        target_in_frame(&h, "b", 2, false),
+    );
     assert_eq!((h.item("a").edge, h.item("b").edge), (plaza_a, plaza_b));
     let calls = h.builder.texture_calls().len();
 
@@ -234,7 +245,7 @@ fn a_plaza_robot_shown_large_is_raised_above_the_first_edge() {
     h.stage.resize(1600, 1600, 1.0).unwrap();
     h.stage.set_creatures(&[spec("a", 1)]);
     h.step(0.1);
-    let target = target_in_frame(&h, "a", 1);
+    let target = target_in_frame(&h, "a", 1, false);
     assert!(target > FIRST_EDGE, "{target}");
     h.until("a raised to its target", |h| h.item("a").edge == target);
     assert!(h.item("a").missing.is_empty());
@@ -256,7 +267,7 @@ fn plaza_robots_shown_small_stay_at_or_below_the_first_edge() {
         h.step(0.1);
     }
     for (key, seed) in keys.iter().zip(1..) {
-        let target = target_in_frame(&h, key, seed);
+        let target = target_in_frame(&h, key, seed, false);
         assert!(target <= FIRST_EDGE, "{key}: {target}");
         assert_eq!(h.item(key).edge, target, "{key}");
     }
@@ -275,10 +286,100 @@ fn the_staged_robot_is_aimed_through_the_orbited_and_zoomed_camera() {
     // target has stayed there for SHRINK_AFTER.
     h.stage.zoom(4.0).unwrap();
     h.step(0.1);
-    let target = target_in_frame(&h, "a", 1);
+    let target = target_in_frame(&h, "a", 1, true);
     assert!(target <= 128, "{target}");
     for _ in 0..30 {
         h.step(0.1);
     }
     assert_eq!(h.item("a").edge, target);
+}
+
+/// The smallest power of two from 64 to 512 at least `px`.
+fn edge_at_least(px: f64) -> u32 {
+    let mut edge = 64;
+    while edge < 512 && f64::from(edge) < px {
+        edge *= 2;
+    }
+    edge
+}
+
+/// A canvas `extent` projection units wide on `model`, projected through
+/// `view` at the depth of the nearest corner of `bounds`, on a frame `h`
+/// device pixels high, in device pixels.
+fn projected(model: &Model, extent: u32, bounds: Bounds, view: &View, h: u32) -> f64 {
+    let projector = view.projector();
+    let depth = (0..8)
+        .map(|i| {
+            let corner: [f64; 3] =
+                std::array::from_fn(|k| if i >> k & 1 == 0 { bounds.lo[k] } else { bounds.hi[k] });
+            projector.project(corner).expect("in front of the camera")[2]
+        })
+        .fold(f64::INFINITY, f64::min);
+    let unit = if model.wild.is_some() {
+        avatar_3d::wild::SCALE
+    } else {
+        avatar_3d::robot::UNIT
+    };
+    let half = 0.5 * view.fov_y_degrees.to_radians();
+    f64::from(extent) * unit * f64::from(h) * cos(half) / (2.0 * depth * sin(half))
+}
+
+/// The largest canvas edge of `model`'s bindings of the faces and stalk
+/// eyes, or with `faces` false of every binding.
+fn largest_canvas(model: &Model, faces: bool) -> Option<u32> {
+    model
+        .textures
+        .iter()
+        .filter(|t| {
+            !faces
+                || matches!(
+                    t.binding.content,
+                    TextureContent::Face { .. } | TextureContent::StalkEye { .. }
+                )
+        })
+        .map(|t| t.binding.extent)
+        .max()
+}
+
+/// The edge is sized by the face's canvas, the largest of the face and
+/// stalk-eye bindings, so a Wild creature's whole-canvas marks and hide no
+/// longer raise it; a creature without a face is sized by its largest
+/// canvas. Every layer shares the edge.
+#[test]
+fn the_edge_is_sized_by_the_face_canvas() {
+    // Probe 2 drawn without a face keeps its hide pattern on its marks.
+    let spotted = probe_genome(2);
+    let faceless = Layout::new_without_face(&decode_genome(&spotted), Generation::V3).unwrap();
+    let creatures = [
+        ("wild probe/7", fresh(WILD, 3, &probe_genome(7))),
+        ("robot of seed 31", fresh(SMALL_ROBOTS, SMALL_ROBOTS_VERSION, &genome(31))),
+        (
+            "faceless wild probe/2",
+            avatar_3d::wild::build_layout(&faceless, &spotted, BuildOptions::untextured()).unwrap(),
+        ),
+    ];
+    let mut wild_smaller = false;
+    for (label, model) in &creatures {
+        let bounds = model.bound();
+        let camera = frame_box(bounds.lo, bounds.hi, AZIMUTH, ELEVATION, 1.0, 1.0);
+        let view = View::from(&camera);
+        let face = largest_canvas(model, true);
+        let all = largest_canvas(model, false).expect("every creature here has a texture");
+        assert_eq!(face.is_none(), label.starts_with("faceless"), "{label}");
+        for h in (1..=60).map(|k| 20 * k) {
+            let sized_by = face.unwrap_or(all);
+            let want = edge_at_least(projected(model, sized_by, bounds, &view, h));
+            assert_eq!(
+                edge_target(model, bounds, &view, [0.0; 3], h),
+                want,
+                "{label} at {h} px"
+            );
+            let largest = edge_at_least(projected(model, all, bounds, &view, h));
+            wild_smaller |= label.starts_with("wild") && want < largest;
+        }
+    }
+    assert!(
+        wild_smaller,
+        "the Wild creature's face canvas sets a smaller edge than its marks would"
+    );
 }
