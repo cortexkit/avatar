@@ -104,6 +104,7 @@ mod tests {
     mod identity_colour;
     mod image;
     mod wild;
+    mod wild_layout;
 
     use std::{
         collections::BTreeSet,
