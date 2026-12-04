@@ -11,7 +11,8 @@ import QuartzCore
 /// mixed freely in one plaza: the small robots (`creature.small-robots`
 /// versions 1 and 2) and the Wild creatures (`creature.wild` versions 3 and
 /// 4), robot version 2 and Wild version 4 being the same creatures in the
-/// colours bit 0 of genome byte 16,002 picks; rows of
+/// colours bit 0 of genome byte 16,002 picks (today's colours when it is 0,
+/// the TOG colours when it is 1); rows of
 /// any other type or version are skipped and reported, so the app keeps
 /// drawing those creatures in 2D.
 ///

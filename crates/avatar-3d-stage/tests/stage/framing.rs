@@ -109,7 +109,7 @@ fn staging_a_plaza_creature_keeps_the_view_drawn_until_a_worker_frames_it() {
     assert!(plaza.items.iter().all(|i| !i.framed));
 
     // While the framing job is held, every frame draws the plaza as before,
-    // and the reads show the plaza's creatures.
+    // and the stage's anchors still include the plaza's robot `r`.
     h.stage.set_view(StageView::Stage { key: "w".into() });
     for _ in 0..10 {
         h.frame().unwrap();

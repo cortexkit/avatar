@@ -166,8 +166,9 @@ pub enum Version {
     /// Version 1: today's colours, whatever bytes 16,000 to 16,002 hold
     /// ([`avatar_small_robots::decode`]).
     V1,
-    /// Version 2: the same robot in the colours bit 0 of byte 16,002 picks,
-    /// today's or the TOG colours ([`avatar_small_robots::decode_v2`]).
+    /// Version 2: the same robot in the colours bit 0 of byte 16,002 picks:
+    /// today's when it is 0, the TOG colours (`avatar_svg::wild::tog`) when
+    /// it is 1 ([`avatar_small_robots::decode_v2`]).
     /// Its meshes, skeleton, motion and texture bindings are version 1's.
     V2,
 }

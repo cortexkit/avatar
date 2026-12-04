@@ -15,7 +15,8 @@ extern "C" {
  * freely in one plaza: the small robots ("creature.small-robots" versions 1
  * and 2) and the Wild creatures ("creature.wild" versions 3 and 4); version
  * 2 of the robots and version 4 of the Wild creatures are the same creature
- * in the colours bit 0 of genome byte 16,002 picks. Rows of any other
+ * in the colours bit 0 of genome byte 16,002 picks: today's colours when it
+ * is 0, the TOG colours when it is 1. Rows of any other
  * type or version are skipped and reported, so the host keeps drawing
  * those creatures in 2D. Only the app links this library;
  * extensions (notification and widget extensions) link only AvatarKit and
