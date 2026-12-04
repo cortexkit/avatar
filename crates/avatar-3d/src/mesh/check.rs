@@ -30,16 +30,23 @@ pub fn weld(mesh: &Mesh) -> Vec<usize> {
 /// The triangles along each undirected edge of the welded mesh, keyed by
 /// the edge's two welded vertices in increasing order, with whether each
 /// runs along the edge from the smaller vertex to the larger.
-fn edge_uses(mesh: &Mesh) -> Result<HashMap<(usize, usize), Vec<(usize, bool)>>, String> {
+type EdgeUses = HashMap<(usize, usize), Vec<(usize, bool)>>;
+
+/// The [`EdgeUses`] of `mesh`, or why it has none: a triangle whose
+/// corners weld together.
+fn edge_uses(mesh: &Mesh) -> Result<EdgeUses, String> {
     let ids = weld(mesh);
-    let mut edges: HashMap<(usize, usize), Vec<(usize, bool)>> = HashMap::new();
+    let mut edges = EdgeUses::new();
     for (t, corners) in mesh.triangles.iter().enumerate() {
         let [a, b, c] = corners.map(|i| ids[i as usize]);
         if a == b || b == c || c == a {
             return Err(format!("triangle {t} has two corners at one position"));
         }
         for (p, q) in [(a, b), (b, c), (c, a)] {
-            edges.entry((p.min(q), p.max(q))).or_default().push((t, p < q));
+            edges
+                .entry((p.min(q), p.max(q)))
+                .or_default()
+                .push((t, p < q));
         }
     }
     Ok(edges)
@@ -81,14 +88,15 @@ fn face_normal(mesh: &Mesh, t: usize) -> [f64; 3] {
 /// into the open half-space every triangle at that vertex faces.
 pub fn outward(mesh: &Mesh) -> Result<(), String> {
     let volume = signed_volume(mesh);
-    if !(volume > 0.0) {
+    if volume.is_nan() || volume <= 0.0 {
         return Err(format!("the signed volume is {volume}"));
     }
     for t in 0..mesh.triangles.len() {
         let face = face_normal(mesh, t);
         for v in mesh.triangles[t] {
             let n = mesh.normals[v as usize];
-            if !(dot3(n, face) > 0.0) {
+            let agreement = dot3(n, face);
+            if agreement.is_nan() || agreement <= 0.0 {
                 let p = mesh.positions[v as usize];
                 return Err(format!(
                     "vertex {v} at {p:?} has normal {n:?} against triangle {t}'s {:?}",
@@ -117,14 +125,16 @@ pub fn well_shaped(mesh: &Mesh) -> Result<(), String> {
     for (t, corners) in mesh.triangles.iter().enumerate() {
         let p = corners.map(|i| mesh.positions[i as usize]);
         let area = 0.5 * dot3(face_normal(mesh, t), face_normal(mesh, t)).sqrt();
-        if !(area >= least) {
-            return Err(format!("triangle {t} at {p:?} has area {area}, below {least}"));
+        if area.is_nan() || area < least {
+            return Err(format!(
+                "triangle {t} at {p:?} has area {area}, below {least}"
+            ));
         }
         for corner in 0..3 {
             let u = sub3(p[(corner + 1) % 3], p[corner]);
             let v = sub3(p[(corner + 2) % 3], p[corner]);
             let cos = dot3(u, v) / (dot3(u, u) * dot3(v, v)).sqrt();
-            if !(cos <= COS_1) {
+            if cos.is_nan() || cos > COS_1 {
                 return Err(format!(
                     "triangle {t} at {p:?} has an angle under 1 degree (cosine {cos})"
                 ));
@@ -226,7 +236,8 @@ fn cos_between(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 /// Smooth, for a solid from [`inflate`](super::inflate) of `region` by
-/// `spec`, with no vertex of a pinch cell taking part:
+/// `spec`, leaving out every triangle with a corner the solid flags as
+/// rough (see [`Solid::rough`]):
 /// - an interior triangle, whose corners all lie at least three cells
 ///   inside the region's outline and above the base, turns by at most 30
 ///   degrees from each triangle sharing an edge with it;
@@ -262,21 +273,22 @@ pub fn smooth_inflated(solid: &Solid, region: &Region, spec: &Inflation) -> Resu
                     continue;
                 }
                 let cos = cos_between(face, face_normal(mesh, u));
-                if !(cos >= COS_30) {
+                if cos.is_nan() || cos < COS_30 {
                     return Err(format!(
                         "interior triangle {t} turns from triangle {u} by more than 30 degrees (cosine {cos})"
                     ));
                 }
             }
-        } else if spec
-            .base
-            .is_none_or(|base| corners.iter().all(|v| mesh.positions[*v as usize][1] != base))
-        {
+        } else if spec.base.is_none_or(|base| {
+            corners
+                .iter()
+                .all(|v| mesh.positions[*v as usize][1] != base)
+        }) {
             let mean = corners
                 .iter()
                 .fold([0.0; 3], |s, v| super::add3(s, mesh.normals[*v as usize]));
             let cos = cos_between(face, mean);
-            if !(cos >= COS_20) {
+            if cos.is_nan() || cos < COS_20 {
                 let p = corners.map(|v| mesh.positions[v as usize]);
                 return Err(format!(
                     "triangle {t} at {p:?} faces more than 20 degrees from its corners' normals (cosine {cos})"
@@ -294,16 +306,16 @@ pub fn smooth_tube(solid: &Solid) -> Result<(), String> {
     let mesh = &solid.mesh;
     let neighbours = neighbours(mesh)?;
     let rough = |t: usize| mesh.triangles[t].iter().any(|v| solid.rough[*v as usize]);
-    for t in 0..mesh.triangles.len() {
+    for (t, around) in neighbours.iter().enumerate() {
         if rough(t) {
             continue;
         }
-        for &u in &neighbours[t] {
+        for &u in around {
             if rough(u) {
                 continue;
             }
             let cos = cos_between(face_normal(mesh, t), face_normal(mesh, u));
-            if !(cos >= COS_30) {
+            if cos.is_nan() || cos < COS_30 {
                 return Err(format!(
                     "triangle {t} turns from triangle {u} by more than 30 degrees (cosine {cos})"
                 ));

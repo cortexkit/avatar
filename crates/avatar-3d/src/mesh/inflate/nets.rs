@@ -29,7 +29,7 @@
 //! half joins there; at the base the solid's wall ends there and a flat
 //! base, tiled from the same cells, closes it.
 
-use super::super::{add3, cross3, dot3, face_cross, scale3, sub3, unit3, MeshError, CREASE_COS};
+use super::super::{add3, cross3, dot3, scale3, sub3, unit3, MeshError};
 use super::field::Mirror;
 use super::Shape;
 
@@ -71,12 +71,12 @@ pub(super) enum Crease {
     None,
     /// In a pinch cell, with more than one piece of surface.
     Pinch,
-    /// In a cell beside a notch narrower than about two nodes.
+    /// In a cell beside the closed end of a notch narrower than about two
+    /// nodes.
     Notch,
-    /// In a cell beside a part narrower than about two nodes.
-    Thin,
-    /// In a cell beside a rim rounder than the grid can follow.
-    Sharp,
+    /// Within a cell, in the plane, of a point where the outline turns
+    /// faster than the grid can follow.
+    Turn,
 }
 
 /// One column of the grid: the normalised height of its node, the cap on
@@ -152,12 +152,6 @@ struct Nets<'s, 'a> {
     /// Where each vertex may move while the wall relaxes; none for a
     /// pinch cell's vertices, which stay where they are.
     freedom: Vec<Option<Freedom>>,
-    /// Whether each vertex lies in the layer of cells round z = 0, on the
-    /// rim where front and back meet.
-    rim: Vec<bool>,
-    /// Which side each triangle of the wall lies on: front (+1), behind
-    /// (−1) or neither (0, the base).
-    side: Vec<i8>,
 }
 
 /// The box a vertex keeps within while the wall relaxes, and the
@@ -199,7 +193,11 @@ pub(super) fn surface_nets(shape: &Shape, base: Option<f64>) -> Result<Half, Mes
     if front_levels + back_levels > 1 << 14 {
         return Err(MeshError::OutOfRange { parameter: "cell" });
     }
-    let first_column = if field.xs.mirror == Mirror::Low { -1 } else { 0 };
+    let first_column = if field.xs.mirror == Mirror::Low {
+        -1
+    } else {
+        0
+    };
     let last_column = nx as isize - 2;
     let last_row = if field.ys.mirror == Mirror::High {
         ny as isize - 1
@@ -227,18 +225,14 @@ pub(super) fn surface_nets(shape: &Shape, base: Option<f64>) -> Result<Half, Mes
         },
         cells: vec![None; count as usize],
         freedom: Vec::new(),
-        rim: Vec::new(),
-        side: Vec::new(),
     };
     nets.vertices()?;
     nets.quads()?;
     nets.relax()?;
-    if std::env::var("RIM_SPLIT").is_ok() {
-        nets.split_rims();
-    }
     if base.is_some() {
         nets.base()?;
     }
+    nets.mark_turns();
     Ok(nets.out)
 }
 
@@ -395,26 +389,10 @@ impl Nets<'_, '_> {
         ];
         let on_axis = self.straddles_axis(ci);
         let on_base = self.straddles_base(cj);
-        let corner = |c: usize| {
-            let (i, j) = (ci + (c & 1) as isize, cj + (c >> 1) as isize);
-            field.ys.real(j) * field.xs.n + field.xs.real(i)
-        };
-        let kinds = std::env::var("CREASE_KINDS").unwrap_or_else(|_| "ns".to_owned());
-        let depth = self.shape.front.min(self.shape.back);
-        let sharp = |n: usize| {
-            let g = field.slope[n];
-            g > 0.0 && depth * depth * g < 2.0 * self.cell
-        };
         let crease = if pieces > 1 {
             Crease::Pinch
-        } else if kinds.contains('n') && self.notch_end(ci, cj) {
+        } else if self.notch_end(ci, cj) {
             Crease::Notch
-        } else if kinds.contains('N') && (0..4).any(|c| field.notch[corner(c)]) {
-            Crease::Notch
-        } else if kinds.contains('t') && (0..4).any(|c| field.thin[corner(c)]) {
-            Crease::Thin
-        } else if kinds.contains('s') && (-2..=0).contains(&ck) && (0..4).any(|c| sharp(corner(c))) {
-            Crease::Sharp
         } else {
             Crease::None
         };
@@ -444,8 +422,16 @@ impl Nets<'_, '_> {
                 let reach = RELAX_REACH * self.cell;
                 let mut wide = ([0.0; 3], [0.0; 3]);
                 for axis in 0..3 {
-                    wide.0[axis] = if fixed[axis] { lo[axis] } else { lo[axis] - reach };
-                    wide.1[axis] = if fixed[axis] { hi[axis] } else { hi[axis] + reach };
+                    wide.0[axis] = if fixed[axis] {
+                        lo[axis]
+                    } else {
+                        lo[axis] - reach
+                    };
+                    wide.1[axis] = if fixed[axis] {
+                        hi[axis]
+                    } else {
+                        hi[axis] + reach
+                    };
                 }
                 if let (Some(axis), false) = (self.shape.axis, on_axis) {
                     wide.0[0] = wide.0[0].max(axis + m);
@@ -465,11 +451,27 @@ impl Nets<'_, '_> {
             let normal = self.shape.normal(p, fixed)?;
             self.push(p, normal, on_axis, crease);
             self.freedom.push(freedom);
-            self.rim.push(ck == -1);
         }
         let index = self.cell_index(ci, cj, ck);
         self.cells[index] = Some(Patches { first, of_edge });
         Ok(())
+    }
+
+    /// Marks each vertex not already on a crease that lies within one cell,
+    /// in the plane, of a point where the outline turns faster than the grid
+    /// can follow.
+    fn mark_turns(&mut self) {
+        let turns = &self.shape.field.turns;
+        let reach = self.cell * self.cell;
+        for (p, crease) in self.out.positions.iter().zip(&mut self.out.crease) {
+            let near = turns.iter().any(|t| {
+                let (dx, dy) = (p[0] - t[0], p[1] - t[1]);
+                dx * dx + dy * dy < reach
+            });
+            if *crease == Crease::None && near {
+                *crease = Crease::Turn;
+            }
+        }
     }
 
     /// Whether the cell column (ci, cj) lies beside the closed end of a notch
@@ -491,9 +493,9 @@ impl Nets<'_, '_> {
             ((ci, cj), (0, 1)),
             ((ci + 1, cj), (0, 1)),
         ];
-        sides.iter().any(|&((i, j), (di, dj))| {
-            end((i, j), (di, dj)) || end((i + di, j + dj), (-di, -dj))
-        })
+        sides
+            .iter()
+            .any(|&((i, j), (di, dj))| end((i, j), (di, dj)) || end((i + di, j + dj), (-di, -dj)))
     }
 
     /// The solid's function at node (i, j, k), negative exactly where the
@@ -581,7 +583,7 @@ impl Nets<'_, '_> {
                 }
             }
             let l = dot3(g, g);
-            if !(l > 0.0) {
+            if l.is_nan() || l <= 0.0 {
                 break;
             }
             let k = f / l;
@@ -716,58 +718,6 @@ impl Nets<'_, '_> {
         }
         let triangles = split(&self.out.positions, corners, outward);
         self.out.triangles.extend(triangles);
-        // An edge at or above the front's first level lies in front.
-        self.side.extend([if p[2] >= 0 { 1 } else { -1 }; 2]);
-    }
-
-    /// Splits each rim vertex where the rim turns more sharply than the
-    /// grid can follow: where its front faces' mean normal and its back
-    /// faces' turn from each other by more than [`CREASE_COS`] allows, the
-    /// back faces get a copy of the vertex, and each copy takes its own
-    /// side's mean normal, as the module's other solids split creases.
-    fn split_rims(&mut self) {
-        let count = self.out.positions.len();
-        let mut around: Vec<Vec<usize>> = vec![Vec::new(); count];
-        for (t, corners) in self.out.triangles.iter().enumerate() {
-            for v in corners {
-                around[*v as usize].push(t);
-            }
-        }
-        for v in 0..count {
-            if !self.rim[v] {
-                continue;
-            }
-            let mut means = [[0.0; 3]; 2];
-            for &t in &around[v] {
-                let face = face_cross(&self.out.positions, self.out.triangles[t]);
-                let s = usize::from(self.side[t] < 0);
-                means[s] = add3(means[s], face);
-            }
-            if means.iter().any(|m| !(dot3(*m, *m) > 0.0)) {
-                continue;
-            }
-            let mut means = means.map(unit3);
-            if self.out.on_axis[v] {
-                means = means.map(|m| unit3([0.0, m[1], m[2]]));
-            }
-            if dot3(means[0], means[1]) >= CREASE_COS {
-                continue;
-            }
-            let p = self.out.positions[v];
-            let copy = self.push(p, means[1], self.out.on_axis[v], self.out.crease[v]);
-            self.freedom.push(None);
-            self.rim.push(false);
-            self.out.normals[v] = means[0];
-            for &t in &around[v] {
-                if self.side[t] < 0 {
-                    for corner in &mut self.out.triangles[t] {
-                        if *corner as usize == v {
-                            *corner = copy;
-                        }
-                    }
-                }
-            }
-        }
     }
 
     /// The flat base: round each inside node next to the base, a quad on
@@ -783,7 +733,12 @@ impl Nets<'_, '_> {
                 if !self.inside(i, cj, k) {
                     continue;
                 }
-                let cells = [[i - 1, cj, k - 1], [i - 1, cj, k], [i, cj, k], [i, cj, k - 1]];
+                let cells = [
+                    [i - 1, cj, k - 1],
+                    [i - 1, cj, k],
+                    [i, cj, k],
+                    [i, cj, k - 1],
+                ];
                 let mut corners = [0_u32; 4];
                 for (corner, c) in corners.iter_mut().zip(cells) {
                     let index = self.cell_index(c[0], c[1], c[2]);
@@ -798,7 +753,6 @@ impl Nets<'_, '_> {
                 }
                 let triangles = split(&self.out.positions, corners, [0.0, 1.0, 0.0]);
                 self.out.triangles.extend(triangles);
-                self.side.extend([0; 2]);
             }
         }
         Ok(())

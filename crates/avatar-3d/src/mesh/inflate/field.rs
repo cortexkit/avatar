@@ -144,13 +144,9 @@ pub(super) struct Field {
     /// notch narrower than about two nodes, where the surface turns faster
     /// than the grid can follow.
     pub notch: Vec<bool>,
-    /// Whether each real node, row by row, lies inside the region in a part
-    /// narrower than about two nodes, which the surface rounds off faster
-    /// than the grid can follow.
-    pub thin: Vec<bool>,
-    /// The slope the normalised field leaves the outline with beside each
-    /// real node next to the outline, row by row; zero elsewhere.
-    pub slope: Vec<f64>,
+    /// The points of the outline where it turns faster than the grid can
+    /// follow, or the region is too narrow for it: see [`tight_points`].
+    pub turns: Vec<[f64; 2]>,
     /// The height at each real node, row by row, over the largest height
     /// at any node: from 0 to 1 inside, negative outside.
     pub h: Vec<f64>,
@@ -207,11 +203,11 @@ impl Field {
         }
         // Outside nodes in a notch narrower than about two nodes: those a
         // closing of the inside nodes by one node each way fills.
-        let spread_by = |set: &[bool], all: bool, r: isize| -> Vec<bool> {
+        let spread = |set: &[bool], all: bool| -> Vec<bool> {
             (0..nx * ny)
                 .map(|n| {
                     let (i, j) = ((n % nx) as isize, (n / nx) as isize);
-                    let mut near = (-r..=r).flat_map(|dj| (-r..=r).map(move |di| (di, dj)));
+                    let mut near = (-1..=1).flat_map(|dj| (-1..=1).map(move |di| (di, dj)));
                     let at = |(di, dj): (isize, isize)| set[ys.real(j + dj) * nx + xs.real(i + di)];
                     if all {
                         near.all(at)
@@ -221,13 +217,8 @@ impl Field {
                 })
                 .collect()
         };
-        let spread = |set: &[bool], all: bool| spread_by(set, all, 1);
         let closed = spread(&spread(&inside, false), true);
         let notch: Vec<bool> = closed.iter().zip(&inside).map(|(c, i)| *c && !i).collect();
-        // Inside nodes in a part narrower than about two nodes: those an
-        // opening of the inside nodes by one node each way empties.
-        let opened = spread(&spread(&inside, true), false);
-        let thin: Vec<bool> = opened.iter().zip(&inside).map(|(o, i)| *i && !o).collect();
         let columns: Vec<Vec<[f64; 2]>> = (0..nx)
             .map(|i| region.spans_down(xs.at(i as isize)))
             .collect();
@@ -395,8 +386,7 @@ impl Field {
             ys,
             inside,
             notch,
-            thin,
-            slope: Vec::new(),
+            turns: tight_points(region, cell),
             h,
         };
         let top = (0..nx * ny)
@@ -408,16 +398,6 @@ impl Field {
         for v in &mut field.h {
             *v /= top;
         }
-        field.slope = slope
-            .iter()
-            .map(|&(sum, count)| {
-                if count > 0 {
-                    sum / f64::from(count) / top
-                } else {
-                    0.0
-                }
-            })
-            .collect();
         Ok(field)
     }
 
@@ -458,6 +438,120 @@ impl Field {
         }
         (value, [gx / self.xs.cell, gy / self.ys.cell])
     }
+}
+
+/// The points of `region`'s outline where it is tighter than the grid can
+/// follow, either of:
+/// - it turns in the plane faster than a circle one `cell` in radius: the
+///   circle through the point and the outline's points half a cell along
+///   it either way is smaller (the whole of a ring shorter than a cell
+///   counts);
+/// - the largest disc inside the region, or outside it, that touches the
+///   outline there is under one cell in radius, as where the region, or a
+///   notch in it, is narrower than two cells. Each disc is tested against
+///   every outline point but those of the same ring less than half a cell
+///   along it, so that the polyline's own corners between samples do not
+///   count.
+fn tight_points(region: &Region, cell: f64) -> Vec<[f64; 2]> {
+    let length = |a: [f64; 2], b: [f64; 2]| {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        (dx * dx + dy * dy).sqrt()
+    };
+    // Each ring's arc length to each of its points from its first, and its
+    // whole length.
+    let arcs: Vec<(Vec<f64>, f64)> = region
+        .rings()
+        .iter()
+        .map(|ring| {
+            let n = ring.len();
+            let mut along = Vec::with_capacity(n + 1);
+            let mut total = 0.0;
+            along.push(0.0);
+            for k in 0..n {
+                total += length(ring[k], ring[(k + 1) % n]);
+                along.push(total);
+            }
+            (along, total)
+        })
+        .collect();
+    let mut tight = Vec::new();
+    for (r, ring) in region.rings().iter().enumerate() {
+        let n = ring.len();
+        let (along, total) = (&arcs[r].0, arcs[r].1);
+        if total <= cell {
+            tight.extend(ring.iter().copied());
+            continue;
+        }
+        // The point an arc length `d` along the ring from its first point.
+        let point_at = |d: f64| -> [f64; 2] {
+            let d = if d < 0.0 {
+                d + total
+            } else if d >= total {
+                d - total
+            } else {
+                d
+            };
+            let k = along.partition_point(|s| *s <= d).clamp(1, n) - 1;
+            let (a, b) = (ring[k], ring[(k + 1) % n]);
+            let span = along[k + 1] - along[k];
+            let f = if span > 0.0 {
+                (d - along[k]) / span
+            } else {
+                0.0
+            };
+            [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])]
+        };
+        for (k, &p) in ring.iter().enumerate() {
+            let a = point_at(along[k] - 0.5 * cell);
+            let b = point_at(along[k] + 0.5 * cell);
+            // The circle through a, p and b has radius |pa|·|pb|·|ab| over
+            // twice the cross product of pa and pb.
+            let cross = (a[0] - p[0]) * (b[1] - p[1]) - (a[1] - p[1]) * (b[0] - p[0]);
+            if length(p, a) * length(p, b) * length(a, b) < 2.0 * cell * cross.abs() {
+                tight.push(p);
+                continue;
+            }
+            // The inward normal, across the chord from a to b.
+            let (tx, ty) = (b[0] - a[0], b[1] - a[1]);
+            let l = length(a, b);
+            if l.is_nan() || l <= 0.0 {
+                continue;
+            }
+            let mut normal = [-ty / l, tx / l];
+            let probe = [
+                p[0] + 1e-3 * cell * normal[0],
+                p[1] + 1e-3 * cell * normal[1],
+            ];
+            if !region.contains(probe) {
+                normal = [-normal[0], -normal[1]];
+            }
+            // A disc touching the outline at p with its centre along the
+            // normal, on either side, reaches an outline point q on its
+            // side when its radius is |pq|² over twice q's height off the
+            // tangent.
+            let mut narrow = false;
+            'rings: for (rq, other) in region.rings().iter().enumerate() {
+                for (kq, &q) in other.iter().enumerate() {
+                    if rq == r {
+                        let gap = (arcs[r].0[kq] - along[k]).abs();
+                        if gap.min(total - gap) < 0.5 * cell {
+                            continue;
+                        }
+                    }
+                    let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+                    let height = dx * normal[0] + dy * normal[1];
+                    if dx * dx + dy * dy < 2.0 * cell * height.abs() {
+                        narrow = true;
+                        break 'rings;
+                    }
+                }
+            }
+            if narrow {
+                tight.push(p);
+            }
+        }
+    }
+    tight
 }
 
 /// Solves the equations by successive over-relaxation, sweeping the nodes

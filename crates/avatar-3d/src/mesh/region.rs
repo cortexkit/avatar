@@ -91,7 +91,12 @@ impl Region {
             f64::NEG_INFINITY,
         ];
         for p in self.rings.iter().flatten() {
-            b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
+            b = [
+                b[0].min(p[0]),
+                b[1].min(p[1]),
+                b[2].max(p[0]),
+                b[3].max(p[1]),
+            ];
         }
         b
     }

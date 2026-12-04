@@ -95,7 +95,10 @@ pub fn spine_tube(spec: &SpineTube) -> Result<Solid, MeshError> {
     for i in 0..n - 1 {
         for side in [1.0, -1.0] {
             let a = add3(lift(spine[i]), scale3(across(along[i]), side * widths[i]));
-            let b = add3(lift(spine[i + 1]), scale3(across(along[i + 1]), side * widths[i + 1]));
+            let b = add3(
+                lift(spine[i + 1]),
+                scale3(across(along[i + 1]), side * widths[i + 1]),
+            );
             let step = [b[0] - a[0], b[1] - a[1]];
             if dot2(step, steps[i]) <= 0.0 {
                 return Err(MeshError::PathTooSharp { index: i });
@@ -126,7 +129,10 @@ pub fn spine_tube(spec: &SpineTube) -> Result<Solid, MeshError> {
     // radius `w0`, with rings at equal steps of its meridian ellipse's
     // angle: they crowd toward the rim, where the dome turns fastest.
     let dome = ROOT_DOME * w0;
-    stations.push(Station::Pole(add3(root, scale3(root_dir, -dome)), scale3(root_dir, -1.0)));
+    stations.push(Station::Pole(
+        add3(root, scale3(root_dir, -dome)),
+        scale3(root_dir, -1.0),
+    ));
     for m in (1..quarter).rev() {
         let [sin, cos] = turn[m];
         stations.push(Station::Ring {
@@ -156,7 +162,7 @@ pub fn spine_tube(spec: &SpineTube) -> Result<Solid, MeshError> {
     let mut positions = Vec::new();
     let mut pole_normals = Vec::new();
     let mut starts = Vec::new();
-    let rim_station = quarter as usize;
+    let rim_station = quarter;
     let mut rough = Vec::new();
     for (s, station) in stations.iter().enumerate() {
         starts.push(positions.len() as u32);
@@ -212,7 +218,12 @@ pub fn spine_tube(spec: &SpineTube) -> Result<Solid, MeshError> {
     for (v, facing) in pole_normals {
         normals[v] = facing;
     }
-    if positions.iter().chain(&normals).flatten().any(|v| !v.is_finite()) {
+    if positions
+        .iter()
+        .chain(&normals)
+        .flatten()
+        .any(|v| !v.is_finite())
+    {
         return Err(MeshError::NonFinite);
     }
     let mut textured_front = Vec::with_capacity(triangles.len());

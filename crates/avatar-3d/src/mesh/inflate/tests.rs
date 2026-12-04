@@ -126,7 +126,10 @@ fn a_disc_inflates_to_a_sound_smooth_mirror_exact_solid() {
     // Its depth at the middle is the front and back depth.
     let top = mesh.positions.iter().map(|p| p[2]).fold(0.0, f64::max);
     let bottom = mesh.positions.iter().map(|p| p[2]).fold(0.0, f64::min);
-    assert!((top - 48.0).abs() < 0.5 && (bottom + 45.0).abs() < 0.5, "{top} {bottom}");
+    assert!(
+        (top - 48.0).abs() < 0.5 && (bottom + 45.0).abs() < 0.5,
+        "{top} {bottom}"
+    );
 }
 
 #[test]
@@ -161,7 +164,10 @@ fn a_base_cuts_the_solid_flat_with_split_rim_vertices() {
     assert!(wall > 20, "{wall} rim vertices on the wall");
     for v in on_base {
         let n = mesh.normals[v];
-        assert!(n == [0.0, 1.0, 0.0] || n[1] == 0.0, "vertex {v} normal {n:?}");
+        assert!(
+            n == [0.0, 1.0, 0.0] || n[1] == 0.0,
+            "vertex {v} normal {n:?}"
+        );
     }
 }
 
@@ -373,11 +379,15 @@ fn spec_free(cell: f64) -> Inflation<'static> {
 }
 
 /// Every check, each failure named, over every pinned body, held down by
-/// the stand-in cap; and how many triangles each has at a pinch or notch
-/// crease, which the smoothness check leaves out.
+/// the stand-in cap. The smoothness check leaves out triangles at a crease:
+/// a pinch cell, a notch's closed end, or a sharp turn of the outline. For
+/// each body this prints how many there are of each kind and what share of
+/// its triangles they make, and at the end the largest share.
 #[test]
 fn the_wild_corpus_and_probe_bodies_are_sound() {
+    use super::nets::Crease;
     let mut failures = Vec::new();
+    let mut largest = (0.0, String::new());
     for (label, layout) in meshes::layouts() {
         let meshes::Body { region, spec, cap } = meshes::body_parts(&layout);
         let at = |p: [f64; 2]| cap.at(p);
@@ -393,7 +403,11 @@ fn the_wild_corpus_and_probe_bodies_are_sound() {
             }
         };
         let mesh = &solid.mesh;
-        assert_eq!(solid, meshes::body(&layout).unwrap(), "{label}: the pinned recipe");
+        assert_eq!(
+            solid,
+            meshes::body(&layout).unwrap(),
+            "{label}: the pinned recipe"
+        );
         let axis = spec.axis.expect("bodies are symmetric");
         for (what, result) in [
             ("watertight", check::watertight(mesh)),
@@ -410,27 +424,30 @@ fn the_wild_corpus_and_probe_bodies_are_sound() {
                 failures.push(format!("{label} is not {what}: {e}"));
             }
         }
-        let touching = |kind: super::nets::Crease| {
+        let touching = |kind: Option<Crease>| {
             mesh.triangles
                 .iter()
-                .filter(|t| t.iter().any(|v| creases[*v as usize] == kind))
+                .filter(|t| {
+                    t.iter().any(|v| match kind {
+                        Some(kind) => creases[*v as usize] == kind,
+                        None => creases[*v as usize] != Crease::None,
+                    })
+                })
                 .count()
         };
+        let total = mesh.triangles.len();
+        let share = touching(None) as f64 / total as f64;
         eprintln!(
-            "{label}\ttriangles {}\tpinch-crease triangles {}\tnotch-crease triangles {}\tthin-crease triangles {}",
-            mesh.triangles.len(),
-            touching(super::nets::Crease::Pinch),
-            touching(super::nets::Crease::Notch),
-            touching(super::nets::Crease::Thin)
+            "{label}\ttriangles {total}\tpinch {}\tnotch {}\tturn {}\tshare {share:.4}",
+            touching(Some(Crease::Pinch)),
+            touching(Some(Crease::Notch)),
+            touching(Some(Crease::Turn)),
         );
-        eprintln!("{label}\tsharp-crease triangles {}", touching(super::nets::Crease::Sharp));
-        let flagged = mesh
-            .triangles
-            .iter()
-            .filter(|t| t.iter().any(|v| solid.rough[*v as usize]))
-            .count();
-        eprintln!("{label}\tflagged share {:.4}", flagged as f64 / mesh.triangles.len() as f64);
+        if share > largest.0 {
+            largest = (share, label);
+        }
     }
+    eprintln!("largest crease share {:.4} ({})", largest.0, largest.1);
     assert!(
         failures.is_empty(),
         "{} failures:\n{}",
@@ -570,359 +587,4 @@ fn spine_tubes_reject_inputs_outside_their_domain() {
             parameter: "half_widths"
         })
     );
-}
-
-#[test]
-#[ignore]
-fn debug_settling() {
-    for (label, layout) in meshes::layouts().into_iter().take(3) {
-        let region = meshes::body_region(&layout);
-        let spec = meshes::body_parts(&layout).spec;
-        let field = super::field::Field::new(&region, spec.cell, spec.axis, spec.base).unwrap();
-        let shape = super::Shape { field, front: spec.front, back: spec.back, axis: spec.axis, cap: None };
-        let half = super::nets::surface_nets(&shape, spec.base).unwrap();
-        let mut stats = [[0usize; 4]; 2];
-        for (v, p) in half.positions.iter().enumerate() {
-            if half.normals[v] == [0.0, 1.0, 0.0] { continue; }
-            let (g, grad) = shape.surface(*p).unwrap();
-            let dist = g.abs() / super::super::dot3(grad, grad).sqrt();
-            let side = usize::from(p[2] < 0.0);
-            stats[side][0] += 1;
-            if dist > 0.01 { stats[side][1] += 1; }
-            if dist > 0.3 { stats[side][2] += 1; }
-            if dist > 1.0 { stats[side][3] += 1; }
-        }
-        eprintln!("{label}: front [all, >0.01, >0.3, >1] {:?} back {:?}", stats[0], stats[1]);
-    }
-}
-
-#[test]
-#[ignore]
-fn debug_faces() {
-    use super::super::{cross3, dot3, sub3, unit3};
-    let want = std::env::var("DEBUG_LABEL").unwrap_or_default();
-    for (label, layout) in meshes::layouts().into_iter().filter(|(l, _)| l.ends_with(&want)).take(1) {
-        let region = meshes::body_region(&layout);
-        let spec = meshes::body_parts(&layout).spec;
-        let solid = meshes::body(&layout).unwrap();
-        eprintln!("base {:?}", spec.base);
-        let mesh = &solid.mesh;
-        let mut worst: Vec<(f64, usize)> = Vec::new();
-        let mut hist = [[0usize; 4]; 2];
-        for (t, c) in mesh.triangles.iter().enumerate() {
-            let [a, b, d] = c.map(|i| mesh.positions[i as usize]);
-            if c.iter().any(|v| mesh.positions[*v as usize][1] == spec.base.unwrap()) { continue; }
-            let f = unit3(cross3(sub3(b, a), sub3(d, a)));
-            let m = unit3(c.iter().fold([0.0; 3], |s, v| super::super::add3(s, mesh.normals[*v as usize])));
-            let cos = dot3(f, m);
-            let side = usize::from(a[2] + b[2] + d[2] < 0.0);
-            let bucket = if cos > 0.985 { 0 } else if cos > 0.94 { 1 } else if cos > 0.9 { 2 } else { 3 };
-            hist[side][bucket] += 1;
-            worst.push((cos, t));
-        }
-        worst.sort_by(|a, b| a.0.total_cmp(&b.0));
-        eprintln!("{label}: cos histogram (>10deg..) front {:?} back {:?}", hist[0], hist[1]);
-        for &(cos, t) in worst.iter().take(4) {
-            let c = mesh.triangles[t];
-            let [a, b, d] = c.map(|i| mesh.positions[i as usize]);
-            let f = unit3(cross3(sub3(b, a), sub3(d, a)));
-            eprintln!("tri {t} cos {cos:.3} face {:?}", f.map(|v| (v * 1000.0).round() / 1000.0));
-            for v in c {
-                let p = mesh.positions[v as usize];
-                let n = mesh.normals[v as usize];
-                let field = super::field::Field::new(&region, spec.cell, spec.axis, spec.base).unwrap();
-                let shape = super::Shape { field, front: spec.front, back: spec.back, axis: spec.axis, cap: None };
-                let (g, grad) = shape.surface(p).unwrap();
-                let a = unit3(grad);
-                eprintln!("   v{v} p {:?} n {:?} analytic {:?} G {:.2e} rough {}", p.map(|x| (x * 1000.0).round() / 1000.0), n.map(|x| (x * 1000.0).round() / 1000.0), a.map(|x| (x * 1000.0).round() / 1000.0), g, solid.rough[v as usize]);
-            }
-        }
-    }
-}
-
-#[test]
-#[ignore]
-fn debug_field() {
-    let want = std::env::var("DEBUG_LABEL").unwrap_or_default();
-    let at: Vec<f64> = std::env::var("DEBUG_AT").unwrap_or_default().split(',').filter_map(|s| s.parse().ok()).collect();
-    for (label, layout) in meshes::layouts().into_iter().filter(|(l, _)| l.ends_with(&want)).take(1) {
-        let region = meshes::body_region(&layout);
-        let spec = meshes::body_parts(&layout).spec;
-        let field = super::field::Field::new(&region, spec.cell, spec.axis, spec.base).unwrap();
-        eprintln!("{label} base {:?} front {} cell {}", spec.base, spec.front, spec.cell);
-        let (i0, _) = field.xs.locate(at[0]);
-        let (j0, _) = field.ys.locate(at[1]);
-        for j in j0 - 4..=j0 + 4 {
-            let row: Vec<String> = (i0 - 4..=i0 + 4).map(|i| {
-                let inside = region.contains([field.xs.at(i), field.ys.at(j)]);
-                format!("{}{:+.3}", if inside { "*" } else { " " }, field.node(i, j))
-            }).collect();
-            eprintln!("y {:7.2}: {}", field.ys.at(j), row.join(" "));
-        }
-        eprintln!("x: {:?}", (i0 - 4..=i0 + 4).map(|i| field.xs.at(i)).collect::<Vec<_>>());
-        let near: Vec<[f64; 2]> = region.rings()[0].iter().copied().filter(|p| (p[0] - at[0]).abs() < 20.0 && (p[1] - at[1]).abs() < 20.0).collect();
-        eprintln!("outline near: {near:?}");
-    }
-}
-
-#[test]
-#[ignore]
-fn debug_counts() {
-    use super::super::{add3, cross3, dot3, sub3, unit3};
-    let mut total = [0usize; 4];
-    let mut bodies = 0;
-    for (label, layout) in meshes::layouts() {
-        let region = meshes::body_region(&layout);
-        let spec = meshes::body_parts(&layout).spec;
-        let solid = meshes::body(&layout).unwrap();
-        let mesh = &solid.mesh;
-        let base = spec.base.unwrap();
-        let mut n20 = 0;
-        let mut tris = 0;
-        for c in &mesh.triangles {
-            if c.iter().any(|v| mesh.positions[*v as usize][1] == base || solid.rough[*v as usize]) { continue; }
-            let [a, b, d] = c.map(|i| mesh.positions[i as usize]);
-            let f = unit3(cross3(sub3(b, a), sub3(d, a)));
-            let m = unit3(c.iter().fold([0.0; 3], |s, v| add3(s, mesh.normals[*v as usize])));
-            tris += 1;
-            if dot3(f, m) < 0.9396926207859084 { n20 += 1; }
-        }
-        let interior = check::smooth_inflated(&solid, &region, &spec);
-        let bad30 = interior.as_ref().err().map(|e| e.contains("interior")).unwrap_or(false);
-        total[0] += n20; total[1] += tris; total[2] += usize::from(bad30); 
-        if n20 > 0 { bodies += 1; }
-        eprintln!("{label}: triangles {} over20 {n20} interior30 {bad30} pinch {}", mesh.triangles.len(), solid.rough.iter().filter(|r| **r).count());
-    }
-    eprintln!("TOTAL over20 {} of {} in {bodies} bodies; interior30 bodies {}", total[0], total[1], total[2]);
-}
-
-#[test]
-#[ignore]
-fn debug_cap() {
-    let want = std::env::var("DEBUG_LABEL").unwrap_or_default();
-    let at: Vec<f64> = std::env::var("DEBUG_AT").unwrap_or_default().split(',').filter_map(|s| s.parse().ok()).collect();
-    for (label, layout) in meshes::layouts().into_iter().filter(|(l, _)| l.ends_with(&want)).take(1) {
-        let region = meshes::body_region(&layout);
-        let spec = meshes::body_parts(&layout).spec;
-        let cap = meshes::body_parts(&layout).cap;
-        let field = super::field::Field::new(&region, spec.cell, spec.axis, spec.base).unwrap();
-        for dy in [-4.0, -2.0, 0.0, 2.0, 4.0] {
-            let row: Vec<String> = [-4.0, -2.0, 0.0, 2.0, 4.0].iter().map(|dx| {
-                let p = [at[0] + dx, at[1] + dy];
-                let (h, _) = field.sample(p[0], p[1]);
-                format!("{}cap {:5.2} field {:5.2} d {:5.2}", if region.contains(p) {"*"} else {" "}, cap.at(p)[0], spec.front * h.max(0.0).sqrt(), region.distance_to_outline(p))
-            }).collect();
-            eprintln!("{label} y {:6.1}: {}", at[1] + dy, row.join(" | "));
-        }
-    }
-}
-
-#[test]
-#[ignore]
-fn debug_triangles() {
-    let want = std::env::var("DEBUG_LABEL").unwrap_or_default();
-    let ids: Vec<usize> = std::env::var("DEBUG_TRIS").unwrap_or_default().split(',').filter_map(|s| s.parse().ok()).collect();
-    for (label, layout) in meshes::layouts().into_iter().filter(|(l, _)| l.ends_with(&want)).take(1) {
-        let solid = meshes::body(&layout).unwrap();
-        let mesh = &solid.mesh;
-        let spec = meshes::body_parts(&layout).spec;
-        let region = meshes::body_region(&layout);
-        for t in &ids {
-            let c = mesh.triangles[*t];
-            eprintln!("{label} tri {t}");
-            for v in c {
-                let p = mesh.positions[v as usize];
-                eprintln!("   v{v} p {:?} n {:?} dist {:.2} base-gap {:.2}", p.map(|x| (x * 1000.0).round() / 1000.0), mesh.normals[v as usize].map(|x| (x * 1000.0).round() / 1000.0), region.distance_to_outline([p[0], p[1]]), spec.base.unwrap() - p[1]);
-            }
-        }
-    }
-}
-
-#[test]
-#[ignore]
-fn debug_classify() {
-    use super::super::{add3, cross3, dot3, sub3, unit3};
-    let mut tally = std::collections::BTreeMap::new();
-    for (label, layout) in meshes::layouts() {
-        let meshes::Body { region, spec, cap: _ } = meshes::body_parts(&layout);
-        let solid = meshes::body(&layout).unwrap();
-        let field = super::field::Field::new(&region, spec.cell, spec.axis, spec.base).unwrap();
-        let (nx, ny) = (field.xs.n, field.ys.n);
-        let morph = |set: &[bool], all: bool, r: isize| -> Vec<bool> {
-            (0..nx * ny).map(|n| {
-                let (i, j) = ((n % nx) as isize, (n / nx) as isize);
-                let mut near = (-r..=r).flat_map(|dj| (-r..=r).map(move |di| (di, dj)));
-                let at = |(di, dj): (isize, isize)| set[field.ys.real(j + dj) * nx + field.xs.real(i + di)];
-                if all { near.all(at) } else { near.any(at) }
-            }).collect()
-        };
-        let inside = field.inside.clone();
-        let opened = morph(&morph(&inside, true, 1), false, 1);
-        let thin: Vec<bool> = inside.iter().zip(&opened).map(|(a, b)| *a && !b).collect();
-        let closed2 = morph(&morph(&inside, false, 2), true, 2);
-        let notch2: Vec<bool> = inside.iter().zip(&closed2).map(|(a, b)| !*a && *b).collect();
-        let mesh = &solid.mesh;
-        let base = spec.base.unwrap();
-        for c in &mesh.triangles {
-            if c.iter().any(|v| mesh.positions[*v as usize][1] == base || solid.rough[*v as usize]) { continue; }
-            let [a, b, d] = c.map(|i| mesh.positions[i as usize]);
-            let f = unit3(cross3(sub3(b, a), sub3(d, a)));
-            let m = unit3(c.iter().fold([0.0; 3], |s, v| add3(s, mesh.normals[*v as usize])));
-            if dot3(f, m) >= 0.9396926207859084 { continue; }
-            let centre = [(a[0] + b[0] + d[0]) / 3.0, (a[1] + b[1] + d[1]) / 3.0];
-            let (i, _) = field.xs.locate(centre[0]);
-            let (j, _) = field.ys.locate(centre[1]);
-            let mut kinds = [false; 2];
-            for dj in -1..=2 { for di in -1..=2 {
-                let n = field.ys.real(j + dj) * nx + field.xs.real(i + di);
-                kinds[0] |= thin[n]; kinds[1] |= notch2[n];
-            }}
-            let key = match kinds { [true, false] => "thin", [false, true] => "notch2", [true, true] => "both", _ => "other" };
-            *tally.entry(key).or_insert(0) += 1;
-            if key == "other" { eprintln!("{label} other at {centre:?} z {:.2}", a[2]); }
-        }
-    }
-    eprintln!("TALLY {tally:?}");
-}
-
-#[test]
-#[ignore]
-fn debug_nonfinite() {
-    let want = std::env::var("DEBUG_LABEL").unwrap_or_default();
-    for (label, layout) in meshes::layouts().into_iter().filter(|(l, _)| l.ends_with(&want)).take(1) {
-        let meshes::Body { region, spec, cap } = meshes::body_parts(&layout);
-        eprintln!("{label} spec {spec:?} thickness {}", cap.thickness());
-        eprintln!("free: {:?}", inflate(&region, &spec).err());
-        let mut bad = 0;
-        for j in 0..100 { for i in 0..100 {
-            let p = [i as f64 * 2.4, j as f64 * 2.4];
-            let c = cap.at(p);
-            if !c[0].is_finite() { bad += 1; if bad < 5 { eprintln!("cap NaN at {p:?}"); } }
-        }}
-        eprintln!("bad cap samples {bad}");
-    }
-}
-
-#[test]
-#[ignore]
-fn debug_nan_half() {
-    let want = std::env::var("DEBUG_LABEL").unwrap_or_default();
-    for (label, layout) in meshes::layouts().into_iter().filter(|(l, _)| l.ends_with(&want)).take(1) {
-        let meshes::Body { region, spec, cap } = meshes::body_parts(&layout);
-        let at = |p: [f64; 2]| cap.at(p);
-        let field = super::field::Field::new(&region, spec.cell, spec.axis, spec.base).unwrap();
-        let shape = super::Shape { field, front: spec.front, back: spec.back, axis: spec.axis, cap: Some(&at) };
-        let half = super::nets::surface_nets(&shape, spec.base).unwrap();
-        for (v, p) in half.positions.iter().enumerate() {
-            let n = half.normals[v];
-            if p.iter().chain(&n).any(|x| !x.is_finite()) {
-                eprintln!("{label} v{v} p {p:?} n {n:?} crease {:?} axis {}", half.crease[v], half.on_axis[v]);
-            }
-        }
-        for (t, c) in half.triangles.iter().enumerate() {
-            let f = super::super::face_cross(&half.positions, *c);
-            let area = 0.5 * super::super::dot3(f, f).sqrt();
-            if !(area > 1e-6) {
-                eprintln!("{label} tri {t} area {area:e}");
-                for v in c { eprintln!("   v{v} {:?} crease {:?} axis {}", half.positions[*v as usize], half.crease[*v as usize], half.on_axis[*v as usize]); }
-            }
-        }
-        eprintln!("{label} checked {}", half.positions.len());
-    }
-}
-
-/// Temporary review aid: flat-shaded front and side views of a body as PNG.
-#[test]
-#[ignore]
-fn debug_render() {
-    let want = std::env::var("DEBUG_LABEL").unwrap_or_default();
-    let out = std::env::var("DEBUG_OUT").unwrap();
-    for (label, layout) in meshes::layouts().into_iter().filter(|(l, _)| l.ends_with(&want)).take(1) {
-        let solid = meshes::body(&layout).unwrap();
-        let mesh = &solid.mesh;
-        let scale = 3.0;
-        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-        for p in &mesh.positions { for k in 0..3 { lo[k] = lo[k].min(p[k]); hi[k] = hi[k].max(p[k]); } }
-        let pad = 10.0;
-        let fw = ((hi[0] - lo[0]) * scale + 2.0 * pad) as usize;
-        let sw = ((hi[2] - lo[2]) * scale + 2.0 * pad) as usize;
-        let ht = ((hi[1] - lo[1]) * scale + 2.0 * pad) as usize;
-        let w = fw + sw;
-        let mut img = vec![[255u8; 3]; w * ht];
-        let mut depth = vec![f64::NEG_INFINITY; w * ht];
-        // view 0: front (u = x, toward +z); view 1: side from +x (u = -z so front faces right... use u = z)
-        for view in 0..2 {
-            let (ox, eye) = if view == 0 { (0usize, [0.0, 0.0, 1.0]) } else { (fw, [1.0, 0.0, 0.0]) };
-            let light = super::super::unit3([eye[0] + 0.4, -0.5, eye[2] + 0.3]);
-            for t in &mesh.triangles {
-                let ps = t.map(|v| mesh.positions[v as usize]);
-                let f = super::super::unit3(super::super::face_cross(&mesh.positions, *t));
-                if super::super::dot3(f, eye) <= 0.0 { continue; }
-                let shade = 0.25 + 0.75 * super::super::dot3(f, light).max(0.0);
-                let proj = |p: [f64; 3]| -> (f64, f64, f64) {
-                    if view == 0 { ((p[0] - lo[0]) * scale + pad, (p[1] - lo[1]) * scale + pad, p[2]) }
-                    else { ((p[2] - lo[2]) * scale + pad, (p[1] - lo[1]) * scale + pad, p[0]) }
-                };
-                let q = ps.map(proj);
-                let (minx, maxx) = (q.iter().map(|a| a.0).fold(f64::INFINITY, f64::min).floor() as isize, q.iter().map(|a| a.0).fold(f64::NEG_INFINITY, f64::max).ceil() as isize);
-                let (miny, maxy) = (q.iter().map(|a| a.1).fold(f64::INFINITY, f64::min).floor() as isize, q.iter().map(|a| a.1).fold(f64::NEG_INFINITY, f64::max).ceil() as isize);
-                let area = (q[1].0 - q[0].0) * (q[2].1 - q[0].1) - (q[2].0 - q[0].0) * (q[1].1 - q[0].1);
-                if area.abs() < 1e-12 { continue; }
-                for py in miny.max(0)..=maxy.min(ht as isize - 1) {
-                    for px in minx.max(0)..=maxx.min(if view == 0 { fw } else { sw } as isize - 1) {
-                        let (x, y) = (px as f64 + 0.5, py as f64 + 0.5);
-                        let w0 = ((q[1].0 - x) * (q[2].1 - y) - (q[2].0 - x) * (q[1].1 - y)) / area;
-                        let w1 = ((q[2].0 - x) * (q[0].1 - y) - (q[0].0 - x) * (q[2].1 - y)) / area;
-                        let w2 = 1.0 - w0 - w1;
-                        if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 { continue; }
-                        let d = w0 * q[0].2 + w1 * q[1].2 + w2 * q[2].2;
-                        let n = py as usize * w + ox + px as usize;
-                        if d > depth[n] {
-                            depth[n] = d;
-                            let c = (shade * 230.0) as u8;
-                            img[n] = [c, (c as f64 * 0.85) as u8, (c as f64 * 0.7) as u8];
-                        }
-                    }
-                }
-            }
-        }
-        // PNG, stored deflate blocks.
-        fn crc(data: &[u8]) -> u32 {
-            let mut c = 0xffff_ffffu32;
-            for b in data { c ^= u32::from(*b); for _ in 0..8 { c = if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 }; } }
-            !c
-        }
-        let mut raw = Vec::new();
-        for y in 0..ht { raw.push(0u8); for x in 0..w { raw.extend_from_slice(&img[y * w + x]); } }
-        let mut z = vec![0x78, 0x01];
-        for (k, chunk) in raw.chunks(65535).enumerate() {
-            let last = (k + 1) * 65535 >= raw.len();
-            z.push(u8::from(last));
-            let len = chunk.len() as u16;
-            z.extend_from_slice(&len.to_le_bytes());
-            z.extend_from_slice(&(!len).to_le_bytes());
-            z.extend_from_slice(chunk);
-        }
-        let (mut a, mut b) = (1u32, 0u32);
-        for x in &raw { a = (a + u32::from(*x)) % 65521; b = (b + a) % 65521; }
-        z.extend_from_slice(&((b << 16) | a).to_be_bytes());
-        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-        let mut chunk = |kind: &[u8], data: &[u8]| {
-            png.extend_from_slice(&(data.len() as u32).to_be_bytes());
-            let mut body = kind.to_vec();
-            body.extend_from_slice(data);
-            png.extend_from_slice(&body);
-            png.extend_from_slice(&crc(&body).to_be_bytes());
-        };
-        let mut ihdr = Vec::new();
-        ihdr.extend_from_slice(&(w as u32).to_be_bytes());
-        ihdr.extend_from_slice(&(ht as u32).to_be_bytes());
-        ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
-        chunk(b"IHDR", &ihdr);
-        chunk(b"IDAT", &z);
-        chunk(b"IEND", &[]);
-        std::fs::create_dir_all(std::path::Path::new(&out).parent().unwrap()).unwrap();
-        std::fs::write(&out, png).unwrap();
-        eprintln!("{label} rendered {w}x{ht} to {out}");
-    }
 }

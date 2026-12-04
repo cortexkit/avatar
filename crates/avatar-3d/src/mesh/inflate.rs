@@ -85,9 +85,15 @@ impl fmt::Debug for Inflation<'_> {
 pub struct Solid {
     /// The closed mesh.
     pub mesh: Mesh,
-    /// One flag per vertex. An inflated solid flags the vertices of each
-    /// pinch cell, where two lobes of the region meet within one cell; a
-    /// limb tube flags its tip's pole and the rim of its root's dome.
+    /// One flag per vertex. An inflated solid flags the vertices where its
+    /// region is finer than its grid can follow: each pinch cell, where two
+    /// lobes of the region meet within one cell; the cells beside the closed
+    /// end of a notch narrower than about two cells; and every vertex within
+    /// one cell, in the plane, of an outline point where the outline turns
+    /// faster than a circle one cell in radius, or where the region or a
+    /// notch in it is narrower than two cells. A limb tube flags its tip's
+    /// pole and the rim of its root's dome. The smoothness checks in
+    /// [`check`](super::check) leave out triangles at a flagged vertex.
     pub rough: Vec<bool>,
 }
 
@@ -258,7 +264,13 @@ fn assemble(half: nets::Half, axis: Option<f64>) -> Result<(Solid, Vec<Crease>),
         }
         let mirrored: Vec<[u32; 3]> = triangles
             .iter()
-            .map(|t| [image[t[0] as usize], image[t[2] as usize], image[t[1] as usize]])
+            .map(|t| {
+                [
+                    image[t[0] as usize],
+                    image[t[2] as usize],
+                    image[t[1] as usize],
+                ]
+            })
             .collect();
         triangles.extend(mirrored);
     }
@@ -278,9 +290,7 @@ fn assemble(half: nets::Half, axis: Option<f64>) -> Result<(Solid, Vec<Crease>),
         // Where the surface turns faster than the faces round a vertex can
         // follow, as at a rim sharper than a cell, the vertex takes its
         // faces' mean normal, so shading follows the faces drawn.
-        let mean = around[v]
-            .iter()
-            .fold([0.0; 3], |s, f| add3(s, faces[*f]));
+        let mean = around[v].iter().fold([0.0; 3], |s, f| add3(s, faces[*f]));
         if dot3(mean, mean) > 0.0 && dot3(normals[v], unit3(mean)) < AGREE_COS {
             normals[v] = plus_zero(unit3(mean));
         }
@@ -291,9 +301,7 @@ fn assemble(half: nets::Half, axis: Option<f64>) -> Result<(Solid, Vec<Crease>),
         // the surface folds within a cell, takes its faces' mean normal.
         let sound = |n: [f64; 3]| around[v].iter().all(|f| dot3(n, faces[*f]) > 0.0);
         if !sound(normals[v]) {
-            let weighted = around[v]
-                .iter()
-                .fold([0.0; 3], |s, f| add3(s, faces[*f]));
+            let weighted = around[v].iter().fold([0.0; 3], |s, f| add3(s, faces[*f]));
             let even = around[v]
                 .iter()
                 .fold([0.0; 3], |s, f| add3(s, unit3(faces[*f])));
@@ -312,7 +320,12 @@ fn assemble(half: nets::Half, axis: Option<f64>) -> Result<(Solid, Vec<Crease>),
         }
     }
 
-    if positions.iter().chain(&normals).flatten().any(|v| !v.is_finite()) {
+    if positions
+        .iter()
+        .chain(&normals)
+        .flatten()
+        .any(|v| !v.is_finite())
+    {
         return Err(MeshError::NonFinite);
     }
     let mut textured_front = Vec::with_capacity(triangles.len());

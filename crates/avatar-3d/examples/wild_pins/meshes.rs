@@ -46,7 +46,8 @@ pub const PROBES: u64 = 64;
 /// The pins file, relative to the repository's `vectors/`.
 pub const MESH_PINS: &str = "wild-3d/meshes.tsv";
 /// The pins file's comment lines.
-pub const MESH_HEADER: &str = "# Inflated bodies and limb tubes of the Wild corpus genomes and probe \
+pub const MESH_HEADER: &str =
+    "# Inflated bodies and limb tubes of the Wild corpus genomes and probe \
 genomes 0 to 63, drawn at version 3:\n# SHA-256 of each mesh's canonical bytes. Written only by \
 `cargo run -p cortexkit-avatar-3d --example wild_pins -- --write`.";
 
@@ -61,15 +62,27 @@ pub fn corpus() -> Vec<(String, Box<[u8; GENOME_LEN]>)> {
     let list = vectors().join("wild/corpus.tsv");
     let text = fs::read_to_string(&list).unwrap_or_else(|e| panic!("read {}: {e}", list.display()));
     let mut out: Vec<(String, Box<[u8; GENOME_LEN]>)> = Vec::new();
-    for line in text.lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
-        let id = line.split('\t').next().expect("a corpus row starts with its id");
+    for line in text
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+    {
+        let id = line
+            .split('\t')
+            .next()
+            .expect("a corpus row starts with its id");
         if out.iter().any(|(seen, _)| seen == id) {
             continue;
         }
         let path = vectors().join(format!("wild/{id}.hex"));
-        let hex = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let hex =
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         let hex = hex.trim();
-        assert_eq!(hex.len(), 2 * GENOME_LEN, "{} holds one genome", path.display());
+        assert_eq!(
+            hex.len(),
+            2 * GENOME_LEN,
+            "{} holds one genome",
+            path.display()
+        );
         let mut genome = Box::new([0_u8; GENOME_LEN]);
         for (i, byte) in genome.iter_mut().enumerate() {
             *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).expect("genome files are hex");
@@ -121,7 +134,7 @@ pub fn body_parts(layout: &Layout) -> Body {
     let cap = StandInCap::new(&region, layout.axis_x(), base);
     let front = FRONT * cap.thickness();
     let spec = Inflation {
-        cell: std::env::var("WILD_CELL").ok().and_then(|c| c.parse().ok()).unwrap_or(CELL),
+        cell: CELL,
         front,
         back: BACK * front,
         base: Some(base),
@@ -301,9 +314,15 @@ impl StandInCap {
                 for n in 0..nx * ny {
                     let (i, j) = (n % nx, n / nx);
                     let (lo, hi) = if step == 1 {
-                        (if i > 0 { n - 1 } else { n }, if i + 1 < nx { n + 1 } else { n })
+                        (
+                            if i > 0 { n - 1 } else { n },
+                            if i + 1 < nx { n + 1 } else { n },
+                        )
                     } else {
-                        (if j > 0 { n - nx } else { n }, if j + 1 < ny { n + nx } else { n })
+                        (
+                            if j > 0 { n - nx } else { n },
+                            if j + 1 < ny { n + nx } else { n },
+                        )
                     };
                     w[n] = 0.25 * (before[lo] + 2.0 * before[n] + before[hi]);
                 }
@@ -396,7 +415,10 @@ pub fn tubes(layout: &Layout) -> Vec<(String, Result<[Solid; 2], MeshError>)> {
 /// The SHA-256 of a mesh's canonical bytes, in hex.
 pub fn digest(mesh: &Mesh) -> String {
     let bytes = mesh.canonical_bytes().expect("a built mesh is finite");
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// The pins file's lines without its comments: the cell, then for each
