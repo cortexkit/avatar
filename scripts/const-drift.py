@@ -49,11 +49,10 @@ def main():
     rust = set()
     sources = sorted(glob.glob(os.path.join(root, "crates/avatar-svg/src/wild/**/*.rs"), recursive=True))
     # Files beside the wild generator that the lab does not mirror, so their
-    # constants have no lab counterpart to match: the colour-scheme preview,
-    # compiled only behind an off-by-default feature, and what only the 3D
-    # creature uses (its layout, the face bounds it is built from, and the
-    # talking mouth), which the 2D drawing never shows.
-    not_mirrored = {"colour_scheme.rs", "layout.rs", "bounds.rs", "talking.rs"}
+    # constants have no lab counterpart to match: what only the 3D creature
+    # uses (its layout, the face bounds it is built from, and the talking
+    # mouth), which the 2D drawing never shows.
+    not_mirrored = {"layout.rs", "bounds.rs", "talking.rs"}
     sources = [p for p in sources if os.path.basename(p) not in not_mirrored]
     if not sources:
         print("const-drift: no Rust sources found", file=sys.stderr)
