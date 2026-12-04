@@ -39,6 +39,8 @@ naga = { version = "~30.0", features = ["wgsl-in"] }
 # Rasterizes a 2D tree for the texture-upload model test.
 avatar-raster = { version = "0.3.0", path = "../avatar-raster", package = "cortexkit-avatar-raster" }
 avatar-svg = { version = "0.3.0", path = "../avatar-svg", package = "cortexkit-avatar-svg" }
+# Names the Wild++ version each review-sheet creature is built at.
+avatar-wild-plus = { version = "0.3.1", path = "../avatar-wild-plus", package = "cortexkit-avatar-wild-plus" }
 # Derives the review genomes the way the random_sheet example does.
 blake3 = "1.5"
 # Writes the review sheets.

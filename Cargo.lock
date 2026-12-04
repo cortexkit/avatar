@@ -461,6 +461,7 @@ dependencies = [
  "cortexkit-avatar-raster",
  "cortexkit-avatar-small-robots",
  "cortexkit-avatar-svg",
+ "cortexkit-avatar-wild-plus",
  "naga",
  "png",
  "pollster",

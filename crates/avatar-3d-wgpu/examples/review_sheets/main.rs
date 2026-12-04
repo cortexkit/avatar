@@ -14,6 +14,9 @@
 //!     --wild DIR [--only wild-random-a,wild-random-b,wild-dark,wild-moods,wild-faces,
 //!                        wild-talking,wild-forehead,wild-hide,wild-exceptions,
 //!                        wild-strips,wild-depth-floor,wild-thickened]
+//! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
+//!     --wild-plus DIR [--only wild-plus-random-a,wild-plus-random-b,wild-plus-moods,
+//!                             wild-plus-shifted]
 //! ```
 //!
 //! With `--numbers` it draws no sheet and prints the first numbers of the
@@ -24,7 +27,8 @@
 //! draws the robots typing at workstations fitted to them in two sheets,
 //! one seen from the side and one from a three-quarter view, and a film
 //! (see the `desk` module). With `--wild` it draws the 3D Wild creatures'
-//! sheets instead (see the `wild` module).
+//! sheets instead (see the `wild` module), and with `--wild-plus` the 3D
+//! Wild++ creatures' (see the `wild_plus` module).
 //!
 //! The sheets:
 //!
@@ -56,6 +60,7 @@ mod numbers;
 mod robots;
 mod sheet;
 mod wild;
+mod wild_plus;
 
 use std::fs;
 use std::path::PathBuf;
@@ -82,7 +87,8 @@ usage: review_sheets --out DIR [--only random,random-509,moods,reactions,views,p
        review_sheets --numbers
        review_sheets --film DIR [--only stage,variety,plaza]
        review_sheets --desk DIR [--only side,three-quarter,film]
-       review_sheets --wild DIR [--only wild-random-a,...]";
+       review_sheets --wild DIR [--only wild-random-a,...]
+       review_sheets --wild-plus DIR [--only wild-plus-random-a,...]";
 /// What `--help` prints after the usage: every option, one per line.
 const OPTIONS: &str = "\
 options:
@@ -91,6 +97,8 @@ options:
   --film DIR    draw no sheet; film the robots moving into DIR as MP4 videos, encoded with the ffmpeg found on PATH
   --desk DIR    draw the robots typing at workstations into DIR: two sheets and a film
   --wild DIR    draw the 3D Wild creatures' sheets into DIR
+  --wild-plus DIR
+                draw the 3D Wild++ creatures' sheets into DIR
   --only NAMES  draw only the named sheets or films, separated by commas
   -h, --help    print this help and exit";
 
@@ -371,6 +379,7 @@ fn main() -> ExitCode {
     let mut film: Option<PathBuf> = None;
     let mut desk: Option<PathBuf> = None;
     let mut wild_dir: Option<PathBuf> = None;
+    let mut wild_plus_dir: Option<PathBuf> = None;
     let mut only: Option<Vec<String>> = None;
     let mut numbers = false;
     // Help wins wherever it appears, even where a flag expects its value.
@@ -388,6 +397,7 @@ fn main() -> ExitCode {
             "--film" => film = args.next().map(PathBuf::from),
             "--desk" => desk = args.next().map(PathBuf::from),
             "--wild" => wild_dir = args.next().map(PathBuf::from),
+            "--wild-plus" => wild_plus_dir = args.next().map(PathBuf::from),
             "--only" => {
                 only = args
                     .next()
@@ -422,6 +432,15 @@ fn main() -> ExitCode {
     }
     if let Some(dir) = wild_dir {
         return match wild::run(&dir, &wanted) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("review_sheets: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let Some(dir) = wild_plus_dir {
+        return match wild_plus::run(&dir, &wanted) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("review_sheets: {e}");

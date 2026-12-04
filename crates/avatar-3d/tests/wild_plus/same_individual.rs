@@ -288,16 +288,18 @@ fn the_anatomy_is_the_2d_decodes() {
         for note in notes {
             let leading =
                 |suffix: &str| -> Option<usize> { note.strip_suffix(suffix)?.parse().ok() };
-            let counted = if let Some(n) = leading(" tentacles") {
-                Some((MassKind::Tentacle, n))
-            } else if let Some(n) = leading(" segments").or_else(|| leading(" segments with knobs"))
-            {
-                Some((MassKind::Segment, n))
-            } else if let Some(n) = leading(" lobe pair").or_else(|| leading(" lobe pairs")) {
-                Some((MassKind::Lobe, 2 * n))
-            } else {
-                None
-            };
+            let counted = leading(" tentacles")
+                .map(|n| (MassKind::Tentacle, n))
+                .or_else(|| {
+                    leading(" segments")
+                        .or_else(|| leading(" segments with knobs"))
+                        .map(|n| (MassKind::Segment, n))
+                })
+                .or_else(|| {
+                    leading(" lobe pair")
+                        .or_else(|| leading(" lobe pairs"))
+                        .map(|n| (MassKind::Lobe, 2 * n))
+                });
             if let Some((kind, n)) = counted {
                 if masses(kind) != n {
                     failures.push(format!(
