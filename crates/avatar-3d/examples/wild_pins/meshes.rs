@@ -3,8 +3,10 @@
 //! tubes along their layered limbs. Shared by the `wild_pins` example and
 //! the mesh module's tests.
 //!
-//! The corpus genomes are those `vectors/wild/corpus.tsv` names, each once
-//! in its order, read from `vectors/wild/<project_id>.hex`. Each body is its
+//! The corpus genomes are those `vectors/wild/corpus.tsv` names on rows at
+//! versions 1 to 3, each once in its order, read from
+//! `vectors/wild/<project_id>.hex`. Later rows add genomes that differ only
+//! in their colours, which no mesh reads. Each body is its
 //! layout's outline inflated on [`CELL`]-unit cells about the canvas axis,
 //! cut flat [`BASE_CUT`] of the outline's height above its lowest point,
 //! its front [`FRONT`] times the radius of the largest disc inside it deep,
@@ -56,8 +58,8 @@ pub fn vectors() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors")
 }
 
-/// The corpus genomes, each once in `corpus.tsv` order, with their
-/// project ids.
+/// The corpus genomes of the rows at versions 1 to 3, each once in
+/// `corpus.tsv` order, with their project ids.
 pub fn corpus() -> Vec<(String, Box<[u8; GENOME_LEN]>)> {
     let list = vectors().join("wild/corpus.tsv");
     let text = fs::read_to_string(&list).unwrap_or_else(|e| panic!("read {}: {e}", list.display()));
@@ -66,11 +68,13 @@ pub fn corpus() -> Vec<(String, Box<[u8; GENOME_LEN]>)> {
         .lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
     {
-        let id = line
-            .split('\t')
-            .next()
-            .expect("a corpus row starts with its id");
-        if out.iter().any(|(seen, _)| seen == id) {
+        let mut columns = line.split('\t');
+        let id = columns.next().expect("a corpus row starts with its id");
+        let version: u32 = columns
+            .nth(1)
+            .and_then(|v| v.trim().parse().ok())
+            .expect("a corpus row's third column is its version");
+        if version > 3 || out.iter().any(|(seen, _)| seen == id) {
             continue;
         }
         let path = vectors().join(format!("wild/{id}.hex"));
