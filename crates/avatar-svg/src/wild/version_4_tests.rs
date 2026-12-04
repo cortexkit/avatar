@@ -155,7 +155,7 @@ fn version_4_in_todays_colours_draws_the_version_3_tree() {
 }
 
 #[test]
-fn version_4_in_tog_draws_the_version_3_creature_in_the_tog_colours() {
+fn version_4_in_tog_draws_the_version_3_creature_in_tog() {
     for (index, genome) in genomes().iter().enumerate() {
         let bytes = with_bit_0(genome, 1);
         let colours = tog::TogColour::from_hue_bytes(bytes[161], bytes[162]);
@@ -213,34 +213,5 @@ fn decoding_in_a_scheme_changes_only_the_colours() {
             (usize::from(colours.recipe), colours.hue),
             "genome {index}"
         );
-    }
-}
-
-/// Version 4's TOG colours are the ones the colour-scheme preview gives
-/// versions 1 to 3, and the preview's per-thread setting does not reach
-/// version 4: it draws a genome that picks today's colours in today's
-/// colours inside a TOG preview, and one that picks TOG in TOG outside it.
-#[cfg(feature = "experimental-colour-schemes")]
-#[test]
-fn version_4_draws_the_previews_tog_and_ignores_its_setting() {
-    use crate::colour_scheme::{with_scheme, ColourScheme};
-    for (index, genome) in genomes().iter().enumerate() {
-        let today = with_bit_0(genome, 0);
-        let tog = with_bit_0(genome, 1);
-        for mood in mood::ALL {
-            let case = format!("genome {index}, {mood:?}");
-            let preview_tog = with_scheme(ColourScheme::Tog, || tree(&tog, mood, Generation::V3));
-            assert_eq!(tree(&tog, mood, Generation::V4), preview_tog, "{case}");
-            assert_eq!(
-                with_scheme(ColourScheme::Today, || tree(&tog, mood, Generation::V4)),
-                preview_tog,
-                "{case}"
-            );
-            assert_eq!(
-                with_scheme(ColourScheme::Tog, || tree(&today, mood, Generation::V4)),
-                tree(&today, mood, Generation::V3),
-                "{case}"
-            );
-        }
     }
 }

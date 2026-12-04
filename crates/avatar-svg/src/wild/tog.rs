@@ -159,10 +159,6 @@ pub struct TogColour {
     pub body: Rgb,
     /// Colour 0 of the entry: wild's part accent.
     pub part: Rgb,
-    /// Colour 5 of the entry: the background the table pairs with it. Only
-    /// the colour-scheme preview offers it; see [`crate::colour_scheme`].
-    #[cfg(feature = "experimental-colour-schemes")]
-    pub background: Rgb,
     /// The body's hue in degrees, 0 to 360.
     pub hue: f64,
     /// The body's saturation in percent.
@@ -183,8 +179,6 @@ impl TogColour {
             slot,
             body: entry[1],
             part: entry[0],
-            #[cfg(feature = "experimental-colour-schemes")]
-            background: entry[5],
             hue,
             saturation,
             lightness,

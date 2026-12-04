@@ -15,12 +15,6 @@ name = "avatar_svg"
 avatar-phenotype = { version = "0.1.0", path = "../avatar-phenotype", package = "cortexkit-avatar-phenotype" }
 avatar-tables = { version = "0.1.0", path = "../avatar-tables", package = "cortexkit-avatar-tables" }
 
-[features]
-# Unstable preview, with no compatibility promise: draws the creatures that
-# read wild's colour bytes in another colour scheme (see the colour_scheme
-# module). Off by default; with it off, nothing it adds is compiled.
-experimental-colour-schemes = []
-
 [dev-dependencies]
 blake3 = "1.5"
 serde_json = "1"

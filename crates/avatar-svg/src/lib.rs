@@ -14,11 +14,6 @@
 
 mod brows;
 mod build;
-// The colour-scheme preview works in floating point like the wild generator
-// whose colour bytes it reads, so it lives in `wild`; this keeps its public
-// path short.
-#[cfg(feature = "experimental-colour-schemes")]
-pub use wild::colour_scheme;
 pub mod experimental;
 mod eyes;
 mod face;

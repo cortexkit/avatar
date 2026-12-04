@@ -2,8 +2,6 @@
 
 pub mod body;
 mod bounds;
-#[cfg(feature = "experimental-colour-schemes")]
-pub mod colour_scheme;
 pub mod face;
 pub mod genome;
 pub mod layout;
@@ -84,8 +82,7 @@ pub enum Generation {
     /// ([`Scheme::of_genome`]): today's colours (0), which draw exactly the
     /// version 3 tree, or the TOG colours (1) that [`tog`] describes, drawn
     /// by [`palette::resolve_tog`]. No other bit of bytes 16,000 to 16,002
-    /// changes what it draws, and the colour-scheme preview's per-thread
-    /// setting does not reach it.
+    /// changes what it draws.
     V4,
 }
 
@@ -180,16 +177,7 @@ pub fn decode_full_counted(seed: u64) -> (Creature, usize) {
 
 /// Decodes a genome in today's colours, as versions 1 to 3 draw it.
 pub fn decode_genome(bytes: &[u8; genome::GENOME_LEN]) -> Creature {
-    // The colour-scheme preview draws versions 1 to 3 in the scheme its
-    // per-thread setting holds.
-    #[cfg(feature = "experimental-colour-schemes")]
-    let scheme = match crate::colour_scheme::current_scheme() {
-        crate::colour_scheme::ColourScheme::Today => Scheme::Today,
-        crate::colour_scheme::ColourScheme::Tog => Scheme::Tog,
-    };
-    #[cfg(not(feature = "experimental-colour-schemes"))]
-    let scheme = Scheme::Today;
-    decode_genome_in(bytes, scheme)
+    decode_genome_in(bytes, Scheme::Today)
 }
 
 /// Decodes a genome in `scheme`'s colours. Only the colours depend on the
