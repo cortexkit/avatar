@@ -9,6 +9,8 @@ mod genomes;
 #[cfg(feature = "gpu")]
 mod gpu;
 mod layers;
+#[cfg(feature = "gpu")]
+mod pixel;
 mod plaza;
 mod shader;
 #[cfg(feature = "gpu")]

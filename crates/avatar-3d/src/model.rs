@@ -50,12 +50,26 @@
 //! a front binding, and by −z for [`TextureSurface::FacingBack`].
 //!
 //! A model lists every binding whichever textures were rasterized.
+//!
+//! # The pixel finish
+//!
+//! A builder may have a part drawn as flat-coloured voxels instead of
+//! shaded. Its mesh then carries, for every vertex, the direction its quad
+//! faced at rest, the vertex's place in the quad in voxels and which of
+//! the quad's edges are steps ([`Mesh::pixel_finish`],
+//! [`crate::mesh::QuadCorner`]), and its material a colour for each
+//! direction and an outline colour ([`Material::directions`]). A renderer
+//! colours each face by its rest direction whatever the pose, with no
+//! lighting, samples the part's textures nearest-neighbour, so each texel
+//! keeps its square edges, and draws a line [`STEP_LINE`] voxels wide in
+//! the outline colour along each step edge.
 #![deny(missing_docs)]
 
 mod bound;
 pub mod camera;
 mod digest;
 mod finish;
+mod pixel;
 mod skin;
 
 pub use camera::{
@@ -63,6 +77,7 @@ pub use camera::{
 };
 pub use digest::mesh_bytes;
 pub use finish::{Emission, Finish, Material, FINISHES};
+pub use pixel::{DirectionColours, DIRECTION_STEPS, FLOOR_ABOVE_OUTLINE, STEP_LINE};
 pub use skin::{strongest, Skin, INFLUENCES, WEIGHT_SUM_TOLERANCE};
 
 use std::sync::OnceLock;

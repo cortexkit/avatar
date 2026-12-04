@@ -5,8 +5,9 @@ use crate::mesh::MeshError;
 
 /// A model's rest geometry as canonical bytes, for hashing. For each part
 /// in order: its mesh's canonical bytes ([`crate::mesh::Mesh::canonical_bytes`]:
-/// positions, normals, projection coordinates, triangle indices and one
-/// textured-front flag per triangle), then its skin: for a rigid part the
+/// positions, normals, projection coordinates, triangle indices, one
+/// textured-front flag per triangle and, on a mesh that carries it, the
+/// pixel finish's per-vertex data), then its skin: for a rigid part the
 /// u32 0 and its bone, for a skinned part the u32 1 and each vertex's four
 /// joint indices (u32) and four weights (f64). Then, for each texture, its
 /// binding's part (u32), origin (two f64) and canvas edge C (u32). Texture

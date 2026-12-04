@@ -296,6 +296,7 @@ fn cuboid(lo: V3, hi: V3) -> Mesh {
         positions,
         textured_front: vec![false; triangles.len()],
         triangles,
+        pixel_finish: None,
     }
 }
 
