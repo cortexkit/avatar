@@ -5,9 +5,13 @@ import AvatarStageCore
 import QuartzCore
 #endif
 
-/// The 3D stage: a scene of small robots keyed by the host's strings (an
+/// The 3D stage: a scene of creatures keyed by the host's strings (an
 /// agent's id, say), their motion and a clock, drawn with the GPU onto a
-/// `CAMetalLayer` or read back as images.
+/// `CAMetalLayer` or read back as images. It draws two creature types,
+/// mixed freely in one plaza: the small robots (`creature.small-robots`
+/// version 1) and the Wild creatures (`creature.wild` version 3); rows of
+/// any other type or version are skipped and reported, so the app keeps
+/// drawing those creatures in 2D.
 ///
 /// Only the app links this library (the `AvatarStage` product). Extensions,
 /// such as notification and widget extensions, link only `AvatarKit`, which
@@ -152,15 +156,19 @@ public final class Stage: @unchecked Sendable {
     }
 
     /// Replaces the cast. Rows are checked in order for their type, then
-    /// version, then genome length; the one accepted creature is
-    /// `creature.small-robots`, version 1, with a 16,384-byte genome. A row
+    /// version, then genome length; the accepted creatures are
+    /// `creature.small-robots` version 1 and `creature.wild` version 3, each
+    /// with a 16,384-byte genome (Wild versions 1 and 2 are skipped as
+    /// unknown versions). A row
     /// failing a check, or a valid row whose key an earlier valid row
-    /// already has, is skipped, reported once as `StageEvent.skipped` and
+    /// already has, whatever its type, is skipped, reported once as
+    /// `StageEvent.skipped` and
     /// never drawn as a default. The new cast is the first valid row of each
     /// key, in the order given; a key with no valid row is removed and
     /// vanishes from the next frame. A key whose row is unchanged keeps its
-    /// robot and motion; a changed row keeps the old robot drawn until the
-    /// new one is built. Robots build off the frame thread, and
+    /// creature and motion; a changed row, a new type or version included,
+    /// keeps the old creature drawn until the new one is built. Creatures
+    /// build off the frame thread, and
     /// `StageEvent.ready` reports each one first drawn. An empty array
     /// empties the cast. Throws `invalidArgument`, leaving the cast
     /// untouched, when a key or type holds a NUL byte.
@@ -287,8 +295,11 @@ public final class Stage: @unchecked Sendable {
 
     /// Turns the stage camera round the creature shown alone: `yawDeg`
     /// degrees from its front toward the viewer's right, and `pitchDeg`
-    /// degrees above the floor, clamped to 0...60. Absolute; the default is
-    /// yaw 11, pitch 12. The plaza is always seen straight ahead. Throws
+    /// degrees above the floor, clamped to 0...60. Absolute, and kept for
+    /// every creature shown alone from then on; until the first call each
+    /// creature is seen from its own type's yaw, 11 for a small robot and
+    /// 28 for a Wild creature, at pitch 12. The plaza is always seen
+    /// straight ahead. Throws
     /// `invalidArgument`, changing nothing, for an angle that is not finite.
     public func orbit(yawDeg: Double, pitchDeg: Double) throws {
         try checkStageStatus(avatar_stage_orbit(handle, yawDeg, pitchDeg))

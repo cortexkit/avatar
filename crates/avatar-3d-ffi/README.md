@@ -1,10 +1,15 @@
 # AvatarStageCore: the 3D stage's C boundary
 
 `avatar-3d-ffi` is a static-library C boundary over the 3D stage
-(`avatar-3d-stage`): a scene of small robots keyed by the host's strings,
+(`avatar-3d-stage`): a scene of creatures keyed by the host's strings,
 their motion and a clock, drawn with wgpu on a `CAMetalLayer` or read back
-as images. It is built into the Swift package's `AvatarStageCore` binary
-target, which the `AvatarStage` Swift wrapper links.
+as images. It draws two creature types, mixed freely in one plaza: the
+small robots (`"creature.small-robots"` version 1) and the Wild creatures
+(`"creature.wild"` version 3). A row of any other type or version, Wild
+versions 1 and 2 included, is skipped and reported, and the app keeps
+drawing that creature in 2D. It is built into the Swift package's
+`AvatarStageCore` binary target, which the `AvatarStage` Swift wrapper
+links.
 
 **Only the app links it.** The notification and widget extensions link only
 `AvatarKit` and its `AvatarCore`, which draws avatars in 2D; nothing they
@@ -29,8 +34,8 @@ a module map at the top of `Headers/`, so the nesting lets the app link both.
   `tap`, `pause`, `resume`) and
   **reads** (`anchors`, `events`, `frame_stats`, `memory_report`) may be
   called from any thread at any time, also while a render call runs on
-  another thread. They never wait on a frame, the GPU, a robot being built
-  or a lock a frame holds, and are meant to return in well under 1 ms.
+  another thread. They never wait on a frame, the GPU, a creature being
+  built or a lock a frame holds, and are meant to return in well under 1 ms.
 - **Render calls** (`avatar_stage_render`, `avatar_stage_render_image`) run
   on one thread at a time: the host's render thread, driven by its display
   link (on the phone, a `CADisplayLink` on a dedicated thread's run loop,
@@ -41,8 +46,9 @@ a module map at the top of `Headers/`, so the nesting lets the app link both.
   supported.
 - **Destroy** (`avatar_stage_destroy`) is called once, from any thread,
   after the host's last other call on the stage has returned. It cancels the
-  robot builds still queued and waits only for the builds (and the plaza
-  layout) already running, so it blocks for at most about one robot build.
+  creature builds still queued and waits only for the builds (and the plaza
+  layout) already running, so it blocks for at most about one creature
+  build.
   The Swift wrapper's `deinit` calls it, with the same bound.
 
 ## Time, positions and the layer
@@ -61,7 +67,7 @@ a module map at the top of `Headers/`, so the nesting lets the app link both.
   transparent background every frame clears to (0, 0, 0, 0) and stores
   premultiplied colour, and the layer is not opaque, so the host's
   background shows through and the ground shadow blends over it.
-- `avatar_stage_pause` frees the GPU memory (robots, faces, frame targets)
+- `avatar_stage_pause` frees the GPU memory (creatures, faces, frame targets)
   as soon as no frame is in flight, with no further call. Render calls then
   return `AVATAR_STAGE_STATUS_PAUSED` until `avatar_stage_resume`, which
   rebuilds lazily: creatures reappear as they are rebuilt.
@@ -82,7 +88,9 @@ a module map at the top of `Headers/`, so the nesting lets the app link both.
   its mouth to the nearest of its mood's own mouth, half open and fully
   open, nods and tilts its head a little and pulses its status lights. The
   drawn mood's talking faces are made when it first talks; until they are on
-  the GPU only the head and lights move. A settle given while it talks waits
+  the GPU only the head and lights move. A Wild creature whose face draws no
+  mouth, or that has no face, makes no talking faces and speaks with the
+  nod alone. A settle given while it talks waits
   until the speech has been 0 for half a second.
 
 ## Statuses
@@ -135,7 +143,15 @@ the status.
   nonzero length, a key or type that is not UTF-8) returns
   `INVALID_ARGUMENT` and leaves the cast untouched. Otherwise it returns
   `OK`, and each row refused for its type, version, genome length or a
-  duplicate key arrives once as an `AVATAR_EVENT_SKIPPED` event.
+  duplicate key arrives once as an `AVATAR_EVENT_SKIPPED` event. The
+  accepted rows are type `"creature.small-robots"` version 1 and type
+  `"creature.wild"` version 3, each with a 16,384-byte genome; the first
+  valid row of a key wins whatever its type. A key whose new row is
+  skipped is removed; one whose type or version changes keeps its old
+  creature drawn until the new one is built.
+- The stage camera shows a creature alone from its own type's yaw (11° for
+  a small robot, 28° for a Wild creature) at a pitch of 12° until the first
+  `avatar_stage_orbit`, whose angles then hold for every creature.
 - Events (`AvatarEvent`) are ready, skipped, command dropped, settled or
   overflow, each with the `target_time` of the frame it belongs to. A
   settled event carries its rest in `rest`, a field that sits where the

@@ -159,6 +159,36 @@ fn per_row_refusals_return_ok_and_arrive_as_skipped_events() {
 }
 
 #[test]
+fn wild_rows_at_version_3_are_drawn_beside_robots_and_earlier_versions_skipped() {
+    let mut f = Fixture::new(Target::Image);
+    let rows = [
+        Row::wild("w1", 7, 1),
+        Row::wild("w2", 7, 2),
+        Row::wild("w", 7, 3),
+        Row::robot("r", 1),
+        Row::robot("w", 2),
+    ];
+    assert_eq!(f.set_creatures(&rows), OK);
+    let events = f.until_ready(&["w", "r"]);
+    let skipped: Vec<(Option<String>, u32)> = events
+        .into_iter()
+        .filter(|e| e.kind == EVENT_SKIPPED)
+        .map(|e| (e.key, e.reason))
+        .collect();
+    let row = |key: &str, reason| (Some(key.to_owned()), reason);
+    assert_eq!(
+        skipped,
+        [
+            row("w1", SKIP_UNKNOWN_VERSION),
+            row("w2", SKIP_UNKNOWN_VERSION),
+            row("w", SKIP_DUPLICATE_KEY),
+        ]
+    );
+    let drawn = f.fake.last_frame().expect("a frame was drawn");
+    assert_eq!(drawn.keys(), ["w", "r"]);
+}
+
+#[test]
 fn a_malformed_set_creatures_leaves_the_cast_untouched() {
     let mut f = Fixture::new(Target::Image);
     assert_eq!(f.set_creatures(&[Row::robot("a", 1)]), OK);

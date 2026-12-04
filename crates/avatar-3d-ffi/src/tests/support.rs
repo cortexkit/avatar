@@ -69,6 +69,15 @@ impl Row {
         }
     }
 
+    /// A Wild creature at `version`.
+    pub fn wild(key: &str, seed: u32, version: u32) -> Self {
+        Self {
+            avatar_type: c("creature.wild"),
+            version,
+            ..Self::robot(key, seed)
+        }
+    }
+
     /// The row as C passes it; it points into `self`.
     pub fn spec(&self) -> AvatarCreatureSpec {
         AvatarCreatureSpec {
