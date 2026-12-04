@@ -26,16 +26,16 @@ Drawn on llvmpipe (LLVM 19.1.7, 256 bits): driver llvmpipe, Mesa 25.0.7-2+deb13u
 
 ## Tolerance
 
-A frame drawn elsewhere matches one of these when **at most 0.5% of its pixels have any channel more than 4/255 off**; every other pixel has no channel more than 4/255 off.
+A frame drawn elsewhere matches one of these when **at most 2.75% of its pixels have any channel more than 4/255 off**; every other pixel has no channel more than 4/255 off.
 
 Measured on these frames, as the share of a frame's pixels with a channel more than N levels off, worst frame of the eight:
 
 | Drawn on | N = 0 | 1 | 2 | 4 | 8 | 16 | 32 | 64 |
 |---|---|---|---|---|---|---|---|---|
 | lavapipe again, in another run | 0% | 0% | 0% | 0% | 0% | 0% | 0% | 0% |
-| Apple M5 Max, Metal | not measured yet |
+| Apple M5 Max, Metal | 6.931% | 1.576% | 1.202% | 0.779% | 0.442% | 0.239% | 0.122% | 0.027% |
 
-lavapipe of the same version drew every frame byte for byte the same. Another GPU or driver may need more.
+lavapipe of the same version drew every frame byte for byte the same. Most pixels a GPU draws differently are a level or two off; the tolerance allows about three and a half times the share the Apple GPU had more than 4 levels off, as the small robots' frames' tolerance does theirs. Another GPU or driver may need more.
 
 ## Minting
 

@@ -2,6 +2,9 @@
 //! process's, all threads together, and the calling thread's alone. On a
 //! system without those clocks there are no CPU times.
 
+// Each example uses only part of this module.
+#![allow(dead_code, unused_imports)]
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod clocks {
     #[repr(C)]

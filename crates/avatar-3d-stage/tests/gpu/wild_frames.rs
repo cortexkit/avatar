@@ -82,14 +82,19 @@ impl Moment {
 
 /// The tolerance a frame drawn elsewhere is held to: at most
 /// [`TOLERANCE_PERCENT`] per cent of its pixels may have a channel more
-/// than [`TOLERANCE_LEVELS`] levels (of 255) from the reference.
+/// than [`TOLERANCE_LEVELS`] levels (of 255) from the reference. Drawn on
+/// an Apple M5 Max through Metal, the worst of the frames had 0.779% of
+/// its pixels more than 4 levels off; the tolerance allows about three
+/// and a half times that, as the small robots' frames' tolerance does
+/// theirs.
 const TOLERANCE_LEVELS: u8 = 4;
-const TOLERANCE_PERCENT: f64 = 0.5;
+const TOLERANCE_PERCENT: f64 = 2.75;
 
 /// The README's row for the frames drawn on an Apple GPU through Metal:
 /// the share of the worst frame's pixels with a channel more than N levels
 /// off, measured with `compare_wild_frames_with_this_adapter`.
-const METAL_ROW: &str = "| Apple M5 Max, Metal | not measured yet |";
+const METAL_ROW: &str =
+    "| Apple M5 Max, Metal | 6.931% | 1.576% | 1.202% | 0.779% | 0.442% | 0.239% | 0.122% | 0.027% |";
 
 /// Every frame: each genome, at each moment, at each size.
 fn shots() -> Vec<(&'static str, Moment, u32)> {
@@ -232,8 +237,10 @@ fn readme(adapter: &wgpu::AdapterInfo) -> String {
          | lavapipe again, in another run | 0% | 0% | 0% | 0% | 0% | 0% | 0% | 0% |\n\
          {METAL_ROW}\n\
          \n\
-         lavapipe of the same version drew every frame byte for byte the same. Another GPU or \
-         driver may need more.\n\
+         lavapipe of the same version drew every frame byte for byte the same. Most pixels a \
+         GPU draws differently are a level or two off; the tolerance allows about three and a \
+         half times the share the Apple GPU had more than 4 levels off, as the small robots' \
+         frames' tolerance does theirs. Another GPU or driver may need more.\n\
          \n\
          ## Minting\n\
          \n\
