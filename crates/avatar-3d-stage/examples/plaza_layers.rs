@@ -8,8 +8,9 @@
 //! It replays the `numbers` example's mixed plaza: the mixed cast of 42,
 //! Wild creatures (`creature.wild` version 3) of probe genomes 0 to 20 and
 //! small robots of probe genomes 100 to 120, alternating, in a 1600 × 1000
-//! frame at scale 1, all neutral, creature `i` playing a reaction at
-//! 0.5 + 0.12 `i` + 4 `k` seconds into the run, frames 1/30 s of stage time
+//! frame at scale 1, all neutral, creature `i` playing its `k`-th reaction
+//! (counting from 0) at 0.5 + 0.12 `i` + 4 `k` seconds into the run, each
+//! the next of [`REACTIONS`] from the `i`-th on; frames 1/30 s of stage time
 //! apart, 10 s measured, then 10 s at rest. The stage builds inline here,
 //! where `numbers` builds on worker threads, so every run keeps the same
 //! layers, and their jobs land sooner than they do there.
