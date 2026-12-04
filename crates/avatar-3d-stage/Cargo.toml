@@ -78,6 +78,10 @@ required-features = ["gpu"]
 name = "texture_costs"
 required-features = ["gpu"]
 
+[[example]]
+name = "films"
+required-features = ["gpu"]
+
 [[test]]
 name = "gpu"
 required-features = ["gpu"]
