@@ -53,6 +53,7 @@
 #![deny(missing_docs)]
 
 pub mod camera;
+mod bound;
 mod digest;
 mod finish;
 mod skin;
@@ -126,6 +127,8 @@ pub struct Model {
     pub wild: Option<WildExtension>,
     /// The reach box and the stage camera, worked out on first use.
     framing: OnceLock<(Bounds, Camera)>,
+    /// A box holding the reach box, worked out on first use.
+    bound: OnceLock<Bounds>,
 }
 
 impl Model {
@@ -151,6 +154,7 @@ impl Model {
             robot: None,
             wild: None,
             framing: OnceLock::new(),
+            bound: OnceLock::new(),
         }
     }
 
@@ -180,6 +184,29 @@ impl Model {
 
     fn framing(&self) -> &(Bounds, Camera) {
         self.framing.get_or_init(|| camera::stage(self))
+    }
+
+    /// Whether [`Self::reach`] and [`Self::camera`] are worked out, so
+    /// that they return at once. It never works them out, nor waits for a
+    /// thread working them out.
+    pub fn framed(&self) -> bool {
+        self.framing.get().is_some()
+    }
+
+    /// A box holding [`Self::reach`], never smaller on any side, that does
+    /// not pose the model: worked out from the rest skeleton and vertices
+    /// and the largest turn, offset and scale the motion gives each bone
+    /// (see `model/bound.rs` for why it holds every pose the reach box
+    /// samples). It takes a fraction of a millisecond where the reach box
+    /// takes tens, and is larger by however much those limits overstate
+    /// what the poses do. For motion it cannot bound (a scale that could
+    /// reach zero, or a skeleton out of parent-first order) it is the reach
+    /// box itself. Worked out on first use and kept, as [`Self::reach`] is;
+    /// it never works out the reach box otherwise.
+    pub fn bound(&self) -> Bounds {
+        *self
+            .bound
+            .get_or_init(|| bound::bound(self).unwrap_or_else(|| self.reach()))
     }
 
     /// The number of triangles over every part.

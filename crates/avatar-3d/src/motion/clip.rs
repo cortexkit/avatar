@@ -82,6 +82,33 @@ impl Track {
         }
         out
     }
+
+    /// A bound on each component's magnitude at every time, looping or
+    /// not: no value [`Track::sample`] gives is larger. Between two keys the
+    /// curve is `h00·v0 + h01·v1 + h10·h·m0 + h11·h·m1`, where `h00 + h01 =
+    /// 1` with both from 0 to 1 and `|h10|` and `|h11|` are at most 4/27,
+    /// so it stays within the larger key's magnitude plus 4/27 of the
+    /// span `h` times the two slopes' magnitudes. Before the first key and
+    /// after the last the curve holds a key.
+    pub fn magnitude(&self, looping: bool, duration: f64) -> V3 {
+        let n = self.times.len();
+        let mut out = [0.0_f64; 3];
+        for (c, m) in out.iter_mut().enumerate() {
+            let time = |i: usize| self.times[i];
+            let value = |i: usize| self.values[i][c];
+            for i in 0..n {
+                *m = m.max(value(i).abs());
+            }
+            for i in 0..n.saturating_sub(1) {
+                let h = time(i + 1) - time(i);
+                let slopes = slope(n, &time, &value, i, looping, duration).abs()
+                    + slope(n, &time, &value, i + 1, looping, duration).abs();
+                let reach = value(i).abs().max(value(i + 1).abs()) + 4.0 / 27.0 * h * slopes;
+                *m = m.max(reach);
+            }
+        }
+        out
+    }
 }
 
 /// Scalar keys `(time, value)`, joined like a track's.
