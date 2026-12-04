@@ -210,8 +210,9 @@ pub struct Shadow {
 /// 0.5 of their depth deep (and never under 0.6 of its own width), at
 /// opacity 0.26, or 0.16 under a robot's hover gear, which floats above
 /// its shadow. When the root rises to height `h` above its rest height,
-/// with `k = h / (h + height / 2)`, the disc shrinks by `1 − k/2` and
-/// fades by `1 − 0.8 k`.
+/// with `k = h / (h + height / 2)`, where `height` is the model's rest
+/// height ([`avatar_3d::motion::Motion::height`]), the disc shrinks by
+/// `1 − k/2` and fades by `1 − 0.8 k`.
 pub fn shadow(robot: &Model, pose: &Pose) -> Shadow {
     shadow_within(robot, pose, &rest_bounds(robot))
 }

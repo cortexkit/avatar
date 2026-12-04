@@ -45,10 +45,12 @@ fn the_plaza_hides_no_face_and_no_label_touches_anything() {
     assert!(found.iter().any(|c| matches!(c, Clash::Labels(..))));
 }
 
-/// A footprint poses each skinned vertex on the CPU as the skinning
-/// formula `Σ w_j · M_j · R_j⁻¹ · v` gives it over the bones the vertex
-/// keeps: one pulled by six bones keeps its four strongest, and one pulled
-/// by two leaves its unused slots on bone 0 with weight 0.
+/// A footprint poses each skinned vertex on the CPU by the skinning
+/// formula: each bone the vertex keeps carries the vertex's rest position
+/// by the bone's posed matrix times its inverse rest matrix, and the
+/// carried points are summed scaled by the bone's weight. A vertex pulled
+/// by six bones keeps its four strongest, and one pulled by two leaves its
+/// unused slots on bone 0 with weight 0.
 #[test]
 fn a_footprint_poses_skinned_vertices_by_the_skinning_formula() {
     let mut robot = build_with(&genomes::random(SEED, 0), BuildOptions::untextured());

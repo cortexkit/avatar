@@ -13,9 +13,10 @@ use crate::support::{
     fresh_pose, genome, harness, harness_with, robot, spec, tag, TextureWork, UNTIL_FRAMES,
 };
 
-/// Every request the stage makes of its builder names the creature type
-/// and version: a build the key's row's, and a face set, talking faces and
-/// layers at a new edge the ones the robot they land on was built as.
+/// Every request the stage makes of its builder names a creature type and
+/// version: a build names those of the key's latest row, and a request for
+/// a face set, talking faces or layers at a new edge names those the robot
+/// the textures are for was built as. Here every one is a small robot.
 #[test]
 fn every_builder_request_names_the_type_and_version() {
     let mut h = harness(Target::Image, BuildMode::Inline);
