@@ -573,10 +573,10 @@ const TALK_HALF_MAX: f64 = 0.76;
 /// A round o mouth stays round and grows wider and deeper. Every other
 /// form, open or closed, becomes the open mouth [`MouthKind::OpenHappy`]
 /// draws: a dark shape with a straight upper edge, a rounded lower edge and
-/// a tongue. It starts from the form's own half-width and opening (a closed
-/// form has none) and opens further at each step, at least as wide and
-/// strictly deeper, so each step covers more of the face than the one
-/// before.
+/// a tongue. It starts from the form's own half-width (at most 0.76 eye
+/// radii) and opening (a closed form has none) and opens further at each
+/// step, at least as wide and strictly deeper, so each step covers more of
+/// the face than the one before.
 ///
 /// The upper edge, and the top of a round o, lie 0.05 eye radii above the
 /// line every resting mouth is drawn about, so speaking never moves the

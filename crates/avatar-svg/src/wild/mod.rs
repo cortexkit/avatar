@@ -1191,7 +1191,8 @@ pub fn outline_for(c: &Creature, cx: f64, cy: f64) -> Vec<(f64, f64)> {
 }
 
 /// The body outline draw_full renders for `c` at `generation`. It is built
-/// by the same [`Scene`] draw_full builds, so the two cannot drift apart.
+/// by the same scene geometry draw_full builds, so the two cannot drift
+/// apart.
 pub fn outline_at(c: &Creature, cx: f64, cy: f64, generation: Generation) -> Vec<(f64, f64)> {
     Scene::new(c, cx, cy, generation).outline
 }

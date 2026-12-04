@@ -116,7 +116,8 @@ pub enum Side {
     Right,
 }
 
-/// One drawn limb.
+/// One limb: a layered limb, or a welded limb whose root lies inside the
+/// body outline, drawn or not.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Limb {
@@ -149,10 +150,11 @@ pub struct Limb {
     /// is when its first [`WELDED_DRAWN_POINTS`] spine points all lie inside
     /// the outline, three quarters of its length. Its tip need not: the
     /// trace that welds limbs on samples a grid about 1.5 units across and
-    /// then smooths the silhouette, which shaves a pointed tip, so about a
-    /// third of the welded limbs that are plainly drawn have their spine
-    /// tip just outside the outline. A limb the trace left out, because it
-    /// came loose from the body, leaves the outline near its root.
+    /// then smooths the silhouette, which shaves pointed tips. On probe
+    /// genomes 0 to 1999 about a third of welded limbs have their spine tip
+    /// outside the outline, nearly all of them plainly drawn. A limb the
+    /// trace left out, because it came loose from the body, leaves the
+    /// outline near its root.
     pub drawn: bool,
 }
 
@@ -333,9 +335,9 @@ impl Layout {
     /// The layout `c` would have at `generation` if the face search had
     /// found no room for a face: the same body, limbs and colours, with no
     /// face, belly or blush, and a hide pattern that does not fade around a
-    /// face. Version 3 places a face on almost every creature (on none of
-    /// the probe genomes 0 to 1999, and two of the next 28,000, is there
-    /// none), so this lets faceless behaviour be tested on any genome.
+    /// face. Version 3 finds room for a face on almost every creature:
+    /// every probe genome from 0 to 1999 has one, and only two of the next
+    /// 28,000 do not. This lets faceless behaviour be tested on any genome.
     pub fn new_without_face(c: &Creature, generation: Generation) -> Result<Self, LayoutError> {
         Self::build(c, generation, false)
     }
