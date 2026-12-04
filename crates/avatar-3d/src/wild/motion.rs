@@ -37,7 +37,9 @@
 //! last bone, since its middle bone is held by the lift. Reactions never
 //! turn legs. A gesture made with a hand uses, on its side, a side limb,
 //! else a lobe arm (turning [`LOBE_SHARE`] of the angle), else an ear or
-//! sprout (pricked [`EAR_HAND_SHARE`] of the angle); a creature with none
+//! sprout (pricked [`EAR_HAND_SHARE`] of the angle), the priority
+//! [`HANDS`] passes to the choice every inflated type shares
+//! ([`crate::inflated::choose_hand`]); a creature with none
 //! on that side makes the gesture with its body alone. These are the limbs
 //! the `hand.L` and `hand.R` anchors follow. One-sided gestures are made on
 //! the camera's side, +x.
@@ -47,6 +49,7 @@ use avatar_svg::wild::GENOME_LEN;
 use avatar_svg::Mood;
 
 use super::rig::LimbKind;
+use crate::inflated::{HandCandidate, HandSide};
 use crate::model::{Bone, Part};
 use crate::motion::math::{clamp, DEG, V3};
 use crate::motion::{
@@ -118,6 +121,54 @@ pub const EAR_HAND_SHARE: f64 = 0.4;
 
 /// How far each of the trunk's scale factors may stray from 1 in a pose.
 pub const SQUASH_CAP: f64 = 0.15;
+
+/// What a Wild creature may make a gesture with as a hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandKind {
+    /// A side limb: an arm, wing or fin ([`LimbKind::Side`]).
+    Side,
+    /// A lobe arm: a bump of the body's outline on a side with no side
+    /// limb.
+    Lobe,
+    /// An ear, antenna or sprout ([`LimbKind::Ear`]).
+    Ear,
+}
+
+/// A Wild creature's hand priority on each side, most wanted first: a side
+/// limb, else a lobe arm, else an ear or sprout. Legs never serve.
+pub const HANDS: [HandKind; 3] = [HandKind::Side, HandKind::Lobe, HandKind::Ear];
+
+/// Every limb and lobe arm that may serve as a hand: the side limbs and
+/// ears of `limbs` in their order, each anchored at its tip on its last
+/// bone, then the lobe arms of `lobes`, each on its one bone. Each
+/// candidate's index is its place in `limbs` or `lobes`.
+pub(super) fn hand_candidates(
+    limbs: &[RigLimb],
+    lobes: &[RigLobe],
+) -> Vec<HandCandidate<HandKind>> {
+    let limbs = limbs.iter().enumerate().filter_map(|(index, l)| {
+        let kind = match l.kind {
+            LimbKind::Side => HandKind::Side,
+            LimbKind::Ear => HandKind::Ear,
+            LimbKind::Leg => return None,
+        };
+        Some(HandCandidate {
+            kind,
+            side: HandSide::from(l.side),
+            bone: l.bones[2],
+            tip: l.tip,
+            index,
+        })
+    });
+    let lobes = lobes.iter().enumerate().map(|(index, l)| HandCandidate {
+        kind: HandKind::Lobe,
+        side: HandSide::from(l.side),
+        bone: l.bone,
+        tip: l.tip,
+        index,
+    });
+    limbs.chain(lobes).collect()
+}
 
 /// The trunk bones.
 #[derive(Clone, Copy)]

@@ -1,0 +1,37 @@
+//! Shared pieces for the types whose bodies are inflated from a 2D
+//! outline: Wild creatures today, and the types after them that are built
+//! the same way.
+//!
+//! Each piece works in canvas units (x across, y down, z toward the
+//! viewer) and knows nothing of any one type: the type passes in its
+//! outline, trunk, welded parts and flattening region, its tubes, its
+//! drawings and its hand priority, and moves the results to model space
+//! itself.
+//!
+//! - [`inflate_body`] inflates an outline about its trunk, with a depth
+//!   floor, a height cap that holds welded parts to their width
+//!   ([`scale`]), and a flattening band under a region the type passes in.
+//! - [`sweep`] sweeps a tube along a spine and tilts it about its root.
+//! - [`clip_floor`] cuts a solid where it reaches below the floor, and
+//!   [`ground_cut_of`] finds where a body's outline is cut to stand on it.
+//! - [`bind`], [`face_set`] and [`talking_faces`] bind and draw a body's
+//!   face, front-surface and hide textures from a type's [`Layers`].
+//! - [`choose_hand`] and [`anchors`] pick each side's reaction hand from a
+//!   priority list the type passes in, and place the anchors.
+
+mod body;
+mod edges;
+mod floor;
+mod hands;
+pub mod scale;
+mod textures;
+mod tube;
+
+pub use body::{front_z, half_width, inflate_body, thickness, Body, BodySpec, Silhouette, Welded};
+pub use floor::{clip_floor, ground_cut_of, CUT_FALLBACK, CUT_SPAN, FLOOR_SNAP};
+pub use hands::{anchors, choose_hand, faceless_face, HandCandidate, HandSide, HEAD_TOP_CLEARANCE};
+pub use textures::{bind, face_set, overlaps, tag_textured_front, talking_faces, Layers};
+pub use tube::{sweep, tilt, Sweep, Swept};
+
+pub(crate) use edges::Edges;
+pub(crate) use scale::smoothstep;

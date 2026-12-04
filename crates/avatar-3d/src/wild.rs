@@ -23,7 +23,8 @@
 //!
 //! # Body and limbs
 //!
-//! The body is the layout's final outline inflated ([`crate::mesh::inflate`])
+//! The body is the layout's final outline inflated about its trunk by the
+//! inflation the inflated types share ([`crate::inflated::inflate_body`])
 //! on [`CELL`]-unit cells about the mirror axis and cut flat at the ground
 //! cut, its grid's first levels a tenth of a cell from z = 0
 //! ([`crate::mesh::Inflation::levels`]) so that thin spikes and limb tips
@@ -41,9 +42,10 @@
 //! height cap is realised as a smooth depth scale built from the layout
 //! alone ([`scale`]): it holds each welded limb, away from the trunk, to a
 //! depth that keeps it no deeper front to back than it is wide, and eases
-//! the bulge near the outline under the face box, and is exactly 1
-//! elsewhere. Layered limbs are tubes swept along their 2D spines
-//! ([`crate::mesh::spine_tube`]), a mirrored pair as one tube and its
+//! the bulge near the outline under the face box, the region Wild passes
+//! for the flattening band, and is exactly 1 elsewhere. Layered limbs are
+//! tubes swept along their 2D spines ([`crate::inflated::sweep`]), a
+//! mirrored pair as one tube and its
 //! mirror image, set just behind the body's middle and tilted rigidly
 //! toward or away from the viewer by their pair's depth byte, each swept
 //! 1/cos of its tilt longer so that from the front it spans the 2D limb; a
@@ -73,7 +75,8 @@
 //! [`FacingFront`](crate::model::TextureSurface::FacingFront);
 //! then the hide pattern alone on the whole canvas, bound
 //! [`FacingBack`](crate::model::TextureSurface::FacingBack), when the
-//! creature has one. Only body
+//! creature has one. They are bound as every inflated type's are
+//! ([`crate::inflated::bind`]). Only body
 //! triangles facing the front whose projection overlaps the face canvas
 //! are tagged textured front, so the face is drawn nowhere else.
 //! [`face_set`] and [`talking_faces`] draw a mood's faces from the genome
@@ -87,7 +90,8 @@
 //! loops written for the creature's own limbs, and the planted floor rule
 //! ([`crate::motion::planted`]) with a chain for each limb and lobe arm
 //! that has bones. A gesture made with a hand uses, on its side, a side
-//! limb, else a lobe arm, else an ear or sprout, the limbs the `hand.L`
+//! limb, else a lobe arm, else an ear or sprout ([`HANDS`], chosen by
+//! [`crate::inflated::choose_hand`]), the limbs the `hand.L`
 //! and `hand.R` anchors follow; with none the body plays it alone. A
 //! creature without a face cuts its face sets, with no blink, and one
 //! whose face draws no mouth talks with the nod alone.
@@ -106,23 +110,24 @@
 
 mod body;
 mod depth;
-mod edges;
 mod ground;
 mod materials;
 mod motion;
 mod rig;
-pub mod scale;
 mod textures;
 
+// The depth scale a Wild body is inflated with is the shared inflation's.
+pub use crate::inflated::scale;
+pub use crate::inflated::{ground_cut_of, CUT_FALLBACK, CUT_SPAN, HEAD_TOP_CLEARANCE};
 pub use body::{Shape, Tube, DEPTH_FLOOR, LEVELS, SEGMENTS, TUBE_BACK, TUBE_TUCK};
 pub use depth::{Depth, FIRST_BYTE as FIRST_DEPTH_BYTE, LAST_BYTE as LAST_DEPTH_BYTE};
-pub use ground::{ground_cut, ground_cut_of, CUT_FALLBACK, CUT_SPAN};
+pub use ground::ground_cut;
 pub use materials::{finish, GLOSS};
 pub use motion::{
-    EAR_HAND_SHARE, LOBE_SHARE, MOOD_EARS, MOOD_HEAD, MOOD_SIDES, POSTURES, SQUASH_CAP, WELDED_AMP,
-    WELDED_ROOT_SHARE,
+    HandKind, EAR_HAND_SHARE, HANDS, LOBE_SHARE, MOOD_EARS, MOOD_HEAD, MOOD_SIDES, POSTURES,
+    SQUASH_CAP, WELDED_AMP, WELDED_ROOT_SHARE,
 };
-pub use rig::{LimbKind, HEAD_TOP_CLEARANCE};
+pub use rig::LimbKind;
 
 use std::fmt;
 

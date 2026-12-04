@@ -5,7 +5,7 @@
 const STEP: f64 = 8.0;
 
 /// The edges of one or more closed rings in the plane.
-pub(super) struct Edges {
+pub(crate) struct Edges {
     edges: Vec<([f64; 2], [f64; 2])>,
     /// The distance beyond which [`Self::distance`] stops looking.
     reach: f64,
@@ -132,7 +132,7 @@ impl Edges {
 }
 
 /// The distance from `p` to the segment from `a` to `b`.
-pub(super) fn segment_distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+pub(crate) fn segment_distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     let ab = [b[0] - a[0], b[1] - a[1]];
     let ap = [p[0] - a[0], p[1] - a[1]];
     let l = ab[0] * ab[0] + ab[1] * ab[1];

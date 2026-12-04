@@ -18,7 +18,11 @@
 use avatar_svg::wild::layout::Side;
 use avatar_svg::Mood;
 
-use super::{sign, Rig, RigLimb, EAR_HAND_SHARE, LOBE_SHARE, WELDED_AMP, WELDED_ROOT_SHARE};
+use super::{
+    hand_candidates, sign, HandKind, Rig, RigLimb, EAR_HAND_SHARE, HANDS, LOBE_SHARE, WELDED_AMP,
+    WELDED_ROOT_SHARE,
+};
+use crate::inflated::{choose_hand, HandCandidate};
 use crate::motion::math::{DEG, V3};
 use crate::motion::{Channel, Clip, Keys, Mode, Track, TrackPath};
 use crate::wild::LimbKind;
@@ -79,7 +83,8 @@ pub(in crate::wild) struct Author<'a> {
     chest: usize,
     head: usize,
     limbs: &'a [RigLimb],
-    lobes: Vec<(Side, usize)>,
+    /// Every limb and lobe arm that may serve as a hand.
+    hands: Vec<HandCandidate<HandKind>>,
     /// The side, ±1 in x, that leads the creature's one-sided gestures.
     lead: f64,
 }
@@ -95,7 +100,7 @@ impl<'a> Author<'a> {
             chest: rig.trunk.chest,
             head: rig.trunk.head,
             limbs: &rig.limbs,
-            lobes: rig.lobes.iter().map(|l| (l.side, l.bone)).collect(),
+            hands: hand_candidates(&rig.limbs, &rig.lobes),
             lead,
         }
     }
@@ -104,20 +109,18 @@ impl<'a> Author<'a> {
         self.limbs.iter().filter(move |l| l.kind == kind)
     }
 
-    /// The hand on `side`, if the creature has one there.
+    /// The hand on `side`, if the creature has one there: the first of
+    /// [`HANDS`] it has on that side.
     fn hand(&self, side: Side) -> Option<Hand<'a>> {
-        if let Some(l) = self.of_kind(LimbKind::Side).find(|l| l.side == side) {
-            return Some(Hand::Limb(l));
-        }
-        if let Some(&(_, bone)) = self.lobes.iter().find(|l| l.0 == side) {
-            return Some(Hand::Lobe {
+        let hand = &self.hands[choose_hand(&HANDS, &self.hands, side)?];
+        Some(match hand.kind {
+            HandKind::Side => Hand::Limb(&self.limbs[hand.index]),
+            HandKind::Lobe => Hand::Lobe {
                 side: sign(side),
-                bone,
-            });
-        }
-        self.of_kind(LimbKind::Ear)
-            .find(|l| l.side == side)
-            .map(Hand::Ear)
+                bone: hand.bone,
+            },
+            HandKind::Ear => Hand::Ear(&self.limbs[hand.index]),
+        })
     }
 
     /// The bones and turns, in degrees, a turn `v` of a limb at its root

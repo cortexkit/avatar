@@ -17,18 +17,13 @@
 use avatar_svg::wild::layout::{Limb, Side};
 use avatar_svg::wild::{math, Layout, GENOME_LEN};
 
-use super::body::{front_z, Shape, Tube};
+use super::body::Tube;
 use super::depth::Depth;
-use super::edges::Edges;
-use super::motion::{motion, Rig, RigLimb, RigLobe, TrunkBones};
-use super::scale::smoothstep;
+use super::motion::{hand_candidates, motion, Rig, RigLimb, RigLobe, TrunkBones, HANDS};
 use super::{materials, textures, Lobe, WildError, WildExtension, WildLimb, AXIS};
+use crate::inflated::{self, faceless_face, front_z, smoothstep, tag_textured_front, Edges};
 use crate::mesh::Mesh;
-use crate::model::{Anchor, Bone, BuildOptions, Model, Part, Skin, FACE};
-
-/// The extra height of `headTop` above the highest rest point, in model
-/// units, as for the small robots.
-pub const HEAD_TOP_CLEARANCE: f64 = 0.06;
+use crate::model::{Bone, BuildOptions, Model, Part, Skin, FACE};
 
 /// The planted band's share of the rest height.
 const PLANT: f64 = 0.16;
@@ -357,7 +352,7 @@ pub(super) fn build(
     let weights = Weights::new(layout, &infos, &lobes, &h, trunk);
     let mut parts = Vec::new();
     let mut body_mesh = leaned(&shape.body.mesh, lean, cut);
-    tag_face(&mut body_mesh, layout);
+    tag_textured_front(&mut body_mesh, layout.face_canvas().map(|c| c.bounds()));
     let influences: Vec<Vec<(usize, f64)>> = shape
         .body
         .mesh
@@ -402,16 +397,53 @@ pub(super) fn build(
         .flat_map(|p| p.mesh.positions.iter())
         .map(|p| p[1])
         .fold(f64::NEG_INFINITY, f64::max);
-    let anchors = anchors(
-        layout,
-        &shape,
+    let tube_z = |info: &Info, p: [f64; 2]| {
+        shape
+            .tubes
+            .iter()
+            .find(|t| t.limb == info.index)
+            .map_or(0.0, |t| t.z_at(p))
+    };
+    // The limbs with bones and the lobe arms as the motion and the hand
+    // anchors use them, each tip at rest in model space.
+    let rig_limbs: Vec<RigLimb> = infos
+        .iter()
+        .filter_map(|i| {
+            let tip = i.point_at(1.0);
+            Some(RigLimb {
+                side: i.limb.side,
+                kind: i.kind,
+                welded: i.limb.welded,
+                bones: i.bones?,
+                tip: point(tip, tube_z(i, tip)),
+            })
+        })
+        .collect();
+    let rig_lobes: Vec<RigLobe> = lobes
+        .iter()
+        .map(|l| RigLobe {
+            side: l.side,
+            bone: l.bone,
+            tip: point(l.tip, 0.0),
+        })
+        .collect();
+    // The face anchor lies at the face box's centre on the body's front,
+    // or for a faceless creature at the body vertex nearest the axis with
+    // the largest rest z.
+    let face = layout
+        .face_box()
+        .and_then(|b| {
+            let p = [AXIS, 0.5 * (b.top + b.bottom)];
+            front_z(&shape.body.mesh, p).map(|z| point(p, z))
+        })
+        .unwrap_or_else(|| faceless_face(&parts[0].mesh));
+    let anchors = inflated::anchors(
         &bones,
-        trunk,
-        &infos,
-        &lobes,
+        head,
         top_model,
-        &point,
-        &parts[0].mesh,
+        face,
+        &HANDS,
+        &hand_candidates(&rig_limbs, &rig_lobes),
     );
     let textures = textures::build(layout, 0, options);
     let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
@@ -421,13 +453,6 @@ pub(super) fn build(
             hi[k] = hi[k].max(p[k]);
         }
     }
-    let tube_z = |info: &Info, p: [f64; 2]| {
-        shape
-            .tubes
-            .iter()
-            .find(|t| t.limb == info.index)
-            .map_or(0.0, |t| t.z_at(p))
-    };
     let rig = Rig {
         genome,
         parts: &parts,
@@ -441,27 +466,8 @@ pub(super) fn build(
             chest,
             head,
         },
-        limbs: infos
-            .iter()
-            .filter_map(|i| {
-                let tip = i.point_at(1.0);
-                Some(RigLimb {
-                    side: i.limb.side,
-                    kind: i.kind,
-                    welded: i.limb.welded,
-                    bones: i.bones?,
-                    tip: point(tip, tube_z(i, tip)),
-                })
-            })
-            .collect(),
-        lobes: lobes
-            .iter()
-            .map(|l| RigLobe {
-                side: l.side,
-                bone: l.bone,
-                tip: point(l.tip, 0.0),
-            })
-            .collect(),
+        limbs: rig_limbs,
+        lobes: rig_lobes,
         face: layout.placement().is_some(),
         talks: layout.placement().is_some() && layout.talking_steps() > 0,
     };
@@ -849,133 +855,4 @@ fn leaned(mesh: &Mesh, lean: f64, cut: f64) -> Mesh {
         t.swap(1, 2);
     }
     out
-}
-
-/// Tags textured front only the triangles that face the front and whose
-/// projection overlaps the face canvas; none without a face.
-fn tag_face(mesh: &mut Mesh, layout: &Layout) {
-    let Some(canvas) = layout.face_canvas() else {
-        mesh.textured_front.fill(false);
-        return;
-    };
-    let b = canvas.bounds();
-    let square = [b.left, b.top, b.right, b.bottom];
-    for (t, corners) in mesh.triangles.iter().enumerate() {
-        let facing = crate::model::facing(mesh, t) == crate::model::Facing::Front;
-        let projected = corners.map(|i| mesh.projection[i as usize]);
-        mesh.textured_front[t] = facing && overlaps(projected, square);
-    }
-}
-
-/// Whether a triangle meets the box `[left, top, right, bottom]`, edges
-/// included.
-pub(super) fn overlaps(t: [[f64; 2]; 3], b: [f64; 4]) -> bool {
-    let (lo_x, hi_x) = (
-        t[0][0].min(t[1][0]).min(t[2][0]),
-        t[0][0].max(t[1][0]).max(t[2][0]),
-    );
-    let (lo_y, hi_y) = (
-        t[0][1].min(t[1][1]).min(t[2][1]),
-        t[0][1].max(t[1][1]).max(t[2][1]),
-    );
-    if hi_x < b[0] || lo_x > b[2] || hi_y < b[1] || lo_y > b[3] {
-        return false;
-    }
-    let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
-    let area =
-        (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]);
-    for k in 0..3 {
-        let (a, c) = (t[k], t[(k + 1) % 3]);
-        // Every corner strictly outside this edge separates them.
-        let outside = corners.iter().all(|q| {
-            let side = (c[0] - a[0]) * (q[1] - a[1]) - (c[1] - a[1]) * (q[0] - a[0]);
-            side * area < 0.0
-        });
-        if outside {
-            return false;
-        }
-    }
-    true
-}
-
-/// The anchors: `ground` at the contact point; `headTop` above the highest
-/// rest point plus [`HEAD_TOP_CLEARANCE`]; `face` at the face box's centre
-/// on the body's front, or for a faceless creature at the body vertex
-/// nearest the axis with the largest rest z; and `hand.L`, `hand.R` at the
-/// tip of each side's reaction hand: a side limb, else a lobe arm, else an
-/// ear, absent with none.
-#[allow(clippy::too_many_arguments)]
-fn anchors(
-    layout: &Layout,
-    shape: &Shape,
-    bones: &[Bone],
-    trunk: Trunk,
-    infos: &[Info],
-    lobes: &[LobeArm],
-    top: f64,
-    point: &dyn Fn([f64; 2], f64) -> [f64; 3],
-    body: &Mesh,
-) -> Vec<Anchor> {
-    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]].map(|v| v + 0.0);
-    let head = bones[trunk.head].joint;
-    let mut out = vec![
-        Anchor::new("ground", None, [0.0; 3]),
-        Anchor::new(
-            "headTop",
-            Some(trunk.head),
-            sub([0.0, top + HEAD_TOP_CLEARANCE, 0.0], head),
-        ),
-    ];
-    let face = layout
-        .face_box()
-        .and_then(|b| {
-            let p = [AXIS, 0.5 * (b.top + b.bottom)];
-            front_z(&shape.body.mesh, p).map(|z| point(p, z))
-        })
-        .unwrap_or_else(|| faceless_face(body));
-    out.push(Anchor::new("face", Some(trunk.head), sub(face, head)));
-    for (side, name) in [(Side::Left, "hand.L"), (Side::Right, "hand.R")] {
-        let limb_hand = |kind: LimbKind| {
-            infos
-                .iter()
-                .find(|i| i.kind == kind && i.limb.side == side && i.bones.is_some())
-        };
-        let tube_z = |info: &Info, p: [f64; 2]| {
-            shape
-                .tubes
-                .iter()
-                .find(|t| t.limb == info.index)
-                .map_or(0.0, |t| t.z_at(p))
-        };
-        let hand = if let Some(info) = limb_hand(LimbKind::Side) {
-            let tip = info.point_at(1.0);
-            Some((info.bones.map(|b| b[2]), point(tip, tube_z(info, tip))))
-        } else if let Some(lobe) = lobes.iter().find(|l| l.side == side) {
-            Some((Some(lobe.bone), point(lobe.tip, 0.0)))
-        } else {
-            limb_hand(LimbKind::Ear).map(|info| {
-                let tip = info.point_at(1.0);
-                (info.bones.map(|b| b[2]), point(tip, tube_z(info, tip)))
-            })
-        };
-        if let Some((Some(bone), tip)) = hand {
-            out.push(Anchor::new(name, Some(bone), sub(tip, bones[bone].joint)));
-        }
-    }
-    out
-}
-
-/// A faceless creature's face point: of the body's vertices with the
-/// smallest distance to the axis, the one with the largest rest z, ties
-/// going to the lower index.
-fn faceless_face(body: &Mesh) -> [f64; 3] {
-    let mut best = 0;
-    for (i, p) in body.positions.iter().enumerate() {
-        let q = body.positions[best];
-        let (d, e) = (p[0].abs(), q[0].abs());
-        if d < e || (d == e && p[2] > q[2]) {
-            best = i;
-        }
-    }
-    body.positions[best]
 }
