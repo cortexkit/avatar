@@ -161,6 +161,38 @@ public func identityColourViaCore(
     return Rgb(r: r, g: g, b: b)
 }
 
+/// The colour an app draws behind a stored avatar, computed by the bundled
+/// Rust core from its genome without drawing it: a light tint whose hue
+/// follows the avatar's identity colour, as `identityColourViaCore` gives it,
+/// turned as genome bytes 16,000 and 16,001 pick.
+/// Only the types `avatarTypes()` lists have a background. "creature.classic"
+/// has none: it throws `CoreRenderError.unsupportedType` at every version and
+/// byte count, although `identityColourViaCore` accepts it, and an app draws
+/// no background for it, as for any type it cannot draw. For every other
+/// type the core checks the type, version and byte count as
+/// `identityColourViaCore` does, and refuses a row with the same errors. Each
+/// call owns its inputs and result; no shared state or main thread is used.
+public func backgroundColourViaCore(
+    genomeBytes: [UInt8],
+    type: String,
+    version: UInt32
+) throws -> Rgb {
+    // C strings cannot represent embedded NULs. Reject rather than silently
+    // truncating a stored type into a supported value.
+    guard !type.utf8.contains(0) else { throw CoreRenderError.unsupportedType }
+    var r: UInt8 = 0
+    var g: UInt8 = 0
+    var b: UInt8 = 0
+    let status = genomeBytes.withUnsafeBufferPointer { bytes in
+        type.withCString { typeCString in
+            avatar_background_colour(
+                bytes.baseAddress, bytes.count, typeCString, version, &r, &g, &b)
+        }
+    }
+    try checkCoreStatus(status)
+    return Rgb(r: r, g: g, b: b)
+}
+
 /// A creature type a person can pick for an avatar, as `avatarTypes()` lists
 /// it.
 public struct AvatarTypeInfo: Equatable, Hashable, Sendable {
