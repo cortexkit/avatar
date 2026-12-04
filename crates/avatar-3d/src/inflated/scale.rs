@@ -7,8 +7,9 @@
 //! The body's height field makes a strip deeper, for its width, than a
 //! round body of the same depth setting, so a welded part comes out deeper
 //! front to back than it is wide: up to about twice as deep over the Wild
-//! corpus (`vectors/wild/corpus.tsv`) and probe genomes 0 to 63, on which
-//! the constants here were chosen.
+//! corpus (`vectors/wild/corpus.tsv`) and the 64 seeded test genomes
+//! `avatar_svg::wild::probe_genome(0..64)`, on which the constants here
+//! were chosen.
 //! For each welded part ([`super::Welded`]) whose spine leaves the trunk, the
 //! scale takes the smallest factor that brings the field's depth front to
 //! back down to [`TARGET`] times the part's full width at the spine points
