@@ -170,10 +170,12 @@ pub fn area(mesh: &Mesh, t: usize) -> f64 {
     0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()
 }
 
-/// A closed mesh, with its triangles bucketed by their extent across x
+/// A closed set of a mesh's triangles, bucketed by their extent across x
 /// and y so that a point asks only about those nearby.
 pub struct Solid<'a> {
     mesh: &'a Mesh,
+    /// The triangles that make up the solid.
+    triangles: Vec<usize>,
     x0: f64,
     y0: f64,
     step: f64,
@@ -183,17 +185,22 @@ pub struct Solid<'a> {
 }
 
 impl<'a> Solid<'a> {
-    pub fn new(mesh: &'a Mesh) -> Self {
+    /// The solid that triangles `triangles` of `mesh` make up.
+    pub fn of(mesh: &'a Mesh, triangles: Vec<usize>) -> Self {
         let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-        for p in &mesh.positions {
-            lo = [lo[0].min(p[0]), lo[1].min(p[1])];
-            hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+        for &t in &triangles {
+            for v in mesh.triangles[t] {
+                let p = mesh.positions[v as usize];
+                lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+                hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+            }
         }
         let step = ((hi[0] - lo[0]).max(hi[1] - lo[1]) / 32.0).max(1e-9);
         let nx = ((hi[0] - lo[0]) / step) as usize + 1;
         let ny = ((hi[1] - lo[1]) / step) as usize + 1;
         let mut buckets = vec![Vec::new(); nx * ny];
-        for (t, tri) in mesh.triangles.iter().enumerate() {
+        for &t in &triangles {
+            let tri = mesh.triangles[t];
             let ps = tri.map(|i| mesh.positions[i as usize]);
             let cell = |v: f64, o: f64, n: usize| (((v - o) / step) as usize).min(n - 1);
             let (ax, bx) = (
@@ -212,6 +219,7 @@ impl<'a> Solid<'a> {
         }
         Self {
             mesh,
+            triangles,
             x0: lo[0],
             y0: lo[1],
             step,
@@ -249,13 +257,12 @@ impl<'a> Solid<'a> {
         crossings % 2 == 1
     }
 
-    /// The distance from `p` to the mesh's surface, over every triangle.
+    /// The distance from `p` to the solid's surface, over every triangle.
     pub fn distance(&self, p: [f64; 3]) -> f64 {
-        self.mesh
-            .triangles
+        self.triangles
             .iter()
-            .map(|t| {
-                let [a, b, c] = t.map(|v| self.mesh.positions[v as usize]);
+            .map(|&t| {
+                let [a, b, c] = self.mesh.triangles[t].map(|v| self.mesh.positions[v as usize]);
                 distance_to_triangle(p, a, b, c)
             })
             .fold(f64::INFINITY, f64::min)
@@ -347,4 +354,44 @@ pub fn median(mut values: Vec<f64>) -> f64 {
     } else {
         0.5 * (values[n / 2 - 1] + values[n / 2])
     }
+}
+
+/// The pieces of `mesh`: its triangles split into the sets that share
+/// corners, with vertices welded by exact position, largest first and
+/// otherwise by their first triangle.
+pub fn pieces(mesh: &Mesh) -> Vec<Vec<usize>> {
+    use std::collections::HashMap;
+    let mut welded: HashMap<[u64; 3], usize> = HashMap::new();
+    let id: Vec<usize> = mesh
+        .positions
+        .iter()
+        .map(|p| {
+            let key = p.map(|v| (v + 0.0).to_bits());
+            let next = welded.len();
+            *welded.entry(key).or_insert(next)
+        })
+        .collect();
+    let mut parent: Vec<usize> = (0..welded.len()).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    for tri in &mesh.triangles {
+        let [a, b, c] = tri.map(|v| root(&mut parent, id[v as usize]));
+        parent[b] = a;
+        let c = root(&mut parent, c);
+        let a = root(&mut parent, a);
+        parent[c] = a;
+    }
+    let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (t, tri) in mesh.triangles.iter().enumerate() {
+        let r = root(&mut parent, id[tri[0] as usize]);
+        groups.entry(r).or_default().push(t);
+    }
+    let mut out: Vec<Vec<usize>> = groups.into_values().collect();
+    out.sort_by(|a, b| b.len().cmp(&a.len()).then(a[0].cmp(&b[0])));
+    out
 }

@@ -53,7 +53,11 @@
 //! the body by the part's draw order, each touching what it grows from
 //! ([`Built`], [`Piece`]). The whole creature leans forward or back by
 //! [`Depth::lean`], each point moving along z by the lean times its height
-//! above the cut.
+//! above the cut. Where the grid leaves small islands beyond a stretch of
+//! the outline or of a shape thinner than its cells, such as a tentacle's
+//! tapering tip, an island that touches neither what it belongs to nor
+//! the floor is set down on the floor directly under where it hangs,
+//! flattened into a bead, so nothing floats at rest.
 //!
 //! # Bones
 //!
@@ -102,6 +106,7 @@
 mod body;
 mod depth;
 mod ground;
+mod islands;
 mod materials;
 mod motion;
 mod rig;

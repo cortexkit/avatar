@@ -17,6 +17,7 @@ use avatar_wild_plus::Layout;
 
 use super::body::{self, Front};
 use super::depth::Depth;
+use super::islands;
 use super::materials::{finish, Materials};
 use super::motion::{motion, Rig};
 use super::shapes::{self, shape_points, Built, Context};
@@ -235,7 +236,18 @@ fn role_of(part: &AnatomyPart) -> Role {
 pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> {
     let outline = body::outline_polygon(layout);
     let cut = ground::ground_cut(layout, &outline);
-    let body = body::body(layout, outline, depth, cut)?;
+    let mut body = body::body(layout, outline, depth, cut)?;
+    // Islands the grid leaves beyond a thin stretch of the outline, such as
+    // a tentacle's tapering tip, are set down on the floor.
+    let body_islands = islands::islands(&body.solid.mesh);
+    for island in body_islands.iter().skip(1) {
+        let mesh = &body.solid.mesh;
+        if !islands::touches(mesh, island, mesh, &body_islands[0])
+            && !islands::on_floor(mesh, island, cut)
+        {
+            islands::set_down(&mut body.solid.mesh, island, cut, depth.lean);
+        }
+    }
     let mut top = body
         .solid
         .mesh
@@ -269,7 +281,7 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
     let mut front = Front::new(bounds);
     front.add(&body.solid.mesh);
     let back = body::back_of(&body.solid.mesh, bounds);
-    let parts = shapes::build(&Context {
+    let mut parts = shapes::build(&Context {
         layout,
         depth,
         body: &front,
@@ -277,12 +289,59 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
         cut,
         height,
     })?;
+    set_down_part_islands(
+        &mut parts,
+        &body.solid.mesh,
+        &body_islands[0],
+        cut,
+        depth.lean,
+    );
     Ok(Shape {
         cut,
         height,
         body,
         parts,
     })
+}
+
+/// Sets down on the floor ([`islands::set_down`]) every island of a
+/// part's shape that touches neither the body's largest island (`body`,
+/// triangles `body_tris`), nor the largest island of any shape of the same
+/// part, nor the floor at canvas y `cut`: the bits a grid leaves beyond a
+/// thin stretch of a shape, such as a tapering tail's tip.
+fn set_down_part_islands(
+    parts: &mut [Built],
+    body: &Mesh,
+    body_tris: &[usize],
+    cut: f64,
+    lean: f64,
+) {
+    for built in parts {
+        let found: Vec<Vec<Vec<usize>>> = built
+            .pieces
+            .iter()
+            .map(|p| islands::islands(&p.solid.mesh))
+            .collect();
+        let mut apart: Vec<(usize, usize)> = Vec::new();
+        for (k, piece) in built.pieces.iter().enumerate() {
+            let mesh = &piece.solid.mesh;
+            for (i, island) in found[k].iter().enumerate().skip(1) {
+                let joined = islands::touches(mesh, island, body, body_tris)
+                    || built.pieces.iter().zip(&found).any(|(other, sets)| {
+                        sets.first().is_some_and(|main| {
+                            islands::touches(mesh, island, &other.solid.mesh, main)
+                        })
+                    })
+                    || islands::on_floor(mesh, island, cut);
+                if !joined {
+                    apart.push((k, i));
+                }
+            }
+        }
+        for (k, i) in apart {
+            islands::set_down(&mut built.pieces[k].solid.mesh, &found[k][i], cut, lean);
+        }
+    }
 }
 
 /// The 2D drawing's height above the ground cut `cut` and its width, in
