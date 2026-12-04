@@ -604,7 +604,7 @@ const SCHEME_BIT_BYTE: usize = 16_002;
 /// Whether wild version 4, or a newer type's version 2, draws a genome in the
 /// TOG colours: bit 0 of [`SCHEME_BIT_BYTE`] is 1. When it is 0, those
 /// versions draw today's colours.
-pub(super) fn picks_tog_colours(genome: &[u8]) -> bool {
+pub(super) fn picks_tog(genome: &[u8]) -> bool {
     genome[SCHEME_BIT_BYTE] & 1 == 1
 }
 

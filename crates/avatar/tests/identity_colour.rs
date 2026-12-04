@@ -238,7 +238,7 @@ fn every_type_on_the_wild_genome_gives_the_same_colour() {
 
 /// The genome with bit 0 of byte 16,002, the bit that picks the colours
 /// wild version 4 draws in, set to `bit`.
-fn with_scheme_bit(genome: &[u8], bit: u8) -> Vec<u8> {
+fn set_scheme_bit(genome: &[u8], bit: u8) -> Vec<u8> {
     let mut genome = genome.to_vec();
     genome[16_002] = (genome[16_002] & !1) | bit;
     genome
@@ -248,7 +248,7 @@ fn with_scheme_bit(genome: &[u8], bit: u8) -> Vec<u8> {
 fn wild_version_4_gives_the_colour_it_fills_the_body_with() {
     for (name, genome) in wild_genomes() {
         for bit in [0, 1] {
-            let genome = with_scheme_bit(&genome, bit);
+            let genome = set_scheme_bit(&genome, bit);
             let label = format!("{name} with bit 0 of byte 16,002 at {bit}");
             let tree = render_tree_for_bytes(&genome, WILD, 4, Mood::Neutral)
                 .unwrap_or_else(|error| panic!("{label}: {error}"));
@@ -265,8 +265,8 @@ fn wild_version_4_gives_the_colour_it_fills_the_body_with() {
 fn wild_version_4_gives_todays_colour_for_bit_0_and_the_tog_body_for_bit_1() {
     let mut tog_differs = false;
     for (name, genome) in wild_genomes() {
-        let today = with_scheme_bit(&genome, 0);
-        let tog = with_scheme_bit(&genome, 1);
+        let today = set_scheme_bit(&genome, 0);
+        let tog = set_scheme_bit(&genome, 1);
         let version_3 = identity_colour(&today, WILD, 3).expect("wild version 3 is known");
         // Version 3 reads none of byte 16,002, so the bit leaves its colour
         // alone.
@@ -287,7 +287,7 @@ fn wild_version_4_gives_todays_colour_for_bit_0_and_the_tog_body_for_bit_1() {
 fn wild_version_4_reads_no_other_bit_of_bytes_16000_to_16002() {
     for (name, genome) in wild_genomes() {
         for bit in [0, 1] {
-            let genome = with_scheme_bit(&genome, bit);
+            let genome = set_scheme_bit(&genome, bit);
             let mut changed = genome.clone();
             changed[16_000] ^= 0xff;
             changed[16_001] ^= 0xff;
@@ -309,7 +309,7 @@ fn wild_plus_version_2_gives_wild_version_4s_colour() {
     let mut tog_differs = false;
     for (name, genome) in wild_genomes() {
         for bit in [0, 1] {
-            let genome = with_scheme_bit(&genome, bit);
+            let genome = set_scheme_bit(&genome, bit);
             let label = format!("{name} with bit 0 of byte 16,002 at {bit}");
             let colour = identity_colour(&genome, WILD, 4).expect("wild version 4 is known");
             assert_eq!(
@@ -348,7 +348,7 @@ fn sprouts_version_2_gives_wild_version_4s_colour() {
     let mut tog_differs = false;
     for (name, genome) in wild_genomes() {
         for bit in [0, 1] {
-            let genome = with_scheme_bit(&genome, bit);
+            let genome = set_scheme_bit(&genome, bit);
             let label = format!("{name} with bit 0 of byte 16,002 at {bit}");
             let colour = identity_colour(&genome, WILD, 4).expect("wild version 4 is known");
             assert_eq!(identity_colour(&genome, SPROUTS, 2), Ok(colour), "{label}");
@@ -379,7 +379,7 @@ fn pixel_critters_version_2_gives_wild_version_4s_colour() {
     let mut tog_differs = false;
     for (name, genome) in wild_genomes() {
         for bit in [0, 1] {
-            let genome = with_scheme_bit(&genome, bit);
+            let genome = set_scheme_bit(&genome, bit);
             let label = format!("{name} with bit 0 of byte 16,002 at {bit}");
             let colour = identity_colour(&genome, WILD, 4).expect("wild version 4 is known");
             assert_eq!(
@@ -419,7 +419,7 @@ fn knitted_toys_version_2_gives_wild_version_4s_colour() {
     let mut tog_differs = false;
     for (name, genome) in wild_genomes() {
         for bit in [0, 1] {
-            let genome = with_scheme_bit(&genome, bit);
+            let genome = set_scheme_bit(&genome, bit);
             let label = format!("{name} with bit 0 of byte 16,002 at {bit}");
             let colour = identity_colour(&genome, WILD, 4).expect("wild version 4 is known");
             assert_eq!(
@@ -458,7 +458,7 @@ fn small_robots_version_2_gives_wild_version_4s_colour() {
     let mut tog_differs = false;
     for (name, genome) in wild_genomes() {
         for bit in [0, 1] {
-            let genome = with_scheme_bit(&genome, bit);
+            let genome = set_scheme_bit(&genome, bit);
             let label = format!("{name} with bit 0 of byte 16,002 at {bit}");
             let colour = identity_colour(&genome, WILD, 4).expect("wild version 4 is known");
             assert_eq!(
@@ -497,7 +497,7 @@ fn drawn_heads_version_2_gives_wild_version_4s_colour() {
     let mut tog_differs = false;
     for (name, genome) in wild_genomes() {
         for bit in [0, 1] {
-            let genome = with_scheme_bit(&genome, bit);
+            let genome = set_scheme_bit(&genome, bit);
             let label = format!("{name} with bit 0 of byte 16,002 at {bit}");
             let colour = identity_colour(&genome, WILD, 4).expect("wild version 4 is known");
             assert_eq!(

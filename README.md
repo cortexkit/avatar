@@ -89,9 +89,9 @@ Each keeps a short library name, which is what code imports.
 
 | Package | Import as | What it is for |
 | --- | --- | --- |
-| `cortexkit-avatar` | `avatar` | Renders a stored avatar: dispatch by type and version, finished images (`render_image`), plus the tree types and serializers re-exported. The one crate a Rust host depends on. |
+| `cortexkit-avatar` | `avatar` | Renders a stored avatar: dispatch by type and version, finished images (`render_image`), the avatar's identity and background colours (`identity_colour`, `background_colour`), plus the tree types and serializers re-exported. The one crate a Rust host depends on. |
 | `cortexkit-avatar-svg` | `avatar_svg` | The classic and wild generators, the render tree, the canonical tree JSON and the SVG serializers. |
-| `cortexkit-avatar-<stem>`, one for each of `wild-plus`, `sprouts`, `pixel-critters`, `knitted-toys`, `small-robots` and `drawn-heads` | `avatar_<stem>`, with `_` for `-` | The generator of the type `creature.<stem>`: `render_tree` draws a genome in a mood, `decode` reads its traits. |
+| `cortexkit-avatar-<stem>`, one for each of `wild-plus`, `sprouts`, `pixel-critters`, `knitted-toys`, `small-robots` and `drawn-heads` | `avatar_<stem>`, with `_` for `-` | The generator of the type `creature.<stem>`: `render_tree` draws a genome in a mood at version 1 and `render_tree_v2` at version 2, `decode` reads its traits. |
 | `cortexkit-avatar-raster` | `avatar_raster` | Rasterizes a render tree, or a tree's SVG, to RGBA pixels; `avatar::render_image` draws through it. |
 | `cortexkit-avatar-genome` | `avatar_genome` | The classic 1 KiB genome and its decoder, the palette table, and genomes derived from an identifier at any length. |
 | `cortexkit-avatar-phenotype` | `avatar_phenotype` | The typed fixed-point units and the `Phenotype` struct a classic genome decodes to, with its canonical JSON. |
@@ -320,20 +320,56 @@ const svg = serializeTree(tree); // the same bytes as Rust's serialize_tree
 
 | Type | Genome | Versions | Notes |
 | --- | --- | --- | --- |
-| `creature.classic` | 1,024 bytes | 2 | The TOG-derived creature. Integer and fixed-point arithmetic throughout. |
-| `creature.wild` | 16,384 bytes | 1, 2, 3 | The current design. Version 2 fixes mood lids and squints that version 1 draws beside eyes the creature's eye aspect has narrowed. Version 3 makes every body exactly mirror-symmetric and puts the face on the centre line, where versions 1 and 2 can draw a body lopsided with its face on one lobe. New avatars are written at version 3; versions 1 and 2 still draw every record that stores them. |
-| `creature.wild-plus` | 16,384 bytes | 1 | The wild body as the head, with more masses, limbs, a crest, a tail, a coat and a hide pattern (`crates/avatar-wild-plus`). |
-| `creature.sprouts` | 16,384 bytes | 1 | Small plant creatures: a plant-organ body with a face, shoots grown from rules the genome writes, and roots (`crates/avatar-sprouts`). |
-| `creature.pixel-critters` | 16,384 bytes | 1 | Pixel-art creatures on a 24 by 24 grid (`crates/avatar-pixel-critters`). |
-| `creature.knitted-toys` | 16,384 bytes | 1 | Crocheted plush toys; less stitch detail at small sizes (`crates/avatar-knitted-toys`). |
-| `creature.small-robots` | 16,384 bytes | 1 | Little machines with a hull, running gear, arms and tools; less detail at small sizes (`crates/avatar-small-robots`). |
-| `creature.drawn-heads` | 16,384 bytes | 1 | Flat, front-facing heads drawn in ink; less detail at small sizes (`crates/avatar-drawn-heads`). |
+| `creature.classic` | 1,024 bytes | 2 | The TOG-derived creature. Integer and fixed-point arithmetic throughout. It has no background colour. |
+| `creature.wild` | 16,384 bytes | 1, 2, 3, 4 | The current design. Version 2 fixes mood lids and squints that version 1 draws beside eyes the creature's eye aspect has narrowed. Version 3 makes every body exactly mirror-symmetric and puts the face on the centre line, where versions 1 and 2 can draw a body lopsided with its face on one lobe. Version 4 draws what version 3 draws, in the colours bit 0 of genome byte 16,002 picks (see below). New avatars are written at version 3; versions 1, 2 and 4 still draw every record that stores them. |
+| `creature.wild-plus` | 16,384 bytes | 1, 2 | The wild body as the head, with more masses, limbs, a crest, a tail, a coat and a hide pattern (`crates/avatar-wild-plus`). |
+| `creature.sprouts` | 16,384 bytes | 1, 2 | Small plant creatures: a plant-organ body with a face, shoots grown from rules the genome writes, and roots (`crates/avatar-sprouts`). |
+| `creature.pixel-critters` | 16,384 bytes | 1, 2 | Pixel-art creatures on a 24 by 24 grid (`crates/avatar-pixel-critters`). |
+| `creature.knitted-toys` | 16,384 bytes | 1, 2 | Crocheted plush toys; less stitch detail at small sizes (`crates/avatar-knitted-toys`). |
+| `creature.small-robots` | 16,384 bytes | 1, 2 | Little machines with a hull, running gear, arms and tools; less detail at small sizes (`crates/avatar-small-robots`). |
+| `creature.drawn-heads` | 16,384 bytes | 1, 2 | Flat, front-facing heads drawn in ink; less detail at small sizes (`crates/avatar-drawn-heads`). |
 
 The six newer types read the same stored genome as `creature.wild` and
 base their body colour on wild's, so only the type field selects the look.
 They are delivered as finished images (`avatar::render_image`, the C
 boundary's `avatar_render_image`, AvatarKit's `renderImageViaCore`), drawn
-at the size the image is shown at.
+at the size the image is shown at. New avatars of these types are written
+at version 1.
+
+Wild version 4 and version 2 of each newer type change only the colours.
+Each draws exactly what the type's previous version draws (wild's version
+3, the newer type's version 1), in the colours bit 0 of genome byte 16,002
+picks. When the bit is 0 they are today's colours, so the drawing is the
+previous version's byte for byte. When it is 1 they are the TOG colours:
+the body colour comes from the classic creature's curated palette table,
+and the other colours follow from it and the wild colour recipe nearest
+it; each type's crate README says how that type wears them. No other bit
+of bytes 16,000 to 16,002 changes any drawing, and no version of wild or
+of the six newer types draws a background.
+
+Two calls give an avatar's colours without drawing it, and check the type,
+version and genome length as `render_tree_for_bytes` does:
+
+- **`avatar::identity_colour`** gives the colour that identifies the
+  avatar, for tinting what belongs to it. For wild and the six newer types
+  it is wild's body colour for the genome, the same for every type within
+  one colour generation: wild 1 to 3 with the newer types at 1, and wild 4
+  with the newer types at 2. The two generations agree when bit 0 of byte
+  16,002 is 0. Classic gives its body's base colour.
+- **`avatar::background_colour`** gives the colour an app draws behind the
+  avatar: a light tint whose hue is the identity colour's own, the opposite
+  one, or a matching one, as genome bytes 16,000 and 16,001 pick
+  (`avatar_svg::wild::palette::background` has the rule). Only the types
+  `avatar::types()` lists have one. **Classic has no background:**
+  `background_colour` refuses `creature.classic` at every version as
+  `DispatchError::UnsupportedType`, and an app draws no background colour
+  behind it. Classic's own tree still fills its canvas with its palette's
+  background, as it always has.
+
+The C boundary's `avatar_identity_colour` and `avatar_background_colour`
+return the same colours (`crates/avatar-ffi/README.md`).
+`vectors/background-colour/pairs.json` lists both colours for every corpus
+genome at every listed type and version.
 
 The dispatch arms in `crates/avatar/src/dispatch.rs` are the
 authority. A record renders at the version it stores, never at the
@@ -395,7 +431,7 @@ How it is checked:
   boundaries: genome to classic phenotype (`dna/`, `phenotype/`), classic
   phenotype to SVG (`svg/`), tree to canonical JSON (`tree/`) and tree to
   SVG (`tree-svg/`), plus the wild reference genomes in `vectors/wild/`,
-  each newer type's 18 trees in `vectors/<stem>/`, and 139 golden images
+  each newer type's 42 trees in `vectors/<stem>/`, and 223 golden images
   in `vectors/image/`. Rust renders every vector and compares bytes, and
   compares every golden image under the rule above. Swift decodes every
   tree and re-encodes it to identical bytes, and its embedded-core tests
@@ -408,8 +444,8 @@ How it is checked:
 - **Across platforms**: `scripts/wild-cross-platform.sh` runs natively on
   macOS arm64 and in Linux arm64 and x86_64 containers (it needs Docker,
   so it runs by hand). It has two modes:
-  - With no argument it mints every type's corpus trees, wild's 33 and
-    each newer type's 18, and compares them byte for byte, one type at a
+  - With no argument it mints every type's corpus trees, wild's 57 and
+    each newer type's 42, and compares them byte for byte, one type at a
     time: each platform with macOS, and macOS with the committed trees.
   - `scripts/wild-cross-platform.sh image` draws every golden image in
     `vectors/image/` with `render_image` and compares it with its golden.

@@ -16,7 +16,7 @@ use avatar::{
 };
 use serde::Serialize;
 
-use super::wild::{frozen_vectors, picks_tog_colours, read_genome, FLIP_SUFFIX};
+use super::wild::{frozen_vectors, picks_tog, read_genome, FLIP_SUFFIX};
 use super::*;
 
 const DIRECTORY: &str = "background-colour";
@@ -536,7 +536,7 @@ fn identity_colour_is_shared_within_each_scheme_generation() {
         let bytes = read_genome(&genome);
         let today = shared(&genome, &bytes, &TODAY_GENERATION);
         let scheme = shared(&genome, &bytes, &SCHEME_GENERATION);
-        if picks_tog_colours(&bytes) {
+        if picks_tog(&bytes) {
             if today.0 != scheme.0 {
                 tog_differs += 1;
             }

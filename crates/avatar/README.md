@@ -28,4 +28,8 @@ let svg: Vec<u8> = serialize_tree(&tree);
 
 An unknown type or version is a distinct error, so a host can draw nothing rather than a wrong creature. The same genome, type, version and mood always produce the same tree bytes on every platform.
 
+`types()` lists the creature types a person can pick, each with the version to write for a new avatar and every version this crate draws. Wild draws versions 1 to 4, and the six newer types versions 1 and 2. Wild version 4 and the newer types' version 2 draw exactly what wild version 3 and the newer types' version 1 draw, in the colours bit 0 of genome byte 16,002 picks: today's colours when it is 0, so the drawing is unchanged, or the TOG colours when it is 1, whose body colour comes from the classic creature's curated palette table. New avatars are still written at wild version 3 and the newer types' version 1.
+
+Two calls give an avatar's colours without drawing it, checking the row as `render_tree_for_bytes` does. `identity_colour` gives the colour that identifies the avatar, for tinting what belongs to it. `background_colour` gives the colour an app draws behind it: a light tint whose hue is the identity colour's own, the opposite one or a matching one, as genome bytes 16,000 and 16,001 pick. Only the types `types()` lists have a background. Classic has no background: `background_colour` refuses `creature.classic` at every version as `DispatchError::UnsupportedType`, and an app draws no background colour for it.
+
 This crate is part of [avatar](https://github.com/cortexkit/avatar), which draws deterministic creatures from a stored genome. Licensed under MIT.

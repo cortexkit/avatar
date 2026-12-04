@@ -62,7 +62,7 @@ fn wild_genomes() -> Vec<(String, Vec<u8>)> {
 
 /// The genome with bit 0 of byte 16,002, the bit that picks the colours of
 /// wild version 4 and the six newer types at version 2, set to `bit`.
-fn with_scheme_bit(genome: &[u8], bit: u8) -> Vec<u8> {
+fn set_scheme_bit(genome: &[u8], bit: u8) -> Vec<u8> {
     let mut genome = genome.to_vec();
     genome[16_002] = (genome[16_002] & !1) | bit;
     genome
@@ -98,7 +98,7 @@ fn background_is_the_rule_applied_to_the_identity_colour_and_bytes_16000_and_160
     let mut scheme_changes_background = false;
     for (name, genome) in wild_genomes() {
         for bit in [0, 1] {
-            let genome = with_scheme_bit(&genome, bit);
+            let genome = set_scheme_bit(&genome, bit);
             for (b16000, b16001) in BACKGROUND_BYTES {
                 let mut genome = genome.clone();
                 genome[16_000] = b16000;
@@ -142,7 +142,7 @@ fn background_bytes_leave_every_drawing_and_identity_colour_unchanged() {
     let mut background_changes = false;
     for (name, genome) in wild_genomes() {
         for bit in [0, 1] {
-            let genome = with_scheme_bit(&genome, bit);
+            let genome = set_scheme_bit(&genome, bit);
             let mut byte_16000 = genome.clone();
             byte_16000[16_000] ^= 0xff;
             let mut byte_16001 = genome.clone();

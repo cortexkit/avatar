@@ -23,9 +23,7 @@ use avatar::{
 use avatar_raster::rasterize_tree;
 use serde::Serialize;
 
-use super::wild::{
-    frozen_vectors, genome_path, parse_corpus, picks_tog_colours, read_genome, WildVector,
-};
+use super::wild::{frozen_vectors, genome_path, parse_corpus, picks_tog, read_genome, WildVector};
 use super::*;
 
 const IMAGE_DIRECTORY: &str = "image";
@@ -351,7 +349,7 @@ fn matrix() -> Vec<Cell> {
     // tree at version 4, so it needs no image of its own.
     let version_4 = corpus
         .iter()
-        .filter(|row| row.version == 4 && picks_tog_colours(&read_genome(&row.project_id)))
+        .filter(|row| row.version == 4 && picks_tog(&read_genome(&row.project_id)))
         .collect::<Vec<_>>();
     assert_eq!(
         version_4.len(),
@@ -372,7 +370,7 @@ fn matrix() -> Vec<Cell> {
     for avatar_type in NEWER_TYPES_AT_VERSION_2 {
         let rows = newer_type_corpus(avatar_type)
             .into_iter()
-            .filter(|row| row.version == 2 && picks_tog_colours(&read_genome(&row.project_id)))
+            .filter(|row| row.version == 2 && picks_tog(&read_genome(&row.project_id)))
             .collect::<Vec<_>>();
         assert_eq!(
             rows.len(),

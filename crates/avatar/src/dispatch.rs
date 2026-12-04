@@ -645,11 +645,10 @@ fn wild_body_colour(bytes: &[u8; WILD_GENOME_BYTES]) -> Rgb {
 /// The colour wild fills its body silhouette with when it draws the genome
 /// in `scheme`, as version 4 does; the six newer types at version 2 return
 /// the same colour. It decodes through [`wild::decode_genome_in`], which
-/// takes the scheme as an argument, rather than through
-/// [`wild::decode_genome`], which the colour-scheme preview's per-thread
-/// setting can reach. The colours are chosen exactly as wild's generator
-/// chooses them for the body primitive's fill: the TOG colours when the
-/// genome was decoded in them, else the recipe's.
+/// takes the scheme as an argument, because [`wild::decode_genome`] always
+/// decodes in today's colours. The colours are chosen exactly as wild's
+/// generator chooses them for the body primitive's fill: the TOG colours
+/// when the genome was decoded in them, else the recipe's.
 fn body_colour_in(bytes: &[u8; WILD_GENOME_BYTES], scheme: wild::Scheme) -> Rgb {
     let creature = wild::decode_genome_in(bytes, scheme);
     let colours = match &creature.tog {
