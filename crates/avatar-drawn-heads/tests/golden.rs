@@ -1,12 +1,16 @@
 //! The committed golden corpus of `creature.drawn-heads` in
 //! `vectors/drawn-heads/`.
 //!
-//! `corpus.tsv` lists the genomes and moods: twelve wild genomes in neutral
-//! and all seven moods of the first, read from `vectors/wild/<id>.hex`. For
-//! each tree the directory holds its canonical JSON (`tree/`) and its generic
-//! SVG (`tree-svg/`), and `manifest.json` pins each file's size and BLAKE3
-//! hash. This test checks that the directory holds exactly those files and
-//! that each equals what the generator draws today.
+//! `corpus.tsv` lists the genomes, moods and versions of the 42 trees, each
+//! genome read from the committed `vectors/wild/<id>.hex`. Version 1 draws
+//! twelve wild genomes in neutral and all seven moods of the first; version
+//! 2 draws, in neutral, each of those twelve genomes followed by its derived
+//! genome `<id>-flip`. A version 1 tree is named `<id>__<mood>`, and a later
+//! version adds the version, as in `<id>__v2__<mood>`. For each tree the
+//! directory holds its canonical JSON (`tree/`) and its generic SVG
+//! (`tree-svg/`), and `manifest.json` pins each file's size and BLAKE3 hash.
+//! This test checks that the directory holds exactly those files and that
+//! each equals what the generator draws today.
 //!
 //! To mint after an intended change, run with `UPDATE_GOLDEN=1`; the files
 //! are rewritten and then checked.
@@ -15,8 +19,10 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use avatar_drawn_heads::{mood_name, render_tree, CREATURE_TYPE, GENOME_LEN, MOODS};
-use avatar_svg::{serialize_tree, serialize_tree_json, Mood};
+use avatar_drawn_heads::{
+    mood_name, render_tree, render_tree_v2, CREATURE_TYPE, GENOME_LEN, MOODS,
+};
+use avatar_svg::{serialize_tree, serialize_tree_json, Mood, RenderTree};
 
 fn vectors() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors")
@@ -33,6 +39,30 @@ struct Row {
     version: u32,
 }
 
+impl Row {
+    /// Version 1 trees keep the names they shipped with. Later versions add
+    /// a version infix, as wild's trees do, so one genome's trees from two
+    /// versions can sit side by side.
+    fn tree_name(&self, mood: Mood) -> String {
+        match self.version {
+            1 => format!("{}__{}", self.project_id, mood_name(mood)),
+            version => format!("{}__v{version}__{}", self.project_id, mood_name(mood)),
+        }
+    }
+
+    /// The tree this row's version draws for `genome` in `mood`, at full
+    /// detail.
+    fn render(&self, genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
+        match self.version {
+            1 => render_tree(genome, mood, None),
+            2 => render_tree_v2(genome, mood, None),
+            version => panic!("{CREATURE_TYPE} has no version {version}"),
+        }
+    }
+}
+
+/// The corpus rows: each genome at its row's version in the moods its row
+/// names.
 fn corpus() -> Vec<Row> {
     let text = fs::read_to_string(root().join("corpus.tsv")).expect("read corpus.tsv");
     text.lines()
@@ -53,7 +83,11 @@ fn corpus() -> Vec<Row> {
                             .unwrap_or_else(|| panic!("unknown mood {name:?}"))
                     })
                     .collect(),
-                version: version.parse().expect("corpus row version"),
+                version: match version {
+                    "1" => 1,
+                    "2" => 2,
+                    other => panic!("{CREATURE_TYPE} has versions 1 and 2, not {other:?}"),
+                },
             }
         })
         .collect()
@@ -71,24 +105,28 @@ fn genome(project_id: &str) -> [u8; GENOME_LEN] {
 }
 
 /// Every golden file the generator produces today, by path under the root.
+///
+/// The manifest is written by hand, so its bytes never depend on a JSON
+/// library's key order. Its top-level `version` is version 1, which draws
+/// every tree whose entry names no version; the entry of a tree drawn at a
+/// later version names that version right after the tree's name, so the
+/// version 1 entries keep the bytes they shipped with.
 fn expected_files() -> Vec<(String, Vec<u8>)> {
     let mut files = Vec::new();
     let mut entries = Vec::new();
     for row in corpus() {
-        // The corpus holds version 1 rows only.
-        assert_eq!(
-            row.version, 1,
-            "{} names a version other than 1",
-            row.project_id
-        );
         let bytes = genome(&row.project_id);
-        for mood in row.moods {
-            let name = format!("{}__{}", row.project_id, mood_name(mood));
-            let tree = render_tree(&bytes, mood, None);
+        for &mood in &row.moods {
+            let name = row.tree_name(mood);
+            let tree = row.render(&bytes, mood);
             let json = serialize_tree_json(&tree).into_bytes();
             let svg = serialize_tree(&tree);
+            let version = match row.version {
+                1 => String::new(),
+                version => format!(", \"version\": {version}"),
+            };
             entries.push(format!(
-                "    {{\"name\": \"{name}\", \"project_id\": \"{}\", \"mood\": \"{}\", \"tree_bytes\": {}, \"tree_blake3\": \"{}\", \"svg_bytes\": {}, \"svg_blake3\": \"{}\"}}",
+                "    {{\"name\": \"{name}\"{version}, \"project_id\": \"{}\", \"mood\": \"{}\", \"tree_bytes\": {}, \"tree_blake3\": \"{}\", \"svg_bytes\": {}, \"svg_blake3\": \"{}\"}}",
                 row.project_id,
                 mood_name(mood),
                 json.len(),
@@ -147,7 +185,12 @@ fn golden_corpus_matches_the_committed_vectors() {
             .iter()
             .filter_map(|(name, _)| name.strip_prefix(&format!("{dir}/")).map(str::to_owned))
             .collect();
-        assert_eq!(wanted.len(), 18, "the corpus draws 18 trees");
+        assert_eq!(
+            wanted.len(),
+            42,
+            "at version 1, twelve genomes in neutral plus six more moods of one; at version 2, \
+             the twelve genomes and the genome derived from each, in neutral"
+        );
         assert_eq!(
             names_in(&root.join(dir)),
             wanted,
@@ -159,6 +202,70 @@ fn golden_corpus_matches_the_committed_vectors() {
         assert!(
             committed == *bytes,
             "{name} differs from what the generator draws; mint with UPDATE_GOLDEN=1 only for an intended change"
+        );
+    }
+}
+
+/// The byte whose bit 0 picks the colours version 2 draws in.
+const SCHEME_BIT_BYTE: usize = 16_002;
+
+/// The version 2 rows draw, in neutral, each reference genome (a version 1
+/// row of `vectors/wild/corpus.tsv`) followed by its derived genome
+/// `<id>-flip`, which differs from it only in bit 0 of byte 16,002. The
+/// version 1 rows draw the reference genomes only.
+#[test]
+fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
+    let wild = fs::read_to_string(vectors().join("wild").join("corpus.tsv"))
+        .expect("read the wild corpus.tsv");
+    let references: Vec<String> = wild
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.is_empty())
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let [project_id, _moods, version] = fields[..] else {
+                panic!("wild corpus row is not project_id, moods and version: {line:?}")
+            };
+            (version == "1").then(|| project_id.to_owned())
+        })
+        .collect();
+    assert_eq!(references.len(), 12, "twelve reference genomes");
+
+    let rows = corpus();
+    assert_eq!(rows.len(), 36, "12 rows at version 1 and 24 at version 2");
+    let version_1: Vec<&str> = rows
+        .iter()
+        .filter(|row| row.version == 1)
+        .map(|row| row.project_id.as_str())
+        .collect();
+    assert_eq!(version_1, references);
+    let version_2: Vec<(&str, &[Mood])> = rows
+        .iter()
+        .filter(|row| row.version == 2)
+        .map(|row| (row.project_id.as_str(), row.moods.as_slice()))
+        .collect();
+    let expected: Vec<String> = references
+        .iter()
+        .flat_map(|id| [id.clone(), format!("{id}-flip")])
+        .collect();
+    assert_eq!(
+        version_2,
+        expected
+            .iter()
+            .map(|id| (id.as_str(), &[Mood::Neutral][..]))
+            .collect::<Vec<_>>()
+    );
+
+    for id in &references {
+        let reference = genome(id);
+        let derived = genome(&format!("{id}-flip"));
+        let differing: Vec<usize> = (0..GENOME_LEN)
+            .filter(|&i| reference[i] != derived[i])
+            .collect();
+        assert_eq!(differing, [SCHEME_BIT_BYTE], "{id}-flip");
+        assert_eq!(
+            reference[SCHEME_BIT_BYTE] ^ derived[SCHEME_BIT_BYTE],
+            1,
+            "{id}-flip"
         );
     }
 }
