@@ -101,6 +101,7 @@ mod tree_fixture;
 
 #[cfg(test)]
 mod tests {
+    mod background_colour;
     mod identity_colour;
     mod image;
     mod wild;
@@ -553,6 +554,7 @@ mod tests {
         );
 
         let expected_root = BTreeSet::from([
+            "background-colour".to_owned(),
             "contact-sheet.html".to_owned(),
             "dna".to_owned(),
             "drawn-heads".to_owned(),

@@ -595,7 +595,7 @@ pub(super) fn genome_path(project_id: &str) -> PathBuf {
 
 /// The suffix of a derived genome's id: `<id>-flip` is the genome of `<id>`
 /// with bit 0 of [`SCHEME_BIT_BYTE`] flipped.
-const FLIP_SUFFIX: &str = "-flip";
+pub(super) const FLIP_SUFFIX: &str = "-flip";
 
 /// The genome byte whose bit 0 picks the colour scheme wild version 4 draws
 /// in: today's colours when it is 0, the TOG colours when it is 1.
