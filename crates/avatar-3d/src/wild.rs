@@ -24,20 +24,26 @@
 //!
 //! The body is the layout's final outline inflated ([`crate::mesh::inflate`])
 //! on [`CELL`]-unit cells about the mirror axis and cut flat at the ground
-//! cut. Its front is [`Depth::front`] times the radius of the largest disc
-//! inside the trunk (the body ring before limbs are welded on) deep: a
-//! disc-shaped body becomes a ball as deep as [`Depth::front`] makes it.
-//! Its back is [`Depth::back`] times the front. Welded limbs are part of
-//! the outline and so of the body; a height cap built from the layout
-//! alone holds each of them, away from the trunk, to a depth that keeps it
-//! no deeper front to back than it is wide ([`cap`]). Layered limbs are
-//! tubes swept along their 2D spines ([`crate::mesh::spine_tube`]), a
-//! mirrored pair as one tube and its mirror image, set just behind the
-//! body's middle and tilted toward or away from the viewer by their pair's
-//! depth byte. The whole creature leans forward or back by
-//! [`Depth::lean`]: each point moves along z by the lean times its height
-//! above the cut. Neither the tilt nor the lean moves anything across the
-//! front view, so from the front the creature keeps its 2D silhouette.
+//! cut, its grid's first levels a tenth of a cell from z = 0
+//! ([`crate::mesh::Inflation::levels`]) so that thin spikes and limb tips
+//! stay in the silhouette. Its front is [`Depth::front`] times the radius
+//! of the largest disc inside the trunk (the body ring before limbs are
+//! welded on) deep: a disc-shaped body becomes a ball as deep as
+//! [`Depth::front`] makes it. Its back is [`Depth::back`] times the front.
+//! Welded limbs are part of the outline and so of the body. The spec's
+//! height cap is realised as a smooth depth scale built from the layout
+//! alone ([`scale`]): it holds each welded limb, away from the trunk, to a
+//! depth that keeps it no deeper front to back than it is wide, and eases
+//! the bulge near the outline under the face box, and is exactly 1
+//! elsewhere. Layered limbs are tubes swept along their 2D spines
+//! ([`crate::mesh::spine_tube`]), a mirrored pair as one tube and its
+//! mirror image, set just behind the body's middle and tilted rigidly
+//! toward or away from the viewer by their pair's depth byte, each swept
+//! 1/cos of its tilt longer so that from the front it spans the 2D limb; a
+//! tube reaching below the floor is cut flat there. The whole creature
+//! leans forward or back by [`Depth::lean`]: each point moves along z by
+//! the lean times its height above the cut, which moves nothing across the
+//! front view.
 //!
 //! # Bones
 //!
@@ -81,7 +87,7 @@ mod rig;
 pub mod scale;
 mod textures;
 
-pub use body::{Shape, Tube};
+pub use body::{Shape, Tube, LEVELS, SEGMENTS, TUBE_BACK, TUBE_TUCK};
 pub use depth::{Depth, FIRST_BYTE as FIRST_DEPTH_BYTE, LAST_BYTE as LAST_DEPTH_BYTE};
 pub use ground::{ground_cut, ground_cut_of, CUT_FALLBACK, CUT_SPAN};
 pub use materials::{finish, GLOSS};
@@ -284,7 +290,7 @@ pub fn face_set(
 /// Rasterizes one mood's talking faces at `px` pixels a side from the
 /// genome alone, each with its [`crate::model::talk_index`]: the half and
 /// full openings ([`crate::model::TALK_OPENINGS`]), each as drawn and
-/// blinking ([`textures::TALK_STEP`] gives the 2D talking step each
+/// blinking ([`TALK_STEP`] gives the 2D talking step each
 /// opening shows). Empty for a creature whose face draws no mouth, or that
 /// has no face.
 ///

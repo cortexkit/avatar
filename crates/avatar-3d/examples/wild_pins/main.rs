@@ -1,17 +1,24 @@
-//! Prints the labelled SHA-256 digests of the Wild creatures' 3D meshes.
+//! Prints the labelled SHA-256 digests of the Wild creatures' 3D meshes
+//! and models.
 //!
 //! ```text
-//! cargo run -p cortexkit-avatar-3d --example wild_pins [-- --write | --check]
+//! cargo run -p cortexkit-avatar-3d --example wild_pins [-- --write | --check | --times]
 //! ```
 //!
-//! Standard output is the pins files' content without their comments: for
-//! now the meshes file, its grid cell first and then one `label<TAB>sha256`
-//! line per inflated body and limb tube (see `meshes.rs`). Each mesh's
-//! triangle count goes to standard error. `--write` writes the pins to
-//! `vectors/wild-3d/meshes.tsv`, the only way that file is written.
+//! Standard output is the pins files' content without their comments: the
+//! meshes file, its grid cell first and then one `label<TAB>sha256` line
+//! per inflated body and limb tube (see `meshes.rs`), then the models file,
+//! one line per Wild model with its mesh digest, rig digest and triangle
+//! count (see `models.rs`). Each mesh's triangle count goes to standard
+//! error. `--write` writes the pins to `vectors/wild-3d/meshes.tsv` and
+//! `vectors/wild-3d/models.tsv`, the only way those files are written.
 //! `--check` exits non-zero unless the output equals the committed pins.
+//! `--times` instead times each model's full build (every texture of its
+//! first mood at the default edge, then its stage camera), cold, as the
+//! median of five runs, and prints the times; build it with `--release`.
 
 mod meshes;
+mod models;
 
 /// The mesh module under the path the shared files name it by, which in
 /// the library's own tests is `crate::mesh`.
@@ -20,16 +27,55 @@ mod mesh {
 }
 
 use std::process::ExitCode;
+use std::time::Instant;
 use std::{env, fs};
+
+use avatar_3d::model::{BuildOptions, MoodSet};
+use avatar_3d::wild;
+use avatar_svg::wild::Generation;
+use avatar_svg::Mood;
+
+/// Times each model's full build and prints the times, sorted, with their
+/// median and largest.
+fn times() {
+    let mut all = Vec::new();
+    for (label, genome) in models::genomes() {
+        let mut runs: Vec<f64> = (0..5)
+            .map(|_| {
+                let start = Instant::now();
+                let options = BuildOptions::default().with_moods(MoodSet::NONE.with(Mood::Neutral));
+                let model = wild::build_with(&genome, Generation::V3, options)
+                    .expect("the pinned genomes build");
+                let _ = model.camera();
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        runs.sort_by(f64::total_cmp);
+        println!("{label}\t{:.2} ms", runs[2]);
+        all.push(runs[2]);
+    }
+    all.sort_by(f64::total_cmp);
+    println!(
+        "median {:.2} ms, largest {:.2} ms over {} models",
+        all[all.len() / 2],
+        all[all.len() - 1],
+        all.len()
+    );
+}
 
 fn main() -> ExitCode {
     let mode = env::args().nth(1).unwrap_or_default();
-    if !matches!(mode.as_str(), "" | "--write" | "--check") {
-        eprintln!("wild_pins: unknown argument {mode:?}; use --write or --check");
+    if !matches!(mode.as_str(), "" | "--write" | "--check" | "--times") {
+        eprintln!("wild_pins: unknown argument {mode:?}; use --write, --check or --times");
         return ExitCode::FAILURE;
     }
+    if mode == "--times" {
+        times();
+        return ExitCode::SUCCESS;
+    }
     let lines = meshes::pin_lines();
-    for line in &lines {
+    let model_lines = models::model_lines();
+    for line in lines.iter().chain(&model_lines) {
         println!("{line}");
     }
     for (label, layout) in meshes::layouts() {
@@ -50,14 +96,23 @@ fn main() -> ExitCode {
     }
     match mode.as_str() {
         "--write" => {
-            let path = meshes::vectors().join(meshes::MESH_PINS);
-            fs::create_dir_all(path.parent().expect("the pins file has a directory"))
-                .expect("create vectors/wild-3d");
-            let text = format!("{}\n{}\n", meshes::MESH_HEADER, lines.join("\n"));
-            fs::write(&path, text).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
-            eprintln!("wild_pins: wrote {}", path.display());
+            for (file, header, lines) in [
+                (meshes::MESH_PINS, meshes::MESH_HEADER, &lines),
+                (models::MODEL_PINS, models::MODEL_HEADER, &model_lines),
+            ] {
+                let path = meshes::vectors().join(file);
+                fs::create_dir_all(path.parent().expect("the pins file has a directory"))
+                    .expect("create vectors/wild-3d");
+                let text = format!("{header}\n{}\n", lines.join("\n"));
+                // A file whose pins are unchanged is left alone.
+                if fs::read_to_string(&path).ok().as_deref() == Some(text.as_str()) {
+                    continue;
+                }
+                fs::write(&path, text).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+                eprintln!("wild_pins: wrote {}", path.display());
+            }
         }
-        "--check" if lines != meshes::committed() => {
+        "--check" if lines != meshes::committed() || model_lines != models::committed_models() => {
             eprintln!("wild_pins: the digests differ from the committed pins");
             return ExitCode::FAILURE;
         }

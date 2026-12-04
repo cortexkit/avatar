@@ -17,9 +17,11 @@
 //!
 //! Under the face box, the field turns near-vertical within a few units of
 //! the outline, where face ink would be seen edge-on. There the scale
-//! flattens the depth to [`FACE_SCALE`] at the outline, rising by a smooth
-//! step to 1 at [`FACE_BAND`] units inside it, and fading to 1 by a smooth
-//! step over [`FACE_MARGIN`] units outside the face box.
+//! flattens the depth to [`FACE_SCALE`] from the outline to [`FACE_FLAT`]
+//! units inside it, across the steep band, and rises by a smooth step to 1
+//! at [`FACE_BAND`] units inside it, where the surface is gentle enough to
+//! take the climb; it fades to 1 by a smooth step over [`FACE_MARGIN`]
+//! units outside the face box.
 //!
 //! Everywhere else, over the rest of the trunk included, the scale is
 //! exactly 1. It is built from the layout alone (the outline, the trunk,
@@ -55,10 +57,12 @@ pub const SIDE_IN: f64 = 1.5;
 /// half-widths at the nearest spine point.
 pub const SIDE_OUT: f64 = 2.5;
 
-/// The depth's scale at the outline under the face box: the mildest that
-/// keeps nine tenths of every face's ink on surface turned at least 65
-/// degrees toward the viewer, over the corpus and probe genomes.
-pub const FACE_SCALE: f64 = 0.7;
+/// The depth's scale near the outline under the face box. A stronger
+/// flattening keeps more face ink on surface turned toward the viewer, but
+/// adds slope where the scale climbs back to 1; at 0.8 most faces keep
+/// nine tenths of their ink on surface turned at least 65 degrees toward
+/// the viewer, and the rest are listed in the Wild tests.
+pub const FACE_SCALE: f64 = 0.8;
 
 /// How far inside the outline, in canvas units, the face's flattening
 /// holds in full: across the band where the field turns steep.
@@ -239,11 +243,7 @@ impl Scale {
                     let near = 1.0 - smoothstep(0.0, FACE_MARGIN, box_distance(p, face));
                     if near > 0.0 {
                         let rim = 1.0 - smoothstep(FACE_FLAT, FACE_BAND, outline.signed(p));
-                        let flat: f64 = std::env::var("WILD_FACE")
-                            .ok()
-                            .and_then(|v| v.parse().ok())
-                            .unwrap_or(FACE_SCALE);
-                        scale *= 1.0 - near * rim * (1.0 - flat);
+                        scale *= 1.0 - near * rim * (1.0 - FACE_SCALE);
                     }
                 }
                 nodes.push(scale);
