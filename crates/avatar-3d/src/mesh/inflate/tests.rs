@@ -46,6 +46,8 @@ fn spec(cell: f64, front: f64, back: f64) -> Inflation<'static> {
         base: None,
         axis: None,
         cap: None,
+        scale: None,
+        levels: None,
     }
 }
 
@@ -130,6 +132,96 @@ fn a_disc_inflates_to_a_sound_smooth_mirror_exact_solid() {
         (top - 48.0).abs() < 0.5 && (bottom + 45.0).abs() < 0.5,
         "{top} {bottom}"
     );
+}
+
+#[test]
+fn a_scale_of_one_changes_nothing_and_a_smooth_scale_keeps_the_disc_sound() {
+    let (region, spec) = disc();
+    let plain = inflate(&region, &spec).unwrap();
+    let one = |_: &dyn Fn([f64; 2]) -> f64| -> Box<dyn Fn([f64; 2]) -> f64> { Box::new(|_| 1.0) };
+    let scaled_by_one = inflate(
+        &region,
+        &Inflation {
+            scale: Some(&one),
+            ..spec
+        },
+    )
+    .unwrap();
+    assert_eq!(scaled_by_one.mesh, plain.mesh);
+    // Half as deep toward the right, smoothly: the solid stays sound, smooth
+    // and mirror-exact, and its depth follows the scale.
+    let lean = |_: &dyn Fn([f64; 2]) -> f64| -> Box<dyn Fn([f64; 2]) -> f64> {
+        Box::new(|p: [f64; 2]| {
+            let u = (p[0].abs() / 60.0).clamp(0.0, 1.0);
+            1.0 - 0.5 * u * u * (3.0 - 2.0 * u)
+        })
+    };
+    let solid = inflate(
+        &region,
+        &Inflation {
+            scale: Some(&lean),
+            ..spec
+        },
+    )
+    .unwrap();
+    assert_sound("scaled disc", &solid.mesh);
+    check::mirror_exact(&solid.mesh, 0.0).unwrap();
+    check::smooth_inflated(&solid, &region, &spec).unwrap();
+    let top = solid
+        .mesh
+        .positions
+        .iter()
+        .map(|p| p[2])
+        .fold(0.0, f64::max);
+    assert!((top - 48.0).abs() < 0.5, "{top}");
+    // Toward the rim, where the scale is about a half, the solid is about
+    // half as deep as unscaled.
+    let near_rim = |m: &Mesh| {
+        m.positions
+            .iter()
+            .filter(|p| (p[0] - 50.0).abs() < 2.0 && p[1].abs() < 2.0)
+            .map(|p| p[2])
+            .fold(0.0, f64::max)
+    };
+    let ratio = near_rim(&solid.mesh) / near_rim(&plain.mesh);
+    assert!((0.45..0.65).contains(&ratio), "{ratio}");
+}
+
+#[test]
+fn a_lower_first_level_keeps_a_strip_too_shallow_for_the_usual_levels() {
+    // A strip 4 wide and 60 long, 1 deep: shallower than half a 3-unit
+    // cell, so the usual levels mesh nothing of it, while levels a tenth of
+    // a cell from z = 0 keep it.
+    let ring = vec![[-30.0, -2.0], [30.0, -2.0], [30.0, 2.0], [-30.0, 2.0]];
+    let region = Region::new(&[ring]).unwrap();
+    let thin = Inflation {
+        axis: Some(0.0),
+        ..spec(3.0, 1.0, 1.0)
+    };
+    assert!(inflate(&region, &thin).is_err_or_empty());
+    let kept = inflate(
+        &region,
+        &Inflation {
+            levels: Some(0.1),
+            ..thin
+        },
+    )
+    .unwrap();
+    assert_sound("thin strip", &kept.mesh);
+    check::mirror_exact(&kept.mesh, 0.0).unwrap();
+    let reach = kept.mesh.positions.iter().map(|p| p[0]).fold(0.0, f64::max);
+    assert!(reach > 25.0, "the strip reaches only {reach}");
+}
+
+/// Whether an inflation failed or made no triangles.
+trait ErrOrEmpty {
+    fn is_err_or_empty(&self) -> bool;
+}
+
+impl ErrOrEmpty for Result<Solid, MeshError> {
+    fn is_err_or_empty(&self) -> bool {
+        self.as_ref().map_or(true, |s| s.mesh.triangles.is_empty())
+    }
 }
 
 #[test]

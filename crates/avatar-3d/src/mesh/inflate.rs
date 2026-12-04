@@ -64,7 +64,27 @@ pub struct Inflation<'a> {
     /// values there and at the mirror point. `None` leaves the field as it
     /// is.
     pub cap: Option<&'a dyn Fn([f64; 2]) -> [f64; 2]>,
+    /// A depth scale: once the height field is solved, it is called with
+    /// the field's relative height `√(h/h_max)` as a function of the plane,
+    /// and returns a function of the plane, positive and finite, that
+    /// multiplies both the front and the back depth there, so the front
+    /// lies at `scale·front·√(h/h_max)`. Unlike a cap it leaves no crease
+    /// where it acts: a smooth scale gives a smooth surface, its normals
+    /// following the scaled surface's gradient. `None` leaves the field as
+    /// it is, exactly as a scale of 1 would.
+    pub scale: Option<&'a DepthScale<'a>>,
+    /// How far from z = 0, as a fraction of the cell, the grid's levels next
+    /// to it lie: one half when `None`. Only the parts of the region whose
+    /// front reaches past that level are meshed, so a narrow part whose
+    /// front stays shallower is left out; a smaller fraction keeps thinner
+    /// parts, at the cost of a thin layer of cells round the rim. It must
+    /// lie in (0, 0.5].
+    pub levels: Option<f64>,
 }
+
+/// The type of [`Inflation::scale`]: given the field's relative height as
+/// a function of the plane, the depth scale as a function of the plane.
+pub type DepthScale<'a> = dyn Fn(&dyn Fn([f64; 2]) -> f64) -> Box<dyn Fn([f64; 2]) -> f64> + 'a;
 
 impl fmt::Debug for Inflation<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -75,6 +95,8 @@ impl fmt::Debug for Inflation<'_> {
             .field("base", &self.base)
             .field("axis", &self.axis)
             .field("cap", &self.cap.map(|_| "a function of the plane"))
+            .field("scale", &self.scale.map(|_| "a function of the plane"))
+            .field("levels", &self.levels)
             .finish()
     }
 }
@@ -119,6 +141,16 @@ fn inflate_creased(region: &Region, spec: &Inflation) -> Result<(Solid, Vec<Crea
     length(spec.cell, "cell", 0.0, false)?;
     length(spec.front, "front", 0.0, false)?;
     length(spec.back, "back", 0.0, false)?;
+    if let Some(level) = spec.levels {
+        if !level.is_finite() {
+            return Err(MeshError::NonFinite);
+        }
+        if level <= 0.0 || level > 0.5 {
+            return Err(MeshError::OutOfRange {
+                parameter: "levels",
+            });
+        }
+    }
     for value in [spec.base, spec.axis].into_iter().flatten() {
         if !value.is_finite() {
             return Err(MeshError::NonFinite);
@@ -136,9 +168,16 @@ fn inflate_creased(region: &Region, spec: &Inflation) -> Result<(Solid, Vec<Crea
         .map(|ring| ring.iter().map(|p| flip(*p)).collect())
         .collect();
     let cap = spec.cap.map(|cap| move |p: [f64; 2]| cap(flip(p)));
+    let scale = spec.scale.map(|scale| {
+        move |height: &dyn Fn([f64; 2]) -> f64| -> Box<dyn Fn([f64; 2]) -> f64> {
+            let inner = scale(&|p: [f64; 2]| height(flip(p)));
+            Box::new(move |p: [f64; 2]| inner(flip(p)))
+        }
+    });
     let flipped = Inflation {
         axis: Some(-axis),
         cap: cap.as_ref().map(|c| c as &dyn Fn([f64; 2]) -> [f64; 2]),
+        scale: scale.as_ref().map(|s| s as &DepthScale),
         ..*spec
     };
     let (mut solid, creases) = build(&Region::new(&rings)?, &flipped)?;
@@ -157,27 +196,51 @@ fn inflate_creased(region: &Region, spec: &Inflation) -> Result<(Solid, Vec<Crea
 
 fn build(region: &Region, spec: &Inflation) -> Result<(Solid, Vec<Crease>), MeshError> {
     let field = Field::new(region, spec.cell, spec.axis, spec.base)?;
+    let scale = spec
+        .scale
+        .map(|scale| scale(&|p: [f64; 2]| field.sample(p[0], p[1]).0.max(0.0).sqrt()));
     let shape = Shape {
         field,
         front: spec.front,
         back: spec.back,
         axis: spec.axis,
         cap: spec.cap,
+        scale,
+        level: spec.levels.unwrap_or(0.5),
     };
     let half = nets::surface_nets(&shape, spec.base)?;
     assemble(half, spec.axis)
 }
 
-/// The region's height field with the solid's depths and cap.
+/// The region's height field with the solid's depths, cap and scale.
 struct Shape<'a> {
     field: Field,
     front: f64,
     back: f64,
     axis: Option<f64>,
     cap: Option<&'a dyn Fn([f64; 2]) -> [f64; 2]>,
+    scale: Option<Box<dyn Fn([f64; 2]) -> f64>>,
+    /// How far from z = 0 the grid's levels next to it lie, over the cell.
+    level: f64,
 }
 
 impl Shape<'_> {
+    /// The front and back depth at (x, y): the solid's own, times the
+    /// depth scale there if it has one.
+    fn depths(&self, x: f64, y: f64) -> Result<[f64; 2], MeshError> {
+        let Some(scale) = &self.scale else {
+            return Ok([self.front, self.back]);
+        };
+        let s = scale([x, y]);
+        if !s.is_finite() {
+            return Err(MeshError::NonFinite);
+        }
+        if s <= 0.0 {
+            return Err(MeshError::OutOfRange { parameter: "scale" });
+        }
+        Ok([self.front * s, self.back * s])
+    }
+
     /// The cap at (x, y), the smaller of its values there and at the mirror
     /// point on a symmetric solid.
     fn cap_at(&self, x: f64, y: f64) -> Result<Option<[f64; 2]>, MeshError> {
@@ -205,12 +268,23 @@ impl Shape<'_> {
     fn surface(&self, p: [f64; 3]) -> Result<(f64, [f64; 3]), MeshError> {
         let (h, g) = self.field.sample(p[0], p[1]);
         let front = p[2] >= 0.0;
-        let depth = if front { self.front } else { self.back };
+        let side = usize::from(!front);
+        let depth = self.depths(p[0], p[1])?[side];
         let zd = p[2] / depth;
         let value = zd * zd - h;
-        let gradient = [-g[0], -g[1], 2.0 * zd / depth];
+        let gradient = if self.scale.is_some() {
+            // The scaled depth's slope by central differences, a sixteenth
+            // of a cell either side, as the cap's below.
+            let delta = self.field.xs.cell / 16.0;
+            let at = |x: f64, y: f64| -> Result<f64, MeshError> { Ok(self.depths(x, y)?[side]) };
+            let dx = (at(p[0] + delta, p[1])? - at(p[0] - delta, p[1])?) / (2.0 * delta);
+            let dy = (at(p[0], p[1] + delta)? - at(p[0], p[1] - delta)?) / (2.0 * delta);
+            let k = -2.0 * zd * zd / depth;
+            [k * dx - g[0], k * dy - g[1], 2.0 * zd / depth]
+        } else {
+            [-g[0], -g[1], 2.0 * zd / depth]
+        };
         if let Some(cap) = self.cap_at(p[0], p[1])? {
-            let side = usize::from(!front);
             let c = cap[side];
             let zc = p[2] / c;
             let capped = zc * zc - 1.0;

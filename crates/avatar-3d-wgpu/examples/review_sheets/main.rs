@@ -10,6 +10,9 @@
 //!     --film DIR [--only stage,variety,plaza]
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
 //!     --desk DIR [--only side,three-quarter,film]
+//! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
+//!     --wild DIR [--only wild-random-a,wild-random-b,wild-dark,wild-moods,wild-faces,
+//!                        wild-talking,wild-forehead,wild-hide,wild-exceptions]
 //! ```
 //!
 //! With `--numbers` it draws no sheet and prints the first numbers of the
@@ -19,7 +22,8 @@
 //! `ffmpeg` found on `PATH` (see the `film` module). With `--desk` it
 //! draws the robots typing at workstations fitted to them in two sheets,
 //! one seen from the side and one from a three-quarter view, and a film
-//! (see the `desk` module).
+//! (see the `desk` module). With `--wild` it draws the 3D Wild creatures'
+//! sheets instead (see the `wild` module).
 //!
 //! The sheets:
 //!
@@ -50,6 +54,7 @@ mod numbers;
 #[path = "../shared/robots.rs"]
 mod robots;
 mod sheet;
+mod wild;
 
 use std::fs;
 use std::path::PathBuf;
@@ -347,6 +352,7 @@ fn main() -> ExitCode {
     let mut out: Option<PathBuf> = None;
     let mut film: Option<PathBuf> = None;
     let mut desk: Option<PathBuf> = None;
+    let mut wild_dir: Option<PathBuf> = None;
     let mut only: Option<Vec<String>> = None;
     let mut numbers = false;
     let mut args = std::env::args().skip(1);
@@ -355,6 +361,7 @@ fn main() -> ExitCode {
             "--out" => out = args.next().map(PathBuf::from),
             "--film" => film = args.next().map(PathBuf::from),
             "--desk" => desk = args.next().map(PathBuf::from),
+            "--wild" => wild_dir = args.next().map(PathBuf::from),
             "--only" => {
                 only = args
                     .next()
@@ -387,6 +394,15 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Some(dir) = wild_dir {
+        return match wild::run(&dir, &wanted) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("review_sheets: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let Some(dir) = desk {
         return match desk::run(&dir, &wanted) {
             Ok(()) => ExitCode::SUCCESS,
@@ -398,7 +414,7 @@ fn main() -> ExitCode {
     }
     let Some(out) = out else {
         eprintln!(
-            "usage: review_sheets --out DIR [--only random,random-509,moods,reactions,views,plaza]\n       review_sheets --numbers\n       review_sheets --film DIR [--only stage,variety,plaza]\n       review_sheets --desk DIR [--only side,three-quarter,film]"
+            "usage: review_sheets --out DIR [--only random,random-509,moods,reactions,views,plaza]\n       review_sheets --numbers\n       review_sheets --film DIR [--only stage,variety,plaza]\n       review_sheets --desk DIR [--only side,three-quarter,film]\n       review_sheets --wild DIR [--only wild-random-a,...]"
         );
         return ExitCode::FAILURE;
     };

@@ -118,9 +118,17 @@ fn reach(model: &Model) -> Bounds {
     }
     let mut sample = |actor: &Actor<'_>, end: f64| {
         let steps = (end * REACH_SAMPLES_PER_SECOND).floor() as u32;
+        // A pose whose bones equal the last one's bit for bit carries every
+        // vertex where it already went, so it cannot grow the box.
+        let mut last: Option<Vec<[u64; 16]>> = None;
         for k in 0..=steps {
             let pose = actor.evaluate(f64::from(k) / REACH_SAMPLES_PER_SECOND);
+            let bits: Vec<[u64; 16]> = pose.bones.iter().map(|m| m.map(f64::to_bits)).collect();
+            if last.as_ref() == Some(&bits) {
+                continue;
+            }
             points.hold(model, &pose, &mut bounds);
+            last = Some(bits);
         }
     };
     let motion = &model.motion;
@@ -151,6 +159,10 @@ fn reach(model: &Model) -> Bounds {
     }
     bounds
 }
+
+/// The cells along each axis a set of skinned vertices sharing their
+/// joints is split into for posing.
+const BLEND_CELLS: usize = 4;
 
 /// A model's rest vertices, ready to pose many times: the vertices of the
 /// rigid parts gathered by bone, each relative to its bone's joint and
@@ -264,6 +276,38 @@ impl Points {
                 bone,
                 extent: Extent::of(&offsets),
                 offsets,
+            })
+            .collect();
+        // Each set of joints is split into the vertices of each cell of a
+        // grid over its box, so that a pose carries one by one only the
+        // cells that might reach past the box so far rather than every
+        // vertex sharing the joints. Carrying fewer vertices this way gives
+        // the same box: a cell skipped holds no vertex that could grow it.
+        let skinned: Vec<([u32; 4], Vec<Weighted>)> = skinned
+            .into_iter()
+            .flat_map(|(joints, vertices)| {
+                let extent = Extent::of(vertices.iter().map(|(_, v)| v));
+                let cell = |v: &[f64; 3]| {
+                    [0, 1, 2].map(|k| {
+                        let span = 2.0 * extent.half[k];
+                        let lo = extent.centre[k] - extent.half[k];
+                        if span > 0.0 {
+                            (((v[k] - lo) / span * BLEND_CELLS as f64) as usize)
+                                .min(BLEND_CELLS - 1)
+                        } else {
+                            0
+                        }
+                    })
+                };
+                let mut cells: Vec<([usize; 3], Vec<Weighted>)> = Vec::new();
+                for (w, v) in vertices {
+                    let key = cell(&v);
+                    match cells.iter_mut().find(|c| c.0 == key) {
+                        Some(c) => c.1.push((w, v)),
+                        None => cells.push((key, vec![(w, v)])),
+                    }
+                }
+                cells.into_iter().map(move |(_, vs)| (joints, vs))
             })
             .collect();
         let skinned = skinned

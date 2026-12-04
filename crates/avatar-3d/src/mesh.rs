@@ -46,7 +46,7 @@ mod sweep;
 mod tests;
 
 pub use extrude::{extrude, Extrusion};
-pub use inflate::{inflate, Inflation, Solid};
+pub use inflate::{inflate, DepthScale, Inflation, Solid};
 pub use mirror::mirror_pair;
 pub use outline::Outline;
 pub use region::Region;

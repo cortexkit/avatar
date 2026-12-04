@@ -32,6 +32,78 @@ fn ok<T>(renderer: &Renderer, result: Result<T, RenderError>, what: &str) -> T {
 
 #[test]
 #[ignore = "needs a GPU adapter"]
+fn a_rear_render_of_a_patterned_wild_creature_shows_its_hide() {
+    use avatar_svg::wild::{probe_genome, Generation, Layout};
+    let renderer = Renderer::new().expect("a GPU adapter and device");
+    // The first probe creature with a hide pattern.
+    let seed = (0..)
+        .find(|s| {
+            let layout = Layout::from_genome(&probe_genome(*s), Generation::V3).expect("v3");
+            !layout.hide().is_empty()
+        })
+        .expect("some probe creature has a hide");
+    let genome = probe_genome(seed);
+    let full = avatar_3d::wild::build(&genome, Generation::V3).expect("v3 builds");
+    // The same creature with its back layer, the hide alone, cleared.
+    let mut bare = full.clone();
+    let back = bare
+        .textures
+        .iter()
+        .position(|t| t.binding.surface == TextureSurface::FacingBack)
+        .expect("a creature with a hide has a back layer");
+    if let Some(pixels) = &mut bare.textures[back].pixels {
+        pixels.fill(0);
+    }
+    let draw = |model: &Model, azimuth: f64| {
+        let gpu = renderer.upload(model);
+        let pose = Actor::new(model, Mood::Neutral)
+            .without_idle()
+            .evaluate(0.0);
+        let image = ok(
+            &renderer,
+            renderer.render(&Scene {
+                view: View::from(&model.camera()).orbit(azimuth, 12.0),
+                width: 256,
+                height: 256,
+                background: Background::Opaque(Rgb { r: 0, g: 0, b: 0 }),
+                shadows: false,
+                items: &[Item {
+                    robot: model,
+                    gpu: &gpu,
+                    pose: &pose,
+                    offset: [0.0; 3],
+                }],
+            }),
+            "the frame reads back",
+        );
+        renderer.retire(gpu);
+        image
+    };
+    let differing = |a: &Image, b: &Image| {
+        a.pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(b.pixels.as_chunks::<4>().0)
+            .filter(|(p, q)| p.iter().zip(q.iter()).any(|(x, y)| x.abs_diff(*y) > 2))
+            .count()
+    };
+    // From behind, the hide changes a visible share of the frame; from the
+    // front, where the back layer fades out, next to nothing.
+    let behind = differing(&draw(&full, 180.0), &draw(&bare, 180.0));
+    let front = differing(&draw(&full, 0.0), &draw(&bare, 0.0));
+    assert!(
+        behind > 256 * 256 / 200,
+        "probe/{seed}: {behind} pixels show the hide from behind"
+    );
+    assert!(
+        front * 10 < behind,
+        "probe/{seed}: {front} pixels change from the front"
+    );
+}
+
+#[test]
+#[ignore = "needs a GPU adapter"]
 fn a_render_returns_rgba8_of_the_requested_size_with_the_robot_on_it() {
     let renderer = Renderer::new().expect("a GPU adapter and device");
     let robot = build(&genomes::corpus()[0]);
