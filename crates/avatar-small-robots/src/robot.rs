@@ -1,6 +1,7 @@
 //! The whole robot: plugging every part in, fitting it to the frame, and
 //! drawing one mood of it as a render tree.
 
+use avatar_svg::wild::tog::TogColour;
 use avatar_svg::{FillRule, Mood, RenderTree};
 
 use crate::arms::{arm_draw, arm_pose, arm_pts, plug_arms, ArmPose, Arms};
@@ -438,12 +439,13 @@ fn fit(c: &Robot) -> Fit {
     Fit { s, x, y }
 }
 
-/// Builds the robot a genome describes. If some mood reaches past the frame,
-/// whatever reaches furthest (the antennae, or the arms) is made a tenth
-/// shorter and everything is plugged in again.
-pub(crate) fn creature(bytes: &[u8; crate::GENOME_LEN]) -> Robot {
+/// Builds the robot a genome describes, painted in the TOG colours `tog`
+/// when it is set and in today's colours when it is `None`. If some mood
+/// reaches past the frame, whatever reaches furthest (the antennae, or the
+/// arms) is made a tenth shorter and everything is plugged in again.
+pub(crate) fn creature(bytes: &[u8; crate::GENOME_LEN], tog: Option<TogColour>) -> Robot {
     let r = Reader::new(bytes);
-    let p = crate::kit::build_palette(&r);
+    let p = crate::kit::build_palette(&r, tog);
     let core = crate::body::build_core(&r);
     let mut trim_top = 1.0;
     let mut trim_arms = 1.0;

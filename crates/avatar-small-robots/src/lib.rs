@@ -20,6 +20,18 @@
 //! and cosine from `avatar_svg::wild::math`, so every platform draws the
 //! same tree.
 //!
+//! # Versions
+//!
+//! Version 1 ([`render_tree`]) paints every robot in today's colours, built
+//! from wild's colour recipes. Version 2 ([`render_tree_v2`]) draws exactly
+//! what version 1 draws, except that bit 0 of byte 16,002 picks the
+//! colours: today's (0), or the TOG colours (1) that `avatar_svg::wild::tog`
+//! describes, with the hull painted the body colour from the classic
+//! creature's palette table and the cheeks made from it. [`decode`], and
+//! the [`layout::Layout`] built from what it returns, describe the version
+//! 1 robot. A stored row names its version, and each version keeps drawing
+//! what it drew when it shipped.
+//!
 //! # Layout and layers
 //!
 //! [`layout::Layout::new`] reads the fitted parts of a decoded [`Creature`]
@@ -62,6 +74,9 @@ mod tests;
 pub use avatar_svg::{Mood, RenderTree, Rgb};
 pub use face::{MouthKind, Tech};
 pub use mood::{mood_name, MOODS};
+
+use avatar_svg::wild::tog::TogColour;
+use avatar_svg::wild::Scheme;
 
 /// The length of the stored genome this type reads: the same 16,384 bytes
 /// `creature.wild` reads.
@@ -114,9 +129,31 @@ pub struct Creature {
     robot: robot::Robot,
 }
 
-/// Builds the robot a stored genome describes.
+/// Builds the robot a stored genome describes, as version 1 draws it: in
+/// today's colours, whatever bytes 16,000 to 16,002 hold.
 pub fn decode(genome: &[u8; GENOME_LEN]) -> Creature {
-    let c = robot::creature(genome);
+    decode_in(genome, version_1_tog(genome))
+}
+
+/// The TOG colours version 1 draws in: none, so today's colours. With the
+/// `experimental-colour-schemes` feature, the colour-scheme preview can ask
+/// for the TOG colours instead, through its per-thread setting (see
+/// `avatar_svg::colour_scheme`).
+#[cfg(feature = "experimental-colour-schemes")]
+fn version_1_tog(genome: &[u8; GENOME_LEN]) -> Option<TogColour> {
+    avatar_svg::colour_scheme::tog_colour(genome[161], genome[162])
+}
+
+/// The TOG colours version 1 draws in: none, so today's colours.
+#[cfg(not(feature = "experimental-colour-schemes"))]
+fn version_1_tog(_genome: &[u8; GENOME_LEN]) -> Option<TogColour> {
+    None
+}
+
+/// Builds the robot a stored genome describes, painted in the TOG colours
+/// `tog` when it is set and in today's colours when it is `None`.
+fn decode_in(genome: &[u8; GENOME_LEN], tog: Option<TogColour>) -> Creature {
+    let c = robot::creature(genome, tog);
     Creature {
         plan: c.plan,
         hull: c.head.kind,
@@ -157,7 +194,29 @@ impl Creature {
 }
 
 /// Draws the robot a stored genome describes in `mood`, at the detail of a
-/// drawing `detail_px` pixels wide (see [`Creature::render_tree`]).
+/// drawing `detail_px` pixels wide (see [`Creature::render_tree`]), as
+/// version 1 draws it: in today's colours, whatever bytes 16,000 to 16,002
+/// hold.
 pub fn render_tree(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
     decode(genome).render_tree(mood, detail_px)
+}
+
+/// Draws the robot a stored genome describes in `mood` as version 2 draws
+/// it: exactly the robot [`render_tree`] draws, at every detail size, in the
+/// colours bit 0 of byte 16,002 picks ([`Scheme::of_genome`]).
+///
+/// When the bit is 0, the colours are today's, and the tree is the version
+/// 1 tree. When it is 1, they are the TOG colours: the hull's paint is the
+/// body colour from the classic creature's palette table, its shades and
+/// the colours made from the paint follow that body's hue, saturation and
+/// lightness and the wild colour recipe nearest it, and the cheeks are made
+/// from the body colour and drawn more see-through (`avatar_svg::wild::tog`
+/// describes the rules). No other bit of bytes 16,000 to 16,002 changes the
+/// tree. The arguments mean what they mean for [`render_tree`].
+pub fn render_tree_v2(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
+    let tog = match Scheme::of_genome(genome) {
+        Scheme::Today => None,
+        Scheme::Tog => Some(TogColour::from_hue_bytes(genome[161], genome[162])),
+    };
+    decode_in(genome, tog).render_tree(mood, detail_px)
 }

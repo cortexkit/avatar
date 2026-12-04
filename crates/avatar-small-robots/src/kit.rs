@@ -5,6 +5,7 @@
 //! come from `avatar_svg::wild::math`, the polynomial the reference copies.
 
 pub(crate) use avatar_svg::wild::math::{cos, sin};
+use avatar_svg::wild::tog::{cheek, TogColour, CHEEK_ALPHA};
 use avatar_svg::Rgb;
 
 pub(crate) const PI: f64 = std::f64::consts::PI;
@@ -355,7 +356,10 @@ impl Palette {
 /// 1105 the tint of the glass.
 const PAINT: usize = 1104;
 
-pub(crate) fn build_palette(r: &Reader) -> Palette {
+/// Every colour the robot is painted with: in the TOG colours `tog` when it
+/// is set, and in today's colours, built from wild's recipes, when it is
+/// `None`.
+pub(crate) fn build_palette(r: &Reader, tog: Option<TogColour>) -> Palette {
     let rsel = r.raw(160, 0, 3);
     let recipe: u8 = if rsel <= 2 {
         0
@@ -367,12 +371,9 @@ pub(crate) fn build_palette(r: &Reader) -> Palette {
         3
     };
     let h = (f64::from(r.raw(161, 0, 8)) / 255.0 + f64::from(r.raw(162, 0, 8)) / 65535.0) * 360.0;
-    // The TOG preview scheme swaps in the recipe nearest its body colour, and
-    // that colour's hue, saturation and lightness for the paint and its
-    // shades (see avatar_svg::colour_scheme).
-    #[cfg(feature = "experimental-colour-schemes")]
-    let tog = avatar_svg::colour_scheme::tog_colour(r.raw(161, 0, 8) as u8, r.raw(162, 0, 8) as u8);
-    #[cfg(feature = "experimental-colour-schemes")]
+    // The TOG colours swap in the recipe nearest their body colour, and that
+    // colour's hue, saturation and lightness for the paint and its shades
+    // (see avatar_svg::wild::tog).
     let (recipe, h) = tog.map_or((recipe, h), |tog| (tog.recipe, tog.hue));
     let dark = recipe == 3;
     // Body saturation and lightness, outline saturation and lightness, and
@@ -383,7 +384,6 @@ pub(crate) fn build_palette(r: &Reader) -> Palette {
         3 => (38.0, 26.0, [30.0, 14.0], [24.0, 45.0, 44.0]),
         _ => (24.0, 62.0, [26.0, 30.0], [-26.0, 30.0, 48.0]),
     };
-    #[cfg(feature = "experimental-colour-schemes")]
     let (body_s, body_l) = tog.map_or((body_s, body_l), |tog| (tog.saturation, tog.lightness));
     let body = hsl(h, body_s, body_l);
     let paint = Material {
@@ -469,12 +469,10 @@ pub(crate) fn build_palette(r: &Reader) -> Palette {
         hsl(h + 20.0, 35.0, 58.0)
     };
     let blush_opacity = 0.85;
-    // In the TOG preview scheme the cheeks are made from the body colour and
-    // drawn more see-through.
-    #[cfg(feature = "experimental-colour-schemes")]
+    // In the TOG colours the cheeks are made from the body colour and drawn
+    // more see-through.
     let (blush, blush_opacity) = match tog {
         Some(_) => {
-            use avatar_svg::colour_scheme::{cheek, CHEEK_ALPHA};
             let [ch, cs, cl] = cheek(h, body_s, body_l);
             (hsl(ch, cs, cl), blush_opacity * CHEEK_ALPHA)
         }

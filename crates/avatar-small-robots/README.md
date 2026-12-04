@@ -9,4 +9,13 @@ Draws the `creature.small-robots` avatar type: small modular robots with screen 
 
 Most hosts should depend on [`cortexkit-avatar`](https://crates.io/crates/cortexkit-avatar) instead, which routes a stored avatar's type and version to this generator and can return a finished image.
 
+## Versions
+
+A stored avatar names the version it was drawn at, and each version keeps drawing what it drew when it shipped.
+
+- **Version 1** (`render_tree`) paints every robot in today's colours, built from wild's colour recipes.
+- **Version 2** (`render_tree_v2`) draws exactly the robot version 1 draws, at every detail size, in the colours bit 0 of genome byte 16,002 picks. When the bit is 0 they are today's colours, so the drawing is version 1's. When it is 1 they are the TOG colours: the hull is painted the body colour from the classic creature's curated palette table, the paint's shades and the colours made from it follow that colour and the wild colour recipe nearest it, and the cheeks are made from the body colour. No other bit of bytes 16,000 to 16,002 changes the drawing.
+
+`decode`, and the `layout::Layout` built from what it returns, describe the version 1 robot. `cortexkit-avatar` still writes new avatars at version 1.
+
 This crate is part of [avatar](https://github.com/cortexkit/avatar), which draws deterministic creatures from a stored genome. Licensed under MIT.
