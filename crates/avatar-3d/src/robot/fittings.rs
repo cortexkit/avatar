@@ -578,7 +578,7 @@ pub(super) fn chest(b: &mut Builder) {
     let (bone, host) = if frame == Frame::UpperBody {
         (
             b.find("body"),
-            b.parts.iter().position(|p| p.role == "chassis"),
+            b.robot_parts.iter().position(|p| p.role == "chassis"),
         )
     } else {
         (b.find("head"), Some(0))

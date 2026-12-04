@@ -1,7 +1,8 @@
 //! Same individual: the 3D robot agrees with its 2D layout in its parts,
 //! colours, silhouettes and depth.
 
-use avatar_3d::robot::{build_with, BuildOptions, Emission, Robot, Skin, UNIT};
+use avatar_3d::model::{BuildOptions, Emission, Finish, Model, Skin};
+use avatar_3d::robot::{build_with, extension, UNIT};
 use avatar_small_robots::layout::{BackLayout, Frame, GearShape, Layout, Status};
 use avatar_small_robots::{decode, render_tree, Rgb, MOODS};
 use avatar_svg::Paint;
@@ -38,11 +39,12 @@ fn item(
     }
 }
 
-fn actual(robot: &Robot) -> Vec<Item> {
+fn actual(robot: &Model) -> Vec<Item> {
     let mut out: Vec<Item> = robot
         .parts
         .iter()
-        .map(|p| {
+        .zip(&extension(robot).parts)
+        .map(|(p, r)| {
             let bones = match &p.skin {
                 Skin::Rigid { bone } => robot.bones[*bone].name.clone(),
                 Skin::Skinned { joints, .. } => {
@@ -57,7 +59,7 @@ fn actual(robot: &Robot) -> Vec<Item> {
                 }
                 _ => unreachable!(),
             };
-            item(p.entry, p.role, p.class, p.frame, p.placement, &bones)
+            item(r.entry, r.role, r.class, r.frame, r.placement, &bones)
         })
         .collect();
     out.sort_by(|a, b| a.partial_cmp(b).expect("placements are finite"));
@@ -427,17 +429,18 @@ fn colours_and_status_lights_equal_the_2d_fills() {
             // Every status-lit part's colour in this mood, read from the
             // table with the mood's status, lit and rays.
             let mut lit3: Vec<Rgb> = Vec::new();
-            for part in &robot.parts {
+            let ext = extension(&robot);
+            for (part, r) in robot.parts.iter().zip(&ext.parts) {
                 let Emission::Status { light } = robot.materials[part.material].emission else {
                     continue;
                 };
-                let entry = &robot.status.lights[light];
+                let entry = &ext.status.lights[light];
                 let status = match entry.kind {
                     avatar_3d::robot::LightKind::Led { slot } => md.leds[slot],
                     _ => md.status,
                 };
-                let colour = robot.status.colour(light, status, md.lit, md.rays);
-                if part.entry == ("tip", "arrow") {
+                let colour = ext.status.colour(light, status, md.lit, md.rays);
+                if r.entry == ("tip", "arrow") {
                     // The 2D arrow tip is a filled path, not a light; its
                     // fill is the status colour.
                     assert_eq!(
@@ -558,7 +561,7 @@ fn hull_silhouettes_match_the_reference_outlines_unmirrored() {
 }
 
 /// The x and z extents of a part, in robot units.
-fn extents(robot: &Robot, name: &str) -> Option<[f64; 2]> {
+fn extents(robot: &Model, name: &str) -> Option<[f64; 2]> {
     let part = robot.parts.iter().find(|p| p.name == name)?;
     let span = |k: usize| {
         let vs = part.mesh.positions.iter().map(|p| p[k]);
@@ -615,6 +618,22 @@ fn depth_bytes_change_their_hulls_and_not_the_2d_tree() {
                 depths[0] < depths[1],
                 "{label}: byte {byte} did not change the {name}'s depth"
             );
+        }
+    }
+}
+
+/// Every material's finish is the named preset of [`Finish::new`] at the
+/// robot's gloss, value for value: the model's finishes are the robots'
+/// own, whatever else may build a finish from values.
+#[test]
+fn every_material_finish_is_its_preset_at_the_robots_gloss() {
+    for (label, genome) in cases::cases(cases::committed_prefix()) {
+        let robot = build_with(&genome, BuildOptions::untextured());
+        let gloss = extension(&robot).depth.gloss;
+        for m in &robot.materials {
+            let preset = Finish::new(m.finish.name, gloss)
+                .unwrap_or_else(|| panic!("{label}: {} is no preset", m.finish.name));
+            assert_eq!(m.finish, preset, "{label}: material {}", m.name);
         }
     }
 }

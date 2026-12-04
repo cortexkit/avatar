@@ -3,8 +3,9 @@
 //! front, with the robot's own arms and hands left out of the occluders (a
 //! gesture such as a hand at the chin may cross the face).
 
+use avatar_3d::model::{BuildOptions, Model, Skin};
 use avatar_3d::motion::Actor;
-use avatar_3d::robot::{build_with, BuildOptions, Robot, Skin};
+use avatar_3d::robot::{build_with, extension};
 use avatar_small_robots::layout::Layout;
 use avatar_small_robots::{decode, MOODS};
 
@@ -57,7 +58,7 @@ fn may_hit(from: V3, d: V3, lo: V3, hi: V3) -> bool {
 /// strictly before the target: its part and triangle. Möller–Trumbore, both
 /// faces. Triangles meeting the segment at the target itself, such as the
 /// target's own and its neighbours on the same surface, are not counted.
-fn occluder(robot: &Robot, occluders: &[Posed], from: V3, to: V3) -> Option<(usize, usize, f64)> {
+fn occluder(robot: &Model, occluders: &[Posed], from: V3, to: V3) -> Option<(usize, usize, f64)> {
     let d = sub(to, from);
     for o in occluders {
         if !may_hit(from, d, o.lo, o.hi) {
@@ -94,7 +95,7 @@ fn occluder(robot: &Robot, occluders: &[Posed], from: V3, to: V3) -> Option<(usi
 /// at rest: every non-stalk eye centre and the mouth centre on the head,
 /// and each stalk eye's centre on its own pod, placed as the rest check
 /// places them (the front-most textured-front point).
-fn carried(robot: &Robot, layout: &Layout, label: &str) -> Vec<(String, usize, usize, V3)> {
+fn carried(robot: &Model, layout: &Layout, label: &str) -> Vec<(String, usize, usize, V3)> {
     targets(robot, layout, label)
         .into_iter()
         .map(|(name, part, at)| {
@@ -130,7 +131,7 @@ fn every_face_target_is_seen_first_in_every_moods_posture() {
             let label = format!("{label} {}", name(mood));
             let pose = Actor::new(&robot, mood).without_idle().evaluate(0.0);
             let occluders: Vec<Posed> = (0..robot.parts.len())
-                .filter(|&i| !matches!(robot.parts[i].entry.0, "arms" | "hand"))
+                .filter(|&i| !matches!(extension(&robot).parts[i].entry.0, "arms" | "hand"))
                 .map(|i| {
                     let points = posed(&robot, &pose, i);
                     let mut lo = [f64::INFINITY; 3];

@@ -13,8 +13,9 @@
 // The example and the tests each use only part of this module.
 #![allow(dead_code)]
 
+use avatar_3d::model::{BuildOptions, Model};
 use avatar_3d::motion::{pose_bytes, Actor, Reaction, StatusLoop, REACTIONS, STATUS_LOOPS};
-use avatar_3d::robot::{build_with, BuildOptions, Robot};
+use avatar_3d::robot::build_with;
 use avatar_small_robots::{mood_name, Mood, MOODS};
 use sha2::{Digest, Sha256};
 
@@ -98,7 +99,7 @@ impl Script {
     }
 
     /// An actor for `robot` starting in `mood` with the script's events.
-    pub fn actor(self, robot: &Robot, mood: Mood) -> Actor<'_> {
+    pub fn actor(self, robot: &Model, mood: Mood) -> Actor<'_> {
         let mut actor = Actor::new(robot, mood);
         if let Some(l) = self.status_loop() {
             actor.set_loop(0.0, Some(l));
@@ -113,7 +114,7 @@ impl Script {
     }
 
     /// The end of the script's sampling.
-    pub fn end(self, robot: &Robot) -> f64 {
+    pub fn end(self, robot: &Model) -> f64 {
         let m = &robot.motion;
         match self {
             Script::Idle | Script::MoodChange => IDLE_END,
@@ -131,7 +132,7 @@ impl Script {
 
     /// The times its poses are pinned at, labelled: 0 and 2.5 s, and the
     /// reaction's peak and end when it has one.
-    pub fn pinned(self, robot: &Robot) -> Vec<(&'static str, f64)> {
+    pub fn pinned(self, robot: &Model) -> Vec<(&'static str, f64)> {
         let mut out = vec![("t0", 0.0), ("t2.5", LATE)];
         if let Some((at, r)) = self.reaction() {
             let clip = robot.motion.reaction(r);
@@ -142,7 +143,7 @@ impl Script {
     }
 
     /// Every 1/120 s from 0 to the script's end, and the end itself.
-    pub fn samples(self, robot: &Robot) -> Vec<f64> {
+    pub fn samples(self, robot: &Model) -> Vec<f64> {
         let end = self.end(robot);
         let mut out: Vec<f64> = (0..)
             .map(|k| f64::from(k) / 120.0)

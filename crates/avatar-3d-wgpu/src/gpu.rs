@@ -12,11 +12,11 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 
+use avatar_3d::model::{facing, texture_slots, Facing, Model, TextureSurface};
 use avatar_3d::motion::Pose;
-use avatar_3d::robot::{texture_slots, Robot};
 use avatar_small_robots::Rgb;
 
-use crate::colour::{dark_ratio, linear};
+use crate::colour::linear;
 use crate::frame::{self, Shadow};
 use crate::layers::{self, Residency};
 use crate::upload::{convert, mip_chain, mip_levels};
@@ -102,7 +102,7 @@ pub enum Alpha {
 #[derive(Clone, Copy, Debug)]
 pub struct Item<'a> {
     /// The robot as built.
-    pub robot: &'a Robot,
+    pub robot: &'a Model,
     /// The same robot uploaded with [`Renderer::upload`] or
     /// [`Renderer::upload_consuming`].
     pub gpu: &'a GpuRobot,
@@ -411,8 +411,16 @@ fn grow(
 const VERTEX_BYTES: u64 = 80;
 /// One shadow instance: centre, radii, opacity.
 const SHADOW_BYTES: u64 = 24;
-/// The no-texture marker of a vertex's marks slot.
+/// The no-texture marker of a vertex's shaded-layer slot.
 const NO_TEXTURE: u32 = u32::MAX;
+/// A vertex flag: its triangle is tagged textured front.
+const FLAG_TEXTURED_FRONT: u32 = 1;
+/// A vertex flag: its triangle's outward normal has z > 0 at rest.
+const FLAG_FACING_FRONT: u32 = 2;
+/// A vertex flag: its triangle's shaded layer is bound to the back
+/// ([`avatar_3d::model::TextureSurface::FacingBack`]), so the shader fades
+/// it by the rest normal's −z.
+const FLAG_BACK_LAYER: u32 = 4;
 /// The format a frame with a transparent background is converted into
 /// before it is read back: plain RGBA8, as the alpha pass encodes sRGB
 /// itself.
@@ -992,17 +1000,17 @@ impl Renderer {
     ///
     /// Every texture is resident at its own index ([`Residency::every`]),
     /// at the edge the robot's textures share; the talking faces
-    /// ([`avatar_3d::robot::texture_slots`]) are not resident. A texture
+    /// ([`avatar_3d::model::texture_slots`]) are not resident. A texture
     /// built without
     /// pixels, such as a face of a mood outside the build's
-    /// [`avatar_3d::robot::BuildOptions::moods`], takes a transparent layer
+    /// [`avatar_3d::model::BuildOptions::moods`], takes a transparent layer
     /// that [`Renderer::restock`] can fill later. The robot keeps its
     /// pixels; [`Renderer::upload_consuming`] frees them instead.
     ///
     /// # Panics
     ///
     /// Panics when the robot's textures do not share one edge.
-    pub fn upload(&self, robot: &Robot) -> GpuRobot {
+    pub fn upload(&self, robot: &Model) -> GpuRobot {
         let own: Vec<usize> = (0..robot.textures.len()).collect();
         let residency = Residency::packed(texture_slots(robot), layers::edge(robot), &own);
         let texture = self.layer_texture(&residency);
@@ -1023,7 +1031,7 @@ impl Renderer {
     /// # Panics
     ///
     /// As [`Renderer::upload`].
-    pub fn upload_consuming(&self, robot: &mut Robot) -> GpuRobot {
+    pub fn upload_consuming(&self, robot: &mut Model) -> GpuRobot {
         let resident: Vec<usize> = robot
             .textures
             .iter()
@@ -1181,7 +1189,7 @@ impl Renderer {
     /// The rest of an upload once its array texture is made: the geometry,
     /// the per-frame buffers, the bindings buffer with `residency`'s layer
     /// lanes, and the bind group.
-    fn upload_with(&self, robot: &Robot, residency: Residency, texture: wgpu::Texture) -> GpuRobot {
+    fn upload_with(&self, robot: &Model, residency: Residency, texture: wgpu::Texture) -> GpuRobot {
         let (vertices, indices) = vertex_data(robot);
         let device = &self.device;
         let vertex_buffer =
@@ -1917,74 +1925,88 @@ fn watch(device: &wgpu::Device, lost: &Arc<Lost>) {
     }));
 }
 
-/// A robot's vertices and indices as the robot pipeline reads them.
+/// A model's vertices and indices as the robot pipeline reads them.
 ///
 /// Each vertex carries its position, normal and projection coordinate in
 /// f32, its joints and weights (a rigid part's bone with weight one), and
-/// its material, flags, face slot and shaded texture. The flags say
-/// whether the triangle is tagged textured front and whether its outward
-/// normal at rest has z > 0. A vertex shared by triangles with different
-/// flags is split, so every triangle's flags hold over its whole surface.
-/// The shaded texture (marks or a chest drawing) is set only on triangles
-/// its binding's surface admits.
-pub fn vertex_data(robot: &Robot) -> (Vec<u8>, Vec<u32>) {
+/// its material, flags, face slot ([`avatar_3d::model::Part::face_slot`])
+/// and shaded layer. The flags say whether the triangle is tagged textured
+/// front, whether its outward normal at rest has z > 0, and whether its
+/// shaded layer is bound to the back. The shaded layer is the one
+/// [`Model::shaded_layer`] picks for the triangle, or none. A vertex shared
+/// by triangles with different flags or shaded layers is split, so every
+/// triangle's flags and layer hold over its whole surface.
+pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
     let mut count: u32 = 0;
     for (index, part) in robot.parts.iter().enumerate() {
         let mesh = &part.mesh;
-        let slot = frame::face_slot(robot, index);
-        let marks =
-            frame::marks(robot, index).map(|i| (i as u32, robot.textures[i].binding.surface));
-        // The new index of each original vertex under each of the four
-        // flag combinations.
-        let mut split = vec![[u32::MAX; 4]; mesh.positions.len()];
+        let slot = part.face_slot;
+        // The part's shaded layers, in texture order: a triangle shows the
+        // first its surface admits.
+        let layers: Vec<(u32, TextureSurface)> = robot
+            .textures
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.binding.part == index && !t.binding.content.is_face())
+            .map(|(i, t)| (i as u32, t.binding.surface))
+            .collect();
+        // Each original vertex's copies so far: the flags and shaded layer
+        // of the triangles that share the copy, and its new index.
+        let mut split: Vec<Vec<(u32, u32, u32)>> = vec![Vec::new(); mesh.positions.len()];
         for (t, tri) in mesh.triangles.iter().enumerate() {
-            let [a, b, c] = tri.map(|i| mesh.positions[i as usize]);
-            let facing = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0.0;
-            let flags = u32::from(mesh.textured_front[t]) | u32::from(facing) << 1;
-            let shaded = match marks {
-                Some((i, surface))
-                    if frame::surface_allows(surface, mesh.textured_front[t], facing) =>
-                {
-                    i
-                }
-                _ => NO_TEXTURE,
-            };
+            let facing = facing(mesh, t);
+            let layer = layers
+                .iter()
+                .find(|(_, surface)| surface.admits(mesh.textured_front[t], facing));
+            let mut flags = 0;
+            if mesh.textured_front[t] {
+                flags |= FLAG_TEXTURED_FRONT;
+            }
+            if facing == Facing::Front {
+                flags |= FLAG_FACING_FRONT;
+            }
+            if layer.is_some_and(|(_, surface)| surface.is_back()) {
+                flags |= FLAG_BACK_LAYER;
+            }
+            let shaded = layer.map_or(NO_TEXTURE, |(i, _)| *i);
             for &v in tri {
-                let entry = &mut split[v as usize][flags as usize];
-                if *entry == u32::MAX {
-                    *entry = count;
-                    count += 1;
-                    let v = v as usize;
-                    let (joints, weights) = match &part.skin {
-                        avatar_3d::robot::Skin::Rigid { bone } => {
-                            ([*bone as u32, 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
-                        }
-                        avatar_3d::robot::Skin::Skinned { joints, weights } => {
-                            (joints[v], weights[v])
-                        }
-                        _ => ([0; 4], [1.0, 0.0, 0.0, 0.0]),
-                    };
-                    let floats = mesh.positions[v]
-                        .iter()
-                        .chain(&mesh.normals[v])
-                        .chain(&mesh.projection[v])
-                        .copied();
-                    for f in floats {
-                        vertices.extend_from_slice(&(f as f32).to_le_bytes());
-                    }
-                    for j in joints {
-                        vertices.extend_from_slice(&j.to_le_bytes());
-                    }
-                    for w in weights {
-                        vertices.extend_from_slice(&(w as f32).to_le_bytes());
-                    }
-                    for i in [part.material as u32, flags, slot, shaded] {
-                        vertices.extend_from_slice(&i.to_le_bytes());
-                    }
+                let copies = &mut split[v as usize];
+                if let Some(&(_, _, at)) =
+                    copies.iter().find(|(f, s, _)| *f == flags && *s == shaded)
+                {
+                    indices.push(at);
+                    continue;
                 }
-                indices.push(*entry);
+                copies.push((flags, shaded, count));
+                indices.push(count);
+                count += 1;
+                let v = v as usize;
+                let (joints, weights) = match &part.skin {
+                    avatar_3d::model::Skin::Rigid { bone } => {
+                        ([*bone as u32, 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
+                    }
+                    avatar_3d::model::Skin::Skinned { joints, weights } => (joints[v], weights[v]),
+                    _ => ([0; 4], [1.0, 0.0, 0.0, 0.0]),
+                };
+                let floats = mesh.positions[v]
+                    .iter()
+                    .chain(&mesh.normals[v])
+                    .chain(&mesh.projection[v])
+                    .copied();
+                for f in floats {
+                    vertices.extend_from_slice(&(f as f32).to_le_bytes());
+                }
+                for j in joints {
+                    vertices.extend_from_slice(&j.to_le_bytes());
+                }
+                for w in weights {
+                    vertices.extend_from_slice(&(w as f32).to_le_bytes());
+                }
+                for i in [part.material as u32, flags, slot, shaded] {
+                    vertices.extend_from_slice(&i.to_le_bytes());
+                }
             }
         }
     }
@@ -2073,25 +2095,8 @@ fn item_data<'a>(
     copy_into(upload, start, &item.gpu.joints);
 
     let start = upload.len();
-    for (i, m) in robot.materials.iter().enumerate() {
-        let c = frame::colour(robot, i, pose);
-        let base = linear(c);
-        let dark = dark_ratio(c, m.finish.dark);
-        let f = m.finish;
-        for v in [
-            base[0],
-            base[1],
-            base[2],
-            frame::emission(robot, i, pose),
-            dark[0],
-            dark[1],
-            dark[2],
-            0.0,
-            f.specular,
-            f.shininess,
-            f.edge,
-            f.metal,
-        ] {
+    for i in 0..robot.materials.len() {
+        for v in frame::material_lanes(robot, i, pose) {
             upload.extend_from_slice(&(v as f32).to_le_bytes());
         }
     }
@@ -2105,6 +2110,90 @@ fn bytes_u32(values: &[u32]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The flags and shaded layer of every corner of part 0's triangles,
+    /// in triangle order, from a model's vertex data.
+    fn corners_of_part_zero(model: &Model) -> Vec<[(u32, u32); 3]> {
+        let (vertices, indices) = vertex_data(model);
+        let info = |v: u32| {
+            let at = v as usize * VERTEX_BYTES as usize + 64;
+            let lane = |k: usize| {
+                u32::from_le_bytes(vertices[at + 4 * k..at + 4 * k + 4].try_into().unwrap())
+            };
+            (lane(1), lane(3))
+        };
+        let triangles = model.parts[0].mesh.triangles.len();
+        indices[..3 * triangles]
+            .chunks(3)
+            .map(|c| [info(c[0]), info(c[1]), info(c[2])])
+            .collect()
+    }
+
+    /// A layer bound to the back lies only on the triangles facing away
+    /// from the front, flagged to fade by the rest normal's −z, and a layer
+    /// bound to the front of the same part only on those facing it. A
+    /// robot's own layers never carry the back flag.
+    #[test]
+    fn a_back_layer_lies_only_on_back_facing_triangles() {
+        use avatar_3d::model::{BuildOptions, Texture, TextureBinding, TextureContent, TEXTURE_PX};
+        use avatar_small_robots::GENOME_LEN;
+
+        let robot = avatar_3d::robot::build_with(&[7; GENOME_LEN], BuildOptions::untextured());
+        let (vertices, _) = vertex_data(&robot);
+        for v in vertices.chunks(VERTEX_BYTES as usize) {
+            let flags = u32::from_le_bytes(v[68..72].try_into().unwrap());
+            assert_eq!(
+                flags & FLAG_BACK_LAYER,
+                0,
+                "a robot draws no layer on a back"
+            );
+        }
+
+        let mut model = robot.clone();
+        model.textures.retain(|t| t.binding.part != 0);
+        let layer = |surface| {
+            let binding =
+                TextureBinding::new(0, TextureContent::Marks, surface, [-500.0, -500.0], 1000);
+            Texture::new(binding, TEXTURE_PX, None)
+        };
+        model.textures.push(layer(TextureSurface::FacingFront));
+        model.textures.push(layer(TextureSurface::FacingBack));
+        let (front, back) = (model.textures.len() - 2, model.textures.len() - 1);
+        let mesh = &model.parts[0].mesh;
+        let mut seen = [0; 3];
+        for (t, corners) in corners_of_part_zero(&model).into_iter().enumerate() {
+            let want = match facing(mesh, t) {
+                Facing::Front => {
+                    seen[0] += 1;
+                    (FLAG_FACING_FRONT, front as u32)
+                }
+                Facing::Back => {
+                    seen[1] += 1;
+                    (FLAG_BACK_LAYER, back as u32)
+                }
+                Facing::Edge => {
+                    seen[2] += 1;
+                    (0, NO_TEXTURE)
+                }
+            };
+            for (flags, shaded) in corners {
+                let flags = flags & (FLAG_FACING_FRONT | FLAG_BACK_LAYER);
+                assert_eq!((flags, shaded), want, "triangle {t}");
+            }
+        }
+        assert!(seen[0] > 0 && seen[1] > 0, "{seen:?}");
+
+        // Bound to the back alone, the layer leaves the front bare.
+        model.textures.remove(front);
+        let back = model.textures.len() as u32 - 1;
+        for (t, corners) in corners_of_part_zero(&model).into_iter().enumerate() {
+            let behind = facing(mesh, t) == Facing::Back;
+            for (flags, shaded) in corners {
+                assert_eq!(flags & FLAG_BACK_LAYER != 0, behind, "triangle {t}");
+                assert_eq!(shaded, if behind { back } else { NO_TEXTURE });
+            }
+        }
+    }
 
     /// The limits Apple's iOS simulator GPU offers, as wgpu 30's Metal
     /// backend reports them: every WebGPU default or better, but 15

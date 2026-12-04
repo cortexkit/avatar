@@ -4,7 +4,8 @@
 
 use super::actor::Build;
 use super::math::{m_height, q_from_axis_angle, q_mul, M4, V3};
-use crate::robot::{Robot, Skin, UNIT};
+use crate::model::{Model, Skin};
+use crate::robot::UNIT;
 
 /// How close to the floor a hand may come, in robot units.
 pub const HAND_CLEARANCE: f64 = 2.5;
@@ -37,7 +38,7 @@ fn box_low(m: &M4, [lo, hi]: [V3; 2]) -> f64 {
 }
 
 impl Floor {
-    pub fn new(robot: &Robot) -> Self {
+    pub fn new(robot: &Model) -> Self {
         let n = robot.bones.len();
         let mut rigid = vec![Vec::new(); n];
         let mut skinned = vec![Vec::new(); n];
@@ -104,7 +105,7 @@ impl Floor {
     /// angle that clears it, found by bisection; the hand is measured by the
     /// corners of its rest bounds as the wrist and grip carry them.
     fn hands(&self, b: &mut Build) {
-        let robot: &Robot = b.robot;
+        let robot: &Model = b.robot;
         for (a, &floor) in robot.motion.arms.iter().zip(&self.arms) {
             let q0 = b.slots[a.upper].q;
             let low = |b: &mut Build, phi: f64| {

@@ -2,7 +2,7 @@
 //! and highest pitch and its nearest and farthest zoom, every pixel the
 //! robot alone covers fully is the same with the shadow drawn.
 
-use avatar_3d::robot::camera::AZIMUTH;
+use avatar_3d::model::camera::AZIMUTH;
 use avatar_3d_stage::{Alpha, Background, Stage, StageView, WgpuRenderer, MAX_PITCH, MIN_PITCH};
 
 use crate::{drawn, inline_stage, pixel, renderer, robot_spec, until_ready, TICK};

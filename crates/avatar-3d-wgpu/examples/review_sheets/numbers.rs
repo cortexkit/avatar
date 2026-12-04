@@ -30,8 +30,9 @@
 
 use std::time::Instant;
 
+use avatar_3d::model::{BuildOptions, Model, Skin, TextureContent, TEXTURE_PX};
 use avatar_3d::motion::{Actor, Pose, REACTIONS, STATUS_LOOPS};
-use avatar_3d::robot::{build, build_with, BuildOptions, Robot, Skin, TextureContent, TEXTURE_PX};
+use avatar_3d::robot::{build, build_with};
 use avatar_3d_wgpu::upload::mip_levels;
 use avatar_3d_wgpu::view::View;
 use avatar_3d_wgpu::{target_bytes, Background, GpuRobot, Item, RenderError, Renderer, Scene};
@@ -113,7 +114,7 @@ fn pixel_bytes(px: u32) -> u64 {
 
 /// A robot built and uploaded, with what each step took, in seconds.
 struct Timed {
-    robot: Robot,
+    robot: Model,
     gpu: GpuRobot,
     build: f64,
     /// Until [`Renderer::upload`] returned.
@@ -147,7 +148,7 @@ fn build_and_upload(renderer: &Renderer, genome: &[u8; GENOME_LEN]) -> Result<Ti
 }
 
 /// Seconds `build_with` takes with textures off: the geometry alone.
-fn untextured_build(genome: &[u8; GENOME_LEN]) -> (Robot, f64) {
+fn untextured_build(genome: &[u8; GENOME_LEN]) -> (Model, f64) {
     let start = Instant::now();
     let robot = build_with(genome, BuildOptions::untextured());
     (robot, start.elapsed().as_secs_f64())
@@ -164,7 +165,7 @@ pub(crate) fn every(start: f64, period: f64, until: f64) -> impl Iterator<Item =
 /// 0.5 s a reaction every 3 s in `REACTIONS` order; from 2 s the mood
 /// moving on to the next in `MOODS` order every 7 s, which swaps the face;
 /// from 4 s the status loops in `STATUS_LOOPS` order, 9 s each.
-fn stage_actor(robot: &Robot, until: f64) -> Actor<'_> {
+fn stage_actor(robot: &Model, until: f64) -> Actor<'_> {
     let mut actor = Actor::new(robot, Mood::Neutral);
     for (k, t) in every(0.5, 3.0, until) {
         actor.play(t, REACTIONS[k % REACTIONS.len()]);
@@ -182,7 +183,7 @@ fn stage_actor(robot: &Robot, until: f64) -> Actor<'_> {
 /// neutral throughout: a reaction every 4 s from `0.5 + 0.12 i` s, robot
 /// `i` starting at the `i`-th of `REACTIONS`, so the robots move out of
 /// step.
-fn plaza_actor(robot: &Robot, i: usize, until: f64) -> Actor<'_> {
+fn plaza_actor(robot: &Model, i: usize, until: f64) -> Actor<'_> {
     let mut actor = Actor::new(robot, Mood::Neutral);
     for (k, t) in every(0.5 + 0.12 * i as f64, 4.0, until) {
         actor.play(t, REACTIONS[(i + k) % REACTIONS.len()]);
@@ -292,7 +293,7 @@ struct Memory {
 }
 
 impl Memory {
-    fn of(robot: &Robot, gpu: &GpuRobot) -> Self {
+    fn of(robot: &Model, gpu: &GpuRobot) -> Self {
         let cpu_meshes = robot
             .parts
             .iter()
@@ -349,7 +350,7 @@ struct Kinds {
 }
 
 impl Kinds {
-    fn of(robot: &Robot) -> Self {
+    fn of(robot: &Model) -> Self {
         let mut k = Self::default();
         for t in &robot.textures {
             match t.binding.content {

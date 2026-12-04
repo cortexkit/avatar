@@ -6,7 +6,8 @@ use avatar_small_robots::layout::{ArmPlacement, BackLayout, Frame, MastPlacement
 use avatar_small_robots::{Mood, GENOME_LEN, MOODS};
 
 use super::build::Builder;
-use super::{Bone, UNIT};
+use super::UNIT;
+use crate::model::Bone;
 use crate::motion::math::{
     distance, lerp3, normalize, q_from_axis_angle, q_from_unit_vectors, q_invert, q_mul, q_rotate,
     q_to_euler, scale, sub, DEG, V3,
@@ -150,8 +151,9 @@ impl<'a> Rigging<'a> {
         let head_top = b
             .parts
             .iter()
-            .filter(|p| p.role == "head")
-            .flat_map(|p| p.mesh.positions.iter())
+            .zip(&b.robot_parts)
+            .filter(|(_, r)| r.role == "head")
+            .flat_map(|(p, _)| p.mesh.positions.iter())
             .map(|p| p[1])
             .fold(f64::NEG_INFINITY, f64::max);
         let layout = b.layout;

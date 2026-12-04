@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use avatar_3d::robot::Robot;
+use avatar_3d::model::Model;
 use avatar_3d_wgpu::view::View;
 use avatar_3d_wgpu::{
     readback_bytes, transparent_image_bytes, Alpha, Background, GpuRobot, Item,
@@ -463,7 +463,7 @@ impl WgpuRenderer {
 }
 
 impl Renderer for WgpuRenderer {
-    type Robot = WgpuRobot;
+    type Model = WgpuRobot;
 
     fn target(&self) -> Target {
         match self.output {
@@ -538,7 +538,7 @@ impl Renderer for WgpuRenderer {
         &mut self,
         _key: &str,
         _generation: u64,
-        robot: &mut Robot,
+        robot: &mut Model,
     ) -> Result<WgpuRobot, Failure> {
         self.alive()?;
         if self.loss.take(LOSE_BEFORE_UPLOAD) {

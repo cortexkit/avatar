@@ -21,8 +21,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use avatar_3d::model::{BuildOptions, Model, TextureContent};
 use avatar_3d::motion::{Actor, Reaction, StatusLoop, LOOP_BLEND, REACTIONS};
-use avatar_3d::robot::{build_with, BuildOptions, Robot, TextureContent};
+use avatar_3d::robot::{build_with, extension};
 use avatar_3d_wgpu::plaza::Plaza;
 use avatar_3d_wgpu::view::View;
 use avatar_3d_wgpu::{frame, GpuRobot, Renderer};
@@ -130,7 +131,7 @@ fn alone<'a>(actor: Actor<'a>, gpu: &'a GpuRobot) -> Stage<'a> {
 /// the last; then the working and sleepy status loops, 4 s each, and 1 s
 /// more while the last loop fades out. Returns the actor, the film's
 /// length and its cues.
-fn stage_script<'r>(robot: &'r Robot, name: &str) -> (Actor<'r>, f64, Vec<Cue>) {
+fn stage_script<'r>(robot: &'r Model, name: &str) -> (Actor<'r>, f64, Vec<Cue>) {
     let mut actor = Actor::new(robot, Mood::Neutral);
     let mut cues = Vec::new();
     let mut cue = |time: f64, event: String| {
@@ -167,7 +168,7 @@ fn stage_script<'r>(robot: &'r Robot, name: &str) -> (Actor<'r>, f64, Vec<Cue>) 
 }
 
 /// Whether a robot carries stalk eyes.
-fn stalk_eyed(robot: &Robot) -> bool {
+fn stalk_eyed(robot: &Model) -> bool {
     robot
         .textures
         .iter()
@@ -176,7 +177,7 @@ fn stalk_eyed(robot: &Robot) -> bool {
 
 /// A kind of robot the variety film wants: what it is called, and the test
 /// a robot must pass.
-type Want = (&'static str, fn(&Robot) -> bool);
+type Want = (&'static str, fn(&Model) -> bool);
 
 /// Five genomes of `seed` for the variety film, each with why it was
 /// picked. In turn: one that hovers, one on treads or wheels, one on legs
@@ -185,23 +186,25 @@ type Want = (&'static str, fn(&Robot) -> bool);
 /// want no genome meets is skipped; then, up to five, the first genomes
 /// whose gear kind no pick has yet.
 fn variety_picks(seed: u64) -> Vec<(u64, String)> {
-    let robots: Vec<Robot> = (0..VARIETY_CANDIDATES)
+    let robots: Vec<Model> = (0..VARIETY_CANDIDATES)
         .map(|i| build_with(&genome(seed, i), BuildOptions::untextured()))
         .collect();
     let wants: [Want; 4] = [
-        ("hovers", |r| r.gear.hover),
-        ("treads or wheels", |r| ROLLING.contains(&r.gear.kind)),
-        ("legs", |r| LEGGED.contains(&r.gear.kind)),
+        ("hovers", |r| extension(r).gear.hover),
+        ("treads or wheels", |r| {
+            ROLLING.contains(&extension(r).gear.kind)
+        }),
+        ("legs", |r| LEGGED.contains(&extension(r).gear.kind)),
         ("stalk eyes", stalk_eyed),
     ];
     let mut picks: Vec<(u64, String)> = Vec::new();
-    let pick = |picks: &[(u64, String)], test: &dyn Fn(&Robot) -> bool| {
+    let pick = |picks: &[(u64, String)], test: &dyn Fn(&Model) -> bool| {
         let free = |i: &u64| !picks.iter().any(|(p, _)| p == i);
         let new_kind = |i: &u64| {
-            let kind = robots[*i as usize].gear.kind;
+            let kind = extension(&robots[*i as usize]).gear.kind;
             !picks
                 .iter()
-                .any(|(p, _)| robots[*p as usize].gear.kind == kind)
+                .any(|(p, _)| extension(&robots[*p as usize]).gear.kind == kind)
         };
         let fits = |i: &u64| free(i) && test(&robots[*i as usize]);
         (0..VARIETY_CANDIDATES)
@@ -224,8 +227,8 @@ fn variety_picks(seed: u64) -> Vec<(u64, String)> {
         .into_iter()
         .map(|(i, why)| {
             let r = &robots[i as usize];
-            let mut text = format!("{} gear, picked for {why}", r.gear.kind);
-            if r.gear.hover {
+            let mut text = format!("{} gear, picked for {why}", extension(r).gear.kind);
+            if extension(r).gear.hover {
                 text.push_str("; hovers");
             }
             if stalk_eyed(r) {
@@ -240,7 +243,7 @@ fn variety_picks(seed: u64) -> Vec<(u64, String)> {
 /// at 2.2 s, then ask 0.5 s after hello ends. Returns the actor, the
 /// shot's length ([`VARIETY_SHOT`], or longer if ask would not end half a
 /// second before it) and its cues, timed from the shot's start.
-fn variety_script<'r>(robot: &'r Robot, mood: Mood, name: &str) -> (Actor<'r>, f64, Vec<Cue>) {
+fn variety_script<'r>(robot: &'r Model, mood: Mood, name: &str) -> (Actor<'r>, f64, Vec<Cue>) {
     let mut actor = Actor::new(robot, Mood::Neutral);
     let mood_at = 0.8;
     let hello = 2.2;
@@ -281,7 +284,7 @@ fn mood_loop(mood: Mood) -> Option<StatusLoop> {
 /// `k = 13 i mod 33` scatters the starts over the plaza, it plays a
 /// reaction every 7 s, starting at the `i`-th of `REACTIONS`, so some robot
 /// is always reacting.
-fn plaza_actor(robot: &Robot, i: usize) -> (Actor<'_>, Vec<Cue>) {
+fn plaza_actor(robot: &Model, i: usize) -> (Actor<'_>, Vec<Cue>) {
     let label = format!("{:02}", i + 1);
     let cue = |time: f64, event: String| Cue {
         time,

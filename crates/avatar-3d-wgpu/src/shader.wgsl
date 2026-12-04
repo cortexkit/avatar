@@ -14,11 +14,13 @@
 // texture a binding that maps it to uv. The upload stores every texel as
 // linear colour premultiplied by alpha, sRGB-encoded, so sampling returns
 // linear premultiplied colour and blending is `t + under · (1 − t.a)`.
-// On one surface the order is paint, marks (shaded like the paint), then
-// the face (unlit, at the brightness the 2D drawing bakes in). Where the
-// rest surface turns away from the depth axis, a projected drawing would
-// stretch across it, so a texture fades out as the rest normal's z falls
-// from 0.42 to 0.12.
+// On one surface the order is paint, the shaded layer (marks, shaded like
+// the paint), then the face (unlit, at the brightness the 2D drawing bakes
+// in). Where the rest surface turns away from the direction a drawing was
+// projected along, it would stretch across the surface, so a texture fades
+// out as that direction's share of the rest normal falls from 0.42 to
+// 0.12: the rest normal's z for the face and for a layer drawn on the
+// front, and its -z for a layer drawn on the back.
 
 // Lights in view space, fixed to the camera: the key from above right in
 // front, the fill from the left.
@@ -32,6 +34,8 @@ const FADE = vec2<f32>(0.12, 0.42);
 // Per-vertex flags.
 const FLAG_TEXTURED_FRONT: u32 = 1u;
 const FLAG_FACING_FRONT: u32 = 2u;
+// The vertex's shaded layer is drawn on the back, projected along -z.
+const FLAG_BACK_LAYER: u32 = 4u;
 const NO_TEXTURE: u32 = 0xffffffffu;
 
 // The ground shadow's colour: sRGB (0.18, 0.14, 0.2) in linear terms.
@@ -84,8 +88,8 @@ struct VertexIn {
     @location(2) projection: vec2<f32>,
     @location(3) joints: vec4<u32>,
     @location(4) weights: vec4<f32>,
-    // Material, flags, face slot (0 for none) and the texture shaded like
-    // the paint (marks or a chest drawing), or NO_TEXTURE.
+    // Material, flags, face slot (0 for none) and the shaded layer drawn
+    // like the paint (marks or a chest drawing), or NO_TEXTURE.
     @location(5) info: vec4<u32>,
 };
 
@@ -143,11 +147,16 @@ fn fs_robot(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) v
     let flags = in.info.y;
     let fade = smoothstep(FADE.x, FADE.y, in.rest_nz);
 
-    // Paint, then the marks or chest drawing over it, shaded together. The
-    // vertex carries that texture only on triangles its binding admits.
+    // Paint, then the shaded layer over it, shaded together. The vertex
+    // carries a layer only on triangles its binding admits. A layer drawn
+    // on the back fades as the rest normal turns away from -z.
+    var layer_fade = fade;
+    if ((flags & FLAG_BACK_LAYER) != 0u) {
+        layer_fade = smoothstep(FADE.x, FADE.y, -in.rest_nz);
+    }
     var base = m.base.rgb;
     if (in.info.w != NO_TEXTURE) {
-        let t = layer_sample(in.info.w, in.projection, dx, dy) * fade;
+        let t = layer_sample(in.info.w, in.projection, dx, dy) * layer_fade;
         base = t.rgb + base * (1.0 - t.a);
     }
 

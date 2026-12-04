@@ -5,11 +5,13 @@
 //! cargo test -p cortexkit-avatar-3d-wgpu --test render gpu -- --ignored
 //! ```
 
-use avatar_3d::motion::Actor;
-use avatar_3d::robot::{
-    build, build_with, face_set, texture_slots, BuildOptions, MoodSet, Robot, TextureContent,
-    TEXTURE_PX,
+use avatar_3d::model::camera::frame_box;
+use avatar_3d::model::{
+    texture_slots, BuildOptions, Model, MoodSet, Texture, TextureBinding, TextureContent,
+    TextureSurface, TEXTURE_PX,
 };
+use avatar_3d::motion::Actor;
+use avatar_3d::robot::{build, build_with, face_set};
 use avatar_3d_wgpu::layers::{layer_bytes, Residency};
 use avatar_3d_wgpu::view::View;
 use avatar_3d_wgpu::{
@@ -131,7 +133,7 @@ const BACKGROUND: Rgb = Rgb {
 };
 
 /// A robot in `mood` at rest, drawn alone at 288 × 288 px.
-fn draw(renderer: &Renderer, view: View, robot: &Robot, gpu: &GpuRobot, mood: Mood) -> Image {
+fn draw(renderer: &Renderer, view: View, robot: &Model, gpu: &GpuRobot, mood: Mood) -> Image {
     let pose = Actor::new(robot, mood).evaluate(0.0);
     ok(
         renderer,
@@ -164,7 +166,7 @@ fn worst(a: &Image, b: &Image) -> u8 {
 }
 
 /// The indices of a robot's textures whose content passes `want`.
-fn textures(robot: &Robot, want: impl Fn(TextureContent) -> bool) -> Vec<usize> {
+fn textures(robot: &Model, want: impl Fn(TextureContent) -> bool) -> Vec<usize> {
     robot
         .textures
         .iter()
@@ -175,7 +177,7 @@ fn textures(robot: &Robot, want: impl Fn(TextureContent) -> bool) -> Vec<usize> 
 }
 
 /// The face and stalk-eye textures of one mood, open and blinking.
-fn face_textures(robot: &Robot, mood: Mood) -> Vec<usize> {
+fn face_textures(robot: &Model, mood: Mood) -> Vec<usize> {
     textures(robot, |c| match c {
         TextureContent::Face { mood: m, .. } | TextureContent::StalkEye { mood: m, .. } => {
             m == mood
@@ -185,7 +187,7 @@ fn face_textures(robot: &Robot, mood: Mood) -> Vec<usize> {
 }
 
 /// The marks and chest textures, which every mood shows.
-fn shared_textures(robot: &Robot) -> Vec<usize> {
+fn shared_textures(robot: &Model) -> Vec<usize> {
     textures(robot, |c| {
         matches!(c, TextureContent::Marks | TextureContent::Chest)
     })
@@ -194,7 +196,7 @@ fn shared_textures(robot: &Robot) -> Vec<usize> {
 /// Every texture resident at its own index, at `px`, and the talking
 /// faces' slots after them not resident: what an upload of a robot whose
 /// textures all have pixels lays out.
-fn own_layers(robot: &Robot, px: u32) -> Residency {
+fn own_layers(robot: &Model, px: u32) -> Residency {
     let own: Vec<usize> = (0..robot.textures.len()).collect();
     Residency::packed(texture_slots(robot), px, &own)
 }
@@ -384,7 +386,7 @@ fn a_128_px_build_of_two_moods_uploads_at_its_edge_with_layers_left_to_fill() {
 /// with `alpha`, or as [`Renderer::render`] reads it back when `None`.
 fn transparent(
     renderer: &Renderer,
-    robot: &Robot,
+    robot: &Model,
     gpu: &GpuRobot,
     shadows: bool,
     alpha: Option<Alpha>,
@@ -575,4 +577,54 @@ fn uploads_and_frames_after_the_device_is_lost_report_the_loss() {
         }
     }
     assert_eq!(renderer.finish_uploads(), Err(RenderError::DeviceLost));
+}
+
+/// A layer bound to the back of a part shows on its back and nothing on its
+/// front. The head of a corpus robot, its own textures taken off, is drawn
+/// with and without an opaque red layer bound to its back over a canvas
+/// that covers it: straight from the front, where only triangles facing
+/// the front show, the two frames are the same; straight from behind, the
+/// red shows on the head's back.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn a_layer_bound_to_the_back_shows_only_from_behind() {
+    let renderer = Renderer::new().expect("a GPU adapter and device");
+    let mut bare = build(&genomes::corpus()[0]);
+    bare.textures.retain(|t| t.binding.part != 0);
+    assert_eq!(bare.parts[0].name, "head");
+    let mut backed = bare.clone();
+    let red: Vec<u8> = [0xff, 0, 0, 0xff].repeat((TEXTURE_PX * TEXTURE_PX) as usize);
+    let binding = TextureBinding::new(
+        0,
+        TextureContent::Marks,
+        TextureSurface::FacingBack,
+        [-1000.0, -1000.0],
+        2000,
+    );
+    backed
+        .textures
+        .push(Texture::new(binding, TEXTURE_PX, Some(red)));
+    let bare_gpu = renderer.upload(&bare);
+    let backed_gpu = renderer.upload(&backed);
+    let reach = bare.reach();
+    let view_from = |yaw: f64| View::from(&frame_box(reach.lo, reach.hi, yaw, 0.0, 1.0, 1.0));
+
+    let front = view_from(0.0);
+    let without = draw(&renderer, front, &bare, &bare_gpu, Mood::Neutral);
+    let with = draw(&renderer, front, &backed, &backed_gpu, Mood::Neutral);
+    assert_eq!(worst(&without, &with), 0, "the back layer shows in front");
+
+    let behind = view_from(180.0);
+    let without = draw(&renderer, behind, &bare, &bare_gpu, Mood::Neutral);
+    let with = draw(&renderer, behind, &backed, &backed_gpu, Mood::Neutral);
+    let reddened = without
+        .pixels
+        .chunks(4)
+        .zip(with.pixels.chunks(4))
+        .filter(|(a, b)| b[0] > a[0].saturating_add(32) && b[1] < a[1])
+        .count();
+    assert!(
+        reddened > 500,
+        "{reddened} pixels turned red on the head's back"
+    );
 }

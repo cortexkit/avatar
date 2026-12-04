@@ -1,8 +1,6 @@
 //! The builder: one pass over the layout that makes every part, bone and
 //! texture.
 
-use std::sync::OnceLock;
-
 use avatar_small_robots::layout::{Frame, Layout};
 use avatar_small_robots::{decode, Creature, Mood, GENOME_LEN};
 
@@ -10,8 +8,9 @@ use super::depth::Depth;
 use super::materials::Materials;
 use super::solids::V3;
 use super::{fittings, gear, hulls, limbs, rigging, skeleton, textures};
-use super::{BuildOptions, GearInfo, Part, Robot, Skin, UNIT};
+use super::{GearInfo, RobotExtension, RobotPart, UNIT};
 use crate::mesh::Mesh;
+use crate::model::{BuildOptions, Model, Part, Skin, TextureContent, FACE};
 
 /// How a new part follows the skeleton.
 pub(super) enum SkinSpec {
@@ -40,6 +39,8 @@ pub(super) struct Builder<'a> {
     pub depth: Depth,
     pub mats: Materials<'a>,
     pub parts: Vec<Part>,
+    /// The robot-only fields of each part, in the order of `parts`.
+    pub robot_parts: Vec<RobotPart>,
     /// Name, parent and joint in robot space.
     pub bones: Vec<(String, Option<usize>, V3)>,
     /// Half the depth of each hull's solid, for placing fittings on it.
@@ -93,16 +94,13 @@ impl<'a> Builder<'a> {
             SkinSpec::Rigid(bone) => Skin::Rigid { bone },
             SkinSpec::Skinned(joints, weights) => Skin::Skinned { joints, weights },
         };
-        self.parts.push(Part {
-            name: p.name,
+        self.parts.push(Part::new(p.name, p.material, mesh, skin));
+        self.robot_parts.push(RobotPart {
             entry: p.entry,
             role: p.role,
             class: p.class,
             frame: p.frame,
             placement: p.placement,
-            material: p.material,
-            mesh,
-            skin,
         });
         self.parts.len() - 1
     }
@@ -136,7 +134,7 @@ impl<'a> Builder<'a> {
 }
 
 /// Builds a robot; see [`super::build_with`].
-pub(super) fn robot(genome: &[u8; GENOME_LEN], options: BuildOptions) -> Robot {
+pub(super) fn robot(genome: &[u8; GENOME_LEN], options: BuildOptions) -> Model {
     let creature = decode(genome);
     let layout = Layout::new(&creature);
     let depth = Depth::new(genome);
@@ -147,6 +145,7 @@ pub(super) fn robot(genome: &[u8; GENOME_LEN], options: BuildOptions) -> Robot {
         depth,
         mats: Materials::new(&layout.palette, layout.mood(Mood::Neutral), depth.gloss),
         parts: Vec::new(),
+        robot_parts: Vec::new(),
         bones: Vec::new(),
         head_half_depth: 0.0,
         chassis_half_depth: None,
@@ -167,21 +166,35 @@ pub(super) fn robot(genome: &[u8; GENOME_LEN], options: BuildOptions) -> Robot {
     let motion = rigging::motion(&b, genome, &bones);
     let status = b.mats.table();
     let stand_ins = super::solids::take_stand_ins();
-    Robot {
-        depth,
-        parts: b.parts,
-        materials: b.mats.list,
-        status,
+    let mut parts = b.parts;
+    // A face texture's part shows it in the slot its content names: the
+    // head's face in the face slot, each stalk eye in its own.
+    for t in &textures {
+        let slot = match t.binding.content {
+            TextureContent::Face { .. } => FACE,
+            TextureContent::StalkEye { eye, .. } => FACE + 1 + eye as u32,
+            _ => continue,
+        };
+        parts[t.binding.part].face_slot = slot;
+    }
+    let mut model = Model::new(
+        parts,
+        b.mats.list,
         bones,
         anchors,
         grounded,
+        textures,
+        motion,
+    );
+    model.robot = Some(RobotExtension {
+        depth,
+        parts: b.robot_parts,
+        status,
         gear: GearInfo {
             kind: layout.gear.kind,
             hover: layout.gear.hover,
         },
-        textures,
-        motion,
         stand_ins,
-        framing: OnceLock::new(),
-    }
+    });
+    model
 }

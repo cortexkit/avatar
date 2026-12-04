@@ -1,7 +1,7 @@
 //! Texture upload: the conversion that makes `Rgba8UnormSrgb` sampling
 //! return linear colour premultiplied by alpha, and the mip chain.
 //!
-//! A robot's texture pixels ([`avatar_3d::robot::Texture`]) are sRGB colour
+//! A robot's texture pixels ([`avatar_3d::model::Texture`]) are sRGB colour
 //! premultiplied by alpha in byte values, as the rasterizer returns them. An sRGB texture decodes each
 //! stored byte as sRGB, so storing those bytes as they are would decode
 //! `a · s` as if it were a colour and darken every antialiased edge. The

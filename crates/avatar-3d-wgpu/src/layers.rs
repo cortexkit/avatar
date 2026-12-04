@@ -1,13 +1,13 @@
 //! Which of a robot's textures are on the GPU, and at which layer.
 //!
-//! The renderer keeps a robot's textures ([`Robot::textures`]) in one
+//! The renderer keeps a robot's textures ([`Model::textures`]) in one
 //! mipmapped array texture. A texture is resident when a layer of that
 //! array holds its pixels; where a texture that is not resident lies,
 //! nothing is drawn. The bindings buffer the shader reads gives each
 //! texture's canvas and, in its fourth lane, the layer holding it or −1
 //! ([`binding_data`]), so the layers need not follow the binding order.
 //! After the textures come the slots of a robot's talking faces
-//! ([`avatar_3d::robot::texture_slots`]), which a stage fills with the
+//! ([`avatar_3d::model::texture_slots`]), which a stage fills with the
 //! talking faces of the mood it shows; residency counts them as it counts
 //! the textures.
 //!
@@ -21,8 +21,8 @@
 //! [`Renderer::upload_consuming`]: crate::Renderer::upload_consuming
 //! [`Renderer::restock`]: crate::Renderer::restock
 
-use avatar_3d::robot::{
-    talk_binding, Robot, TextureBinding, TALK_FACES, TEXTURE_PX_MAX, TEXTURE_PX_MIN,
+use avatar_3d::model::{
+    talk_binding, Model, TextureBinding, TALK_FACES, TEXTURE_PX_MAX, TEXTURE_PX_MIN,
 };
 
 use crate::upload::mip_levels;
@@ -33,7 +33,7 @@ use crate::upload::mip_levels;
 pub struct Residency {
     /// The edge of every layer, in pixels.
     px: u32,
-    /// Per texture, in [`Robot::textures`] order, the layer holding it.
+    /// Per texture, in [`Model::textures`] order, the layer holding it.
     layers: Vec<Option<u32>>,
 }
 
@@ -210,12 +210,12 @@ pub fn layer_bytes(px: u32) -> u64 {
 ///
 /// Panics when two of its textures have different edges.
 ///
-/// [`TEXTURE_PX`]: avatar_3d::robot::TEXTURE_PX
-pub fn edge(robot: &Robot) -> u32 {
+/// [`TEXTURE_PX`]: avatar_3d::model::TEXTURE_PX
+pub fn edge(robot: &Model) -> u32 {
     let px = robot
         .textures
         .first()
-        .map_or(avatar_3d::robot::TEXTURE_PX, |t| t.px);
+        .map_or(avatar_3d::model::TEXTURE_PX, |t| t.px);
     assert!(
         robot.textures.iter().all(|t| t.px == px),
         "every texture of a robot shares one edge"
@@ -226,8 +226,8 @@ pub fn edge(robot: &Robot) -> u32 {
 /// Each texture slot's canvas as the bindings buffer holds it: origin x,
 /// origin y and edge, in projection units. The slots are the robot's
 /// textures, then its talking faces, which lie where its head face lies
-/// ([`avatar_3d::robot::texture_slots`]).
-pub(crate) fn canvases(robot: &Robot) -> Vec<[f32; 3]> {
+/// ([`avatar_3d::model::texture_slots`]).
+pub(crate) fn canvases(robot: &Model) -> Vec<[f32; 3]> {
     let canvas =
         |b: TextureBinding| [b.origin[0], b.origin[1], f64::from(b.extent)].map(|v| v as f32);
     let talking = talk_binding(robot).map_or(0, |_| TALK_FACES);
@@ -267,7 +267,7 @@ pub(crate) fn canvas_data(canvases: &[[f32; 3]], residency: &Residency) -> Vec<u
 }
 
 /// A robot's bindings buffer as the shader reads it: per texture slot, in
-/// [`avatar_3d::robot::texture_slots`] order ([`Robot::textures`], then
+/// [`avatar_3d::model::texture_slots`] order ([`Model::textures`], then
 /// the talking faces), four little-endian f32 values: its canvas's origin
 /// x and y and its edge, in projection units, then the layer of the array
 /// texture holding it, or −1 when it is not resident. A robot without
@@ -276,6 +276,6 @@ pub(crate) fn canvas_data(canvases: &[[f32; 3]], residency: &Residency) -> Vec<u
 /// # Panics
 ///
 /// Panics when `residency` is for another number of texture slots.
-pub fn binding_data(robot: &Robot, residency: &Residency) -> Vec<u8> {
+pub fn binding_data(robot: &Model, residency: &Residency) -> Vec<u8> {
     canvas_data(&canvases(robot), residency)
 }

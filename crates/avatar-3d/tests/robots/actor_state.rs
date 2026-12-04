@@ -3,17 +3,18 @@
 
 use std::time::{Duration, Instant};
 
+use avatar_3d::model::{BuildOptions, Model};
 use avatar_3d::motion::{
     pose_bytes, Actor, ActorState, Clip, Reaction, StatusLoop, IDLE_BLEND, LOOP_BLEND, MOOD_BLEND,
     REACTIONS, REACT_CUT, STATUS_LOOPS, SWAP_LEAD, SWAP_TAIL,
 };
-use avatar_3d::robot::{build_with, BuildOptions, Robot};
+use avatar_3d::robot::build_with;
 use avatar_small_robots::{Mood, MOODS};
 
 use crate::cases;
 
 /// The first corpus robot, untextured.
-fn robot() -> Robot {
+fn robot() -> Model {
     let (_, genome) = cases::corpus()
         .into_iter()
         .next()
@@ -295,7 +296,7 @@ fn pruning_script() -> (Vec<(f64, Event)>, Vec<f64>, Vec<f64>) {
 /// envelope's rising midpoint, at least [`SWAP_LEAD`] after the start,
 /// and out at its falling midpoint, or earlier when the next reaction
 /// swaps its own face in, or starts without one ([`SWAP_LEAD`] after it).
-fn span(robot: &Robot, sent: &[(f64, Reaction)], i: usize) -> Option<(f64, f64)> {
+fn span(robot: &Model, sent: &[(f64, Reaction)], i: usize) -> Option<(f64, f64)> {
     let motion = &robot.motion;
     let swap_in = |c: &Clip, at: f64| at + SWAP_LEAD.max(c.envelope[0] / 2.0);
     let (at, r) = sent[i];
@@ -318,7 +319,7 @@ fn span(robot: &Robot, sent: &[(f64, Reaction)], i: usize) -> Option<(f64, f64)>
 /// current status loop, the idle setting, or an event whose blend, swap or
 /// reaction ends after `cutoff`, judged against every event sent, which
 /// `full` holds. A swap ends [`SWAP_TAIL`] after it.
-fn check_retained(robot: &Robot, full: &ActorState, pruned: &ActorState, cutoff: f64) {
+fn check_retained(robot: &Model, full: &ActorState, pruned: &ActorState, cutoff: f64) {
     for &(at, m) in pruned.mood_changes() {
         if at < cutoff {
             let blending = (cutoff - at) / MOOD_BLEND < 1.0;
@@ -395,7 +396,7 @@ fn samples(cutoff: f64) -> Vec<f64> {
     out
 }
 
-fn median_evaluate(state: &ActorState, robot: &Robot, from: f64) -> Duration {
+fn median_evaluate(state: &ActorState, robot: &Model, from: f64) -> Duration {
     let mut times: Vec<Duration> = (0..101)
         .map(|k| {
             let t = from + f64::from(k) / 120.0;

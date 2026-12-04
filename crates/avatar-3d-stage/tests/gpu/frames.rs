@@ -5,7 +5,8 @@
 //!
 //! `the_reference_frames_match_lavapipe` draws every frame again on
 //! lavapipe and checks it against the stored one within the tolerance the
-//! frames' README states; where lavapipe is not present it says so and
+//! frames' README states, and byte for byte where the lavapipe is the
+//! version the README names; where lavapipe is not present it says so and
 //! passes without drawing. The mint, ignored by default, draws every frame
 //! on lavapipe and writes the frames and the README:
 //!
@@ -329,15 +330,34 @@ fn readme(adapter: &wgpu::AdapterInfo) -> String {
     )
 }
 
+/// Whether `adapter` is the lavapipe the stored frames were drawn on: the
+/// README's "Drawn on" line, which the mint writes, names the same
+/// device, driver and driver version.
+fn drew_the_stored_frames(adapter: &wgpu::AdapterInfo) -> bool {
+    let path = frames_dir().join("README.md");
+    let readme = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let line = format!(
+        "Drawn on {}: driver {}, {}.",
+        adapter.name, adapter.driver, adapter.driver_info
+    );
+    readme.lines().any(|l| l == line)
+}
+
 /// Every stored frame, drawn again on lavapipe, is within the README's
-/// tolerance of the stored one.
+/// tolerance of the stored one; drawn on the very lavapipe version the
+/// README names, it is the stored frame byte for byte, as lavapipe of one
+/// version draws a frame the same way every run.
 #[test]
 fn the_reference_frames_match_lavapipe() {
     let Some((device, queue, info)) = lavapipe() else {
         eprintln!("skipped: no lavapipe adapter, which the reference frames are drawn on");
         return;
     };
-    println!("lavapipe: {} ({})", info.name, info.driver_info);
+    let same_version = drew_the_stored_frames(&info);
+    println!(
+        "lavapipe: {} ({}); the README's version: {same_version}",
+        info.name, info.driver_info
+    );
     for (genome, moment, size) in shots() {
         let name = file_name(genome, moment, size);
         let (stored_size, stored) = read_png(&frames_dir().join(&name));
@@ -346,6 +366,10 @@ fn the_reference_frames_match_lavapipe() {
         let exact = drawn == stored;
         let outside = outside_tolerance(&stored, &drawn);
         println!("{name}: identical {exact}; {outside:.3}% of pixels outside the tolerance");
+        assert!(
+            exact || !same_version,
+            "{name}: drawn on the README's lavapipe, the frame differs from the stored one"
+        );
         assert!(
             outside <= TOLERANCE_PERCENT,
             "{name}: {outside:.3}% of pixels have a channel more than {TOLERANCE_LEVELS} levels off"

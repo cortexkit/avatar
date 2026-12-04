@@ -2,8 +2,9 @@
 //! peaks, the working and waiting statuses, idle values worked by hand,
 //! and one keyed value of each clip.
 
+use avatar_3d::model::{BuildOptions, Model};
 use avatar_3d::motion::{Actor, Mode, MotionParams, Reaction, StatusLoop, TrackPath, MOTION_BYTE};
-use avatar_3d::robot::{build_with, BuildOptions, Robot};
+use avatar_3d::robot::build_with;
 use avatar_small_robots::layout::{Layout, Status};
 use avatar_small_robots::{decode, Mood, GENOME_LEN, MOODS};
 use avatar_svg::wild::math::sin;
@@ -13,7 +14,7 @@ use crate::motion::name;
 use crate::scripts::{self, Script};
 
 /// The corpus genomes' robots and layouts.
-fn corpus() -> Vec<(String, Robot, Layout)> {
+fn corpus() -> Vec<(String, Model, Layout)> {
     cases::corpus()
         .into_iter()
         .map(|(id, g)| {
@@ -219,8 +220,8 @@ fn idle_values_equal_hand_worked_values() {
         let robot = build_with(&genome, BuildOptions::untextured());
         let plain = build_with(&base, BuildOptions::untextured());
         assert_eq!(
-            avatar_3d::robot::mesh_bytes(&robot).unwrap(),
-            avatar_3d::robot::mesh_bytes(&plain).unwrap()
+            avatar_3d::model::mesh_bytes(&robot).unwrap(),
+            avatar_3d::model::mesh_bytes(&plain).unwrap()
         );
         assert_eq!(robot.motion.params, m);
         for t in [0.0, 1.3, 2.75] {

@@ -49,8 +49,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use avatar_3d::model::{AZIMUTH, ELEVATION};
 use avatar_3d::motion::{Reaction, StatusLoop};
-use avatar_3d::robot::{AZIMUTH, ELEVATION};
 use avatar_3d_stage::{
     wgpu, Alpha, Background, CreatureSpec, Event, Image, RenderStatus, Series, Stage, StageError,
     StageOptions, StageView, WgpuRenderer, DUE_SLACK, MAX_PITCH, MAX_ZOOM, MIN_PITCH, MIN_ZOOM,

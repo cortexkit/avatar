@@ -4,8 +4,9 @@
 use std::f64::consts::PI;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use avatar_3d::robot::camera::{frame_box, Camera};
-use avatar_3d::robot::{build_with, BuildOptions, AZIMUTH, ELEVATION, FILL};
+use avatar_3d::model::camera::{frame_box, Camera};
+use avatar_3d::model::{BuildOptions, AZIMUTH, ELEVATION, FILL};
+use avatar_3d::robot::build_with;
 use avatar_svg::wild::math::{cos, sin};
 
 use crate::cases;

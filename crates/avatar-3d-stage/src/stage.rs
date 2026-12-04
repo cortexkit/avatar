@@ -238,12 +238,12 @@ impl std::error::Error for StageError {}
 /// # The stage camera
 ///
 /// [`StageView::Stage`] shows one creature through the stage camera,
-/// which frames the box the robot reaches ([`avatar_3d::robot::Robot::reach`])
-/// with [`avatar_3d::robot::camera::frame_box`] from [`Stage::orbit`]'s yaw
+/// which frames the box the robot reaches ([`avatar_3d::model::Model::reach`])
+/// with [`avatar_3d::model::camera::frame_box`] from [`Stage::orbit`]'s yaw
 /// and pitch on the frame's aspect, at [`Stage::zoom`]'s zoom. At the
 /// default orbit and zoom on a square frame it is the robot's own camera
-/// ([`avatar_3d::robot::Robot::camera`]). At every allowed orbit and zoom
-/// the whole box stays within [`avatar_3d::robot::camera::FILL`] of the
+/// ([`avatar_3d::model::Model::camera`]). At every allowed orbit and zoom
+/// the whole box stays within [`avatar_3d::model::camera::FILL`] of the
 /// frame.
 ///
 /// # On screen
@@ -533,7 +533,7 @@ impl<R: Renderer> Stage<R> {
     /// pulses the status lights, over the idle layer, any status loop and
     /// under any reaction. The mouth shows the opening nearest the smoothed
     /// level among the mood's own mouth, half open and fully open
-    /// ([`avatar_3d::robot::TALK_OPENINGS`]): the drawn mood's talking
+    /// ([`avatar_3d::model::TALK_OPENINGS`]): the drawn mood's talking
     /// faces are rasterized when the creature first talks, at the edge its
     /// layers have, and until they are on the GPU only the head and the
     /// lights move. A level above silence wakes a creature at rest; a
@@ -564,8 +564,8 @@ impl<R: Renderer> Stage<R> {
     /// (+z) toward +x, the viewer's right, as [`crate::View::orbit`] turns,
     /// and `pitch_deg` degrees above the floor. Both are absolute; the pitch
     /// is clamped to [`crate::MIN_PITCH`]..[`crate::MAX_PITCH`]. The default
-    /// is [`avatar_3d::robot::camera::AZIMUTH`] and
-    /// [`avatar_3d::robot::camera::ELEVATION`]. The plaza is always seen
+    /// is [`avatar_3d::model::camera::AZIMUTH`] and
+    /// [`avatar_3d::model::camera::ELEVATION`]. The plaza is always seen
     /// straight ahead. A non-finite angle is refused and changes nothing.
     pub fn orbit(&self, yaw_deg: f64, pitch_deg: f64) -> Result<(), InvalidArgument> {
         if !yaw_deg.is_finite() || !pitch_deg.is_finite() {

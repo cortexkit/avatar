@@ -1,8 +1,8 @@
 //! Texture edges: the edge a robot's layers need where it is drawn, and how
 //! the stage moves a staged robot's layers to it.
 
-use avatar_3d::robot::camera::{frame_box, AZIMUTH, ELEVATION};
-use avatar_3d::robot::Robot;
+use avatar_3d::model::camera::{frame_box, AZIMUTH, ELEVATION};
+use avatar_3d::model::Model;
 use avatar_3d_stage::{edge_target, BuildMode, StageView, Target, View, FIRST_EDGE, SHRINK_AFTER};
 
 use crate::support::{
@@ -10,14 +10,14 @@ use crate::support::{
 };
 
 /// The robot of seed 1 with its reach box worked out.
-fn reaching_robot() -> Robot {
+fn reaching_robot() -> Model {
     warm_reach(&genome(1));
     robot(&genome(1))
 }
 
 /// The edge target of `robot` alone on a stage frame of `w` × `h` device
 /// pixels, at the default view.
-fn staged_target(robot: &Robot, w: u32, h: u32) -> u32 {
+fn staged_target(robot: &Model, w: u32, h: u32) -> u32 {
     let reach = robot.reach();
     let camera = frame_box(
         reach.lo,
@@ -31,7 +31,7 @@ fn staged_target(robot: &Robot, w: u32, h: u32) -> u32 {
 }
 
 /// The smallest square frame edge, in steps of 8 px, whose target is `edge`.
-fn square_for(robot: &Robot, edge: u32) -> u32 {
+fn square_for(robot: &Model, edge: u32) -> u32 {
     (1..=512)
         .map(|k| 8 * k)
         .find(|&s| staged_target(robot, s, s) == edge)

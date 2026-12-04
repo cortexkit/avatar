@@ -1,9 +1,10 @@
 //! Textures and their bindings, from the exported data alone.
 
-use avatar_3d::robot::{
-    build, build_with, face_set, BuildOptions, MoodSet, Robot, TextureBinding, TextureContent,
-    TextureSurface, TEXTURE_BYTES, TEXTURE_PX,
+use avatar_3d::model::{
+    BuildOptions, Model, MoodSet, TextureBinding, TextureContent, TextureSurface, TEXTURE_BYTES,
+    TEXTURE_PX,
 };
+use avatar_3d::robot::{build, build_with, face_set};
 use avatar_small_robots::layout::{Layout, LAYER_MARGIN};
 use avatar_small_robots::{decode, Mood, MOODS};
 
@@ -33,6 +34,32 @@ fn uv(b: &TextureBinding, p: [f64; 2]) -> Option<[f64; 2]> {
 
 fn close(a: [f64; 2], b: [f64; 2]) -> bool {
     (a[0] - b[0]).abs() < 1e-12 && (a[1] - b[1]).abs() < 1e-12
+}
+
+/// Each part's face slot is the one its face textures fill: 1 on the part
+/// carrying the head's face, 2 and 3 on the left and right stalk eyes'
+/// pods, and 0 on every part no face texture lies on.
+#[test]
+fn every_part_carries_the_face_slot_its_face_textures_fill() {
+    let mut slots_seen = [false; 4];
+    for (label, genome) in cases::cases(cases::committed_prefix()) {
+        let robot = build_with(&genome, BuildOptions::untextured());
+        for (index, part) in robot.parts.iter().enumerate() {
+            let want = robot
+                .textures
+                .iter()
+                .filter(|t| t.binding.part == index)
+                .find_map(|t| match t.binding.content {
+                    TextureContent::Face { .. } => Some(1),
+                    TextureContent::StalkEye { eye, .. } => Some(2 + eye as u32),
+                    _ => None,
+                })
+                .unwrap_or(0);
+            assert_eq!(part.face_slot, want, "{label}: part {}", part.name);
+            slots_seen[want as usize] = true;
+        }
+    }
+    assert_eq!(slots_seen, [true; 4], "the cases show every slot");
 }
 
 #[test]
@@ -116,7 +143,7 @@ fn face_and_marks_bindings_map_their_canvases_by_hand() {
     assert_eq!(uv(&marks, [0.07, -46.73]), None);
 }
 
-fn count(robot: &Robot, marks: bool) -> usize {
+fn count(robot: &Model, marks: bool) -> usize {
     robot
         .textures
         .iter()
@@ -192,7 +219,7 @@ fn built_textures_hold_their_pixels() {
     }
     let untextured = build_with(&corpus("wild-port-0031"), BuildOptions::untextured());
     assert!(untextured.textures.iter().all(|t| t.pixels.is_none()));
-    let bindings = |r: &Robot| r.textures.iter().map(|t| t.binding).collect::<Vec<_>>();
+    let bindings = |r: &Model| r.textures.iter().map(|t| t.binding).collect::<Vec<_>>();
     assert_eq!(bindings(&robot), bindings(&untextured));
 }
 
@@ -270,7 +297,7 @@ fn face_mood(content: TextureContent) -> Option<Mood> {
 }
 
 /// The indices of a robot's textures that belong to one mood's face set.
-fn set_indices(robot: &Robot, mood: Mood) -> Vec<usize> {
+fn set_indices(robot: &Model, mood: Mood) -> Vec<usize> {
     (0..robot.textures.len())
         .filter(|i| face_mood(robot.textures[*i].binding.content) == Some(mood))
         .collect()
@@ -358,7 +385,7 @@ fn a_build_with_some_moods_keeps_every_binding_and_draws_only_their_faces() {
     ] {
         let robot = build_with(&genome, options);
         let untextured = build_with(&genome, BuildOptions::untextured());
-        let bindings = |r: &Robot| r.textures.iter().map(|t| t.binding).collect::<Vec<_>>();
+        let bindings = |r: &Model| r.textures.iter().map(|t| t.binding).collect::<Vec<_>>();
         assert_eq!(bindings(&robot), bindings(&untextured), "{label}");
         let (mut drawn_faces, mut undrawn_faces) = (0, 0);
         for t in &robot.textures {

@@ -6,7 +6,7 @@ use avatar_small_robots::{decode, Creature, Mood, GENOME_LEN, MOODS};
 
 use super::build::Builder;
 use super::fittings::stalk_name;
-use super::{
+use crate::model::{
     talk_index, BuildOptions, Texture, TextureBinding, TextureContent, TextureSurface,
     TALK_OPENINGS,
 };

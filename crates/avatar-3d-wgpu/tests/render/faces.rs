@@ -1,15 +1,16 @@
 //! The face textures a draw selects follow the actor's face set and blink,
 //! before, at and after a face swap.
 
+use avatar_3d::model::{BuildOptions, Model, TextureContent};
 use avatar_3d::motion::Actor;
-use avatar_3d::robot::{build_with, BuildOptions, Robot, TextureContent};
+use avatar_3d::robot::build_with;
 use avatar_3d_wgpu::frame::{self, BLINK_SHOWS};
 use avatar_small_robots::{decode, Mood, Tech, MOODS};
 
 use crate::genomes;
 
 /// The content of the texture a slot selects.
-fn content(robot: &Robot, index: Option<usize>) -> TextureContent {
+fn content(robot: &Model, index: Option<usize>) -> TextureContent {
     robot.textures[index.expect("the slot shows a texture")]
         .binding
         .content
@@ -19,7 +20,7 @@ fn content(robot: &Robot, index: Option<usize>) -> TextureContent {
 /// at every sample that the head (and every stalk eye) shows the face set's
 /// pair, blinking exactly when the blink is at least one half. Returns the
 /// selections just before, at and after the swap.
-fn check_swap(robot: &Robot) -> [(Mood, bool); 3] {
+fn check_swap(robot: &Model) -> [(Mood, bool); 3] {
     let from = Mood::Neutral;
     let to = MOODS[1];
     let mut actor = Actor::new(robot, from);
@@ -100,7 +101,7 @@ trait PartNamed {
     fn part_named(&self, name: &str) -> bool;
 }
 
-impl PartNamed for Robot {
+impl PartNamed for Model {
     fn part_named(&self, name: &str) -> bool {
         self.parts.iter().any(|p| p.name == name)
     }

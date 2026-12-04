@@ -1,16 +1,17 @@
-//! What one frame draws of a posed robot, worked out on the CPU: the skin
-//! matrices, each material's colour and emission, which face textures
-//! show, where the anchors are and the ground shadow.
+//! What one frame draws of a posed model, worked out on the CPU: the skin
+//! matrices, each material's colour, emission and finish, which face
+//! textures show, where the anchors are and the ground shadow.
 //!
 //! The renderer uploads these as they are, so every choice a frame makes
 //! can be checked here without a GPU.
 
+use avatar_3d::model::{talk_opening, talk_slot, Emission, Model, TextureContent};
 use avatar_3d::motion::math::{m_apply, m_mul, M4};
 use avatar_3d::motion::Pose;
-use avatar_3d::robot::{
-    talk_opening, talk_slot, Emission, LightKind, Robot, TextureContent, TextureSurface,
-};
+use avatar_3d::robot::LightKind;
 use avatar_small_robots::Rgb;
+
+use crate::colour::{dark_ratio, linear};
 
 /// The blink amount from which the blinking face and stalk-eye textures
 /// show instead of the open ones.
@@ -22,19 +23,21 @@ pub const BLINK_SHOWS: f64 = 0.5;
 pub const LAMP_REST_EMISSION: f64 = 0.85;
 
 /// The textures a frame shows in the face slots, as indices into
-/// [`Robot::textures`].
+/// [`Model::textures`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Faces {
-    /// The head's face: the face set's mood, blinking or not.
+    /// The creature's face, in face slot 1 ([`avatar_3d::model::FACE`]):
+    /// the face set's mood, blinking or not. On a robot, the head's face.
     pub head: Option<usize>,
-    /// The left (−x) and right stalk eyes, on a stalk robot.
+    /// The left (−x) and right stalk eyes, in face slots 2 and 3, on a
+    /// stalk robot.
     pub stalks: [Option<usize>; 2],
 }
 
 /// The face textures a pose shows: the pose's face set, and the blinking
 /// pair when its blink is at least [`BLINK_SHOWS`], on the face and the
 /// stalk eyes together.
-pub fn faces(robot: &Robot, pose: &Pose) -> Faces {
+pub fn faces(robot: &Model, pose: &Pose) -> Faces {
     let blinking = pose.blink >= BLINK_SHOWS;
     let find = |want: TextureContent| {
         robot
@@ -57,59 +60,19 @@ pub fn faces(robot: &Robot, pose: &Pose) -> Faces {
     }
 }
 
-/// The talking face a pose asks for in place of its head face: the one at
-/// the opening nearest its speech level ([`avatar_3d::robot::talk_opening`]),
+/// The talking face a pose asks for in place of its face: the one at the
+/// opening nearest its speech level ([`avatar_3d::model::talk_opening`]),
 /// blinking as [`faces`] blinks, as a texture slot
-/// ([`avatar_3d::robot::texture_slots`]); `None` at the mood's own mouth,
-/// or on a robot without a head face. The talking faces in the slots are
+/// ([`avatar_3d::model::texture_slots`]); `None` at the mood's own mouth,
+/// or on a model without a face. The talking faces in the slots are
 /// those of whichever mood the host made resident, so a renderer shows
 /// one only where it holds the pose's face set's.
-pub fn talking_face(robot: &Robot, pose: &Pose) -> Option<usize> {
+pub fn talking_face(robot: &Model, pose: &Pose) -> Option<usize> {
     talk_slot(robot, talk_opening(pose.speech), pose.blink >= BLINK_SHOWS)
 }
-
-/// The slot a part's face texture fills in [`Faces`]: 1 for the head's
-/// face, 2 and 3 for the left and right stalk eyes, 0 when no face texture
-/// lies on the part.
-pub fn face_slot(robot: &Robot, part: usize) -> u32 {
-    robot
-        .textures
-        .iter()
-        .filter(|t| t.binding.part == part)
-        .find_map(|t| match t.binding.content {
-            TextureContent::Face { .. } => Some(1),
-            TextureContent::StalkEye { eye, .. } => Some(2 + eye as u32),
-            _ => None,
-        })
-        .unwrap_or(0)
-}
-
-/// The texture shaded like the paint on a part, if any: a hull's marks, or
-/// a chest plate's drawing.
-pub fn marks(robot: &Robot, part: usize) -> Option<usize> {
-    robot.textures.iter().position(|t| {
-        t.binding.part == part
-            && matches!(
-                t.binding.content,
-                TextureContent::Marks | TextureContent::Chest
-            )
-    })
-}
-
-/// Whether a triangle may show a texture bound to its part, from the
-/// triangle's textured-front tag and whether its outward normal at rest
-/// has z > 0.
-pub fn surface_allows(surface: TextureSurface, textured_front: bool, facing_front: bool) -> bool {
-    match surface {
-        TextureSurface::TexturedFront => textured_front,
-        TextureSurface::FacingFront => facing_front,
-        _ => false,
-    }
-}
-
 /// Each bone's skin matrix for a pose, `M_j · R_j⁻¹`: it carries a vertex
 /// from its rest position to its posed position in model space.
-pub fn skin_matrices(robot: &Robot, pose: &Pose) -> Vec<M4> {
+pub fn skin_matrices(robot: &Model, pose: &Pose) -> Vec<M4> {
     robot
         .bones
         .iter()
@@ -157,18 +120,19 @@ pub fn inverse(m: &M4) -> M4 {
     out
 }
 
-/// A material's sRGB colour in a pose: a status light's comes from the
-/// status colour table, read with the pose's status (an LED with its own
-/// slot's), `lit` and `rays`; every other material keeps its base colour.
-pub fn colour(robot: &Robot, material: usize, pose: &Pose) -> Rgb {
+/// A material's sRGB colour in a pose: a robot's status light's comes from
+/// its status colour table, read with the pose's status (an LED with its
+/// own slot's), `lit` and `rays`; every other material keeps its base
+/// colour.
+pub fn colour(robot: &Model, material: usize, pose: &Pose) -> Rgb {
     let m = &robot.materials[material];
-    match m.emission {
-        Emission::Status { light } => {
-            let status = match robot.status.lights[light].kind {
+    match (m.emission, &robot.robot) {
+        (Emission::Status { light }, Some(ext)) => {
+            let status = match ext.status.lights[light].kind {
                 LightKind::Led { slot } => pose.leds[slot],
                 _ => pose.status,
             };
-            robot.status.colour(light, status, pose.lit, pose.rays)
+            ext.status.colour(light, status, pose.lit, pose.rays)
         }
         _ => m.base,
     }
@@ -178,7 +142,7 @@ pub fn colour(robot: &Robot, material: usize, pose: &Pose) -> Rgb {
 /// light [`LAMP_REST_EMISSION`] raised toward 1 by the glow, then scaled by
 /// the pose's lamp (dimmed in the asleep pose), a jet's flame the thrust,
 /// anything else nothing.
-pub fn emission(robot: &Robot, material: usize, pose: &Pose) -> f64 {
+pub fn emission(robot: &Model, material: usize, pose: &Pose) -> f64 {
     match robot.materials[material].emission {
         Emission::Status { .. } => {
             (LAMP_REST_EMISSION + (1.0 - LAMP_REST_EMISSION) * pose.glow.clamp(0.0, 1.0))
@@ -189,10 +153,37 @@ pub fn emission(robot: &Robot, material: usize, pose: &Pose) -> f64 {
     }
 }
 
+/// A material's values in a pose as the renderer uploads them, in the
+/// order the shader reads them: its linear base colour and its emission
+/// ([`colour`], [`emission`]), the ratio of its dark tone to that colour
+/// and a 0, then its finish's specular, shininess, edge and metal, exactly
+/// as the finish holds them.
+pub fn material_lanes(robot: &Model, material: usize, pose: &Pose) -> [f64; 12] {
+    let m = &robot.materials[material];
+    let c = colour(robot, material, pose);
+    let base = linear(c);
+    let dark = dark_ratio(c, m.finish.dark);
+    let f = m.finish;
+    [
+        base[0],
+        base[1],
+        base[2],
+        emission(robot, material, pose),
+        dark[0],
+        dark[1],
+        dark[2],
+        0.0,
+        f.specular,
+        f.shininess,
+        f.edge,
+        f.metal,
+    ]
+}
+
 /// An anchor's position in a pose, in model space: a bone's anchor follows
 /// its bone, `M_b · R_b⁻¹ · (joint + offset)`, and `ground` stays at its
 /// offset whatever the root does.
-pub fn anchor(robot: &Robot, pose: &Pose, name: &str) -> Option<[f64; 3]> {
+pub fn anchor(robot: &Model, pose: &Pose, name: &str) -> Option<[f64; 3]> {
     let a = robot.anchor(name)?;
     let Some(b) = a.bone else {
         return Some(a.offset);
@@ -214,14 +205,15 @@ pub struct Shadow {
     pub opacity: f64,
 }
 
-/// The ground shadow of a robot in a pose. At rest it is an ellipse under
+/// The ground shadow of a model in a pose. At rest it is an ellipse under
 /// the middle of the rest bounds, 0.42 of their width across and at least
 /// 0.5 of their depth deep (and never under 0.6 of its own width), at
-/// opacity 0.26, or 0.16 under hover gear, which floats above its shadow.
-/// When the root rises to height `h` above its rest height, with `k = h /
-/// (h + height / 2)`, the disc shrinks by `1 − k/2` and fades by
-/// `1 − 0.8 k`.
-pub fn shadow(robot: &Robot, pose: &Pose) -> Shadow {
+/// opacity 0.26, or 0.16 under a robot's hover gear, which floats above
+/// its shadow. When the root rises to height `h` above its rest height,
+/// with `k = h / (h + height / 2)`, where `height` is the model's rest
+/// height ([`avatar_3d::motion::Motion::height`]), the disc shrinks by
+/// `1 − k/2` and fades by `1 − 0.8 k`.
+pub fn shadow(robot: &Model, pose: &Pose) -> Shadow {
     shadow_within(robot, pose, &rest_bounds(robot))
 }
 
@@ -229,7 +221,7 @@ pub fn shadow(robot: &Robot, pose: &Pose) -> Shadow {
 /// highest, which [`shadow`] places the shadow by. The box never changes
 /// with the pose, so a renderer works it out once per robot and passes it
 /// to [`shadow_within`].
-pub fn rest_bounds(robot: &Robot) -> [[f64; 3]; 2] {
+pub fn rest_bounds(robot: &Model) -> [[f64; 3]; 2] {
     let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     for p in robot.parts.iter().flat_map(|p| p.mesh.positions.iter()) {
         for k in 0..3 {
@@ -242,16 +234,17 @@ pub fn rest_bounds(robot: &Robot) -> [[f64; 3]; 2] {
 
 /// [`shadow`] with the robot's rest bounds given, as [`rest_bounds`]
 /// returns them.
-pub fn shadow_within(robot: &Robot, pose: &Pose, bounds: &[[f64; 3]; 2]) -> Shadow {
+pub fn shadow_within(robot: &Model, pose: &Pose, bounds: &[[f64; 3]; 2]) -> Shadow {
     let [lo, hi] = *bounds;
     let rx = 0.42 * (hi[0] - lo[0]);
     let rz = (0.5 * (hi[2] - lo[2])).max(0.6 * rx);
-    let root = robot.bone("root").expect("every robot has a root bone");
+    let root = robot.bone("root").expect("every model has a root bone");
     let h = (pose.bones[root][13] - robot.bones[root].joint[1]).max(0.0);
     let height = robot.motion.height.max(1e-9);
     let k = h / (h + 0.5 * height);
     let scale = 1.0 - 0.5 * k;
-    let base = if robot.gear.hover { 0.16 } else { 0.26 };
+    let hovers = robot.robot.as_ref().is_some_and(|r| r.gear.hover);
+    let base = if hovers { 0.16 } else { 0.26 };
     Shadow {
         centre: [
             0.5 * (lo[0] + hi[0]) + pose.bones[root][12] - robot.bones[root].joint[0],
@@ -265,11 +258,33 @@ pub fn shadow_within(robot: &Robot, pose: &Pose, bounds: &[[f64; 3]; 2]) -> Shad
 
 #[cfg(test)]
 mod tests {
+    use avatar_3d::model::{BuildOptions, Finish};
     use avatar_3d::motion::{Actor, Rest, ASLEEP_LAMP};
-    use avatar_3d::robot::{build_with, BuildOptions};
+    use avatar_3d::robot::build_with;
     use avatar_small_robots::{Mood, GENOME_LEN};
 
     use super::*;
+
+    /// A finish a builder makes from its own values reaches the renderer's
+    /// material lanes as exactly those values, beside the colour it shades.
+    #[test]
+    fn a_finish_from_values_is_drawn_with_those_values() {
+        let mut robot = build_with(&[3; GENOME_LEN], BuildOptions::untextured());
+        let i = robot
+            .materials
+            .iter()
+            .position(|m| m.emission == Emission::None)
+            .expect("a material that does not glow");
+        let finish = Finish::from_values("soft", 0.137, 31.25, 0.21, 0.05, 0.4);
+        robot.materials[i].finish = finish;
+        let pose = Actor::new(&robot, Mood::Neutral).evaluate(0.0);
+        let lanes = material_lanes(&robot, i, &pose);
+        assert_eq!(lanes[8..], [0.137, 31.25, 0.21, 0.05]);
+        let base = robot.materials[i].base;
+        assert_eq!(lanes[4..7], dark_ratio(base, 0.4));
+        assert_eq!(lanes[..3], linear(base));
+        assert_eq!(lanes[3], 0.0);
+    }
 
     #[test]
     fn the_lamp_dims_the_status_lights_alone() {

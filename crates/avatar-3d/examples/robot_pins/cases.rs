@@ -16,7 +16,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use avatar_3d::robot::{build_with, mesh_bytes, BuildOptions, Camera};
+use avatar_3d::model::{mesh_bytes, BuildOptions, Camera};
+use avatar_3d::robot::build_with;
 use avatar_small_robots::layout::{BackLayout, Layout, CATALOGUES};
 use avatar_small_robots::{decode, GENOME_LEN};
 use sha2::{Digest, Sha256};

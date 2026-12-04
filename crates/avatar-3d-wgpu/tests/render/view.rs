@@ -1,8 +1,9 @@
 //! Camera matrices and the anchor-to-screen projection against values
 //! worked out by hand.
 
+use avatar_3d::model::{BuildOptions, AZIMUTH, ELEVATION, FOV_Y, FRAME_PX};
 use avatar_3d::motion::Actor;
-use avatar_3d::robot::{build_with, BuildOptions, AZIMUTH, ELEVATION, FOV_Y, FRAME_PX};
+use avatar_3d::robot::build_with;
 use avatar_3d_wgpu::frame;
 use avatar_3d_wgpu::view::{apply, mul, View};
 use avatar_small_robots::{Mood, MOODS};

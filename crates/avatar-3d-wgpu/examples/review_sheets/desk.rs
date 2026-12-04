@@ -23,9 +23,10 @@ mod typing;
 use std::fs;
 use std::path::Path;
 
+use avatar_3d::model::camera::frame_box;
+use avatar_3d::model::Model;
 use avatar_3d::motion::{Actor, Pose, Reaction, StatusLoop, LOOP_BLEND};
-use avatar_3d::robot::camera::frame_box;
-use avatar_3d::robot::Robot;
+use avatar_3d::robot::extension;
 use avatar_3d_wgpu::plaza::footprint;
 use avatar_3d_wgpu::view::View;
 use avatar_3d_wgpu::{Background, GpuRobot, Image, Item, Renderer, Scene};
@@ -85,7 +86,7 @@ impl<'b> Worker<'b> {
         }
     }
 
-    fn robot(&self) -> &'b Robot {
+    fn robot(&self) -> &'b Model {
         &self.built.robot
     }
 
@@ -361,7 +362,7 @@ fn describe(w: &Worker<'_>) -> String {
     };
     format!(
         "{} gear at a {at}, {hands} of {} hands on keys, typing on {input}",
-        w.robot().gear.kind,
+        extension(w.robot()).gear.kind,
         fit.reaches.len()
     )
 }
@@ -379,7 +380,7 @@ fn fit_table(workers: &[Worker<'_>]) -> String {
             "{i:02}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{:.0}\t{}\n",
             w.built.seed,
             w.built.index,
-            w.robot().gear.kind,
+            extension(w.robot()).gear.kind,
             match f.kind {
                 Kind::Desk => "desk",
                 Kind::Stand => "stand",

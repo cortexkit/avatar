@@ -3,11 +3,12 @@
 //! on the events and the time; a settle waits behind talking; and a robot
 //! that never talks, or has stopped, is posed exactly as without speech.
 
+use avatar_3d::model::{BuildOptions, Model};
 use avatar_3d::motion::{
     loudness, pose_bytes, Actor, ActorState, Pose, Rest, StatusLoop, IDLE_BLEND, SPEECH_FALL,
     SPEECH_FLOOR, SPEECH_HUSH, SPEECH_LOUD_DB, SPEECH_QUIET_DB, SPEECH_RAMP, SPEECH_RISE,
 };
-use avatar_3d::robot::{build_with, BuildOptions, Robot};
+use avatar_3d::robot::build_with;
 use avatar_small_robots::Mood;
 
 use crate::cases;
@@ -18,7 +19,7 @@ fn bytes(pose: &Pose) -> Vec<u8> {
 }
 
 /// The first corpus robot, untextured.
-fn robot() -> Robot {
+fn robot() -> Model {
     let (_, genome) = cases::corpus().remove(0);
     build_with(&genome, BuildOptions::untextured())
 }

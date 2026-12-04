@@ -10,11 +10,12 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+use avatar_3d::model::{
+    texture_slots, Model, MoodSet, TextureContent, TEXTURE_PX_MAX, TEXTURE_PX_MIN,
+};
 use avatar_3d::motion::math::{cos, sin};
 use avatar_3d::motion::{mood_index, Pose};
-use avatar_3d::robot::{
-    texture_slots, MoodSet, Robot, TextureContent, TEXTURE_PX_MAX, TEXTURE_PX_MIN, UNIT,
-};
+use avatar_3d::robot::UNIT;
 use avatar_3d_wgpu::view::View;
 use avatar_small_robots::{Mood, MOODS};
 
@@ -53,11 +54,11 @@ pub const SHUT: f64 = 0.5;
 /// largest canvas of the robot's texture bindings, projected: the canvas
 /// edge (robot units) times [`UNIT`] times the view's device pixels per
 /// model unit at the depth of the nearest corner of the robot's
-/// [`reach`](Robot::reach) box placed at `offset`. A box reaching behind
+/// [`reach`](Model::reach) box placed at `offset`. A box reaching behind
 /// the camera needs the largest edge. The first call on a robot works out
 /// its reach box, which takes a while, so the stage asks only for robots
 /// whose builds already worked it out.
-pub fn edge_target(robot: &Robot, view: &View, offset: [f64; 3], height_px: u32) -> u32 {
+pub fn edge_target(robot: &Model, view: &View, offset: [f64; 3], height_px: u32) -> u32 {
     let reach = robot.reach();
     let projector = view.projector();
     let depth = (0..8)
@@ -127,7 +128,7 @@ fn moods_of(set: &Moods) -> impl Iterator<Item = Mood> + '_ {
 
 /// Every binding resident when the face sets of `moods` are: the marks,
 /// the chest and those sets', in binding order.
-fn resident_bindings(robot: &Robot, moods: &Moods) -> Vec<usize> {
+fn resident_bindings(robot: &Model, moods: &Moods) -> Vec<usize> {
     robot
         .textures
         .iter()
@@ -235,7 +236,7 @@ pub(crate) struct Faces {
 impl Faces {
     /// The faces of a robot just uploaded at `t`, built in `mood` at `edge`,
     /// whose resident sets are those of its textures that had pixels.
-    pub fn new(robot: &Robot, edge: u32, mood: Mood, t: f64) -> Self {
+    pub fn new(robot: &Model, edge: u32, mood: Mood, t: f64) -> Self {
         let mut resident = [true; 7];
         for texture in &robot.textures {
             if let Some(m) = mood_of(texture.binding.content) {
@@ -356,7 +357,7 @@ impl Faces {
     /// replace those resident, and those resident are released once not
     /// needed for [`RELEASE_AFTER`] s; a move to a new edge leaves them
     /// behind, to be asked for again at the new edge while needed.
-    pub fn plan(&mut self, robot: &Robot, t: f64) -> Option<Plan> {
+    pub fn plan(&mut self, robot: &Model, t: f64) -> Option<Plan> {
         let kept: Moods = std::array::from_fn(|i| {
             self.resident[i] && (MOODS[i] == self.drawn || t - self.last_used[i] < RELEASE_AFTER)
         });
@@ -411,7 +412,7 @@ impl Faces {
 
     /// The change that moves the layers of the marks, the chest and the
     /// face sets of `resident` to a new edge.
-    fn move_to(robot: &Robot, change: EdgeChange, resident: Moods) -> Plan {
+    fn move_to(robot: &Model, change: EdgeChange, resident: Moods) -> Plan {
         let bindings = resident_bindings(robot, &resident);
         let mut fresh: Pixels = change
             .base

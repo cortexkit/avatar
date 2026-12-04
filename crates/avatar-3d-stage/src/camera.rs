@@ -1,8 +1,8 @@
 //! The stage camera: how a robot shown alone ([`crate::StageView::Stage`])
 //! is framed, from the host's orbit and zoom.
 
-use avatar_3d::robot::camera::{frame_box, AZIMUTH, ELEVATION};
-use avatar_3d::robot::Robot;
+use avatar_3d::model::camera::{frame_box, AZIMUTH, ELEVATION};
+use avatar_3d::model::Model;
 use avatar_3d_wgpu::view::View;
 
 /// The lowest pitch [`crate::Stage::orbit`] takes, in degrees: level with
@@ -15,7 +15,7 @@ pub const MAX_PITCH: f64 = 60.0;
 
 /// The nearest zoom [`crate::Stage::zoom`] takes: the framing distance,
 /// at which the robot's reach box fills the frame to
-/// [`avatar_3d::robot::camera::FILL`].
+/// [`avatar_3d::model::camera::FILL`].
 pub const MIN_ZOOM: f64 = 1.0;
 
 /// The farthest zoom [`crate::Stage::zoom`] takes: four times the framing
@@ -64,7 +64,7 @@ impl Orbit {
     /// The camera framing `robot` on a frame of `aspect`: its reach box,
     /// framed by [`frame_box`] from this yaw and pitch at this zoom. At the
     /// default orbit on a square frame it is the robot's own camera.
-    pub fn view(&self, robot: &Robot, aspect: f64) -> View {
+    pub fn view(&self, robot: &Model, aspect: f64) -> View {
         let reach = robot.reach();
         View::from(&frame_box(
             reach.lo, reach.hi, self.yaw, self.pitch, aspect, self.zoom,

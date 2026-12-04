@@ -19,13 +19,13 @@
 //! their own, as if it typed by radio. Its arms keep the working loop's
 //! taps where the actor holds them.
 
+use avatar_3d::model::{Model, Skin};
 use avatar_3d::motion::math::{
     add, compose, cross, distance, dot, hash_unit, length, lerp3, m_apply, m_mul, normalize,
     q_from_axis_angle, q_from_unit_vectors, q_mul, q_rotate, q_slerp, scale, sin, smooth, sub,
     Quat, DEG, IDENTITY, V3,
 };
 use avatar_3d::motion::{Actor, Pose};
-use avatar_3d::robot::{Robot, Skin};
 
 use super::station::{Home, Station};
 
@@ -90,7 +90,7 @@ pub struct Rig {
 }
 
 /// A bone and every bone below it.
-fn subtree(robot: &Robot, root: usize) -> Vec<usize> {
+fn subtree(robot: &Model, root: usize) -> Vec<usize> {
     let mut inside = vec![false; robot.bones.len()];
     inside[root] = true;
     for (i, bone) in robot.bones.iter().enumerate().skip(root + 1) {
@@ -125,7 +125,7 @@ pub fn joint(m: &[f64; 16]) -> V3 {
 }
 
 /// A rest point that follows `bone`, where the pose puts it.
-pub fn posed(robot: &Robot, pose: &Pose, bone: usize, rest: V3) -> V3 {
+pub fn posed(robot: &Model, pose: &Pose, bone: usize, rest: V3) -> V3 {
     m_apply(&pose.bones[bone], sub(rest, robot.bones[bone].joint))
 }
 
@@ -145,7 +145,7 @@ fn arc(from: V3, to: V3) -> Quat {
 }
 
 impl Rig {
-    pub fn new(robot: &Robot) -> Self {
+    pub fn new(robot: &Model) -> Self {
         let mut arm_part = vec![false; robot.parts.len()];
         let mut arms = Vec::new();
         for rig in &robot.motion.arms {
@@ -208,7 +208,7 @@ impl Rig {
     }
 
     /// The names of the antennas and eye stalks that twitch.
-    pub fn twitcher_names<'r>(&self, robot: &'r Robot) -> Vec<&'r str> {
+    pub fn twitcher_names<'r>(&self, robot: &'r Model) -> Vec<&'r str> {
         self.twitchers
             .iter()
             .map(|tree| robot.bones[tree[0]].name.as_str())
@@ -216,12 +216,12 @@ impl Rig {
     }
 
     /// Where the pose puts the arm's hand centre.
-    pub fn centre(&self, robot: &Robot, pose: &Pose, arm: &Arm) -> V3 {
+    pub fn centre(&self, robot: &Model, pose: &Pose, arm: &Arm) -> V3 {
         posed(robot, pose, arm.centre.0, arm.centre.1)
     }
 
     /// The height of the lowest point of the arm's hand in the pose.
-    pub fn hand_low(&self, robot: &Robot, pose: &Pose, arm: &Arm) -> f64 {
+    pub fn hand_low(&self, robot: &Model, pose: &Pose, arm: &Arm) -> f64 {
         arm.grip
             .iter()
             .map(|(b, p)| posed(robot, pose, *b, *p)[1])
@@ -238,7 +238,7 @@ impl Rig {
 
     /// The arm's reach in the pose: from the shoulder to the hand's centre
     /// with the arm straight.
-    pub fn length(&self, robot: &Robot, pose: &Pose, arm: &Arm) -> f64 {
+    pub fn length(&self, robot: &Model, pose: &Pose, arm: &Arm) -> f64 {
         let s = joint(&pose.bones[arm.upper]);
         let h = self.centre(robot, pose, arm);
         if arm.elbow {
@@ -261,7 +261,7 @@ impl Rig {
     /// reaching needs it, but never within [`LOWEST_SLOPE`] of the arm's
     /// length of shoulder height. An arm without an elbow is straight, so
     /// its reach alone sets the hand's height.
-    pub fn home(&self, robot: &Robot, pose: &Pose, arm: &Arm, x: f64, z: f64) -> Option<V3> {
+    pub fn home(&self, robot: &Model, pose: &Pose, arm: &Arm, x: f64, z: f64) -> Option<V3> {
         let s = self.shoulder(pose, arm);
         let len = self.length(robot, pose, arm);
         let r = if arm.elbow { BEND * len } else { len };
@@ -283,7 +283,7 @@ impl Rig {
 
     /// Turns the arm's bones so its hand centre lands on `target`, or as
     /// near as the arm reaches, by `weight` of the way.
-    pub fn solve(&self, robot: &Robot, pose: &mut Pose, arm: &Arm, target: V3, weight: f64) {
+    pub fn solve(&self, robot: &Model, pose: &mut Pose, arm: &Arm, target: V3, weight: f64) {
         let s = self.shoulder(pose, arm);
         let h = self.centre(robot, pose, arm);
         if !arm.elbow {
@@ -334,7 +334,7 @@ impl Rig {
     /// hand's lowest point sits at the height `surface`.
     pub fn place(
         &self,
-        robot: &Robot,
+        robot: &Model,
         pose: &mut Pose,
         arm: &Arm,
         target: V3,
@@ -398,7 +398,7 @@ impl Rig {
     }
 
     /// The posed points of the arm's hand.
-    pub fn grip(&self, robot: &Robot, pose: &Pose, arm: &Arm) -> Vec<V3> {
+    pub fn grip(&self, robot: &Model, pose: &Pose, arm: &Arm) -> Vec<V3> {
         arm.grip
             .iter()
             .map(|(b, p)| posed(robot, pose, *b, *p))
@@ -472,7 +472,7 @@ impl Script {
 
 /// How the typing layer poses one robot at its station.
 pub struct Typist<'a> {
-    robot: &'a Robot,
+    robot: &'a Model,
     rig: &'a Rig,
     /// Each arm's place on the keys, in `rig.arms` order, or `None` for an
     /// arm with no keys to reach.
@@ -507,7 +507,7 @@ fn press(f: f64) -> f64 {
 impl<'a> Typist<'a> {
     /// A typist for `robot` at `station`, which places the hands' homes and
     /// the keys; `seed` picks the robot's own taps.
-    pub fn new(robot: &'a Robot, rig: &'a Rig, station: &Station, seed: u32) -> Self {
+    pub fn new(robot: &'a Model, rig: &'a Rig, station: &Station, seed: u32) -> Self {
         let lift = 0.025 * robot.motion.height;
         Self {
             robot,

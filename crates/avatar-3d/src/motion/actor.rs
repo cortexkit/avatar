@@ -17,7 +17,7 @@ use super::rest::{
 use super::rig::{MoodPose, Reaction, StatusLoop};
 use super::speech::{Speech, SPEECH_GLOW, SPEECH_NOD, SPEECH_TILT};
 use super::Pose;
-use crate::robot::Robot;
+use crate::model::Model;
 
 /// Seconds a mood change takes to blend the posture.
 pub const MOOD_BLEND: f64 = 0.4;
@@ -45,7 +45,7 @@ pub const SWAP_TAIL: f64 = 0.1;
 /// speaking levels another ([`super::speech`]).
 #[derive(Clone, Debug)]
 pub struct Actor<'a> {
-    robot: &'a Robot,
+    robot: &'a Model,
     state: ActorState,
 }
 
@@ -138,7 +138,7 @@ const REST: Slot = Slot {
 /// The pose being built: one slot per bone, and the bones' matrices once
 /// the layers are applied.
 pub(super) struct Build<'r> {
-    pub robot: &'r Robot,
+    pub robot: &'r Model,
     pub slots: Vec<Slot>,
     pub world: Vec<M4>,
 }
@@ -373,7 +373,7 @@ impl Build<'_> {
 impl<'a> Actor<'a> {
     /// An actor for `robot`, in `mood` from the start, with the idle layer
     /// on.
-    pub fn new(robot: &'a Robot, mood: Mood) -> Self {
+    pub fn new(robot: &'a Model, mood: Mood) -> Self {
         Self {
             robot,
             state: ActorState::new(robot, mood),
@@ -382,7 +382,7 @@ impl<'a> Actor<'a> {
 
     /// An actor for `robot` holding `state`, which must have been made for
     /// `robot`.
-    pub fn from_state(robot: &'a Robot, state: ActorState) -> Self {
+    pub fn from_state(robot: &'a Model, state: ActorState) -> Self {
         Self { robot, state }
     }
 
@@ -393,7 +393,7 @@ impl<'a> Actor<'a> {
     }
 
     /// The robot the actor poses.
-    pub fn robot(&self) -> &'a Robot {
+    pub fn robot(&self) -> &'a Model {
         self.robot
     }
 
@@ -498,7 +498,7 @@ impl<'a> Actor<'a> {
 impl ActorState {
     /// The state of an actor for `robot`, in `mood` from the start, with
     /// the idle layer on.
-    pub fn new(robot: &Robot, mood: Mood) -> Self {
+    pub fn new(robot: &Model, mood: Mood) -> Self {
         Self {
             base: mood,
             idle_base: true,
@@ -630,7 +630,7 @@ impl ActorState {
     /// the talking. From then the status loop and the idle layer fade out
     /// and no idle blink starts; [`super::rest`] tells the rest. A wake
     /// given before the settle starts cancels it.
-    pub fn settle(&mut self, robot: &Robot, t: f64, rest: Rest) {
+    pub fn settle(&mut self, robot: &Model, t: f64, rest: Rest) {
         in_order(self.latest.rest, t);
         let eff = rest::effective(&self.rests);
         let cut = rest::cut(&eff, t);
@@ -777,7 +777,7 @@ impl ActorState {
     /// ended.
     fn playing_reactions<'r>(
         &self,
-        robot: &'r Robot,
+        robot: &'r Model,
         t: f64,
         cut: Option<f64>,
     ) -> Vec<Playing<'r>> {
@@ -811,7 +811,7 @@ impl ActorState {
     /// (`stretches`), plays nothing.
     fn playing_loops<'r>(
         &self,
-        robot: &'r Robot,
+        robot: &'r Model,
         t: f64,
         stretches: &[Resting],
         cut: Option<f64>,
@@ -853,7 +853,7 @@ impl ActorState {
     /// and out at its falling midpoint; when the next reaction starts
     /// first, the span ends when that one swaps its own face in, or
     /// [`SWAP_LEAD`] after it starts if it has none.
-    fn span(&self, robot: &Robot, i: usize) -> Option<Span> {
+    fn span(&self, robot: &Model, i: usize) -> Option<Span> {
         let motion = &robot.motion;
         let swap_in = |c: &Clip, at: f64| at + SWAP_LEAD.max(c.envelope[0] / 2.0);
         let p = self.reactions[i];
@@ -879,7 +879,7 @@ impl ActorState {
 
     /// The spans over which reactions' faces replace the mood's, in
     /// reaction order.
-    fn face_spans(&self, robot: &Robot) -> Vec<Span> {
+    fn face_spans(&self, robot: &Model) -> Vec<Span> {
         (0..self.reactions.len())
             .filter_map(|i| self.span(robot, i))
             .collect()
@@ -956,7 +956,7 @@ impl ActorState {
     }
 
     /// The face set shown at `t`.
-    pub fn face(&self, robot: &Robot, t: f64) -> Mood {
+    pub fn face(&self, robot: &Model, t: f64) -> Mood {
         let eff = rest::effective(&self.rests);
         self.face_shown(t, &self.face_spans(robot), &eff)
     }
@@ -964,7 +964,7 @@ impl ActorState {
     /// The face set [`ActorState::face`] would show at `t` without an
     /// asleep rest: the one a robot asleep at `t` wakes into, which a
     /// renderer keeps ready while it sleeps.
-    pub fn face_awake(&self, robot: &Robot, t: f64) -> Mood {
+    pub fn face_awake(&self, robot: &Model, t: f64) -> Mood {
         let eff = rest::effective(&self.rests);
         self.awake_face_shown(t, &self.face_spans(robot), &eff)
     }
@@ -981,7 +981,7 @@ impl ActorState {
     /// change the face. The times are exact, not rounded to any sampling
     /// grid: the face is the listed one from each time until the next, and
     /// before the first it is the face at `from`.
-    pub fn face_moments(&self, robot: &Robot, from: f64) -> Vec<(f64, Mood)> {
+    pub fn face_moments(&self, robot: &Model, from: f64) -> Vec<(f64, Mood)> {
         let spans = self.face_spans(robot);
         let eff = rest::effective(&self.rests);
         let awake = self.awake_face_moments(&spans, &eff, from);
@@ -1148,7 +1148,7 @@ impl ActorState {
     /// they gave before, and so do they once later events are added; times
     /// before `t` are no longer posed as they were. A NaN `t` forgets
     /// nothing.
-    pub fn forget_before(&mut self, robot: &Robot, t: f64) {
+    pub fn forget_before(&mut self, robot: &Model, t: f64) {
         let eff = rest::effective(&self.rests);
         let stretches = rest::resting(&eff);
         // Whatever was given by an instant settle that started by `t` is
@@ -1258,7 +1258,7 @@ impl ActorState {
     /// turns the arm forward about the shoulder; the hover exhaust shrinks
     /// toward its nozzle with thrust and above the floor; and if any vertex
     /// would still go below the floor, the root rises by the depth.
-    pub fn evaluate(&self, robot: &Robot, t: f64) -> Pose {
+    pub fn evaluate(&self, robot: &Model, t: f64) -> Pose {
         let motion = &robot.motion;
         let n = robot.bones.len();
         let mut b = Build {
@@ -1401,7 +1401,7 @@ impl ActorState {
     /// rest began, and the talking until the speech is quiet), plus a millisecond so rounding never leaves an ease a
     /// hair short of its end. After an instant settle, with nothing given
     /// since, it is the settle's own time.
-    pub fn settled_at(&self, robot: &Robot) -> Option<f64> {
+    pub fn settled_at(&self, robot: &Model) -> Option<f64> {
         self.rest()?;
         let motion = &robot.motion;
         let eff = rest::effective(&self.rests);

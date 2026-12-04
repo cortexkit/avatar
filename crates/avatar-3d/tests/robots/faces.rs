@@ -3,7 +3,8 @@
 //! lies on the head's textured front.
 
 use avatar_3d::mesh::Mesh;
-use avatar_3d::robot::{build_with, to_model, BuildOptions, Robot};
+use avatar_3d::model::{BuildOptions, Model};
+use avatar_3d::robot::{build_with, to_model};
 use avatar_small_robots::decode;
 use avatar_small_robots::layout::Layout;
 
@@ -67,7 +68,7 @@ pub fn on_front(mesh: &Mesh, p: [f64; 2]) -> Option<V3> {
 
 /// The first triangle a ray from `from` toward `to` meets: its part, its
 /// triangle and the hit point. Möller–Trumbore, both faces.
-fn first_hit(robot: &Robot, from: V3, to: V3) -> Option<(usize, usize, V3)> {
+fn first_hit(robot: &Model, from: V3, to: V3) -> Option<(usize, usize, V3)> {
     let d = sub(to, from);
     let mut best: Option<(f64, usize, usize)> = None;
     for (pi, part) in robot.parts.iter().enumerate() {
@@ -102,7 +103,7 @@ fn first_hit(robot: &Robot, from: V3, to: V3) -> Option<(usize, usize, V3)> {
 /// Each face target with the part that carries it: every non-stalk eye
 /// centre and the mouth centre on the head, and each stalk eye's centre
 /// on its own pod, all in model space on their textured fronts.
-pub fn targets(robot: &Robot, layout: &Layout, label: &str) -> Vec<(String, usize, V3)> {
+pub fn targets(robot: &Model, layout: &Layout, label: &str) -> Vec<(String, usize, V3)> {
     let head = robot.parts.iter().position(|p| p.name == "head").unwrap();
     let mut points: Vec<(String, usize, [f64; 2])> = layout
         .face

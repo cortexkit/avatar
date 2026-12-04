@@ -2,9 +2,10 @@
 //! resident sets an upload and a restock lay out, and the bindings buffer
 //! whose fourth lane gives the shader each texture's layer.
 
-use avatar_3d::robot::{
-    build_with, talk_binding, texture_slots, BuildOptions, Robot, TextureContent, TALK_FACES,
+use avatar_3d::model::{
+    talk_binding, texture_slots, BuildOptions, Model, TextureContent, TALK_FACES,
 };
+use avatar_3d::robot::build_with;
 use avatar_3d_wgpu::layers::{binding_data, layer_bytes, Residency};
 use avatar_small_robots::Mood;
 
@@ -28,7 +29,7 @@ fn layers(r: &Residency, bindings: usize) -> Vec<Option<u32>> {
 }
 
 /// The indices of a robot's textures whose content passes `want`.
-fn textures(robot: &Robot, want: impl Fn(TextureContent) -> bool) -> Vec<usize> {
+fn textures(robot: &Model, want: impl Fn(TextureContent) -> bool) -> Vec<usize> {
     robot
         .textures
         .iter()

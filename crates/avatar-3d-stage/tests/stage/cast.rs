@@ -1,12 +1,57 @@
 //! The cast's lifecycle: builds, replacement, removal, the checks of
-//! `set_creatures`, and commands for keys not built yet.
+//! `set_creatures`, the type and version every builder request names, and
+//! commands for keys not built yet.
 
 use avatar_3d::motion::{ActorState, Reaction, StatusLoop};
-use avatar_3d_stage::{BuildMode, CommandKind, CreatureSpec, Event, SkipReason, Target};
+use avatar_3d_stage::{
+    BuildMode, CommandKind, CreatureSpec, Event, SkipReason, StageView, Target, SMALL_ROBOTS,
+    SMALL_ROBOTS_VERSION,
+};
 use avatar_small_robots::Mood;
 
-use crate::support::{fresh_pose, genome, harness, harness_with, robot, spec, tag};
+use crate::support::{
+    fresh_pose, genome, harness, harness_with, robot, spec, tag, TextureWork, UNTIL_FRAMES,
+};
 
+/// Every request the stage makes of its builder names a creature type and
+/// version: a build names those of the key's latest row, and a request for
+/// a face set, talking faces or layers at a new edge names those the robot
+/// the textures are for was built as. Here every one is a small robot.
+#[test]
+fn every_builder_request_names_the_type_and_version() {
+    let mut h = harness(Target::Image, BuildMode::Inline);
+    h.stage.set_view(StageView::Stage { key: "a".into() });
+    h.stage.set_creatures(&[spec("a", 1)]);
+    h.frame().unwrap();
+    // Another mood's face set, the talking faces and, on a frame large
+    // enough to want the largest edge, every layer again.
+    h.stage.set_state("a", Mood::Happy, None);
+    h.stage.resize(2000, 2000, 1.0).unwrap();
+    let asked_all = |calls: &[crate::support::TextureCall]| {
+        let asked = |want: fn(TextureWork) -> bool| calls.iter().any(|c| want(c.work));
+        asked(|w| w == TextureWork::Faces(Mood::Happy))
+            && asked(|w| matches!(w, TextureWork::Talk(_)))
+            && asked(|w| matches!(w, TextureWork::Layers(_)))
+    };
+    for _ in 0..UNTIL_FRAMES {
+        if asked_all(&h.builder.texture_calls()) {
+            break;
+        }
+        h.stage.set_speaking("a", 0.25);
+        h.frame().unwrap();
+    }
+    let textures = h.builder.texture_calls();
+    assert!(asked_all(&textures), "{textures:?}");
+    let robot_kind = (SMALL_ROBOTS.to_owned(), SMALL_ROBOTS_VERSION);
+    let builds = h.builder.calls();
+    assert!(!builds.is_empty());
+    for call in &builds {
+        assert_eq!(call.kind, robot_kind, "{call:?}");
+    }
+    for call in &textures {
+        assert_eq!(call.kind, robot_kind, "{call:?}");
+    }
+}
 #[test]
 fn an_unchanged_spec_keeps_its_robot_and_actor() {
     let mut h = harness(Target::Image, BuildMode::Inline);
