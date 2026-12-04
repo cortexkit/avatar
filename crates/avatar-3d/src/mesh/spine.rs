@@ -241,6 +241,7 @@ pub fn spine_tube(spec: &SpineTube) -> Result<Solid, MeshError> {
             triangles,
             textured_front,
             pixel_finish: None,
+            knit: None,
         },
         rough,
     })

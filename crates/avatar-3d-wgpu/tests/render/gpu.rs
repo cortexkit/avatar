@@ -72,6 +72,7 @@ fn a_rear_render_of_a_patterned_wild_creature_shows_its_hide() {
                     gpu: &gpu,
                     pose: &pose,
                     offset: [0.0; 3],
+                    knit_detail_px: 0.0,
                 }],
             }),
             "the frame reads back",
@@ -128,6 +129,7 @@ fn a_render_returns_rgba8_of_the_requested_size_with_the_robot_on_it() {
                 gpu: &gpu,
                 pose: &pose,
                 offset: [0.0; 3],
+                knit_detail_px: 0.0,
             }],
         }),
         "the frame reads back",
@@ -179,6 +181,7 @@ fn every_drawn_frame_is_timed_on_the_gpu_when_the_device_has_timestamps() {
                 gpu: &gpu,
                 pose: &pose,
                 offset: [0.0; 3],
+                knit_detail_px: 0.0,
             }],
         };
         let time = ok(
@@ -220,6 +223,7 @@ fn draw(renderer: &Renderer, view: View, robot: &Model, gpu: &GpuRobot, mood: Mo
                 gpu,
                 pose: &pose,
                 offset: [0.0; 3],
+                knit_detail_px: 0.0,
             }],
         }),
         "the frame reads back",
@@ -475,6 +479,7 @@ fn transparent(
             gpu,
             pose: &pose,
             offset: [0.0; 3],
+            knit_detail_px: 0.0,
         }],
     };
     let image = match alpha {
@@ -638,6 +643,7 @@ fn uploads_and_frames_after_the_device_is_lost_report_the_loss() {
                     gpu: uploaded,
                     pose: &pose,
                     offset: [0.0; 3],
+                    knit_detail_px: 0.0,
                 }],
             };
             assert_eq!(renderer.render(&scene), Err(RenderError::DeviceLost));

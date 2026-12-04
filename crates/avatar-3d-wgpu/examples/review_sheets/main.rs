@@ -146,6 +146,7 @@ impl Built {
                     gpu: &self.gpu,
                     pose,
                     offset: [0.0; 3],
+                    knit_detail_px: 0.0,
                 }],
             })
             .unwrap_or_else(|e| panic!("render seed {} genome {}: {e}", self.seed, self.index))
@@ -356,6 +357,7 @@ fn plaza_sheet(renderer: &Renderer) -> (Sheet, Vec<Row>) {
             gpu: &b.gpu,
             pose,
             offset: *o,
+            knit_detail_px: 0.0,
         })
         .collect();
     let image = renderer

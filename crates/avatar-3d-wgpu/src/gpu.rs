@@ -12,7 +12,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 
-use avatar_3d::mesh::QuadCorner;
+use avatar_3d::mesh::{KnitCoord, QuadCorner};
 use avatar_3d::model::{facing, texture_slots, Facing, Model, TextureSurface};
 use avatar_3d::motion::Pose;
 use avatar_small_robots::Rgb;
@@ -111,6 +111,13 @@ pub struct Item<'a> {
     pub pose: &'a Pose,
     /// Where its model origin stands in the scene, in model units.
     pub offset: [f64; 3],
+    /// Its knit detail size this frame: the size in pixels the creature's
+    /// 2D drawing would be shown at for the same apparent creature, which
+    /// decides how much of a knitted part's knitting shows
+    /// ([`avatar_3d::model::GROOVES_FROM`],
+    /// [`avatar_3d::model::STITCHES_FROM`]). 0 shows plain yarn; a creature
+    /// with no knitted part draws the same whatever it is.
+    pub knit_detail_px: f64,
 }
 
 /// What one frame draws.
@@ -293,6 +300,9 @@ pub struct GpuRobot {
     /// Per material, its colours under the pixel finish
     /// ([`frame::pixel_lanes`]), written once at upload.
     pixel_colours: wgpu::Buffer,
+    /// The knitted materials' yarns ([`frame::yarn_words`]), written once
+    /// at upload.
+    yarns: wgpu::Buffer,
     /// Per texture, its canvas and its layer ([`layers::binding_data`]).
     bindings: wgpu::Buffer,
     /// Per texture, its canvas as `bindings` holds it.
@@ -311,7 +321,7 @@ pub struct GpuRobot {
     /// levels included.
     pub texture_bytes: u64,
     /// Bytes of vertex and index memory, and of the pixel-finish colours
-    /// written with them.
+    /// and yarns written with them.
     pub geometry_bytes: u64,
     /// Bytes of the buffers rewritten every frame (placement, skin
     /// matrices, material colours) and of the texture bindings.
@@ -416,7 +426,7 @@ fn grow(
 }
 
 /// One vertex as the robot pipeline reads it.
-const VERTEX_BYTES: u64 = 88;
+const VERTEX_BYTES: u64 = 100;
 /// One shadow instance: centre, radii, opacity.
 const SHADOW_BYTES: u64 = 24;
 /// The no-texture marker of a vertex's shaded-layer slot.
@@ -438,6 +448,12 @@ const DIRECTION_SHIFT: u32 = 4;
 /// Where a pixel-finish vertex's flags hold its quad's step edges
 /// ([`avatar_3d::mesh::QuadCorner::step_bits`]), in four bits.
 const STEPS_SHIFT: u32 = 8;
+/// A vertex flag: its part is knitted, and the vertex carries its knit
+/// coordinates.
+const FLAG_KNIT: u32 = 1 << 12;
+/// The bytes of the uniform each robot's per-frame data starts with: its
+/// placement matrix, its face slots and its knit detail size.
+const UNIFORM_BYTES: u64 = 96;
 /// The format a frame with a transparent background is converted into
 /// before it is read back: plain RGBA8, as the alpha pass encodes sRGB
 /// itself.
@@ -824,6 +840,7 @@ impl Renderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
                     count: None,
                 },
+                storage(8, frag),
             ],
         });
         let robot_pipeline_layout =
@@ -846,6 +863,7 @@ impl Renderer {
             4 => Float32x4,
             5 => Uint32x4,
             6 => Uint16x4,
+            7 => Float32x3,
         ];
         let shadow_attributes = wgpu::vertex_attr_array![
             0 => Float32x3,
@@ -1166,6 +1184,7 @@ impl Renderer {
                 &gpu.materials,
                 &gpu.bindings,
                 &gpu.pixel_colours,
+                &gpu.yarns,
             ],
             &texture,
         );
@@ -1246,7 +1265,7 @@ impl Renderer {
         );
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("robot uniform"),
-            size: 80,
+            size: UNIFORM_BYTES,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1274,13 +1293,27 @@ impl Renderer {
             wgpu::BufferUsages::STORAGE,
             &pixel_colour_data(robot),
         );
+        let yarns = self.buffer_with(
+            "robot yarns",
+            wgpu::BufferUsages::STORAGE,
+            &bytes_u32(&frame::yarn_words(robot).concat()),
+        );
         let group = self.robot_group(
-            [&uniform, &joints, &materials, &bindings, &pixel_colours],
+            [
+                &uniform,
+                &joints,
+                &materials,
+                &bindings,
+                &pixel_colours,
+                &yarns,
+            ],
             &texture,
         );
         GpuRobot {
             index_count: indices.len() as u32,
-            geometry_bytes: (vertices.len() + 4 * indices.len()) as u64 + pixel_colours.size(),
+            geometry_bytes: (vertices.len() + 4 * indices.len()) as u64
+                + pixel_colours.size()
+                + yarns.size(),
             frame_bytes: uniform.size() + joints.size() + materials.size() + bindings.size(),
             triangles: (indices.len() / 3) as u32,
             vertices: vertex_buffer,
@@ -1289,6 +1322,7 @@ impl Renderer {
             joints,
             materials,
             pixel_colours,
+            yarns,
             bindings,
             canvases,
             group,
@@ -1331,15 +1365,15 @@ impl Renderer {
         buffer
     }
 
-    /// A robot's bind group over its uniform, joints, materials, bindings
-    /// and pixel-colour buffers, in that order, its array texture and the
-    /// two samplers.
-    fn robot_group(&self, buffers: [&wgpu::Buffer; 5], texture: &wgpu::Texture) -> wgpu::BindGroup {
+    /// A robot's bind group over its uniform, joints, materials, bindings,
+    /// pixel-colour and yarn buffers, in that order, its array texture and
+    /// the two samplers.
+    fn robot_group(&self, buffers: [&wgpu::Buffer; 6], texture: &wgpu::Texture) -> wgpu::BindGroup {
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         });
-        let [uniform, joints, materials, bindings, pixel_colours] = buffers;
+        let [uniform, joints, materials, bindings, pixel_colours, yarns] = buffers;
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("robot"),
             layout: &self.robot_layout,
@@ -1375,6 +1409,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 7,
                     resource: wgpu::BindingResource::Sampler(&self.texel_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: yarns.as_entire_binding(),
                 },
             ],
         })
@@ -1940,9 +1978,9 @@ impl Renderer {
 }
 
 /// The most values any of the renderer's shaders passes from its vertex
-/// stage to its fragment stage: the robot shader's six locations
+/// stage to its fragment stage: the robot shader's seven locations
 /// (`VertexOut` in `shader.wgsl`).
-const INTER_STAGE_VARIABLES: u32 = 6;
+const INTER_STAGE_VARIABLES: u32 = 7;
 
 /// The limits the renderer asks the adapter's device for: WebGPU's
 /// defaults, except that the inter-stage shader variables are lowered to
@@ -2007,11 +2045,21 @@ fn watch(device: &wgpu::Device, lost: &Arc<Lost>) {
 /// ([`avatar_3d::mesh::QuadCorner::edge_distances`]), which every other
 /// vertex has as zeros.
 ///
+/// A vertex of a knitted part ([`avatar_3d::mesh::Mesh::knit`]) also has
+/// the knit flag, and last its angle, row and perimeter in f32, which
+/// every other vertex has as zeros. A triangle whose corners' angles
+/// spread over more than half a turn crosses its round's start, so its
+/// corners with angles under half a turn carry them one turn further on,
+/// and the angle runs on across the triangle; such a corner is a copy of
+/// its own.
+///
 /// # Panics
 ///
 /// When a part's pixel-finish data does not have one entry per vertex, a
 /// corner lies beyond its quad or a quad is wider than u16 counts, or the
-/// part's material has no per-direction colours.
+/// part's material has no per-direction colours; when a part's knit
+/// coordinates do not have one entry per vertex or its material has no
+/// yarn; or when a part is both knitted and drawn with the pixel finish.
 pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
@@ -2033,6 +2081,25 @@ pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
                 part.name
             );
         }
+        let knit = mesh.knit.as_deref();
+        if let Some(coords) = knit {
+            assert_eq!(
+                coords.len(),
+                mesh.positions.len(),
+                "part {}: the knit coordinates have one entry per vertex",
+                part.name
+            );
+            assert!(
+                robot.materials[part.material].yarn.is_some(),
+                "part {}: a knitted part has a material with a yarn",
+                part.name
+            );
+            assert!(
+                pixel.is_none(),
+                "part {}: a part is knitted or drawn with the pixel finish, not both",
+                part.name
+            );
+        }
         // The part's shaded layers, in texture order: a triangle shows the
         // first its surface admits.
         let layers: Vec<(u32, TextureSurface)> = robot
@@ -2043,8 +2110,9 @@ pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
             .map(|(i, t)| (i as u32, t.binding.surface))
             .collect();
         // Each original vertex's copies so far: the flags and shaded layer
-        // of the triangles that share the copy, and its new index.
-        let mut split: Vec<Vec<(u32, u32, u32)>> = vec![Vec::new(); mesh.positions.len()];
+        // of the triangles that share the copy, whether it carries its
+        // angle a turn further on, and its new index.
+        let mut split: Vec<Vec<(u32, u32, bool, u32)>> = vec![Vec::new(); mesh.positions.len()];
         for (t, tri) in mesh.triangles.iter().enumerate() {
             let facing = facing(mesh, t);
             let layer = layers
@@ -2061,19 +2129,26 @@ pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
                 flags |= FLAG_BACK_LAYER;
             }
             let shaded = layer.map_or(NO_TEXTURE, |(i, _)| *i);
-            for &v in tri {
+            let on = knit.map_or([false; 3], |coords| across_the_start(coords, *tri));
+            for (&v, on) in tri.iter().zip(on) {
                 let (flags, edges) = match pixel {
                     Some(corners) => pixel_vertex(&corners[v as usize], flags, &part.name),
                     None => (flags, [0; 4]),
                 };
+                let flags = if knit.is_some() {
+                    flags | FLAG_KNIT
+                } else {
+                    flags
+                };
                 let copies = &mut split[v as usize];
-                if let Some(&(_, _, at)) =
-                    copies.iter().find(|(f, s, _)| *f == flags && *s == shaded)
+                if let Some(&(_, _, _, at)) = copies
+                    .iter()
+                    .find(|(f, s, o, _)| *f == flags && *s == shaded && *o == on)
                 {
                     indices.push(at);
                     continue;
                 }
-                copies.push((flags, shaded, count));
+                copies.push((flags, shaded, on, count));
                 indices.push(count);
                 count += 1;
                 let v = v as usize;
@@ -2104,11 +2179,33 @@ pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
                 for d in edges {
                     vertices.extend_from_slice(&d.to_le_bytes());
                 }
+                let place = knit.map_or([0.0; 3], |coords| {
+                    let k = coords[v];
+                    [k.angle + if on { 1.0 } else { 0.0 }, k.row, k.perimeter]
+                });
+                for f in place {
+                    vertices.extend_from_slice(&(f as f32).to_le_bytes());
+                }
             }
         }
     }
     debug_assert_eq!(vertices.len() as u64, u64::from(count) * VERTEX_BYTES);
     (vertices, indices)
+}
+
+/// Which corners of a knitted triangle carry their angle one turn further
+/// on: when the corners' angles spread over more than half a turn, the
+/// triangle crosses its round's start, and its corners under half a turn
+/// lie past it.
+fn across_the_start(coords: &[KnitCoord], tri: [u32; 3]) -> [bool; 3] {
+    let angles = tri.map(|v| coords[v as usize].angle);
+    let low = angles.iter().copied().fold(f64::INFINITY, f64::min);
+    let high = angles.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if high - low > 0.5 {
+        angles.map(|a| a < 0.5)
+    } else {
+        [false; 3]
+    }
 }
 
 /// A pixel-finish vertex's flags, its triangle's `flags` with the pixel
@@ -2158,10 +2255,10 @@ fn push_matrix(out: &mut Vec<u8>, m: &[f64; 16]) {
     }
 }
 
-/// Appends one item's per-frame data to a frame's `upload` (placement and
-/// face textures, skin matrices, material colours), and to `copies` where
-/// each share goes: its offset in the upload, the robot's buffer and its
-/// length.
+/// Appends one item's per-frame data to a frame's `upload` (placement,
+/// face textures and knit detail size, skin matrices, material colours),
+/// and to `copies` where each share goes: its offset in the upload, the
+/// robot's buffer and its length.
 ///
 /// # Panics
 ///
@@ -2221,6 +2318,9 @@ fn item_data<'a>(
         slot(faces.stalks[0]),
         slot(faces.stalks[1]),
     ] {
+        upload.extend_from_slice(&v.to_le_bytes());
+    }
+    for v in [item.knit_detail_px as f32, 0.0, 0.0, 0.0] {
         upload.extend_from_slice(&v.to_le_bytes());
     }
     copy_into(upload, start, &item.gpu.uniform);
@@ -2363,6 +2463,7 @@ mod tests {
                 })
                 .to_vec(),
             ),
+            knit: None,
         };
         let material = &mut model.materials[model.parts[0].material];
         material.directions = colours.then(|| {
@@ -2418,6 +2519,122 @@ mod tests {
     #[should_panic(expected = "per-direction colours")]
     fn a_pixel_finish_part_without_direction_colours_is_refused() {
         vertex_data(&with_a_pixel_quad(false));
+    }
+
+    /// A robot with its first part replaced by a knitted strip in the
+    /// plane z = 0: a quad whose angles run from 0.95 on its left to 0.05
+    /// on its right, across its round's start, and beside it a triangle
+    /// whose angles stay on one side of it. Its material has a yarn when
+    /// `yarn` is on.
+    fn with_a_knitted_strip(yarn: bool) -> Model {
+        use avatar_3d::mesh::Mesh;
+        use avatar_3d::model::{BuildOptions, Columns, Yarn, YarnTones};
+        use avatar_small_robots::GENOME_LEN;
+
+        let mut model = avatar_3d::robot::build_with(&[7; GENOME_LEN], BuildOptions::untextured());
+        model.textures.clear();
+        let positions = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [2.0, 0.0, 0.0],
+        ];
+        let knit = [
+            (0.95, 0.0),
+            (0.05, 0.0),
+            (0.05, 1.0),
+            (0.95, 1.0),
+            (0.15, 0.0),
+        ]
+        .map(|(angle, row)| KnitCoord {
+            angle,
+            row,
+            perimeter: 20.0,
+        });
+        model.parts[0].mesh = Mesh {
+            projection: positions.iter().map(|p| [p[0], p[1]]).collect(),
+            positions,
+            normals: vec![[0.0, 0.0, 1.0]; 5],
+            triangles: vec![[0, 1, 2], [0, 2, 3], [1, 4, 2]],
+            textured_front: vec![false; 3],
+            pixel_finish: None,
+            knit: Some(knit.to_vec()),
+        };
+        model.parts[0].skin = avatar_3d::model::Skin::Rigid { bone: 0 };
+        if yarn {
+            let material = &mut model.materials[model.parts[0].material];
+            let base = material.base;
+            let tones = YarnTones {
+                base,
+                mid: base,
+                lit: base,
+                gap: base,
+                deep: base,
+            };
+            let columns = Columns::Rounds {
+                front: 4,
+                drift: 0.0,
+            };
+            *material = material.clone().with_yarn(Yarn::plain(tones, columns));
+        }
+        model
+    }
+
+    /// A knitted vertex carries the knit flag and its angle, row and
+    /// perimeter last; on the triangles that cross the round's start the
+    /// corners under half a turn carry their angle a turn further on, as
+    /// copies of their own; every other vertex carries no knit flag and
+    /// zeros.
+    #[test]
+    fn a_knitted_vertex_carries_its_place_in_the_knitting() {
+        let model = with_a_knitted_strip(true);
+        let (vertices, indices) = vertex_data(&model);
+        let vertex =
+            |i: u32| &vertices[i as usize * VERTEX_BYTES as usize..][..VERTEX_BYTES as usize];
+        let flags = |v: &[u8]| u32::from_le_bytes(v[68..72].try_into().unwrap());
+        let knit = |v: &[u8]| {
+            [0, 1, 2].map(|k| f32::from_le_bytes(v[88 + 4 * k..92 + 4 * k].try_into().unwrap()))
+        };
+        let x = |v: &[u8]| f32::from_le_bytes(v[0..4].try_into().unwrap());
+        let mut angles = Vec::new();
+        for &i in &indices[..9] {
+            let v = vertex(i);
+            assert_eq!(flags(v) & FLAG_KNIT, FLAG_KNIT);
+            assert_eq!(flags(v) & FLAG_PIXEL, 0);
+            let [angle, _, perimeter] = knit(v);
+            assert_eq!(perimeter, 20.0);
+            angles.push((x(v), angle));
+        }
+        // The quad's two triangles cross the start: their right corners
+        // run on to 1.05.
+        for &(x, angle) in &angles[..6] {
+            let want = if x == 0.0 { 0.95 } else { 1.05 };
+            assert_eq!(angle, want, "a quad corner at x = {x}");
+        }
+        // The triangle beside them does not.
+        for &(x, angle) in &angles[6..] {
+            let want = if x == 2.0 { 0.15 } else { 0.05 };
+            assert_eq!(angle, want, "a corner of the triangle beside at x = {x}");
+        }
+        // The quad's right corners and the triangle's left ones are the
+        // same mesh vertices but different copies.
+        assert_ne!(indices[1], indices[6]);
+        assert_ne!(indices[2], indices[8]);
+        let rows: Vec<f32> = indices[..9].iter().map(|&i| knit(vertex(i))[1]).collect();
+        assert_eq!(rows, [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0]);
+        for &i in &indices[9..] {
+            let v = vertex(i);
+            assert_eq!(flags(v) & FLAG_KNIT, 0);
+            assert_eq!(knit(v), [0.0; 3]);
+        }
+    }
+
+    /// A knitted part needs its material's yarn.
+    #[test]
+    #[should_panic(expected = "a knitted part has a material with a yarn")]
+    fn a_knitted_part_without_a_yarn_is_refused() {
+        vertex_data(&with_a_knitted_strip(false));
     }
 
     /// The limits Apple's iOS simulator GPU offers, as wgpu 30's Metal

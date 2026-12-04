@@ -429,6 +429,7 @@ mod tests {
             triangles: vec![[0, 1, 2], [0, 2, 3]],
             textured_front: vec![true; 2],
             pixel_finish: None,
+            knit: None,
         };
         let mut front = Front::new([0.0, 0.0, 20.0, 20.0]);
         front.add(&square(1.0));

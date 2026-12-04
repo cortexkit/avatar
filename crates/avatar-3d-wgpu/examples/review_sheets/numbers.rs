@@ -232,6 +232,7 @@ impl Stage<'_> {
                 gpu,
                 pose,
                 offset: *offset,
+                knit_detail_px: 0.0,
             })
             .collect()
     }

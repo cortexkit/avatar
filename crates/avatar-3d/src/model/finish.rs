@@ -1,10 +1,10 @@
 //! Materials: a 2D colour with a 3D finish (how the surface shines),
-//! whether it gives light of its own, and its flat colours under the pixel
-//! finish.
+//! whether it gives light of its own, its flat colours under the pixel
+//! finish, and a knitted part's yarn.
 
 use avatar_small_robots::Rgb;
 
-use super::DirectionColours;
+use super::{DirectionColours, Yarn};
 
 /// How a surface shines under the shading model the renderer implements:
 /// a wrapped key light, a fill, darkening at grazing angles and a
@@ -80,7 +80,7 @@ impl Finish {
     /// strength `specular` and sharpness `shininess`, grazing darkening
     /// `edge`, highlight tint `metal` and shadow depth `dark`, as the
     /// fields of the same names document them.
-    pub fn from_values(
+    pub const fn from_values(
         name: &'static str,
         specular: f64,
         shininess: f64,
@@ -97,6 +97,21 @@ impl Finish {
             dark,
         }
     }
+
+    /// Felt, for the patches, felt eyes and lids sewn on a knitted toy:
+    /// matte and flat, with no highlight, little darkening at grazing
+    /// angles and a shallow shadow side.
+    pub const FELT: Self = Self::from_values("felt", 0.0, 1.0, 0.12, 0.0, 0.35);
+
+    /// Embroidery thread, for the stitched faces and seams of a knitted
+    /// toy: a faint, soft highlight (the Knitted toys 3D lead's thread
+    /// highlight, 0.05 at exponent 24), otherwise shaded as soft vinyl.
+    pub const THREAD: Self = Self::from_values("thread", 0.05, 24.0, 0.3, 0.0, 0.45);
+
+    /// Yarn, for a knitted part: no highlight, as the lead's knit has
+    /// none, otherwise shaded as soft vinyl. The stitches come from the
+    /// part's yarn ([`Material::yarn`]), not the finish.
+    pub const YARN: Self = Self::from_values("yarn", 0.0, 1.0, 0.3, 0.0, 0.45);
 }
 
 /// What makes a material give light of its own.
@@ -139,6 +154,12 @@ pub struct Material {
     /// ([`crate::mesh::Mesh::pixel_finish`]), and that part's material
     /// then has these colours.
     pub directions: Option<DirectionColours>,
+    /// The yarn a knitted part is drawn with; `None` for a material that
+    /// is not knitted. A renderer draws a part knitted when its mesh
+    /// carries knit coordinates ([`crate::mesh::Mesh::knit`]), and that
+    /// part's material then has a yarn, whose own plain colour is
+    /// [`Self::base`].
+    pub yarn: Option<Yarn>,
 }
 
 impl Material {
@@ -151,6 +172,7 @@ impl Material {
             finish,
             emission,
             directions: None,
+            yarn: None,
         }
     }
 
@@ -159,6 +181,26 @@ impl Material {
     pub fn with_directions(self, directions: DirectionColours) -> Self {
         Self {
             directions: Some(directions),
+            ..self
+        }
+    }
+
+    /// This material knitted in `yarn`.
+    ///
+    /// # Panics
+    ///
+    /// When the yarn's own plain colour ([`Yarn::own`]) is not the
+    /// material's base colour: a part knitted in its own yarn and shown
+    /// too small for stitches is exactly the material's colour.
+    pub fn with_yarn(self, yarn: Yarn) -> Self {
+        assert_eq!(
+            yarn.own().base,
+            self.base,
+            "material {}: the yarn's own plain colour is the material's base colour",
+            self.name
+        );
+        Self {
+            yarn: Some(yarn),
             ..self
         }
     }
@@ -230,5 +272,66 @@ mod tests {
             (f.name, [f.specular, f.shininess, f.edge, f.metal, f.dark]),
             ("soft", [0.137, 31.25, 0.21, 0.05, 0.4])
         );
+    }
+
+    /// Felt has no highlight and darkens less at grazing angles than yarn
+    /// and thread; thread has a faint highlight and yarn none. None is a
+    /// preset name.
+    #[test]
+    fn felt_is_matte_and_thread_has_a_faint_highlight() {
+        let (felt, thread, yarn) = (Finish::FELT, Finish::THREAD, Finish::YARN);
+        assert_eq!(
+            [felt.name, thread.name, yarn.name],
+            ["felt", "thread", "yarn"]
+        );
+        assert_eq!((felt.specular, yarn.specular), (0.0, 0.0));
+        assert_eq!((thread.specular, thread.shininess), (0.05, 24.0));
+        assert!(felt.edge < yarn.edge && felt.edge < thread.edge);
+        assert!(felt.dark < yarn.dark);
+        for f in [felt, thread, yarn] {
+            assert_eq!(f.metal, 0.0);
+            assert!(!FINISHES.contains(&f.name));
+        }
+    }
+
+    fn yarn_of(base: Rgb) -> Yarn {
+        let tones = crate::model::YarnTones {
+            base,
+            mid: base,
+            lit: base,
+            gap: base,
+            deep: base,
+        };
+        Yarn::plain(tones, crate::model::Columns::Wedges)
+    }
+
+    /// A material takes a yarn whose own plain colour is its base colour.
+    #[test]
+    fn a_material_is_knitted_in_a_yarn_of_its_own_colour() {
+        let base = Rgb {
+            r: 200,
+            g: 90,
+            b: 40,
+        };
+        let plain = Material::new("body", base, Finish::YARN, Emission::None);
+        assert_eq!(plain.yarn, None);
+        let knitted = plain.with_yarn(yarn_of(base));
+        assert_eq!(knitted.yarn, Some(yarn_of(base)));
+        assert_eq!(knitted.base, base);
+    }
+
+    #[test]
+    #[should_panic(expected = "the yarn's own plain colour is the material's base colour")]
+    fn a_yarn_of_another_colour_is_refused() {
+        let base = Rgb {
+            r: 200,
+            g: 90,
+            b: 40,
+        };
+        Material::new("body", base, Finish::YARN, Emission::None).with_yarn(yarn_of(Rgb {
+            r: 0,
+            g: 0,
+            b: 0,
+        }));
     }
 }

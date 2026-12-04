@@ -7,7 +7,10 @@ use super::{plus_zero, Mesh, MeshError};
 /// for each vertex of the mesh at (x, y, z), mirrored normals and
 /// projection coordinates, and each triangle's winding reversed so that it
 /// still faces out. Pixel-finish data keeps each corner's place in its
-/// quad, and a quad facing left or right faces the other way.
+/// quad, and a quad facing left or right faces the other way. Knit
+/// coordinates keep their row and perimeter and run round the other way,
+/// an angle `a` becoming `1 − a`, so seen from outside each stitch's legs
+/// keep their sides.
 ///
 /// The reflection is exact both ways: 2·axis − x of each image vertex gives
 /// back the first mesh's x, bit for bit. Where rounding 2·axis − x would
@@ -44,6 +47,9 @@ pub fn mirror_pair(mesh: &Mesh, axis: f64) -> Result<[Mesh; 2], MeshError> {
     }
     for corner in image.pixel_finish.iter_mut().flatten() {
         corner.direction = corner.direction.mirrored();
+    }
+    for knit in image.knit.iter_mut().flatten() {
+        knit.angle = 1.0 - knit.angle;
     }
     for t in &mut image.triangles {
         t.swap(1, 2);

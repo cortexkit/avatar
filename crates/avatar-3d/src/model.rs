@@ -68,6 +68,19 @@
 //! lighting, samples the part's textures nearest-neighbour, so each texel
 //! keeps its square edges, and draws a line [`STEP_LINE`] voxels wide in
 //! the outline colour along each step edge.
+//!
+//! # The knit finish
+//!
+//! A knitted part's mesh carries each vertex's place in the knitting: its
+//! angle round its round, its row and its round's perimeter in rows
+//! ([`Mesh::knit`], [`crate::mesh::KnitCoord`]); its material carries a
+//! [`Yarn`]: the yarns' tones, a row table giving each row its yarn and
+//! decrease, and the column rule ([`Material::yarn`]). A renderer shades
+//! the part as any other, its colour each row's plain yarn colour, and
+//! draws the rows as grooves and the stitches over it as large as the
+//! creature's knit detail size and the rows' size on screen allow
+//! ([`GROOVES_FROM`], [`STITCHES_FROM`]). Felt and embroidery thread are
+//! finishes ([`Finish::FELT`], [`Finish::THREAD`]).
 #![deny(missing_docs)]
 
 mod bound;
@@ -76,6 +89,7 @@ mod digest;
 mod finish;
 mod pixel;
 mod skin;
+mod yarn;
 
 pub use camera::{
     Bounds, Camera, AZIMUTH, ELEVATION, FILL, FOV_Y, FRAME_PX, REACH_SAMPLES_PER_SECOND,
@@ -84,6 +98,9 @@ pub use digest::mesh_bytes;
 pub use finish::{Emission, Finish, Material, FINISHES};
 pub use pixel::{DirectionColours, DIRECTION_STEPS, FLOOR_ABOVE_OUTLINE, STEP_LINE};
 pub use skin::{strongest, Skin, INFLUENCES, WEIGHT_SUM_TOLERANCE};
+pub use yarn::{
+    Columns, Decrease, KnitRow, Yarn, YarnTones, GROOVES_FROM, ROW_SCALE, STITCHES_FROM,
+};
 
 use std::sync::OnceLock;
 

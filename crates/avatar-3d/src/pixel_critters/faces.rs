@@ -417,6 +417,7 @@ fn mesh(quads: &[Quad], frame: &Frame, textured: bool) -> Mesh {
         triangles: Vec::with_capacity(2 * quads.len()),
         textured_front: Vec::with_capacity(2 * quads.len()),
         pixel_finish: Some(Vec::with_capacity(4 * quads.len())),
+        knit: None,
     };
     let corners = out.pixel_finish.as_mut().expect("set above");
     for q in quads {

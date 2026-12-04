@@ -793,6 +793,7 @@ fn canonical_bytes_write_zero_signs_alike_and_refuse_non_finite_values() {
         triangles: vec![[0, 0, 0]],
         textured_front: vec![true],
         pixel_finish: None,
+        knit: None,
     };
     let bytes = mesh.canonical_bytes().unwrap();
     assert_eq!(bytes.len(), 8 * 8 + 3 * 4 + 4);
@@ -817,6 +818,7 @@ fn canonical_bytes_add_the_pixel_finish_only_when_present() {
         triangles: vec![[0, 1, 2]],
         textured_front: vec![true],
         pixel_finish: None,
+        knit: None,
     };
     let without = mesh.canonical_bytes().unwrap();
     assert_eq!(without.len(), 3 * 8 * 8 + 3 * 4 + 4);
@@ -845,6 +847,71 @@ fn canonical_bytes_add_the_pixel_finish_only_when_present() {
             4, 0, 1, 2, 1, 0b0110,
         ]
     );
+}
+
+/// Knit coordinates add their bytes after everything else, the pixel
+/// finish's included, as f64 with zero signs written alike; a mesh without
+/// them adds none, and a non-finite one is refused.
+#[test]
+fn canonical_bytes_add_knit_coordinates_only_when_present() {
+    let mesh = Mesh {
+        positions: vec![[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, 1.0, 1.0]],
+        normals: vec![[0.0, 0.0, 1.0]; 3],
+        projection: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+        triangles: vec![[0, 1, 2]],
+        textured_front: vec![true],
+        pixel_finish: None,
+        knit: None,
+    };
+    let without = mesh.canonical_bytes().unwrap();
+    assert_eq!(without.len(), 3 * 8 * 8 + 3 * 4 + 4);
+    let knit = |angle: f64, row: f64| KnitCoord {
+        angle,
+        row,
+        perimeter: 12.5,
+    };
+    let with = Mesh {
+        knit: Some(vec![knit(-0.0, 0.0), knit(0.25, 0.0), knit(0.0, 1.5)]),
+        ..mesh.clone()
+    };
+    let bytes = with.canonical_bytes().unwrap();
+    assert_eq!(bytes[..without.len()], without[..]);
+    let values: Vec<f64> = bytes[without.len()..]
+        .chunks(8)
+        .map(|w| f64::from_le_bytes(w.try_into().unwrap()))
+        .collect();
+    assert_eq!(values, [0.0, 0.0, 12.5, 0.25, 0.0, 12.5, 0.0, 1.5, 12.5]);
+    assert_eq!(
+        bytes[without.len()..without.len() + 8],
+        0.0_f64.to_le_bytes()
+    );
+    let broken = Mesh {
+        knit: Some(vec![knit(0.0, 0.0), knit(f64::NAN, 0.0), knit(0.0, 1.0)]),
+        ..mesh
+    };
+    assert_eq!(broken.canonical_bytes(), Err(MeshError::NonFinite));
+}
+
+/// A mirror image's knit coordinates run round the other way and keep
+/// their rows and perimeters; the first mesh's are untouched.
+#[test]
+fn a_mirror_image_knits_round_the_other_way() {
+    let mut mesh = cylinder(1.0, 2.0, Axis::Y, 8).unwrap();
+    let knit: Vec<KnitCoord> = (0..mesh.positions.len())
+        .map(|i| KnitCoord {
+            angle: i as f64 / 64.0,
+            row: i as f64 * 0.5,
+            perimeter: 3.0 + i as f64,
+        })
+        .collect();
+    mesh.knit = Some(knit.clone());
+    let [first, image] = mirror_pair(&mesh, 0.0).unwrap();
+    assert_eq!(first.knit.as_deref(), Some(&knit[..]));
+    let mirrored = image.knit.expect("the image keeps its knit coordinates");
+    for (m, k) in mirrored.iter().zip(&knit) {
+        assert_eq!(m.angle, 1.0 - k.angle);
+        assert_eq!((m.row, m.perimeter), (k.row, k.perimeter));
+    }
 }
 
 #[test]

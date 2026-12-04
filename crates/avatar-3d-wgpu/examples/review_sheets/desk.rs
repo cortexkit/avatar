@@ -138,12 +138,14 @@ impl<'b> Worker<'b> {
                 gpu: &self.built.gpu,
                 pose,
                 offset: [0.0; 3],
+                knit_detail_px: 0.0,
             },
             Item {
                 robot: &self.station.robot,
                 gpu: &self.gpu,
                 pose: &desk,
                 offset: [0.0; 3],
+                knit_detail_px: 0.0,
             },
         ];
         renderer

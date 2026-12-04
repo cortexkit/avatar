@@ -214,6 +214,7 @@ fn merged_mesh(faces: &[UnitFace], tagged: impl Fn(&UnitFace) -> bool) -> (Mesh,
         triangles: Vec::new(),
         textured_front: Vec::new(),
         pixel_finish: Some(Vec::new()),
+        knit: None,
     };
     let mut extents = Vec::new();
     for run in runs {
@@ -472,6 +473,7 @@ fn draw(renderer: &Renderer, f: &Fixture, gpu: &GpuRobot, view: View, size: [u32
             gpu,
             pose: &f.pose,
             offset: [0.0; 3],
+            knit_detail_px: 0.0,
         }],
     };
     renderer.render(&scene).unwrap_or_else(|error| {
