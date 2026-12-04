@@ -103,10 +103,11 @@ const EXCEPTIONS: [&str; 23] = [
 /// lobe arms, and no hand at all (probe genomes 0, 1, 2 and 4).
 const STRIP_CREATURES: [&str; 4] = ["probe/0", "probe/1", "probe/2", "probe/4"];
 
-/// The creatures `wild-thickened-*` shows: probe/5, whose shoulders the
-/// depth floor roughens most against its smoothness cap, the bodies the
-/// floor thickens most, and those whose face it moved nearest the face
-/// test's floor.
+/// The creatures `wild-thickened-*` shows: probe/5, the one body whose
+/// rough triangles at the shoulders the depth floor raised past the count
+/// the soundness test allowed it before, the bodies the floor thickens
+/// most, and those whose face it moved nearest the face test's least ink
+/// share.
 const THICKENED_CREATURES: [&str; 11] = [
     "probe/5",
     "probe/18",

@@ -43,10 +43,10 @@ pub const TUBE_TUCK: f64 = 0.85;
 /// rim, the depth it would have without the floor, and swells to the
 /// floor's depth toward its middle ([`crate::mesh::Inflation::swell`]).
 ///
-/// 0.40 was chosen over 0.30 when the owner compared side views of the
-/// corpus and probe bodies under both floors, as the one that makes wide,
-/// short bodies clearly thicker; it thickens 27 of the 77 corpus and probe
-/// bodies the Wild tests build, the most by 1.83 times.
+/// 0.40 was chosen over 0.30 by comparing side views of the corpus and
+/// probe bodies under both floors: it is the one that makes wide, short
+/// bodies clearly thicker. It thickens 27 of the 77 corpus and probe bodies
+/// the Wild tests build, the most by 1.83 times.
 pub const DEPTH_FLOOR: f64 = 0.40;
 
 /// A Wild body's solids in canvas units (x across, y down, z toward the
