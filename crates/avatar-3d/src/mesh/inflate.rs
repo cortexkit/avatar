@@ -80,6 +80,15 @@ pub struct Inflation<'a> {
     /// parts, at the cost of a thin layer of cells round the rim. It must
     /// lie in (0, 0.5].
     pub levels: Option<f64>,
+    /// A swell: the share `s` of the depth that grows with the field. The
+    /// front and back depths at a point are multiplied by `1 − s + s·h/h_max`,
+    /// where `h/h_max` is the field's height there over its highest, so the
+    /// front lies at `front·((1 − s)·ρ + s·ρ³)` with `ρ = √(h/h_max)`: near
+    /// the rim the solid is about as deep as one inflated `(1 − s)·front`
+    /// deep, and toward the field's highest node it swells to the full
+    /// `front`. It multiplies with the depth scale. `None` leaves the depths
+    /// as they are; it must lie in [0, 1).
+    pub swell: Option<f64>,
 }
 
 /// The type of [`Inflation::scale`]: given the field's relative height as
@@ -97,6 +106,7 @@ impl fmt::Debug for Inflation<'_> {
             .field("cap", &self.cap.map(|_| "a function of the plane"))
             .field("scale", &self.scale.map(|_| "a function of the plane"))
             .field("levels", &self.levels)
+            .field("swell", &self.swell)
             .finish()
     }
 }
@@ -149,6 +159,14 @@ fn inflate_creased(region: &Region, spec: &Inflation) -> Result<(Solid, Vec<Crea
             return Err(MeshError::OutOfRange {
                 parameter: "levels",
             });
+        }
+    }
+    if let Some(swell) = spec.swell {
+        if !swell.is_finite() {
+            return Err(MeshError::NonFinite);
+        }
+        if !(0.0..1.0).contains(&swell) {
+            return Err(MeshError::OutOfRange { parameter: "swell" });
         }
     }
     for value in [spec.base, spec.axis].into_iter().flatten() {
@@ -206,6 +224,7 @@ fn build(region: &Region, spec: &Inflation) -> Result<(Solid, Vec<Crease>), Mesh
         axis: spec.axis,
         cap: spec.cap,
         scale,
+        swell: spec.swell,
         level: spec.levels.unwrap_or(0.5),
     };
     let half = nets::surface_nets(&shape, spec.base)?;
@@ -220,23 +239,31 @@ struct Shape<'a> {
     axis: Option<f64>,
     cap: Option<&'a dyn Fn([f64; 2]) -> [f64; 2]>,
     scale: Option<Box<dyn Fn([f64; 2]) -> f64>>,
+    swell: Option<f64>,
     /// How far from z = 0 the grid's levels next to it lie, over the cell.
     level: f64,
 }
 
 impl Shape<'_> {
     /// The front and back depth at (x, y): the solid's own, times the
-    /// depth scale there if it has one.
+    /// depth scale there if it has one and the swell's factor if it swells.
     fn depths(&self, x: f64, y: f64) -> Result<[f64; 2], MeshError> {
-        let Some(scale) = &self.scale else {
+        if self.scale.is_none() && self.swell.is_none() {
             return Ok([self.front, self.back]);
-        };
-        let s = scale([x, y]);
-        if !s.is_finite() {
-            return Err(MeshError::NonFinite);
         }
-        if s <= 0.0 {
-            return Err(MeshError::OutOfRange { parameter: "scale" });
+        let mut s = 1.0;
+        if let Some(scale) = &self.scale {
+            s = scale([x, y]);
+            if !s.is_finite() {
+                return Err(MeshError::NonFinite);
+            }
+            if s <= 0.0 {
+                return Err(MeshError::OutOfRange { parameter: "scale" });
+            }
+        }
+        if let Some(swell) = self.swell {
+            let h = self.field.sample(x, y).0.max(0.0);
+            s *= 1.0 - swell + swell * h;
         }
         Ok([self.front * s, self.back * s])
     }
@@ -272,9 +299,9 @@ impl Shape<'_> {
         let depth = self.depths(p[0], p[1])?[side];
         let zd = p[2] / depth;
         let value = zd * zd - h;
-        let gradient = if self.scale.is_some() {
-            // The scaled depth's slope by central differences, a sixteenth
-            // of a cell either side, as the cap's below.
+        let gradient = if self.scale.is_some() || self.swell.is_some() {
+            // The scaled or swelled depth's slope by central differences, a
+            // sixteenth of a cell either side, as the cap's below.
             let delta = self.field.xs.cell / 16.0;
             let at = |x: f64, y: f64| -> Result<f64, MeshError> { Ok(self.depths(x, y)?[side]) };
             let dx = (at(p[0] + delta, p[1])? - at(p[0] - delta, p[1])?) / (2.0 * delta);

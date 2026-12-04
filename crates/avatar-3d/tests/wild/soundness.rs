@@ -11,17 +11,23 @@ use crate::support::{cases, layout, model};
 /// They await a visual check of these creatures on the Wild review sheets
 /// (`review_sheets --wild` in `avatar-3d-wgpu`).
 const BODY_EXCEPTIONS: &[(&str, usize)] = &[
-    ("corpus/wild-port-0031", 32),
-    ("corpus/wild-port-0077", 34),
+    ("corpus/wild-port-0031", 30),
+    ("corpus/wild-port-0077", 18),
     ("corpus/wild-port-0007", 20),
     ("corpus/wild-port-0869", 64),
-    ("probe/1", 42),
-    ("probe/4", 210),
-    ("probe/5", 4),
+    ("probe/1", 22),
+    ("probe/4", 72),
+    // The depth floor thickens probe/5's trunk, while its side arms' limb
+    // factor already sits at LEAST_FACTOR and cannot take up the deeper
+    // trunk; at each shoulder, where an arm leaves the trunk, a few
+    // triangles face 20.8 to 27.7 degrees from their corners' normals. The
+    // crease does not show at render size (the Wild review sheets'
+    // wild-thickened).
+    ("probe/5", 6),
     ("probe/21", 82),
     ("probe/25", 14),
     ("probe/26", 4),
-    ("probe/27", 96),
+    ("probe/27", 80),
     ("probe/28", 4),
     ("probe/30", 4),
     ("probe/32", 4),

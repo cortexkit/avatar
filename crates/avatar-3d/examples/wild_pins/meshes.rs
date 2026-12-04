@@ -146,6 +146,7 @@ pub fn body_parts(layout: &Layout) -> Body {
         cap: None,
         scale: None,
         levels: None,
+        swell: None,
     };
     Body { region, spec, cap }
 }

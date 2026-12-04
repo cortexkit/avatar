@@ -33,6 +33,8 @@
 //!   probe genomes 0 to 63, the body's front depth without a floor and
 //!   with each of [`DEPTH_FLOORS`] (see `avatar_3d::wild::Shape`), to see
 //!   which bodies a floor of that share of the trunk's half-width thickens.
+//! - `wild-thickened-<n>`: [`THICKENED_CREATURES`] from the front, the
+//!   three-quarter view and the side, at [`BIG`] px, six to a sheet.
 
 use std::fs;
 use std::path::Path;
@@ -100,6 +102,24 @@ const EXCEPTIONS: [&str; 23] = [
 /// The creatures `wild-strips-*` shows: ears for hands, welded side arms,
 /// lobe arms, and no hand at all (probe genomes 0, 1, 2 and 4).
 const STRIP_CREATURES: [&str; 4] = ["probe/0", "probe/1", "probe/2", "probe/4"];
+
+/// The creatures `wild-thickened-*` shows: probe/5, whose shoulders the
+/// depth floor roughens most against its smoothness cap, the bodies the
+/// floor thickens most, and those whose face it moved nearest the face
+/// test's floor.
+const THICKENED_CREATURES: [&str; 11] = [
+    "probe/5",
+    "probe/18",
+    "corpus/wild-port-0077",
+    "probe/28",
+    "corpus/wild-port-0031",
+    "probe/9",
+    "probe/4",
+    "corpus/wild-port-0009",
+    "probe/45",
+    "probe/47",
+    "probe/50",
+];
 
 /// The front depth floors `wild-depth-floor` compares, as shares of half
 /// the trunk's widest row.
@@ -557,6 +577,15 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
             let creatures: Vec<Creature> = chunk.iter().map(|l| make(l)).collect();
             out.push((
                 format!("wild-exceptions-{}", n + 1),
+                three_views(&creatures, BIG, &[FRONT, SOLO, SIDE]),
+            ));
+        }
+    }
+    if wanted("wild-thickened") {
+        for (n, chunk) in THICKENED_CREATURES.chunks(6).enumerate() {
+            let creatures: Vec<Creature> = chunk.iter().map(|l| make(l)).collect();
+            out.push((
+                format!("wild-thickened-{}", n + 1),
                 three_views(&creatures, BIG, &[FRONT, SOLO, SIDE]),
             ));
         }

@@ -39,10 +39,14 @@ pub const TUBE_TUCK: f64 = 0.85;
 /// trunk, which leaves a wide, short body thin and pointed from the side;
 /// this floor keeps every body at least this share of its half-width deep
 /// in front. Bodies whose largest disc is already deep enough for their
-/// width are drawn as before, and 0 draws every body as before.
+/// width are drawn as before. A body the floor thickens keeps, near its
+/// rim, the depth it would have without the floor, and swells to the
+/// floor's depth toward its middle ([`crate::mesh::Inflation::swell`]).
 ///
-/// A look probe for a design review, not a settled value: it changes what
-/// version 3 draws for the bodies it thickens.
+/// 0.40 is the owner's choice from a design review of the Wild 3D look,
+/// which chose "clearly thicker" for wide, short bodies; it thickens 27
+/// of the 77 corpus and probe bodies the Wild tests build, the most by
+/// 1.83 times.
 pub const DEPTH_FLOOR: f64 = 0.40;
 
 /// A Wild body's solids in canvas units (x across, y down, z toward the
@@ -255,8 +259,13 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
     let cut = ground_cut(layout);
     let thickness = thickness(layout.trunk(), cut);
     let half_width = half_width(layout.trunk(), cut);
-    let front = (depth.front * thickness).max(DEPTH_FLOOR * half_width);
+    let unfloored = depth.front * thickness;
+    let front = unfloored.max(DEPTH_FLOOR * half_width);
     let back = depth.back * front;
+    // A body the floor thickens keeps, near its rim, the depth it would have
+    // without the floor, and swells to the floor's depth toward its middle:
+    // the face's rim stays turned toward the viewer as before.
+    let swell = (front > unfloored).then(|| 1.0 - unfloored / front);
     let spec = Inflation {
         cell: CELL,
         front,
@@ -266,12 +275,13 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
         cap: None,
         scale: None,
         levels: Some(LEVELS),
+        swell,
     };
     // The scale is built once the field is solved; a copy is kept for the
     // shape.
     let made = OnceCell::new();
     let builder = |height: &dyn Fn([f64; 2]) -> f64| -> Box<dyn Fn([f64; 2]) -> f64> {
-        let scale = Scale::new(layout, front, back, cut, height);
+        let scale = Scale::new(layout, front, back, cut, swell, height);
         let _ = made.set(scale.clone());
         Box::new(move |p: [f64; 2]| scale.at(p))
     };
