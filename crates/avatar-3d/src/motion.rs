@@ -58,7 +58,7 @@ pub use idle::{
     blink_shape, glance_at, swap_blink, Idle, IdleExtra, MotionParams, BLINK_LENGTH, MOTION_BYTE,
     SWAP_LEAD,
 };
-pub use planted::{Chain, FloorRule, PlantedFloor, PointSet, FLOOR_GIVE};
+pub use planted::{Chain, Contact, FloorRule, PlantedFloor, PointSet, FLOOR_GIVE, FLUSH_TURN};
 pub use rest::{Rest, ASLEEP_EASE, ASLEEP_FACE, ASLEEP_LAMP, EYES_SHUT_AFTER, RESTS, WAKE_LIFT};
 pub use rig::{
     ArmRig, BoneOffset, MoodPose, Motion, Reaction, StatusLoop, REACTIONS, STATUS_LOOPS,

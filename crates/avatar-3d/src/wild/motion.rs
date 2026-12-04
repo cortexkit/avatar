@@ -369,5 +369,6 @@ fn mood_pose(rig: &Rig, author: &clips::Author, mood: Mood) -> MoodPose {
         rays: false,
         thrust: 0.0,
         landed: true,
+        entry: None,
     }
 }

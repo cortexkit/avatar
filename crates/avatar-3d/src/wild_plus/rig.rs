@@ -11,6 +11,8 @@
 //! the crest follows its one bone; every other part, the masses welded
 //! into the body included, follows the body's skin where it lies.
 
+use avatar_small_robots::MOODS;
+use avatar_svg::wild::layout::Side as SvgSide;
 use avatar_svg::wild::{Scheme, GENOME_LEN};
 use avatar_wild_plus::layout::{AnatomyPart, DrawOrder, Side};
 use avatar_wild_plus::Layout;
@@ -19,7 +21,7 @@ use super::body::{self, Front};
 use super::depth::Depth;
 use super::islands;
 use super::materials::{finish, Materials};
-use super::motion::{motion, Rig};
+use super::motion::{motion, posture, Rig, RigChain};
 use super::shapes::{self, shape_points, Built, Context};
 use super::{
     ground, textures, to_model, turns, Shape, WildPlusError, WildPlusExtension, WildPlusPart,
@@ -753,19 +755,61 @@ pub(super) fn build(
     let anchors = inflated::anchors(&bones, head, top_model, face, &super::HANDS, &candidates);
     let textures = textures::build(layout, 0, &stalk_parts, options);
     let face_drawn = layout.face_canvas().is_some();
+    // The parts with bones, which the motion moves, and where each part of
+    // the layout falls among them.
+    let moving: Vec<usize> = (0..infos.len())
+        .filter(|&i| !infos[i].bones.is_empty())
+        .collect();
+    let hands = [SvgSide::Left, SvgSide::Right].map(|side| {
+        let chosen = inflated::choose_hand(&super::HANDS, &candidates, side)?;
+        moving.iter().position(|&i| i == candidates[chosen].index)
+    });
+    let drawn = drawn_build(layout, cut);
+    let temper = layout.temper();
+    let postures = MOODS.map(|mood| {
+        let p = layout.posture(mood);
+        posture(
+            p.squash,
+            p.lift,
+            p.tilt,
+            [temper.squash, temper.tilt, temper.side],
+            drawn[0] / super::SCALE,
+        )
+    });
     let motion = motion(&Rig {
         genome,
         parts: &parts,
         bones: &bones,
         height: top_model,
-        drawn: drawn_build(layout, cut),
+        drawn,
+        plant: h.plant,
+        root,
         body,
+        chest,
         head,
-        chains: infos
+        chains: moving
             .iter()
-            .filter(|i| !i.bones.is_empty())
-            .map(|i| (i.bones.clone(), i.tip))
+            .map(|&i| {
+                let (info, b) = (&infos[i], &shape.parts[i]);
+                let part = &layout.parts()[b.layout];
+                RigChain {
+                    role: info.role,
+                    hand: info.hand,
+                    side: if part.side == Side::Centre {
+                        0.0
+                    } else if b.left {
+                        -1.0
+                    } else {
+                        1.0
+                    },
+                    bones: info.bones.clone(),
+                    tip: info.tip,
+                    turns: MOODS.map(|m| part.turn(m)),
+                }
+            })
             .collect(),
+        hands,
+        postures,
         face: face_drawn,
         talks: face_drawn && layout.talking_steps() > 0,
     });

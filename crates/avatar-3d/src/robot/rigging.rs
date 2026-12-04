@@ -354,6 +354,7 @@ impl<'a> Rigging<'a> {
             rays: p.rays,
             thrust: p.thrust,
             landed: p.landed,
+            entry: None,
         }
     }
 

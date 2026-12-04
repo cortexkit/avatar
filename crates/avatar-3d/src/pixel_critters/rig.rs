@@ -1,7 +1,9 @@
 //! A Pixel critter's shape as a [`Model`]: parts, materials, bones,
 //! anchors, textures and the stand-in motion.
 
-use avatar_pixel_critters::{PartKind, Side, Slot, GENOME_LEN};
+use avatar_pixel_critters::{PartKind, Side, Slot, Temper, GENOME_LEN};
+use avatar_small_robots::MOODS;
+use avatar_svg::wild::layout::Side as SvgSide;
 
 use crate::inflated::{self, faceless_face, HandCandidate, HandSide};
 use crate::model::{
@@ -9,9 +11,9 @@ use crate::model::{
 };
 
 use super::faces::{self, base, Frame, Surface};
-use super::motion::{motion, Rig};
+use super::motion::{motion, Rig, RigPart};
 use super::textures;
-use super::voxels::AREA;
+use super::voxels::{step, AREA, NB6};
 use super::{moves, PixelCrittersExtension, PixelPart, Shape, Version, VOXEL};
 
 /// What part of a Pixel critter may serve as a hand.
@@ -52,6 +54,7 @@ fn kind_name(name: &str) -> &str {
 /// Builds the model of `shape`; see [`super::build_with`].
 pub(super) fn build(
     shape: &Shape,
+    temper: &Temper,
     genome: &[u8; GENOME_LEN],
     version: Version,
     tog: bool,
@@ -290,22 +293,106 @@ pub(super) fn build(
             let hi = filled.iter().map(|&c| f(c)).max().unwrap_or(0);
             VOXEL * f64::from(hi - lo + 1)
         };
-        [span(&|c| c as i32 % 24), span(&|c| c as i32 / 24)]
+        [span(&|c| c as i32 / 24), span(&|c| c as i32 % 24)]
     };
+    let glance = if one_lobe { body } else { head };
+    // The lobe the critter stands on: the rows from the floor to its top,
+    // and its widest row.
+    let cells_of = |p: usize| (0..AREA).filter(move |&c| parts[p].mask[c]);
+    let stand_top = cells_of(stand).map(|c| c as i32 / 24).min().unwrap_or(0);
+    let widest = (0..24)
+        .filter_map(|row| {
+            let xs = cells_of(stand)
+                .filter(|&c| c as i32 / 24 == row)
+                .map(|c| c as i32 % 24);
+            let (lo, hi) = xs.fold((i32::MAX, i32::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
+            (lo <= hi).then_some(hi - lo + 1)
+        })
+        .max()
+        .unwrap_or(1);
+    let top_lobe = head_lobe.unwrap_or(stand);
+    let top_row = cells_of(top_lobe).map(|c| c as i32 / 24).min().unwrap_or(0);
+    let head_reach = VOXEL * f64::from(bottom - top_row) - bones[glance].joint[1];
+    let look_depth = ((face[2] - bones[glance].joint[2]) / VOXEL).max(2.0);
+    // Each part's voxels.
+    let mut voxels_of: Vec<Vec<[i32; 3]>> = vec![Vec::new(); parts.len()];
+    for &(v, p) in &shape.voxels {
+        voxels_of[p].push(v);
+    }
+    let centre = |v: [i32; 3]| to_model(v.map(|a| f64::from(a) + 0.5));
+    let moving: Vec<usize> = (0..parts.len()).filter(|&i| shape.moving[i]).collect();
+    let rig_parts = moving
+        .iter()
+        .map(|&i| {
+            let host = shape.hosts[i].unwrap_or(stand);
+            let bone = bone_of[i].expect("a moving part has a bone");
+            let own = &voxels_of[i];
+            let mut pairs = Vec::new();
+            for &v in own {
+                for d in NB6 {
+                    let w = step(v, d);
+                    if shape.at(w) == Some(host) {
+                        pairs.push([centre(v), centre(w)]);
+                    }
+                }
+            }
+            // Flush: the part's front lies in the plane of a front face its
+            // host shows in the rows round it.
+            let front = own.iter().map(|v| v[2] + 1).max().unwrap_or(i32::MIN);
+            let (y0, y1) = own.iter().fold((i32::MAX, i32::MIN), |(lo, hi), v| {
+                (lo.min(v[1]), hi.max(v[1]))
+            });
+            let flush = voxels_of[host].iter().any(|w| {
+                w[1] >= y0 - 2
+                    && w[1] <= y1 + 2
+                    && w[2] + 1 == front
+                    && shape.at(step(*w, [0, 0, 1])).is_none()
+            });
+            RigPart {
+                kind: parts[i].kind,
+                side: match parts[i].side {
+                    Side::Left => -1.0,
+                    Side::Right => 1.0,
+                    Side::Single => 0.0,
+                },
+                bone,
+                host_bone: bones[bone]
+                    .parent
+                    .expect("a moving part's bone has a parent"),
+                hinge: bones[bone].joint,
+                tip: tips[i],
+                hand: hand_of(parts[i].kind).filter(|_| !shape.detached[i]),
+                detached: shape.detached[i],
+                capped: !shape.detached[i] && !shape.caps_omitted.contains(&i),
+                pairs,
+                flush,
+            }
+        })
+        .collect();
+    let hands = [SvgSide::Left, SvgSide::Right].map(|side| {
+        let chosen = inflated::choose_hand(&HANDS, &candidates, side)?;
+        moving.iter().position(|&i| i == candidates[chosen].index)
+    });
     let motion = motion(&Rig {
         genome,
         parts: &model_parts,
         bones: &bones,
         height: top,
-        drawn: [drawn[0], drawn[1]],
+        drawn,
         body,
-        glance: if one_lobe { body } else { head },
-        chains: parts
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| shape.moving[*i])
-            .map(|(i, _)| (bone_of[i].expect("a moving part has a bone"), tips[i]))
-            .collect(),
+        head,
+        glance,
+        one_lobe,
+        trunk: [f64::from(bottom - stand_top), f64::from(widest)],
+        head_reach,
+        look_depth,
+        side: f64::from(temper.side.signum()),
+        hop_rows: if temper.hop { 2.0 } else { 1.0 },
+        torso: parts.iter().any(|p| p.kind == PartKind::Torso),
+        crossed: temper.crossed,
+        poses: MOODS.map(|m| grid.pose(m)),
+        moving: rig_parts,
+        hands,
         face: face_part.is_some(),
     });
     let grounded = model_parts

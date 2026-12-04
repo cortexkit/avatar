@@ -1120,7 +1120,10 @@ impl ActorState {
     /// - the latest mood change whose posture blend is done and whose face
     ///   swapped in at least [`SWAP_TAIL`] before `t`, or that an instant
     ///   settle by `t` made the mood, becomes the base mood, and it and
-    ///   every change before it are dropped;
+    ///   every change before it are dropped, unless the entry clip
+    ///   ([`MoodPose::entry`]) of one of them still plays at `t`: then only
+    ///   the changes before that one go, up to the latest of them that
+    ///   could be the base;
     /// - a status loop is dropped once it has faded out under the change
     ///   after it or under a rest, or an instant settle by `t` ended it, or
     ///   it started while the robot rests, and a stop once the loop it
@@ -1162,11 +1165,28 @@ impl ActorState {
         // base the later changes blend from; an instant settle brings the
         // same about at its own time.
         let settled = |at: f64| (t - at) / MOOD_BLEND >= 1.0 && t - (at + SWAP_LEAD) >= SWAP_TAIL;
-        if let Some(k) = self
+        // A change whose entry clip still plays at `t` stays, and so does
+        // every change after it, so the clip plays on to its end.
+        let playing = |&(at, mood): &(f64, Mood)| {
+            !ended(at)
+                && robot
+                    .motion
+                    .mood(mood)
+                    .entry
+                    .as_ref()
+                    .is_some_and(|c| t - at < c.duration)
+        };
+        let last = self
             .moods
             .iter()
-            .rposition(|&(at, _)| settled(at) || ended(at))
-        {
+            .rposition(|&(at, _)| settled(at) || ended(at));
+        let last = match last.and_then(|k| self.moods[..=k].iter().position(playing)) {
+            Some(first) => self.moods[..first]
+                .iter()
+                .rposition(|&(at, _)| settled(at) || ended(at)),
+            None => last,
+        };
+        if let Some(k) = last {
             self.base = self.moods[k].1;
             self.moods.drain(..=k);
         }
@@ -1249,6 +1269,7 @@ impl ActorState {
     /// The pose at `t` seconds.
     ///
     /// Layers, from the bottom: each mood's posture by its weight; the
+    /// entry clips of the mood changes ([`MoodPose::entry`]); the
     /// status loop's additive tracks; idle (calmed to 30% under a reaction,
     /// except for breathing, and faded out by a rest); the asleep pose by
     /// how far it is eased in; the talking head ([`super::speech`]); the
@@ -1277,6 +1298,27 @@ impl ActorState {
         for (i, mood) in motion.moods.iter().enumerate() {
             if w[i] > 1e-4 {
                 b.add_static(mood, w[i]);
+            }
+        }
+        // Each change into a mood with an entry clip plays it once, to its
+        // end, whatever changes follow; a rest quiets it as it quiets the
+        // idle, and an instant settle ends it.
+        let entry_weight = if eff.is_empty() {
+            1.0
+        } else {
+            1.0 - levels.quiet
+        };
+        for &(at, mood) in &self.moods {
+            if t < at {
+                break;
+            }
+            if cut.is_some_and(|r| at <= r) {
+                continue;
+            }
+            if let Some(entry) = &motion.mood(mood).entry {
+                if t - at < entry.duration {
+                    b.add_clip(entry, t - at, entry_weight, Mode::Add);
+                }
             }
         }
         let loops = self.playing_loops(robot, t, &stretches, cut);
@@ -1404,7 +1446,7 @@ impl ActorState {
     ///
     /// It is a function of the events alone: the latest of the settle's
     /// start and the end of everything still moving after it (each rest
-    /// change's eases, mood blends and face swaps, reactions and their
+    /// change's eases, mood blends, entry clips and face swaps, reactions and their
     /// faces, the status loops' fades, an idle blink under way when the
     /// rest began, and the talking until the speech is quiet), plus a millisecond so rounding never leaves an ease a
     /// hair short of its end. After an instant settle, with nothing given
@@ -1423,9 +1465,12 @@ impl ActorState {
             return Some(f64::INFINITY);
         }
         let mut moving = rest::levels_done(&eff, cut.unwrap_or(f64::NEG_INFINITY));
-        for &(at, _) in &self.moods {
+        for &(at, mood) in &self.moods {
             if live(at) {
                 moving = moving.max(at + MOOD_BLEND).max(at + SWAP_LEAD + SWAP_TAIL);
+                if let Some(entry) = &motion.mood(mood).entry {
+                    moving = moving.max(at + entry.duration);
+                }
             }
         }
         for (i, p) in self.reactions.iter().enumerate() {
