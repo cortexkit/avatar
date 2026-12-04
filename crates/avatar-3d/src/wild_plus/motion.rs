@@ -69,8 +69,9 @@ fn still(name: &'static str, duration: f64, looping: bool) -> Clip {
 /// The stand-in motion; see the module documentation.
 pub(super) fn motion(rig: &Rig) -> Motion {
     // Leans and glances shear the skin between the planted base and the
-    // head in proportion to the body's width over its height, as Wild's
-    // gain does, with the 2D drawing's height and width.
+    // head. The gain `g` scales that shear by the 2D drawing's width over
+    // its height (1.1 times, held between 0.3 and 1), the same rule Wild's
+    // motion uses, so a tall, narrow creature sways less.
     let g = clamp(1.1 * rig.drawn[0] / rig.drawn[1], 0.3, 1.0);
     let moods = MOODS
         .iter()
