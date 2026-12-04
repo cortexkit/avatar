@@ -9,10 +9,11 @@
 //!
 //! [`mesh`] makes the solids the creatures are built from; [`model`] is the
 //! one creature model every type builds and every renderer draws;
-//! [`robot`] builds the small robots from their 2D type, and [`motion`]
-//! poses a model.
+//! [`robot`] builds the small robots and [`wild`] the Wild creatures from
+//! their 2D types, and [`motion`] poses a model.
 
 pub mod mesh;
 pub mod model;
 pub mod motion;
 pub mod robot;
+pub mod wild;

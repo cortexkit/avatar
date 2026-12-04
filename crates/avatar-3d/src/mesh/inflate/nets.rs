@@ -3,9 +3,10 @@
 //! grid edge the surface crosses.
 //!
 //! The grid's nodes stand in columns over the field's nodes. The front's
-//! levels lie at z = (k + ½)·cell and the back's at the same fractions of
-//! the back depth, so the rim, where front and back meet at z = 0, runs
-//! through the middle of one layer of cells, and a node at the back is
+//! levels lie at z = (k + ½)·cell, or (k + level)·cell for the solid's
+//! own level fraction ([`super::Inflation::levels`]), and the back's at the
+//! same fractions of the back depth, so the rim, where front and back meet
+//! at z = 0, runs through one layer of cells, and a node at the back is
 //! inside exactly when the node at the same level in front would be, but
 //! for the caps. A column whose two levels next to z = 0 are not both
 //! inside is outside at every level. So within a column the inside nodes
@@ -80,12 +81,14 @@ pub(super) enum Crease {
 }
 
 /// One column of the grid: the normalised height of its node, the cap on
-/// its front and back depth (infinite where there is none), and whether
-/// both its levels next to z = 0 are inside.
+/// its front and back depth (infinite where there is none), its front and
+/// back depth (the solid's own, times the depth scale if it has one), and
+/// whether both its levels next to z = 0 are inside.
 #[derive(Clone, Copy)]
 struct Column {
     h: f64,
     cap: [f64; 2],
+    depth: [f64; 2],
     core: bool,
 }
 
@@ -132,6 +135,8 @@ struct Patches {
 struct Nets<'s, 'a> {
     shape: &'s Shape<'a>,
     cell: f64,
+    /// How far from z = 0 the levels next to it lie, over the cell.
+    level: f64,
     /// The back's level spacing over the front's: the back depth over the
     /// front depth.
     back_scale: f64,
@@ -167,25 +172,38 @@ pub(super) fn surface_nets(shape: &Shape, base: Option<f64>) -> Result<Half, Mes
     let field = &shape.field;
     let cell = field.xs.cell;
     let back_scale = shape.back / shape.front;
-    // The fraction of each depth the levels next to z = 0 lie at.
-    let near = 0.5 * cell / shape.front;
+    // The levels next to z = 0 lie `level` of a cell out in front, and as
+    // far behind as the back's depth over the front's makes it: as a
+    // fraction of each depth, `near`.
+    let level = shape.level;
+    let near = level * cell / shape.front;
     let (nx, ny) = (field.xs.n, field.ys.n);
     let mut columns = Vec::with_capacity(nx * ny);
     let (mut deepest_front, mut deepest_back): (f64, f64) = (0.0, 0.0);
     for j in 0..ny {
         for i in 0..nx {
             let h = field.smoothed(i as isize, j as isize);
+            let (x, y) = (field.xs.at(i as isize), field.ys.at(j as isize));
+            let depth = shape.depths(x, y)?;
             let mut cap = [f64::INFINITY; 2];
             if h > 0.0 {
-                if let Some(c) = shape.cap_at(field.xs.at(i as isize), field.ys.at(j as isize))? {
+                if let Some(c) = shape.cap_at(x, y)? {
                     cap = c;
                 }
                 let root = h.max(0.0).sqrt();
-                deepest_front = deepest_front.max((shape.front * root).min(cap[0]));
-                deepest_back = deepest_back.max((shape.back * root).min(cap[1]));
+                deepest_front = deepest_front.max((depth[0] * root).min(cap[0]));
+                deepest_back = deepest_back.max((depth[1] * root).min(cap[1]));
             }
-            let core = h > near * near && cap[0] > near * shape.front && cap[1] > near * shape.back;
-            columns.push(Column { h, cap, core });
+            // A depth scale moves the surface, not the levels.
+            let first = level * cell / depth[0];
+            let core =
+                h > first * first && cap[0] > near * shape.front && cap[1] > near * shape.back;
+            columns.push(Column {
+                h,
+                cap,
+                depth,
+                core,
+            });
         }
     }
     let front_levels = (deepest_front / cell + 0.5).floor() as isize + 2;
@@ -208,6 +226,7 @@ pub(super) fn surface_nets(shape: &Shape, base: Option<f64>) -> Result<Half, Mes
     let mut nets = Nets {
         shape,
         cell,
+        level,
         back_scale,
         columns,
         back_levels,
@@ -242,12 +261,14 @@ impl Nets<'_, '_> {
         self.columns[field.ys.real(j) * field.xs.n + field.xs.real(i)]
     }
 
-    /// The depth of node level `k`.
+    /// The depth of node level `k`: level 0 lies `level` of a cell in
+    /// front and level −1 as far behind at the back's scale, and each level
+    /// beyond them one cell further out.
     fn z(&self, k: isize) -> f64 {
-        let z = (k as f64 + 0.5) * self.cell;
         if k >= 0 {
-            z
+            (k as f64 + self.level) * self.cell
         } else {
+            let z = (k as f64 + 1.0 - self.level) * self.cell;
             z * self.back_scale
         }
     }
@@ -258,9 +279,9 @@ impl Nets<'_, '_> {
         let column = self.column(i, j);
         let z = self.z(k);
         let (depth, cap) = if k >= 0 {
-            (self.shape.front, column.cap[0])
+            (column.depth[0], column.cap[0])
         } else {
-            (self.shape.back, column.cap[1])
+            (column.depth[1], column.cap[1])
         };
         let (zd, zc) = (z / depth, z / cap);
         (zd * zd - column.h).max(zc * zc - 1.0)
@@ -527,9 +548,9 @@ impl Nets<'_, '_> {
         let column = self.column(np[0], np[1]);
         let root = column.h.max(0.0).sqrt();
         let z = if c[2] >= 0 {
-            (self.shape.front * root).min(column.cap[0])
+            (column.depth[0] * root).min(column.cap[0])
         } else {
-            -(self.shape.back * root).min(column.cap[1])
+            -(column.depth[1] * root).min(column.cap[1])
         };
         let at = self.node(np[0], np[1], c[2]);
         Ok([at[0], at[1], z.clamp(at[2], self.z(c[2] + 1))])

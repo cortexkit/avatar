@@ -144,6 +144,8 @@ pub fn body_parts(layout: &Layout) -> Body {
         base: Some(base),
         axis: Some(layout.axis_x()),
         cap: None,
+        scale: None,
+        levels: None,
     };
     Body { region, spec, cap }
 }

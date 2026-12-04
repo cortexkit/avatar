@@ -7,7 +7,8 @@
 //! the floor. Nothing in it belongs to one creature type, so a builder
 //! makes a valid part from a name, a material, a mesh, a skin and a face
 //! slot alone. What only one type has rides in that type's extension:
-//! [`Model::robot`] for the small robots ([`crate::robot`]).
+//! [`Model::robot`] for the small robots ([`crate::robot`]) and
+//! [`Model::wild`] for Wild creatures ([`crate::wild`]).
 //!
 //! # Space and units
 //!
@@ -70,6 +71,7 @@ use avatar_small_robots::{Mood, MOODS};
 use crate::mesh::Mesh;
 use crate::motion::Motion;
 use crate::robot::RobotExtension;
+use crate::wild::WildExtension;
 
 /// The edge of every texture in pixels when built with the default
 /// [`BuildOptions`].
@@ -119,6 +121,9 @@ pub struct Model {
     /// What only a small robot has, keyed by part index where it belongs
     /// to parts; `None` for a creature of another type.
     pub robot: Option<RobotExtension>,
+    /// What only a Wild creature has; `None` for a creature of another
+    /// type.
+    pub wild: Option<WildExtension>,
     /// The reach box and the stage camera, worked out on first use.
     framing: OnceLock<(Bounds, Camera)>,
 }
@@ -144,6 +149,7 @@ impl Model {
             textures,
             motion,
             robot: None,
+            wild: None,
             framing: OnceLock::new(),
         }
     }

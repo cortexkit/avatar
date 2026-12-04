@@ -103,7 +103,7 @@ impl Region {
 
     /// The filled stretches of the line at height `y`, as (start, end) x
     /// pairs from left to right.
-    pub(super) fn spans_across(&self, y: f64) -> Vec<[f64; 2]> {
+    pub fn spans_across(&self, y: f64) -> Vec<[f64; 2]> {
         let crossings = self.edges().filter_map(|(a, b)| {
             let up = a[1] <= y && y < b[1];
             let down = b[1] <= y && y < a[1];

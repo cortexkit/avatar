@@ -27,3 +27,5 @@ sha2 = "0.10"
 # Derives the coverage genomes the way the random_sheet example derives
 # its genomes.
 blake3 = "1.5"
+# The identity colour a Wild creature's body must match.
+avatar = { version = "0.2.1", path = "../avatar", package = "cortexkit-avatar" }

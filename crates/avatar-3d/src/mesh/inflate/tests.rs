@@ -46,6 +46,8 @@ fn spec(cell: f64, front: f64, back: f64) -> Inflation<'static> {
         base: None,
         axis: None,
         cap: None,
+        scale: None,
+        levels: None,
     }
 }
 
