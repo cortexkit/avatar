@@ -89,7 +89,7 @@ checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
 
 [[package]]
 name = "cortexkit-avatar"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cortexkit-avatar-drawn-heads",
  "cortexkit-avatar-genome",
@@ -105,7 +105,7 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar-drawn-heads"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cortexkit-avatar-svg",
  "cortexkit-avatar-tables",
@@ -153,7 +153,7 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar-small-robots"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cortexkit-avatar-svg",
  "cortexkit-avatar-tables",
@@ -161,7 +161,7 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar-sprouts"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cortexkit-avatar-svg",
  "cortexkit-avatar-tables",
@@ -169,7 +169,7 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar-svg"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cortexkit-avatar-phenotype",
  "cortexkit-avatar-tables",
@@ -184,7 +184,7 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar-wild-plus"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cortexkit-avatar-svg",
 ]
