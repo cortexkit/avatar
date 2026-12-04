@@ -132,22 +132,7 @@ pub struct Creature {
 /// Builds the robot a stored genome describes, as version 1 draws it: in
 /// today's colours, whatever bytes 16,000 to 16,002 hold.
 pub fn decode(genome: &[u8; GENOME_LEN]) -> Creature {
-    decode_in(genome, version_1_tog(genome))
-}
-
-/// The TOG colours version 1 draws in: none, so today's colours. With the
-/// `experimental-colour-schemes` feature, the colour-scheme preview can ask
-/// for the TOG colours instead, through its per-thread setting (see
-/// `avatar_svg::colour_scheme`).
-#[cfg(feature = "experimental-colour-schemes")]
-fn version_1_tog(genome: &[u8; GENOME_LEN]) -> Option<TogColour> {
-    avatar_svg::colour_scheme::tog_colour(genome[161], genome[162])
-}
-
-/// The TOG colours version 1 draws in: none, so today's colours.
-#[cfg(not(feature = "experimental-colour-schemes"))]
-fn version_1_tog(_genome: &[u8; GENOME_LEN]) -> Option<TogColour> {
-    None
+    decode_in(genome, None)
 }
 
 /// Builds the robot a stored genome describes, painted in the TOG colours
