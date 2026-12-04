@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use arc_swap::ArcSwap;
-use avatar_3d::model::{talk_binding, Model};
+use avatar_3d::model::Model;
 use avatar_3d::motion::{loudness, ActorState, Pose, Reaction, Rest, StatusLoop, ASLEEP_FACE};
 use avatar_3d_wgpu::view::View;
 use avatar_small_robots::{Mood, GENOME_LEN};
@@ -19,7 +19,7 @@ use crate::build::{Builds, Job, Output, Work};
 use crate::camera::Orbit;
 use crate::clock::{Clock, Tick};
 use crate::events::{CommandKind, Event, EventQueue};
-use crate::faces::{edge_target, Ask, Faces, FIRST_EDGE};
+use crate::faces::{edge_target, talks, Ask, Faces, FIRST_EDGE};
 use crate::held::{FaceCommand, Held};
 use crate::layout::Layouts;
 use crate::memory::Memory;
@@ -1120,10 +1120,12 @@ impl<R: Renderer> Core<R> {
                 .map(|(i, view)| edge_target(robot, view, offsets[i], height_px));
             largest = largest.max(target);
             shown.body.faces.aim(target, t);
-            // A robot with a head face that talks needs its drawn mood's
-            // talking faces, at the edge its layers have.
+            // A creature whose face draws a mouth needs its drawn mood's
+            // talking faces while it talks, at the edge its layers have; one
+            // without never asks for them, so nothing is asked again and
+            // again for faces it does not have.
             let talk = drawn_at
-                .filter(|&i| talking[i] && talk_binding(robot).is_some())
+                .filter(|&i| talking[i] && talks(robot))
                 .map(|_| shown.body.faces.drawn());
             let asks = shown.body.faces.asks(&needed, talk, t);
             shown.body.ask(&self.builds, key, asks);

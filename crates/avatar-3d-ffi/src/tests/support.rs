@@ -7,7 +7,7 @@ use std::ptr;
 use std::sync::Arc;
 
 use avatar_3d_stage::fake::{FakeControl, FakeRenderer};
-use avatar_3d_stage::{BuildMode, RobotBuilder, Stage, StageOptions, Target};
+use avatar_3d_stage::{BuildMode, CreatureBuilder, Stage, StageOptions, Target};
 
 use crate::outputs::{AvatarAnchor, AvatarCreatureSpec, AvatarEvent, AvatarFrameStats};
 use crate::{
@@ -66,6 +66,15 @@ impl Row {
             genome: genome(seed),
             avatar_type: c("creature.small-robots"),
             version: 1,
+        }
+    }
+
+    /// A Wild creature at `version`.
+    pub fn wild(key: &str, seed: u32, version: u32) -> Self {
+        Self {
+            avatar_type: c("creature.wild"),
+            version,
+            ..Self::robot(key, seed)
         }
     }
 
@@ -153,7 +162,7 @@ impl Fixture {
             HEIGHT,
             SCALE,
             options,
-            Arc::new(RobotBuilder),
+            Arc::new(CreatureBuilder),
         )
         .expect("a valid scale");
         let handle = AvatarStageHandle::new(Box::new(stage));

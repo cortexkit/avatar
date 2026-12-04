@@ -11,7 +11,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use avatar_3d::model::{
-    texture_slots, Model, MoodSet, TextureContent, TEXTURE_PX_MAX, TEXTURE_PX_MIN,
+    talk_binding, texture_slots, Model, MoodSet, TextureContent, TEXTURE_PX_MAX, TEXTURE_PX_MIN,
 };
 use avatar_3d::motion::math::{cos, sin};
 use avatar_3d::motion::{mood_index, Pose};
@@ -52,12 +52,14 @@ pub const SHUT: f64 = 0.5;
 ///
 /// It is the smallest power of two from 64 to 512 at least as large as the
 /// largest canvas of the robot's texture bindings, projected: the canvas
-/// edge (robot units) times [`UNIT`] times the view's device pixels per
-/// model unit at the depth of the nearest corner of the robot's
-/// [`reach`](Model::reach) box placed at `offset`. A box reaching behind
-/// the camera needs the largest edge. The first call on a robot works out
-/// its reach box, which takes a while, so the stage asks only for robots
-/// whose builds already worked it out.
+/// edge (in the part's projection units) times the model units per
+/// projection unit ([`UNIT`] for a small robot, [`avatar_3d::wild::SCALE`]
+/// for a Wild creature, whose canvases are its 2D drawing's) times the
+/// view's device pixels per model unit at the depth of the nearest corner
+/// of the robot's [`reach`](Model::reach) box placed at `offset`. A box
+/// reaching behind the camera needs the largest edge. The first call on a
+/// robot works out its reach box, which takes a while, so the stage asks
+/// only for robots whose builds already worked it out.
 pub fn edge_target(robot: &Model, view: &View, offset: [f64; 3], height_px: u32) -> u32 {
     let reach = robot.reach();
     let projector = view.projector();
@@ -95,7 +97,24 @@ pub fn edge_target(robot: &Model, view: &View, offset: [f64; 3], height_px: u32)
     }
     let half = 0.5 * view.fov_y_degrees.to_radians();
     let per_unit = f64::from(height_px) * cos(half) / (2.0 * depth * sin(half));
-    edge_for(f64::from(extent) * UNIT * per_unit)
+    edge_for(f64::from(extent) * projection_unit(robot) * per_unit)
+}
+
+/// Model units per projection unit of a model's parts: [`UNIT`] on a small
+/// robot, [`avatar_3d::wild::SCALE`] on a Wild creature.
+fn projection_unit(model: &Model) -> f64 {
+    if model.wild.is_some() {
+        avatar_3d::wild::SCALE
+    } else {
+        UNIT
+    }
+}
+
+/// Whether `model` has talking faces to show while it speaks: it has a
+/// face, and that face draws a mouth. A model without them never asks for
+/// them, and speaks with the nod alone.
+pub(crate) fn talks(model: &Model) -> bool {
+    talk_binding(model).is_some() && model.motion.talks
 }
 
 /// The smallest power of two from 64 to 512 at least `projected`.

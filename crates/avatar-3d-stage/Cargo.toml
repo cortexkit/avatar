@@ -28,8 +28,12 @@ avatar-3d = { version = "0.1.0", path = "../avatar-3d", package = "cortexkit-ava
 # renderer. Its default features stay off, so without `gpu` it links no
 # wgpu or naga.
 avatar-3d-wgpu = { version = "0.1.0", path = "../avatar-3d-wgpu", package = "cortexkit-avatar-3d-wgpu", default-features = false }
-# Moods, and the genome length the one accepted creature type stores.
+# Moods, and the genome length the small robots store.
 avatar-small-robots = { version = "0.2.0", path = "../avatar-small-robots", package = "cortexkit-avatar-small-robots" }
+# The Wild generations a row's version names, and the genome length Wild
+# creatures store. Default features only: the experimental colour schemes
+# change Wild colours and are never enabled for the stage.
+avatar-svg = { version = "0.2.0", path = "../avatar-svg", package = "cortexkit-avatar-svg" }
 # The published frame data that reads load without a lock.
 arc-swap = "1.7"
 # The lock-free command queue and the bounded event queue.

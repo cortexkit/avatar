@@ -77,8 +77,9 @@ extension StageError: CustomStringConvertible, LocalizedError {
 
 /// A creature the stage shows, as the host stores it: the agent record's
 /// genome, type and version, under the host's own key (such as the agent's
-/// id). The one type drawn in 3D is `creature.small-robots` at version 1,
-/// with a 16,384-byte genome; any other row is skipped and reported.
+/// id). The types drawn in 3D are `creature.small-robots` at version 1 and
+/// `creature.wild` at version 3, each with a 16,384-byte genome; any other
+/// row is skipped and reported.
 public struct CreatureSpec: Equatable, Sendable {
     public var key: String
     public var genome: [UInt8]
@@ -149,9 +150,10 @@ public struct StageAnchor: Equatable, Sendable {
 /// Why a `setCreatures` row was skipped. Rows are checked for their type,
 /// then version, then genome length, as AvatarKit checks a stored avatar.
 public enum SkipReason: Equatable, Sendable {
-    /// Not `creature.small-robots`.
+    /// Neither `creature.small-robots` nor `creature.wild`.
     case unknownType
-    /// Not version 1.
+    /// Not version 1 of the small robots or version 3 of the Wild
+    /// creatures.
     case unknownVersion
     /// Not 16,384 bytes.
     case genomeLength
