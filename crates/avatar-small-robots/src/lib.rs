@@ -135,6 +135,19 @@ pub fn decode(genome: &[u8; GENOME_LEN]) -> Creature {
     decode_in(genome, None)
 }
 
+/// Builds the robot a stored genome describes as version 2 draws it: the
+/// robot [`decode`] builds, in the colours bit 0 of byte 16,002 picks
+/// ([`Scheme::of_genome`]): today's when it is 0, the TOG colours when it is
+/// 1. Its [`Creature::render_tree`] is the tree [`render_tree_v2`] draws, so
+/// a 3D build of version 2 reads its parts and colours from it.
+pub fn decode_v2(genome: &[u8; GENOME_LEN]) -> Creature {
+    let tog = match Scheme::of_genome(genome) {
+        Scheme::Today => None,
+        Scheme::Tog => Some(TogColour::from_hue_bytes(genome[161], genome[162])),
+    };
+    decode_in(genome, tog)
+}
+
 /// Builds the robot a stored genome describes, painted in the TOG colours
 /// `tog` when it is set and in today's colours when it is `None`.
 fn decode_in(genome: &[u8; GENOME_LEN], tog: Option<TogColour>) -> Creature {

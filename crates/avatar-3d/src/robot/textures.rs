@@ -2,7 +2,7 @@
 
 use avatar_raster::{rasterize_tree, ImageOptions};
 use avatar_small_robots::layout::{Layer, Layout};
-use avatar_small_robots::{decode, Creature, Mood, GENOME_LEN, MOODS};
+use avatar_small_robots::{Creature, Mood, MOODS};
 
 use super::build::Builder;
 use super::fittings::stalk_name;
@@ -159,10 +159,9 @@ pub(super) fn build(b: &Builder, options: BuildOptions) -> Vec<Texture> {
 
 /// One mood's face set drawn at `px`, each texture with the index of its
 /// binding in the robot's textures; see [`super::face_set`].
-pub(super) fn face_set(genome: &[u8; GENOME_LEN], mood: Mood, px: u32) -> Vec<(usize, Vec<u8>)> {
-    let creature = decode(genome);
-    let layout = Layout::new(&creature);
-    face_plan(&creature, &layout)
+pub(super) fn face_set(creature: &Creature, mood: Mood, px: u32) -> Vec<(usize, Vec<u8>)> {
+    let layout = Layout::new(creature);
+    face_plan(creature, &layout)
         .into_iter()
         .enumerate()
         .filter(|(_, p)| face_mood(p.content) == Some(mood))
@@ -172,12 +171,7 @@ pub(super) fn face_set(genome: &[u8; GENOME_LEN], mood: Mood, px: u32) -> Vec<(u
 
 /// One mood's talking faces drawn at `px`, each with its talk index; see
 /// [`super::talking_faces`].
-pub(super) fn talking_faces(
-    genome: &[u8; GENOME_LEN],
-    mood: Mood,
-    px: u32,
-) -> Vec<(usize, Vec<u8>)> {
-    let creature = decode(genome);
+pub(super) fn talking_faces(creature: &Creature, mood: Mood, px: u32) -> Vec<(usize, Vec<u8>)> {
     let mut out = Vec::new();
     for (opening, amount) in TALK_OPENINGS.iter().enumerate() {
         for blinking in [false, true] {

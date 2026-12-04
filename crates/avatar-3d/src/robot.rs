@@ -158,6 +158,40 @@ pub fn build(genome: &[u8; GENOME_LEN]) -> Model {
     build_with(genome, BuildOptions::default())
 }
 
+/// A version of `creature.small-robots` the 3D builder draws: the robot
+/// and its colours as that version's 2D drawing has them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Version {
+    /// Version 1: today's colours, whatever bytes 16,000 to 16,002 hold
+    /// ([`avatar_small_robots::decode`]).
+    V1,
+    /// Version 2: the same robot in the colours bit 0 of byte 16,002 picks,
+    /// today's or the TOG colours ([`avatar_small_robots::decode_v2`]).
+    /// Its meshes, skeleton, motion and texture bindings are version 1's.
+    V2,
+}
+
+impl Version {
+    /// The version a stored row's version number names; `None` for one the
+    /// 3D builder does not draw.
+    pub fn of(version: u32) -> Option<Self> {
+        match version {
+            1 => Some(Self::V1),
+            2 => Some(Self::V2),
+            _ => None,
+        }
+    }
+
+    /// The 2D robot the genome describes at this version.
+    fn decode(self, genome: &[u8; GENOME_LEN]) -> avatar_small_robots::Creature {
+        match self {
+            Self::V1 => avatar_small_robots::decode(genome),
+            Self::V2 => avatar_small_robots::decode_v2(genome),
+        }
+    }
+}
+
 /// Builds the robot a stored genome describes with the given options.
 ///
 /// # Panics
@@ -165,8 +199,19 @@ pub fn build(genome: &[u8; GENOME_LEN]) -> Model {
 /// Panics unless [`BuildOptions::texture_px`] is a power of two from
 /// [`crate::model::TEXTURE_PX_MIN`] to [`crate::model::TEXTURE_PX_MAX`].
 pub fn build_with(genome: &[u8; GENOME_LEN], options: BuildOptions) -> Model {
+    build_at(genome, Version::V1, options)
+}
+
+/// Builds the robot a stored genome describes at `version` with the given
+/// options: [`build_with`] at version 1, and at version 2 the same model in
+/// the colours the genome picks.
+///
+/// # Panics
+///
+/// As [`build_with`].
+pub fn build_at(genome: &[u8; GENOME_LEN], version: Version, options: BuildOptions) -> Model {
     check_texture_px(options.texture_px);
-    build::robot(genome, options)
+    build::robot(&version.decode(genome), genome, options)
 }
 
 /// Rasterizes one mood's face set at `px` pixels a side from the genome
@@ -181,8 +226,23 @@ pub fn build_with(genome: &[u8; GENOME_LEN], options: BuildOptions) -> Model {
 /// Panics unless `px` is a power of two from
 /// [`crate::model::TEXTURE_PX_MIN`] to [`crate::model::TEXTURE_PX_MAX`].
 pub fn face_set(genome: &[u8; GENOME_LEN], mood: Mood, px: u32) -> Vec<(usize, Vec<u8>)> {
+    face_set_at(genome, Version::V1, mood, px)
+}
+
+/// Rasterizes one mood's face set as [`face_set`] does, for the robot the
+/// genome describes at `version`.
+///
+/// # Panics
+///
+/// As [`face_set`].
+pub fn face_set_at(
+    genome: &[u8; GENOME_LEN],
+    version: Version,
+    mood: Mood,
+    px: u32,
+) -> Vec<(usize, Vec<u8>)> {
     check_texture_px(px);
-    textures::face_set(genome, mood, px)
+    textures::face_set(&version.decode(genome), mood, px)
 }
 
 /// Rasterizes one mood's talking faces at `px` pixels a side from the
@@ -198,6 +258,21 @@ pub fn face_set(genome: &[u8; GENOME_LEN], mood: Mood, px: u32) -> Vec<(usize, V
 ///
 /// As [`face_set`].
 pub fn talking_faces(genome: &[u8; GENOME_LEN], mood: Mood, px: u32) -> Vec<(usize, Vec<u8>)> {
+    talking_faces_at(genome, Version::V1, mood, px)
+}
+
+/// Rasterizes one mood's talking faces as [`talking_faces`] does, for the
+/// robot the genome describes at `version`.
+///
+/// # Panics
+///
+/// As [`face_set`].
+pub fn talking_faces_at(
+    genome: &[u8; GENOME_LEN],
+    version: Version,
+    mood: Mood,
+    px: u32,
+) -> Vec<(usize, Vec<u8>)> {
     check_texture_px(px);
-    textures::talking_faces(genome, mood, px)
+    textures::talking_faces(&version.decode(genome), mood, px)
 }

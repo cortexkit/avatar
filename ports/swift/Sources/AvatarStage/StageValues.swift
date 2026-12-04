@@ -77,8 +77,9 @@ extension StageError: CustomStringConvertible, LocalizedError {
 
 /// A creature the stage shows, as the host stores it: the agent record's
 /// genome, type and version, under the host's own key (such as the agent's
-/// id). The types drawn in 3D are `creature.small-robots` at version 1 and
-/// `creature.wild` at version 3, each with a 16,384-byte genome; any other
+/// id). The types drawn in 3D are `creature.small-robots` at versions 1 and
+/// 2 and `creature.wild` at versions 3 and 4, each with a 16,384-byte
+/// genome; any other
 /// row is skipped and reported.
 public struct CreatureSpec: Equatable, Sendable {
     public var key: String
@@ -124,7 +125,9 @@ public enum StageBackground: Equatable, Sendable {
 public enum StageView: Equatable, Sendable {
     /// One creature alone, through the stage camera that `orbit` and `zoom`
     /// move. A key not in the cast, or not built yet, shows the background
-    /// only and lists no anchors.
+    /// only and lists no anchors. A creature already drawn in the plaza
+    /// shows a few frames after the switch, once its stage camera is worked
+    /// out; the view drawn before stays until then.
     case stage(key: String)
     /// Every creature of the cast, laid out side by side and seen straight
     /// ahead. The default.
@@ -152,7 +155,7 @@ public struct StageAnchor: Equatable, Sendable {
 public enum SkipReason: Equatable, Sendable {
     /// Neither `creature.small-robots` nor `creature.wild`.
     case unknownType
-    /// Not version 1 of the small robots or version 3 of the Wild
+    /// Not version 1 or 2 of the small robots or version 3 or 4 of the Wild
     /// creatures.
     case unknownVersion
     /// Not 16,384 bytes.

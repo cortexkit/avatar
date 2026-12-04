@@ -4,9 +4,11 @@
 (`avatar-3d-stage`): a scene of creatures keyed by the host's strings,
 their motion and a clock, drawn with wgpu on a `CAMetalLayer` or read back
 as images. It draws two creature types, mixed freely in one plaza: the
-small robots (`"creature.small-robots"` version 1) and the Wild creatures
-(`"creature.wild"` version 3). A row of any other type or version, Wild
-versions 1 and 2 included, is skipped and reported, and the app keeps
+small robots (`"creature.small-robots"` versions 1 and 2) and the Wild
+creatures (`"creature.wild"` versions 3 and 4); robot version 2 and Wild
+version 4 are the same creatures in the colours bit 0 of genome byte 16,002
+picks. A row of any other type or version, Wild versions 1 and 2 included,
+is skipped and reported, and the app keeps
 drawing that creature in 2D. It is built into the Swift package's
 `AvatarStageCore` binary target, which the `AvatarStage` Swift wrapper
 links.
@@ -144,14 +146,19 @@ the status.
   `INVALID_ARGUMENT` and leaves the cast untouched. Otherwise it returns
   `OK`, and each row refused for its type, version, genome length or a
   duplicate key arrives once as an `AVATAR_EVENT_SKIPPED` event. The
-  accepted rows are type `"creature.small-robots"` version 1 and type
-  `"creature.wild"` version 3, each with a 16,384-byte genome; the first
+  accepted rows are type `"creature.small-robots"` versions 1 and 2 and
+  type `"creature.wild"` versions 3 and 4, each with a 16,384-byte genome;
+  the first
   valid row of a key wins whatever its type. A key whose new row is
   skipped is removed; one whose type or version changes keeps its old
   creature drawn until the new one is built.
 - The stage camera shows a creature alone from its own type's yaw (11° for
   a small robot, 28° for a Wild creature) at a pitch of 12° until the first
-  `avatar_stage_orbit`, whose angles then hold for every creature.
+  `avatar_stage_orbit`, whose angles then hold for every creature. A
+  creature in the plaza is built without its stage camera; staging one
+  already drawn there has a worker work it out, and until it has, a few
+  frames later, the frames, anchors and taps stay on the view drawn
+  before.
 - Events (`AvatarEvent`) are ready, skipped, command dropped, settled or
   overflow, each with the `target_time` of the frame it belongs to. A
   settled event carries its rest in `rest`, a field that sits where the

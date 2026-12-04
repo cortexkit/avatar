@@ -9,7 +9,9 @@ import QuartzCore
 /// agent's id, say), their motion and a clock, drawn with the GPU onto a
 /// `CAMetalLayer` or read back as images. It draws two creature types,
 /// mixed freely in one plaza: the small robots (`creature.small-robots`
-/// version 1) and the Wild creatures (`creature.wild` version 3); rows of
+/// versions 1 and 2) and the Wild creatures (`creature.wild` versions 3 and
+/// 4), robot version 2 and Wild version 4 being the same creatures in the
+/// colours bit 0 of genome byte 16,002 picks; rows of
 /// any other type or version are skipped and reported, so the app keeps
 /// drawing those creatures in 2D.
 ///
@@ -157,7 +159,8 @@ public final class Stage: @unchecked Sendable {
 
     /// Replaces the cast. Rows are checked in order for their type, then
     /// version, then genome length; the accepted creatures are
-    /// `creature.small-robots` version 1 and `creature.wild` version 3, each
+    /// `creature.small-robots` versions 1 and 2 and `creature.wild` versions
+    /// 3 and 4, each
     /// with a 16,384-byte genome (Wild versions 1 and 2 are skipped as
     /// unknown versions). A row
     /// failing a check, or a valid row whose key an earlier valid row
@@ -281,7 +284,10 @@ public final class Stage: @unchecked Sendable {
     }
 
     /// Shows one creature alone or the whole cast (see `StageView`). Orbit
-    /// and zoom are kept across views. Throws `invalidArgument` for a key
+    /// and zoom are kept across views. Staging a creature already drawn in
+    /// the plaza can take a few frames, while a worker works out its stage
+    /// camera; until then the frames, anchors and taps stay on the view
+    /// drawn before. Throws `invalidArgument` for a key
     /// holding a NUL byte.
     public func setView(_ view: StageView) throws {
         switch view {

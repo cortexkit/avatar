@@ -2,7 +2,7 @@
 //! texture.
 
 use avatar_small_robots::layout::{Frame, Layout};
-use avatar_small_robots::{decode, Creature, Mood, GENOME_LEN};
+use avatar_small_robots::{Creature, Mood, GENOME_LEN};
 
 use super::depth::Depth;
 use super::materials::Materials;
@@ -133,14 +133,14 @@ impl<'a> Builder<'a> {
     }
 }
 
-/// Builds a robot; see [`super::build_with`].
-pub(super) fn robot(genome: &[u8; GENOME_LEN], options: BuildOptions) -> Model {
-    let creature = decode(genome);
-    let layout = Layout::new(&creature);
+/// Builds a robot from `creature`, the 2D robot `genome` describes at the
+/// version asked for; see [`super::build_at`].
+pub(super) fn robot(creature: &Creature, genome: &[u8; GENOME_LEN], options: BuildOptions) -> Model {
+    let layout = Layout::new(creature);
     let depth = Depth::new(genome);
     super::solids::take_stand_ins();
     let mut b = Builder {
-        creature: &creature,
+        creature,
         layout: &layout,
         depth,
         mats: Materials::new(&layout.palette, layout.mood(Mood::Neutral), depth.gloss),

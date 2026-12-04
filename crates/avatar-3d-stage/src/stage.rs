@@ -22,7 +22,10 @@ use crate::stats::FrameStats;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum StageView {
     /// One creature alone. A key that is absent or not built yet draws the
-    /// background only.
+    /// background only. A creature already drawn in the plaza is built
+    /// without its stage camera, so switching to it has a worker work the
+    /// camera out, and until that lands, a few frames later, the frames keep
+    /// drawing the view drawn before.
     Stage {
         /// The creature's key.
         key: String,
@@ -247,9 +250,18 @@ impl std::error::Error for StageError {}
 /// frame at the default pitch and zoom the camera is the robot's own
 /// ([`avatar_3d::model::Model::camera`]), and a Wild creature from
 /// [`crate::WILD_AZIMUTH`]. At every allowed orbit and zoom the whole box
-/// stays within [`avatar_3d::model::camera::FILL`] of the frame. The
-/// creature's builder works the box out ([`crate::CreatureBuilder`]), so
-/// the first frame that shows it alone does not.
+/// stays within [`avatar_3d::model::camera::FILL`] of the frame.
+///
+/// The box and camera take tens of milliseconds to work out, which only a
+/// creature shown alone needs, so a creature is built with them only when
+/// its key is staged as the build is asked for
+/// ([`crate::BuildRequest::staged`]). Staging a creature already built
+/// without them has a worker work them out ([`crate::Builder::frame`]);
+/// until that job lands the frames keep drawing the view drawn before, the
+/// plaza or the creature staged before, with their anchors and taps, so no
+/// frame shows the creature through any camera but its own, and a build of
+/// the staged key takes over only once framed. No render call works them
+/// out.
 ///
 /// # On screen
 ///
@@ -297,11 +309,13 @@ impl std::error::Error for StageError {}
 ///   once no frame has drawn or needed it for [`crate::RELEASE_AFTER`]
 ///   seconds of stage time.
 /// - **Texture edge.** All of a robot's layers share one edge, a power of
-///   two from 64 to 512 px ([`crate::edge_target`]). Each drawn robot aims
-///   at the edge its canvases need on the frame, worked out on every drawn
+///   two from 64 to 512 px ([`crate::edge_target`]), sized by the face's
+///   canvas. Each drawn robot aims
+///   at the edge its face canvas needs on the frame, worked out on every drawn
 ///   frame through the frame's camera at the robot's place: the stage
-///   camera for a robot shown alone, the plaza layout's camera for the
-///   plaza. A larger edge is rasterized at once, a smaller one once the
+///   camera for a robot shown alone, within its reach box, the plaza
+///   layout's camera for the plaza, within the box that holds its reach
+///   ([`avatar_3d::model::Model::bound`]). A larger edge is rasterized at once, a smaller one once the
 ///   target has stayed at or below half the edge for
 ///   [`crate::SHRINK_AFTER`] seconds. The old layers keep showing, scaled,
 ///   until the whole new set is uploaded, a robot has at most one new edge

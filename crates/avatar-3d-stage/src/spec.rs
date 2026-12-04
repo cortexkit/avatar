@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use avatar_3d::robot::Version as RobotVersion;
 use avatar_small_robots::GENOME_LEN;
 use avatar_svg::wild::Generation;
 
@@ -12,20 +13,29 @@ use avatar_svg::wild::Generation;
 /// `cortexkit-avatar` uses to draw the robot in 2D.
 pub const SMALL_ROBOTS: &str = "creature.small-robots";
 
-/// The one version of [`SMALL_ROBOTS`] the stage draws. A row of a later
-/// version is refused as an unknown version until 3D supports it.
+/// The version of [`SMALL_ROBOTS`] [`CreatureSpec::small_robot`] stores:
+/// version 1, today's colours. The stage draws versions 1 and 2, version 2
+/// being the same robot in the colours bit 0 of byte 16,002 picks; a row
+/// of a later version is refused as an unknown version until 3D supports
+/// it.
 pub const SMALL_ROBOTS_VERSION: u32 = 1;
+
+/// The versions of [`SMALL_ROBOTS`] the stage draws in 3D, each with the
+/// 3D robot version that draws it. This is the one list of them, so a
+/// later version that changes only colours joins by an entry here.
+const ROBOT_VERSIONS: [(u32, RobotVersion); 2] = [(1, RobotVersion::V1), (2, RobotVersion::V2)];
 
 /// The Wild creatures, the other creature type the stage draws in 3D: the
 /// shipped 2D type of that name, which `cortexkit-avatar` draws in 2D.
 pub const WILD: &str = "creature.wild";
 
 /// The versions of [`WILD`] the stage draws in 3D, each with the 2D
-/// generation that draws it: version 3. This is the one list of them, so a
-/// later Wild version that changes only colours joins by an entry here.
+/// generation that draws it: version 3, and version 4, the same creature in
+/// the colours bit 0 of byte 16,002 picks. This is the one list of them, so
+/// a later Wild version that changes only colours joins by an entry here.
 /// Rows at Wild versions 1 and 2, whose creatures are not mirror-symmetric,
 /// are refused as unknown versions, and the host keeps their 2D picture.
-const WILD_GENERATIONS: [(u32, Generation); 1] = [(3, Generation::V3)];
+const WILD_GENERATIONS: [(u32, Generation); 2] = [(3, Generation::V3), (4, Generation::V4)];
 
 // Both types store genomes of one length, so one genome type holds either.
 const _: () = assert!(avatar_svg::wild::GENOME_LEN == GENOME_LEN);
@@ -33,8 +43,9 @@ const _: () = assert!(avatar_svg::wild::GENOME_LEN == GENOME_LEN);
 /// A creature type and version the stage draws, as its builder needs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// [`SMALL_ROBOTS`] at [`SMALL_ROBOTS_VERSION`].
-    SmallRobot,
+    /// [`SMALL_ROBOTS`] at a version the stage draws, drawn as this 3D
+    /// robot version.
+    SmallRobot(RobotVersion),
     /// [`WILD`] at a version the stage draws, drawn at this generation.
     Wild(Generation),
 }
@@ -43,7 +54,10 @@ pub(crate) enum Kind {
 /// a type or version the stage does not draw.
 pub(crate) fn kind(avatar_type: &str, avatar_version: u32) -> Option<Kind> {
     match avatar_type {
-        SMALL_ROBOTS => (avatar_version == SMALL_ROBOTS_VERSION).then_some(Kind::SmallRobot),
+        SMALL_ROBOTS => ROBOT_VERSIONS
+            .iter()
+            .find(|(version, _)| *version == avatar_version)
+            .map(|(_, robot)| Kind::SmallRobot(*robot)),
         WILD => WILD_GENERATIONS
             .iter()
             .find(|(version, _)| *version == avatar_version)
@@ -97,8 +111,8 @@ pub enum SkipReason {
     /// and genome.
     UnknownType,
     /// The type is known but the stage does not draw this version of it:
-    /// any but [`SMALL_ROBOTS_VERSION`] of the small robots, and any but
-    /// version 3 of the Wild creatures.
+    /// any but versions 1 and 2 of the small robots, and any but versions 3
+    /// and 4 of the Wild creatures.
     UnknownVersion,
     /// The genome is not [`GENOME_LEN`] (16,384) bytes long.
     GenomeLength,
@@ -204,13 +218,16 @@ mod tests {
         assert_eq!(refusal(&row), Some(SkipReason::UnknownVersion));
         row.avatar_version = 2;
         assert_eq!(refusal(&row), Some(SkipReason::UnknownVersion));
-        row.avatar_version = 4;
+        row.avatar_version = 5;
         assert_eq!(refusal(&row), Some(SkipReason::UnknownVersion));
         row.avatar_version = 3;
         assert_eq!(refusal(&row), Some(SkipReason::GenomeLength));
         row.genome.push(1);
         assert_eq!(refusal(&row), None);
+        row.avatar_version = 4;
+        assert_eq!(refusal(&row), None);
         assert_eq!(kind(WILD, 3), Some(Kind::Wild(Generation::V3)));
+        assert_eq!(kind(WILD, 4), Some(Kind::Wild(Generation::V4)));
     }
 
     #[test]
@@ -226,6 +243,10 @@ mod tests {
         assert_eq!(refusal(&row), Some(SkipReason::GenomeLength));
         row.genome.push(1);
         assert_eq!(refusal(&row), None);
+        row.avatar_version = 2;
+        assert_eq!(refusal(&row), None);
+        row.avatar_version = 3;
+        assert_eq!(refusal(&row), Some(SkipReason::UnknownVersion));
     }
 
     #[test]
@@ -244,7 +265,7 @@ mod tests {
     #[test]
     fn each_key_keeps_its_first_valid_row_and_reports_the_other_once() {
         let mut bad = robot("a", 2);
-        bad.avatar_version = 2;
+        bad.avatar_version = 3;
 
         // A valid row, then a duplicate.
         let cast = check(&[robot("a", 1), robot("a", 2)]);
@@ -283,10 +304,14 @@ mod tests {
         assert_eq!(kinds, [(SMALL_ROBOTS, SMALL_ROBOTS_VERSION), (WILD, 3)]);
         assert_eq!(
             kind(SMALL_ROBOTS, SMALL_ROBOTS_VERSION),
-            Some(Kind::SmallRobot)
+            Some(Kind::SmallRobot(RobotVersion::V1))
+        );
+        assert_eq!(
+            kind(SMALL_ROBOTS, 2),
+            Some(Kind::SmallRobot(RobotVersion::V2))
         );
         assert_eq!(kind(WILD, SMALL_ROBOTS_VERSION), None);
-        assert_eq!(kind(SMALL_ROBOTS, SMALL_ROBOTS_VERSION + 1), None);
+        assert_eq!(kind(SMALL_ROBOTS, 3), None);
         assert_eq!(kind("creature.sprouts", 1), None);
     }
 

@@ -9,7 +9,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use avatar_small_robots::{decode, render_tree, render_tree_v2, GENOME_LEN};
+use avatar_small_robots::{decode, decode_v2, render_tree, render_tree_v2, GENOME_LEN};
 use avatar_svg::wild::render::css_rgb;
 use avatar_svg::wild::{decode_genome_in, palette, Scheme};
 use avatar_svg::{serialize_tree_json, Mood};
@@ -181,4 +181,23 @@ fn decode_is_the_same_for_a_genome_and_its_derived_genome() {
             "{id} robot"
         );
     }
+}
+
+/// `decode_v2` builds the robot version 2 draws: its own render tree is the
+/// tree `render_tree_v2` draws, in every mood at every detail level, for a
+/// genome of either colour scheme.
+#[test]
+fn decode_v2_draws_the_version_2_tree() {
+    each_genome(|id, genome| {
+        let robot = decode_v2(genome);
+        for (mood, name) in MOODS {
+            for detail_px in DETAIL_PX {
+                assert_eq!(
+                    serialize_tree_json(&robot.render_tree(mood, detail_px)),
+                    serialize_tree_json(&render_tree_v2(genome, mood, detail_px)),
+                    "{id} {name} at {detail_px:?} px"
+                );
+            }
+        }
+    });
 }

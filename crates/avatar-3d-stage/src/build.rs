@@ -147,12 +147,15 @@ pub trait Builder: Send + Sync + 'static {
     /// [`BuildRequest::texture_px`].
     fn build(&self, request: &BuildRequest<'_>) -> Model;
 
-    /// Rasterizes one mood's face set: as [`avatar_3d::robot::face_set`]
-    /// or [`avatar_3d::wild::face_set`] does, by the request's type.
+    /// Rasterizes one mood's face set: as [`avatar_3d::robot::face_set_at`]
+    /// or [`avatar_3d::wild::face_set`] does, by the request's type and
+    /// version.
     fn face_set(&self, request: &FaceRequest<'_>) -> Vec<(usize, Vec<u8>)> {
         let (genome, mood, px) = (request.genome, request.mood, request.texture_px);
         match kind(request.avatar_type, request.avatar_version) {
-            Some(Kind::SmallRobot) => avatar_3d::robot::face_set(genome, mood, px),
+            Some(Kind::SmallRobot(version)) => {
+                avatar_3d::robot::face_set_at(genome, version, mood, px)
+            }
             Some(Kind::Wild(generation)) => {
                 avatar_3d::wild::face_set(genome, generation, mood, px).unwrap_or_default()
             }
@@ -161,15 +164,17 @@ pub trait Builder: Send + Sync + 'static {
     }
 
     /// Rasterizes one mood's talking faces: as
-    /// [`avatar_3d::robot::talking_faces`] or
-    /// [`avatar_3d::wild::talking_faces`] does, by the request's type; none
-    /// for a Wild creature whose face draws no mouth. Each comes with its
-    /// talk index ([`avatar_3d::model::talk_index`]) in place of a binding
-    /// index.
+    /// [`avatar_3d::robot::talking_faces_at`] or
+    /// [`avatar_3d::wild::talking_faces`] does, by the request's type and
+    /// version; none for a Wild creature whose face draws no mouth. Each
+    /// comes with its talk index ([`avatar_3d::model::talk_index`]) in place
+    /// of a binding index.
     fn talking_faces(&self, request: &FaceRequest<'_>) -> Vec<(usize, Vec<u8>)> {
         let (genome, mood, px) = (request.genome, request.mood, request.texture_px);
         match kind(request.avatar_type, request.avatar_version) {
-            Some(Kind::SmallRobot) => avatar_3d::robot::talking_faces(genome, mood, px),
+            Some(Kind::SmallRobot(version)) => {
+                avatar_3d::robot::talking_faces_at(genome, version, mood, px)
+            }
             Some(Kind::Wild(generation)) => {
                 avatar_3d::wild::talking_faces(genome, generation, mood, px).unwrap_or_default()
             }
@@ -187,7 +192,9 @@ pub trait Builder: Send + Sync + 'static {
             .with_texture_px(request.texture_px)
             .with_moods(request.moods);
         let model = match kind(request.avatar_type, request.avatar_version) {
-            Some(Kind::SmallRobot) => avatar_3d::robot::build_with(request.genome, options),
+            Some(Kind::SmallRobot(version)) => {
+                avatar_3d::robot::build_at(request.genome, version, options)
+            }
             Some(Kind::Wild(generation)) => {
                 match avatar_3d::wild::build_with(request.genome, generation, options) {
                     Ok(model) => model,
@@ -270,7 +277,9 @@ impl Builder for CreatureBuilder {
             .with_texture_px(request.texture_px)
             .with_moods(MoodSet::NONE.with(request.mood));
         let model = match kind(request.avatar_type, request.avatar_version) {
-            Some(Kind::SmallRobot) => avatar_3d::robot::build_with(request.genome, options),
+            Some(Kind::SmallRobot(version)) => {
+                avatar_3d::robot::build_at(request.genome, version, options)
+            }
             Some(Kind::Wild(generation)) => {
                 avatar_3d::wild::build_with(request.genome, generation, options).unwrap_or_else(
                     |e| panic!("the Wild creature of {} is not built: {e}", request.key),
