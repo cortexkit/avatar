@@ -61,22 +61,7 @@ impl Creature {
 /// Decodes a stored genome into the head it draws, as version 1 draws it: in
 /// today's colours, whatever bytes 16,000 to 16,002 hold.
 pub fn decode(bytes: &[u8; GENOME_LEN]) -> Creature {
-    decode_in(bytes, version_1_tog(bytes))
-}
-
-/// The TOG colours version 1 draws in: none, so today's colours. With the
-/// `experimental-colour-schemes` feature, the colour-scheme preview can ask
-/// for the TOG colours instead, through its per-thread setting (see
-/// `avatar_svg::colour_scheme`).
-#[cfg(feature = "experimental-colour-schemes")]
-fn version_1_tog(bytes: &[u8; GENOME_LEN]) -> Option<TogColour> {
-    avatar_svg::colour_scheme::tog_colour(bytes[161], bytes[162])
-}
-
-/// The TOG colours version 1 draws in: none, so today's colours.
-#[cfg(not(feature = "experimental-colour-schemes"))]
-fn version_1_tog(_bytes: &[u8; GENOME_LEN]) -> Option<TogColour> {
-    None
+    decode_in(bytes, None)
 }
 
 /// Decodes a stored genome into the head it draws, in the TOG colours `tog`
