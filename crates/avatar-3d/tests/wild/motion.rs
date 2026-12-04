@@ -103,6 +103,17 @@ fn each_reactions_channel_is_largest_at_its_peak() {
     }
 }
 
+/// The idle reads the motion bytes as the small robots do: a Wild creature
+/// and a robot built from the same genome have the same tempo, phases,
+/// seeds, blink period, leading side and energy.
+#[test]
+fn the_idle_reads_the_motion_bytes_as_the_robots_do() {
+    for (label, genome) in cases() {
+        let robot = avatar_3d::robot::build_with(&genome, BuildOptions::untextured());
+        assert_eq!(model(&genome).motion.params, robot.motion.params, "{label}");
+    }
+}
+
 /// The class of a creature's hand on `side`: a side limb, a lobe arm, an
 /// ear or sprout, or none.
 fn hand_class(model: &Model, side: Side) -> &'static str {

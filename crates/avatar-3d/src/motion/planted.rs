@@ -24,12 +24,13 @@
 //! Each step reads only the pose at that time, so a correction depends on
 //! nothing an earlier time did and the actor stays free of history.
 //!
-//! A point set gathers its vertices into cells, each with the box of its
+//! A point set gathers its vertices by the bones that weight them, and
+//! each such group into cells, each group and cell with the box of its
 //! vertices about every bone that weights them: since a vertex's weights
 //! are at least 0 and sum to 1, its posed height is at least the lowest of
-//! those boxes as their bones carry them, so a cell whose boxes all stay
-//! above the floor is passed over without posing its vertices. The answer
-//! is the one posing every vertex gives.
+//! those boxes as their bones carry them, so a group or cell whose boxes
+//! all stay above the floor is passed over without posing its vertices.
+//! The answer is the one posing every vertex gives.
 
 use super::actor::{Build, Slot, REST};
 use super::math::{
@@ -169,12 +170,27 @@ pub fn lift_axis(root: V3, tip: V3) -> V3 {
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct PointSet {
-    /// The cells, each a group of points sharing their bones and lying
-    /// near one another at rest.
+    /// The points, gathered by the bones that weight them.
+    pub groups: Vec<Group>,
+}
+
+/// The points of a [`PointSet`] that one set of bones weights, with the
+/// boxes round all of them, so a pose looks at the cells only of a group
+/// that might reach the floor.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Group {
+    /// For each bone of the set: the bone, and the box, low corner then
+    /// high corner, of the group's rest positions minus its joint.
+    pub bones: Vec<(usize, [V3; 2])>,
+    /// Whether every cell is convex ([`Cell::convex`]).
+    pub convex: bool,
+    /// The group's points split by where they lie at rest.
     pub cells: Vec<Cell>,
 }
 
-/// One cell of a [`PointSet`].
+/// One cell of a [`Group`]: points sharing their bones and lying near one
+/// another at rest.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Cell {
@@ -210,13 +226,42 @@ fn pulls(part: &Part, v: usize) -> Vec<(usize, f64)> {
     }
 }
 
+/// A cell of `points`, all weighted by the bones of `set`.
+fn cell(points: &[Weighted], set: &[usize], bones: &[Bone]) -> Cell {
+    let boxes = set
+        .iter()
+        .map(|&b| {
+            let j = bones[b].joint;
+            let (lo, hi) = bounds(points.iter().map(|w| sub(w.rest, j)));
+            (b, [lo, hi])
+        })
+        .collect();
+    let convex = points.iter().all(|w| {
+        let sum: f64 = w.pulls.iter().map(|(_, x)| *x).sum();
+        w.pulls.iter().all(|(_, x)| *x >= 0.0) && (sum - 1.0).abs() < 1e-12
+    });
+    Cell {
+        points: points.iter().map(|w| w.at).collect(),
+        bones: boxes,
+        convex,
+    }
+}
+
+/// Whether every box of `boxes`, carried by its bone, stays at or above
+/// `under`.
+fn above(boxes: &[(usize, [V3; 2])], world: &[M4], under: f64) -> bool {
+    boxes
+        .iter()
+        .all(|(b, bx)| box_low(&world[*b], *bx) >= under)
+}
+
 impl PointSet {
     /// The vertices of `parts` whose bones and weights `keep` accepts, each
     /// rest position with its bones and weights once, gathered into cells.
     pub fn new(parts: &[Part], bones: &[Bone], keep: impl Fn(&[(usize, f64)]) -> bool) -> Self {
         let mut seen = std::collections::HashSet::new();
         // Points grouped by the bones that weight them, in first-seen order.
-        let mut groups: Vec<(Vec<usize>, Vec<Weighted>)> = Vec::new();
+        let mut sets: Vec<(Vec<usize>, Vec<Weighted>)> = Vec::new();
         for (p, part) in parts.iter().enumerate() {
             for (v, rest) in part.mesh.positions.iter().enumerate() {
                 let pulls = pulls(part, v);
@@ -238,14 +283,15 @@ impl PointSet {
                     pulls,
                     rest: *rest,
                 };
-                match groups.iter_mut().find(|g| g.0 == set) {
+                match sets.iter_mut().find(|g| g.0 == set) {
                     Some(g) => g.1.push(point),
-                    None => groups.push((set, vec![point])),
+                    None => sets.push((set, vec![point])),
                 }
             }
         }
-        let mut cells = Vec::new();
-        for (set, points) in groups {
+        let mut groups = Vec::new();
+        for (set, points) in sets {
+            let whole = cell(&points, &set, bones);
             let (lo, hi) = bounds(points.iter().map(|w| w.rest));
             let index = |r: V3| -> [usize; 3] {
                 [0, 1, 2].map(|k| {
@@ -265,65 +311,67 @@ impl PointSet {
                     None => split.push((key, vec![w])),
                 }
             }
-            for (_, points) in split {
-                let boxes = set
+            groups.push(Group {
+                bones: whole.bones,
+                convex: whole.convex,
+                cells: split
                     .iter()
-                    .map(|&b| {
-                        let j = bones[b].joint;
-                        let (lo, hi) = bounds(points.iter().map(|w| sub(w.rest, j)));
-                        (b, [lo, hi])
-                    })
-                    .collect();
-                let convex = points.iter().all(|w| {
-                    let sum: f64 = w.pulls.iter().map(|(_, x)| *x).sum();
-                    w.pulls.iter().all(|(_, x)| *x >= 0.0) && (sum - 1.0).abs() < 1e-12
-                });
-                cells.push(Cell {
-                    points: points.iter().map(|w| w.at).collect(),
-                    bones: boxes,
-                    convex,
-                });
-            }
+                    .map(|(_, points)| cell(points, &set, bones))
+                    .collect(),
+            });
         }
-        Self { cells }
+        Self { groups }
     }
 
     /// The number of points.
     pub fn len(&self) -> usize {
-        self.cells.iter().map(|c| c.points.len()).sum()
+        self.groups
+            .iter()
+            .flat_map(|g| &g.cells)
+            .map(|c| c.points.len())
+            .sum()
     }
 
     /// Whether the set holds no point.
     pub fn is_empty(&self) -> bool {
-        self.cells.iter().all(|c| c.points.is_empty())
+        self.len() == 0
     }
 
     /// Whether any point lies more than [`FLOOR_GIVE`] below the floor when
     /// the bones of `parts` on `bones` are posed by the model-space
     /// matrices `world`.
     pub fn crosses(&self, parts: &[Part], bones: &[Bone], world: &[M4]) -> bool {
-        self.lowest_below(parts, bones, world, -FLOOR_GIVE) < -FLOOR_GIVE
+        self.scan(parts, bones, world, -FLOOR_GIVE, true) < -FLOOR_GIVE
     }
 
     /// The lowest posed height of any point, when it is below `under`;
-    /// otherwise some height at or above `under`. Cells that cannot reach
-    /// below `under` are passed over.
+    /// otherwise some height at or above `under`. Groups and cells that
+    /// cannot reach below `under` are passed over.
     pub fn lowest_below(&self, parts: &[Part], bones: &[Bone], world: &[M4], under: f64) -> f64 {
+        self.scan(parts, bones, world, under, false)
+    }
+
+    /// [`Self::lowest_below`], stopping at the first point below `under`
+    /// when `first` is set.
+    fn scan(&self, parts: &[Part], bones: &[Bone], world: &[M4], under: f64, first: bool) -> f64 {
         let mut lowest = f64::INFINITY;
-        for cell in &self.cells {
-            if cell.convex
-                && cell
-                    .bones
-                    .iter()
-                    .all(|(b, bx)| box_low(&world[*b], *bx) >= under)
-            {
+        for group in &self.groups {
+            if group.convex && above(&group.bones, world, under) {
                 continue;
             }
-            for &[p, v] in &cell.points {
-                let part = &parts[p as usize];
-                let rest = part.mesh.positions[v as usize];
-                let y = posed_height(part, v as usize, rest, bones, world);
-                lowest = lowest.min(y);
+            for cell in &group.cells {
+                if cell.convex && above(&cell.bones, world, under) {
+                    continue;
+                }
+                for &[p, v] in &cell.points {
+                    let part = &parts[p as usize];
+                    let rest = part.mesh.positions[v as usize];
+                    let y = posed_height(part, v as usize, rest, bones, world);
+                    lowest = lowest.min(y);
+                    if first && lowest < under {
+                        return lowest;
+                    }
+                }
             }
         }
         lowest
