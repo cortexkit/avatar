@@ -443,6 +443,7 @@ dependencies = [
  "cortexkit-avatar-3d",
  "cortexkit-avatar-3d-wgpu",
  "cortexkit-avatar-small-robots",
+ "cortexkit-avatar-svg",
  "crossbeam-queue",
  "png",
  "pollster",

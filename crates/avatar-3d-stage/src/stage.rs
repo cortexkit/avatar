@@ -9,7 +9,7 @@ use std::time::Instant;
 use avatar_3d::motion::{Reaction, Rest, StatusLoop};
 use avatar_small_robots::Mood;
 
-use crate::build::{Builder, Builds, RobotBuilder, StageOptions};
+use crate::build::{Builder, Builds, CreatureBuilder, StageOptions};
 use crate::events::Event;
 use crate::memory::MemoryReport;
 use crate::renderer::{Image, RenderError, Renderer, Target};
@@ -238,13 +238,18 @@ impl std::error::Error for StageError {}
 /// # The stage camera
 ///
 /// [`StageView::Stage`] shows one creature through the stage camera,
-/// which frames the box the robot reaches ([`avatar_3d::model::Model::reach`])
-/// with [`avatar_3d::model::camera::frame_box`] from [`Stage::orbit`]'s yaw
-/// and pitch on the frame's aspect, at [`Stage::zoom`]'s zoom. At the
-/// default orbit and zoom on a square frame it is the robot's own camera
-/// ([`avatar_3d::model::Model::camera`]). At every allowed orbit and zoom
-/// the whole box stays within [`avatar_3d::model::camera::FILL`] of the
-/// frame.
+/// which frames the box the creature reaches
+/// ([`avatar_3d::model::Model::reach`]) with
+/// [`avatar_3d::model::camera::frame_box`] from [`Stage::orbit`]'s yaw
+/// and pitch on the frame's aspect, at [`Stage::zoom`]'s zoom. Until the
+/// host first orbits, each creature is seen from its own type's yaw: a
+/// robot from [`avatar_3d::model::camera::AZIMUTH`], where on a square
+/// frame at the default pitch and zoom the camera is the robot's own
+/// ([`avatar_3d::model::Model::camera`]), and a Wild creature from
+/// [`crate::WILD_AZIMUTH`]. At every allowed orbit and zoom the whole box
+/// stays within [`avatar_3d::model::camera::FILL`] of the frame. The
+/// creature's builder works the box out ([`crate::CreatureBuilder`]), so
+/// the first frame that shows it alone does not.
 ///
 /// # On screen
 ///
@@ -388,7 +393,7 @@ impl Drop for Turn<'_> {
 impl<R: Renderer> Stage<R> {
     /// A stage drawing through `renderer` into a frame of
     /// `width_px` × `height_px` device pixels at `scale` device pixels per
-    /// point, building robots with [`RobotBuilder`].
+    /// point, building creatures with [`CreatureBuilder`].
     pub fn new(
         renderer: R,
         width_px: u32,
@@ -402,7 +407,7 @@ impl<R: Renderer> Stage<R> {
             height_px,
             scale,
             options,
-            Arc::new(RobotBuilder),
+            Arc::new(CreatureBuilder),
         )
     }
 
@@ -562,9 +567,12 @@ impl<R: Renderer> Stage<R> {
     /// Turns the stage camera round a creature shown alone
     /// ([`StageView::Stage`]) to `yaw_deg` degrees round from its front
     /// (+z) toward +x, the viewer's right, as [`crate::View::orbit`] turns,
-    /// and `pitch_deg` degrees above the floor. Both are absolute; the pitch
-    /// is clamped to [`crate::MIN_PITCH`]..[`crate::MAX_PITCH`]. The default
-    /// is [`avatar_3d::model::camera::AZIMUTH`] and
+    /// and `pitch_deg` degrees above the floor. Both are absolute and hold
+    /// for every creature shown alone from then on; the pitch is clamped to
+    /// [`crate::MIN_PITCH`]..[`crate::MAX_PITCH`]. Until the first call
+    /// each creature is seen from its own type's yaw,
+    /// [`avatar_3d::model::camera::AZIMUTH`] for a robot and
+    /// [`crate::WILD_AZIMUTH`] for a Wild creature, and from
     /// [`avatar_3d::model::camera::ELEVATION`]. The plaza is always seen
     /// straight ahead. A non-finite angle is refused and changes nothing.
     pub fn orbit(&self, yaw_deg: f64, pitch_deg: f64) -> Result<(), InvalidArgument> {
@@ -657,9 +665,14 @@ impl<R: Renderer> Stage<R> {
     /// y down) in the latest presented or read-back frame, and a
     /// [`Reaction::Poke`] queued for it, as [`Stage::play`] queues one.
     ///
-    /// Each part of a drawn creature is hit within the convex outline, in
+    /// Each part of a drawn robot is hit within the convex outline, in
     /// that frame, of the corners of its rest bounding box moved by each
-    /// bone it follows; where outlines overlap, the part nearest the camera
+    /// bone it follows. A Wild creature's skinned parts are split, once
+    /// per build, into groups of triangles by the bone their vertices'
+    /// weights favour most, and each group is hit within the outline of
+    /// the box round its vertices as that frame poses them, so every
+    /// triangle drawn lies inside some outline and a turning limb moves
+    /// only its own. Where outlines overlap, the part nearest the camera
     /// wins. The ground shadow is never hit. The frame's own size and
     /// camera are used, so a resize made since does not change the answer.
     /// `None` on a miss, before the first frame and while paused.

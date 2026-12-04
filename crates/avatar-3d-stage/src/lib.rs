@@ -1,5 +1,9 @@
-//! The 3D stage: a scene of small robots keyed by the caller's strings (an
+//! The 3D stage: a scene of creatures keyed by the caller's strings (an
 //! agent's id, say), their motion, and a clock, drawn through a renderer.
+//! It draws two creature types, mixed freely in one plaza: the small
+//! robots ([`SMALL_ROBOTS`] version 1) and the Wild creatures ([`WILD`]
+//! version 3). Rows of any other type or version are skipped and
+//! reported, so the host keeps drawing those creatures in 2D.
 //!
 //! [`Stage`] is the whole interface a host uses. Its scene core decides on
 //! the CPU everything a frame shows: the cast and each key's builds, the
@@ -50,16 +54,16 @@
 //!   render calls return [`RenderStatus::Paused`] at once without drawing.
 //!   Resume rebuilds lazily: the next frames upload what the scene needs,
 //!   and creatures appear as they are rebuilt.
-//! - **Builds.** Robots build on worker threads and appear when ready,
+//! - **Builds.** Creatures build on worker threads and appear when ready,
 //!   which depends on wall-clock time; the plaza is laid out on a thread
-//!   of its own. [`StageOptions`] with [`BuildMode::Inline`] builds robots
-//!   and lays out the plaza inside the first render call that needs them
-//!   instead, so a script driving the stage with a virtual clock gets the
-//!   same frames every run. Face sets and new texture edges are rasterized
-//!   the same way, on the workers or inline. A robot's reach box (the
-//!   space it moves through, which the stage camera frames) and stage
-//!   camera are worked out on the thread that builds it, never in a
-//!   command or a read. [`Stage::events`] reports each creature ready.
+//!   of its own. [`StageOptions`] with [`BuildMode::Inline`] builds
+//!   creatures and lays out the plaza inside the first render call that
+//!   needs them instead, so a script driving the stage with a virtual
+//!   clock gets the same frames every run. Face sets and new texture edges
+//!   are rasterized the same way, on the workers or inline. A creature's
+//!   reach box (the space it moves through, which the stage camera frames)
+//!   and stage camera are worked out on the thread that builds it, never
+//!   in a command or a read. [`Stage::events`] reports each creature ready.
 //! - **Faces.** A face changes only to a face set already on the GPU, and
 //!   only under a blink, so no frame shows a missing face, two faces, or
 //!   lights from another mood than the face. [`Stage`] documents the rules:
@@ -142,10 +146,10 @@ pub use avatar_3d_wgpu::view::View;
 #[cfg(feature = "gpu")]
 pub use avatar_3d_wgpu::{Alpha, Background};
 pub use build::{
-    BuildMode, BuildRequest, Builder, FaceRequest, JobInfo, LayersRequest, RobotBuilder,
+    BuildMode, BuildRequest, Builder, CreatureBuilder, FaceRequest, JobInfo, LayersRequest,
     StageOptions, Work,
 };
-pub use camera::{MAX_PITCH, MAX_ZOOM, MIN_PITCH, MIN_ZOOM};
+pub use camera::{MAX_PITCH, MAX_ZOOM, MIN_PITCH, MIN_ZOOM, WILD_AZIMUTH};
 pub use clock::{DUE_SLACK, MAX_STEP, UNCAPPED_PERIOD};
 pub use events::{CommandKind, Event, EVENT_CAPACITY};
 pub use faces::{
@@ -159,7 +163,7 @@ pub use renderer::{
     DrawItem, Failure, Frame, GpuMemory, Image, LayerChange, RenderError, Renderer, Target,
 };
 pub use screen::{ScreenAnchor, ANCHOR_NAMES};
-pub use spec::{CreatureSpec, SkipReason, SMALL_ROBOTS, SMALL_ROBOTS_VERSION};
+pub use spec::{CreatureSpec, SkipReason, SMALL_ROBOTS, SMALL_ROBOTS_VERSION, WILD};
 pub use stage::{InvalidArgument, RenderStatus, Stage, StageError, StageView};
 pub use stats::{FrameStats, Series, Times, STATS_WINDOW};
 /// The `wgpu` crate the stage draws with, re-exported so a host makes the
