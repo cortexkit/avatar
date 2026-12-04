@@ -23,8 +23,18 @@ use avatar_small_robots::{decode, Creature, Mood, Tech, GENOME_LEN, MOODS};
 use avatar_svg::serialize_tree;
 use serde_json::{json, Map, Value};
 
+const USAGE: &str =
+    "usage: fidelity_port --manifest FILE [--manifest FILE ...] --out DIR [--size PX]";
+/// What `--help` prints after the usage: every option, one per line.
+const OPTIONS: &str = "\
+options:
+  --manifest FILE  a fidelity case manifest; repeat it to draw several
+  --out DIR        where to write each case's .svg and .choices.json
+  --size PX        draw at the detail of a drawing this many pixels across, 1 to 2048 (default 256)
+  -h, --help       print this help and exit";
+
 fn usage() -> ExitCode {
-    eprintln!("usage: fidelity_port --manifest FILE [--manifest FILE ...] --out DIR [--size PX]");
+    eprintln!("{USAGE}");
     ExitCode::from(2)
 }
 
@@ -132,7 +142,21 @@ fn main() -> ExitCode {
     let mut out = None;
     let mut size = avatar_small_robots::FULL_DETAIL_PX;
     let mut args = std::env::args().skip(1);
+    // Help wins wherever it appears, even where a flag expects its value.
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--help" || arg == "-h")
+    {
+        println!("{USAGE}\n\n{OPTIONS}");
+        return ExitCode::SUCCESS;
+    }
     while let Some(flag) = args.next() {
+        // Checked before its value is read, so an unknown flag at the end is
+        // named as unknown rather than as missing its value.
+        if !matches!(flag.as_str(), "--manifest" | "--out" | "--size") {
+            eprintln!("fidelity_port: unknown argument {flag:?}");
+            return usage();
+        }
         let Some(value) = args.next() else {
             return usage();
         };
@@ -143,7 +167,7 @@ fn main() -> ExitCode {
                 Ok(px) if (1..=2048).contains(&px) => size = px,
                 _ => return usage(),
             },
-            _ => return usage(),
+            _ => unreachable!("the flag was checked above"),
         }
     }
     let (Some(out), false) = (out, manifests.is_empty()) else {

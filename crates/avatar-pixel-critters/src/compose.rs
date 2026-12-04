@@ -22,12 +22,15 @@ pub(crate) const NB8: [(i32, i32); 8] = [
 ];
 
 /// Per cell of the canvas: the colour index (0 for empty), the index of the
-/// part that owns it (-1 for none), and whether it is outline (1), a seam
-/// between two depths (2) or neither (0).
+/// part that owns it (-1 for none), whether it is outline (1), a seam
+/// between two depths (2) or neither (0), and the ramp it is painted from
+/// (255 for an empty, outline or seam cell).
+#[derive(Clone, Debug)]
 pub(crate) struct Comp {
     pub(crate) col: Vec<u8>,
     pub(crate) own: Vec<i16>,
     pub(crate) line: Vec<u8>,
+    pub(crate) ramp: Vec<u8>,
 }
 
 /// How many steps one can take from (x, y) along (dx, dy) without leaving
@@ -338,5 +341,10 @@ pub(crate) fn compose(parts: &[Part]) -> Comp {
             }
         }
     }
-    Comp { col, own, line }
+    Comp {
+        col,
+        own,
+        line,
+        ramp: ramp_at,
+    }
 }

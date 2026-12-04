@@ -37,6 +37,18 @@ const MOODS: [(Mood, &str); 7] = [
 /// names others.
 const DEFAULT_MOOD_GENOMES: &str = "fleet-00,fleet-05,random-00,random-07,variety-03,dice-r1-01";
 
+/// What `--help` prints: the usage and every option, one per line.
+const HELP: &str = "\
+usage: review_sheet --manifest FILE --out DIR [--size PX] [--moods NAME,NAME,...]
+
+options:
+  --manifest FILE        the fidelity base manifest holding the genomes
+  --out DIR              where to write review-neutral.png, review-moods.png and review-sheet.md
+  --size PX              each tile's edge in pixels, 16 to 1024 (default 256)
+  --moods NAME,NAME,...  the genomes drawn in every mood (default fleet-00,fleet-05,random-00,random-07,variety-03,dice-r1-01)
+  -h, --help             print this help and exit
+";
+
 /// An RGB image composited over white.
 struct Sheet {
     width: usize,
@@ -256,6 +268,14 @@ fn run() -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    // Help wins wherever it appears, even where a flag expects its value.
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--help" || arg == "-h")
+    {
+        print!("{HELP}");
+        return ExitCode::SUCCESS;
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {

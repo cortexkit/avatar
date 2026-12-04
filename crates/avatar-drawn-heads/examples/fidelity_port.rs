@@ -23,6 +23,17 @@ fn fail(message: &str) -> ! {
     process::exit(2)
 }
 
+/// What `--help` prints: the usage and every option, one per line.
+const HELP: &str = "\
+usage: fidelity_port --manifest FILE --out DIR [--size PX]
+
+options:
+  --manifest FILE  the fidelity case manifest
+  --out DIR        where to write each case's .svg and .choices.json
+  --size PX        draw at the detail of this many pixels (default: the 256 px profile)
+  -h, --help       print this help and exit
+";
+
 fn mood_of(name: &str) -> Mood {
     match name {
         "neutral" => Mood::Neutral,
@@ -90,11 +101,21 @@ fn choices(c: &Creature) -> Value {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Help wins wherever it appears, even where a flag expects its value.
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print!("{HELP}");
+        return;
+    }
     let mut manifest = None;
     let mut out_dir = None;
     let mut size = None;
     let mut i = 0;
     while i < args.len() {
+        // Checked before its value, so an unknown flag at the end is named as
+        // unknown rather than as missing its value.
+        if !matches!(args[i].as_str(), "--manifest" | "--out" | "--size") {
+            fail(&format!("unknown flag {}", args[i]));
+        }
         let value = args
             .get(i + 1)
             .unwrap_or_else(|| fail(&format!("{} needs a value", args[i])));
@@ -110,7 +131,7 @@ fn main() {
                         .unwrap_or_else(|| fail("--size must be a whole number of pixels")),
                 )
             }
-            other => fail(&format!("unknown flag {other}")),
+            _ => unreachable!("the flag was checked above"),
         }
         i += 2;
     }

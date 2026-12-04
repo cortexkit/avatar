@@ -3,7 +3,27 @@
 use ava_playground::wild::asymmetry;
 use avatar_svg::wild::{decode_genome, outline_for, probe_genome, shape as wild};
 
+/// What `--help` prints. This tool takes no other arguments.
+const USAGE: &str = "\
+usage: probe [-h | --help]
+
+Measures how far the body outline and the extremity pairs are from mirror
+symmetry for probe seeds 3000 to 3005 and prints one line per seed. It takes no
+options; -h or --help prints this help and exits.
+";
+
 fn main() {
+    // Help wins wherever it appears; any other argument is refused by name,
+    // since this tool takes none.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print!("{USAGE}");
+        return;
+    }
+    if let Some(arg) = args.first() {
+        eprint!("probe: unknown argument {arg:?}\n\n{USAGE}");
+        std::process::exit(2);
+    }
     for seed in 3000u64..3006 {
         let c = decode_genome(&probe_genome(seed));
         let wb = &c.wb;

@@ -142,7 +142,28 @@ fn mb(bytes: u64) -> String {
     format!("{:.2}", bytes as f64 / 1e6)
 }
 
+/// What `--help` prints. This example takes no other arguments.
+const USAGE: &str = "\
+usage: texture_costs [-h | --help]
+
+Measures what a frame of one robot costs drawn into a host's texture against
+the same frame read back as an image, at 192 and 320 px, on this machine's GPU
+without a window, and prints a Markdown table of the times and GPU memory. It
+takes no options; -h or --help prints this help and exits.
+";
+
 fn main() {
+    // Help wins wherever it appears; any other argument is refused by name,
+    // since this example takes none.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print!("{USAGE}");
+        return;
+    }
+    if let Some(arg) = args.first() {
+        eprint!("texture_costs: unknown argument {arg:?}\n\n{USAGE}");
+        std::process::exit(2);
+    }
     let (device, queue) = host_device();
     let options = || StageOptions {
         build: BuildMode::Inline,

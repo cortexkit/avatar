@@ -30,17 +30,31 @@ struct Options {
     size: u32,
 }
 
+/// What `--help` prints: the usage and every option, one per line.
+const HELP: &str = "\
+usage: fidelity_port --manifest FILE [--manifest FILE ...] --out DIR [--size PX]
+
+options:
+  --manifest FILE  a fidelity case manifest; repeat it to draw several
+  --out DIR        where to write each case's .svg and .choices.json
+  --size PX        draw each case this many pixels across, 1 to 2048 (default 256)
+  -h, --help       print this help and exit
+";
+
 fn parse_args() -> Result<Options, String> {
     let mut manifests = Vec::new();
     let mut out = None;
     let mut size = 256;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
-        let value = args.next().ok_or_else(|| format!("{flag} needs a value"))?;
+        // Read only once the flag is known, so an unknown flag at the end is
+        // named as unknown rather than as missing its value.
+        let mut value = || args.next().ok_or_else(|| format!("{flag} needs a value"));
         match flag.as_str() {
-            "--manifest" => manifests.push(PathBuf::from(value)),
-            "--out" => out = Some(PathBuf::from(value)),
+            "--manifest" => manifests.push(PathBuf::from(value()?)),
+            "--out" => out = Some(PathBuf::from(value()?)),
             "--size" => {
+                let value = value()?;
                 size = value
                     .parse()
                     .ok()
@@ -225,6 +239,14 @@ fn run(options: &Options) -> Result<usize, String> {
 }
 
 fn main() -> ExitCode {
+    // Help wins wherever it appears, even where a flag expects its value.
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--help" || arg == "-h")
+    {
+        print!("{HELP}");
+        return ExitCode::SUCCESS;
+    }
     let options = match parse_args() {
         Ok(options) => options,
         Err(error) => {

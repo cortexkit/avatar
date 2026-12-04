@@ -437,7 +437,29 @@ fn measure() -> Result<bool, StageError> {
     Ok(robots.passed && mixed.passed)
 }
 
+/// What `--help` prints. This example takes no other arguments.
+const USAGE: &str = "\
+usage: numbers [-h | --help]
+
+Measures the 3D stage's memory and frame times through Stage on this machine's
+GPU: the robots' plaza and the mixed plaza of Wild creatures and robots, each
+for 10 s and then 10 s at rest, then one robot and one Wild creature shown
+alone. It exits 1 unless both plazas stay under their memory limits. It takes
+no options; -h or --help prints this help and exits.
+";
+
 fn main() -> ExitCode {
+    // Help wins wherever it appears; any other argument is refused by name,
+    // since this example takes none.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if let Some(arg) = args.first() {
+        eprint!("numbers: unknown argument {arg:?}\n\n{USAGE}");
+        return ExitCode::from(2);
+    }
     let adapter = match WgpuRenderer::offscreen(Background::Transparent, Alpha::Straight) {
         Ok(renderer) => renderer.adapter().clone(),
         Err(e) => {

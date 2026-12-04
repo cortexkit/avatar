@@ -9,7 +9,7 @@
 //! that its published package holds every file it compiles. A test in this
 //! crate's decoder checks that the two copies hold the same table.
 
-use std::{env, fmt::Write as _, fs, path::PathBuf};
+use std::{env, ffi::OsString, fmt::Write as _, fs, path::PathBuf};
 
 const PALETTE_SLOTS: usize = 2_048;
 const COLORS_PER_SLOT: usize = 6;
@@ -35,8 +35,17 @@ const OUTPUTS: [(&str, &str); 2] = [
 ];
 
 fn main() {
-    let Some(source) = env::args_os().nth(1).map(PathBuf::from) else {
-        usage()
+    let args: Vec<OsString> = env::args_os().skip(1).collect();
+    let source = match parse_args(&args) {
+        Ok(Command::Mint(source)) => source,
+        Ok(Command::Help) => {
+            print!("{USAGE}");
+            return;
+        }
+        Err(error) => {
+            eprint!("mint_palette: {error}\n\n{USAGE}");
+            std::process::exit(2);
+        }
     };
     let config = fs::read_to_string(&source)
         .unwrap_or_else(|error| panic!("read {}: {error}", source.display()));
@@ -57,13 +66,43 @@ fn main() {
 
 /// The source lives in the TOG repository, which is not part of this one, so
 /// its location is always given rather than assumed.
-fn usage() -> ! {
-    eprintln!(
-        "usage: mint_palette <path to TOG's packages/contracts/svgConfig.json>\n\
-         Reads the palette from that file's \"colors\" string and rewrites \
-         src/generated/palette.rs and avatar-svg's src/generated/tog_palette.rs."
-    );
-    std::process::exit(2);
+const USAGE: &str = "\
+usage: mint_palette <svgConfig.json>
+       mint_palette --help
+
+Reads the palette from the \"colors\" string of TOG's packages/contracts/svgConfig.json
+and rewrites src/generated/palette.rs and avatar-svg's src/generated/tog_palette.rs.
+
+arguments:
+  <svgConfig.json>  the path to TOG's packages/contracts/svgConfig.json
+options:
+  -h, --help        print this help and exit
+";
+
+/// What the command line asks for.
+#[derive(Debug, PartialEq)]
+enum Command {
+    Help,
+    Mint(PathBuf),
+}
+
+/// Reads the command line. Help wins wherever it appears, and anything else
+/// that starts with `-` is refused by name rather than read as a path.
+fn parse_args(args: &[OsString]) -> Result<Command, String> {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        return Ok(Command::Help);
+    }
+    if let Some(option) = args
+        .iter()
+        .find(|arg| arg.to_string_lossy().starts_with('-'))
+    {
+        return Err(format!("unknown option {:?}", option.to_string_lossy()));
+    }
+    match args {
+        [source] => Ok(Command::Mint(PathBuf::from(source))),
+        [] => Err("missing the path to svgConfig.json".to_owned()),
+        [_, extra, ..] => Err(format!("unexpected argument {:?}", extra.to_string_lossy())),
+    }
 }
 
 fn extract_colors(config: &str) -> Result<&str, &'static str> {
@@ -140,6 +179,28 @@ mod tests {
     #[test]
     fn rejects_a_wrong_length() {
         assert!(parse_palette("0x010203").is_err());
+    }
+
+    #[test]
+    fn help_wins_anywhere_and_unknown_options_are_named() {
+        let parse =
+            |words: &[&str]| parse_args(&words.iter().map(OsString::from).collect::<Vec<_>>());
+        assert_eq!(parse(&["--help"]), Ok(Command::Help));
+        assert_eq!(parse(&["-h"]), Ok(Command::Help));
+        assert_eq!(parse(&["svgConfig.json", "-h"]), Ok(Command::Help));
+        assert_eq!(parse(&["--bogus", "--help"]), Ok(Command::Help));
+        assert_eq!(
+            parse(&["svgConfig.json"]),
+            Ok(Command::Mint(PathBuf::from("svgConfig.json")))
+        );
+        assert!(parse(&["--bogus"]).unwrap_err().contains("\"--bogus\""));
+        assert!(parse(&["svgConfig.json", "--bogus"])
+            .unwrap_err()
+            .contains("\"--bogus\""));
+        assert!(parse(&[]).is_err());
+        assert!(parse(&["a.json", "b.json"])
+            .unwrap_err()
+            .contains("\"b.json\""));
     }
 
     /// Minting the committed table again writes every committed file byte

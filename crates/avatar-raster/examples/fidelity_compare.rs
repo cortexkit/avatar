@@ -54,6 +54,18 @@ use avatar_raster::{rasterize_svg, Alpha};
 const USAGE: &str =
     "usage: fidelity_compare --manifest BASE --reference DIR --candidate DIR --report FILE \
 [--probes PROBES] [--corpus-manifest CORPUS --corpus-choices DIR] [--size PX]";
+/// What `--help` prints after the usage: every option, one per line.
+const OPTIONS: &str = "\
+options:
+  --manifest BASE           the base case manifest (required)
+  --reference DIR           the reference run's .svg, .choices.json and domains.json files (required)
+  --candidate DIR           the port run's .svg and .choices.json files (required)
+  --report FILE             where to write the Markdown report (required)
+  --probes PROBES           a probe case manifest whose cases both runs also hold
+  --corpus-manifest CORPUS  the committed corpus's manifest, for branch coverage; needs --corpus-choices
+  --corpus-choices DIR      the reference choices of the corpus cases; needs --corpus-manifest
+  --size PX                 draw both SVGs this many pixels across (default 256)
+  -h, --help                print this help and exit";
 const MANIFEST_FORMAT: &str = "avatar-fidelity-manifest/1";
 const MOODS: [&str; 7] = [
     "neutral", "working", "happy", "waiting", "blocked", "sad", "sleepy",
@@ -67,7 +79,13 @@ const CHANNEL_TOLERANCE: u8 = 8;
 const FAILING_PIXEL_PERCENT: usize = 1;
 
 fn main() {
-    let options = Options::parse(std::env::args().skip(1).collect())
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Help wins wherever it appears, even where a flag expects its value.
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("{USAGE}\n\n{OPTIONS}");
+        return;
+    }
+    let options = Options::parse(args)
         .unwrap_or_else(|message| harness_error(&format!("{message}\n{USAGE}")));
     match run(&options) {
         Ok(outcome) => process::exit(if outcome.failed { 1 } else { 0 }),

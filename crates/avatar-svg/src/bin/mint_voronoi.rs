@@ -7,11 +7,20 @@
 //! program exists only to make that committed data reproducible when the
 //! vendored table is intentionally refreshed.
 
-use std::{env, fmt::Write as _, fs, path::PathBuf};
+use std::{env, ffi::OsString, fmt::Write as _, fs, path::PathBuf};
 
 fn main() {
-    let Some(source) = env::args_os().nth(1).map(PathBuf::from) else {
-        usage()
+    let args: Vec<OsString> = env::args_os().skip(1).collect();
+    let source = match parse_args(&args) {
+        Ok(Command::Mint(source)) => source,
+        Ok(Command::Help) => {
+            print!("{USAGE}");
+            return;
+        }
+        Err(error) => {
+            eprint!("mint_voronoi: {error}\n\n{USAGE}");
+            std::process::exit(2);
+        }
     };
     let output = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/generated/voronoi.rs");
     let text = fs::read_to_string(&source)
@@ -33,14 +42,44 @@ fn main() {
 
 /// The source lives in the TOG repository, which is not part of this one, so
 /// its location is always given rather than assumed.
-fn usage() -> ! {
-    eprintln!(
-        "usage: mint_voronoi <path to TOG's \
-         packages/playground/src/components/SsbdSvg/voronoiPatterns.ts>\n\
-         Reads the voronoiPatterns array from that file and rewrites \
-         src/generated/voronoi.rs."
-    );
-    std::process::exit(2);
+const USAGE: &str = "\
+usage: mint_voronoi <voronoiPatterns.ts>
+       mint_voronoi --help
+
+Reads the voronoiPatterns array from TOG's
+packages/playground/src/components/SsbdSvg/voronoiPatterns.ts and rewrites
+src/generated/voronoi.rs.
+
+arguments:
+  <voronoiPatterns.ts>  the path to TOG's packages/playground/src/components/SsbdSvg/voronoiPatterns.ts
+options:
+  -h, --help            print this help and exit
+";
+
+/// What the command line asks for.
+#[derive(Debug, PartialEq)]
+enum Command {
+    Help,
+    Mint(PathBuf),
+}
+
+/// Reads the command line. Help wins wherever it appears, and anything else
+/// that starts with `-` is refused by name rather than read as a path.
+fn parse_args(args: &[OsString]) -> Result<Command, String> {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        return Ok(Command::Help);
+    }
+    if let Some(option) = args
+        .iter()
+        .find(|arg| arg.to_string_lossy().starts_with('-'))
+    {
+        return Err(format!("unknown option {:?}", option.to_string_lossy()));
+    }
+    match args {
+        [source] => Ok(Command::Mint(PathBuf::from(source))),
+        [] => Err("missing the path to voronoiPatterns.ts".to_owned()),
+        [_, extra, ..] => Err(format!("unexpected argument {:?}", extra.to_string_lossy())),
+    }
 }
 
 /// Extracts every single-quoted path string from the `voronoiPatterns` array.
@@ -136,5 +175,25 @@ mod tests {
     #[test]
     fn rejects_non_path_characters() {
         assert!(extract_patterns("export const voronoiPatterns = ['ab\"cd'];").is_err());
+    }
+
+    #[test]
+    fn help_wins_anywhere_and_unknown_options_are_named() {
+        let parse =
+            |words: &[&str]| parse_args(&words.iter().map(OsString::from).collect::<Vec<_>>());
+        assert_eq!(parse(&["--help"]), Ok(Command::Help));
+        assert_eq!(parse(&["-h"]), Ok(Command::Help));
+        assert_eq!(parse(&["voronoiPatterns.ts", "-h"]), Ok(Command::Help));
+        assert_eq!(parse(&["--bogus", "--help"]), Ok(Command::Help));
+        assert_eq!(
+            parse(&["voronoiPatterns.ts"]),
+            Ok(Command::Mint(PathBuf::from("voronoiPatterns.ts")))
+        );
+        assert!(parse(&["--bogus"]).unwrap_err().contains("\"--bogus\""));
+        assert!(parse(&["voronoiPatterns.ts", "--bogus"])
+            .unwrap_err()
+            .contains("\"--bogus\""));
+        assert!(parse(&[]).is_err());
+        assert!(parse(&["a.ts", "b.ts"]).unwrap_err().contains("\"b.ts\""));
     }
 }

@@ -16,7 +16,28 @@ use avatar_svg::{
 
 const SEATS: [&str; 6] = ["amber", "basil", "cedar", "dune", "ember", "fern"];
 
+/// What `--help` prints. This example takes no other arguments.
+const USAGE: &str = "\
+usage: explore_expressive [-h | --help]
+
+Draws six sample seats through the experimental preview, plain, with right-side
+asymmetry at strengths 1 to 4, and with each layered-body paint scheme, and
+writes the SVGs into /tmp/ava-explore/ to compare them. It takes no options; -h
+or --help prints this help and exits.
+";
+
 fn main() {
+    // Help wins wherever it appears; any other argument is refused by name,
+    // since this example takes none.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print!("{USAGE}");
+        return;
+    }
+    if let Some(arg) = args.first() {
+        eprint!("explore_expressive: unknown argument {arg:?}\n\n{USAGE}");
+        std::process::exit(2);
+    }
     let output = Path::new("/tmp/ava-explore");
     std::fs::create_dir_all(output).expect("create preview directory");
 

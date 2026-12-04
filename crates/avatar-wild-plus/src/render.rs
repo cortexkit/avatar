@@ -14,7 +14,7 @@ use crate::draw::{
     circle, ellipse, filled, lined, lit, path_of, plain_stroke, prim, q1, q2, q32, rotate,
     round_stroke, scale, solid, stroke, translate, PathB,
 };
-use crate::face_draw::face_prims;
+use crate::face_draw::{face_prims, FaceOut};
 use crate::geom::{bbox_of, clamp, max, P};
 use crate::mood::{mood_turn, spec_at, way_of};
 use crate::palette::{hex, Palette};
@@ -98,7 +98,7 @@ fn layer_prims(l: &Layer, kind: &str, pal: &Palette, ow: f64, out: &mut Vec<Prim
 }
 
 /// The closed body path, every coordinate written with one decimal.
-fn body_shape(start: P, segs: &[Seg]) -> Shape {
+pub(crate) fn body_shape(start: P, segs: &[Seg]) -> Shape {
     let mut d = PathB::new();
     d.m1(start[0], start[1]);
     for s in segs {
@@ -228,7 +228,7 @@ fn adjunct(c: &Built, kind: &str) -> Vec<Primitive> {
     s
 }
 
-fn with_ops(mut prims: Vec<Primitive>, ops: &[TransformOp]) -> Vec<Primitive> {
+pub(crate) fn with_ops(mut prims: Vec<Primitive>, ops: &[TransformOp]) -> Vec<Primitive> {
     if !ops.is_empty() {
         for p in prims.iter_mut() {
             p.transform = Some(Transform { ops: ops.to_vec() });
@@ -237,20 +237,111 @@ fn with_ops(mut prims: Vec<Primitive>, ops: &[TransformOp]) -> Vec<Primitive> {
     prims
 }
 
+/// The outer group's shift for a lopsided creature: `dx` written with one
+/// decimal, or nothing when it is no more than 0.05 units.
+pub(crate) fn outer_ops(c: &Built) -> Vec<TransformOp> {
+    let mut ops = Vec::new();
+    if c.dx.abs() > 0.05 {
+        ops.push(translate(q1(c.dx), 0));
+    }
+    ops
+}
+
+/// What is painted on the body's skin in one mood, in draw order: the
+/// flat paint, the hide pattern faded out over the face, the belly, the
+/// creases and the face's `skin` paint. Each is clipped to `body` and
+/// carries `ops`.
+pub(crate) fn surface_prims(
+    c: &Built,
+    body: &Shape,
+    skin: Vec<Primitive>,
+    ops: &[TransformOp],
+) -> Vec<Primitive> {
+    let s = &c.surface;
+    // Everything on the surface is clipped to the body.
+    let clip = |prims: Vec<Primitive>| -> Vec<Primitive> {
+        with_ops(prims, ops)
+            .into_iter()
+            .map(|mut p| {
+                p.clip = Some(body.clone());
+                p
+            })
+            .collect()
+    };
+    let mut surface = clip(s.flat.clone());
+    if !s.pattern.is_empty() {
+        // A mask that hides patterns over the face and lets them fade in
+        // round it: white everywhere, and an ellipse whose gradient runs from
+        // black at 0.72 of its radius to white at its edge.
+        let black = hex(0x000000);
+        let white = hex(0xffffff);
+        let fade = s.fade;
+        let mask = with_ops(
+            vec![
+                filled(
+                    Shape::Rect {
+                        x: 0,
+                        y: 0,
+                        w: 24_000,
+                        h: 24_000,
+                    },
+                    white,
+                    None,
+                    "wp-fade",
+                ),
+                prim(
+                    ellipse(fade[0], fade[1], fade[2], fade[3]),
+                    Paint::RadialGradient {
+                        stops: vec![
+                            GradientStop::with_opacity(q32(0.72), black, q32(1.0)),
+                            GradientStop::with_opacity(q32(1.0), white, q32(1.0)),
+                        ],
+                    },
+                    None,
+                    None,
+                    "wp-fade",
+                ),
+            ],
+            ops,
+        );
+        let masked = Effect::Masked { mask };
+        for mut p in clip(s.pattern.clone()) {
+            p.effects.push(masked.clone());
+            surface.push(p);
+        }
+    }
+    surface.extend(clip(s.belly.clone()));
+    surface.extend(clip(s.creases.clone()));
+    surface.extend(clip(skin));
+    surface
+}
+
+/// The face group, taken out of `face`: the nose and mouth, then the eyes,
+/// lids, brows and extras over them. The nose and mouth lie under the
+/// eyes, so a beak that reaches up to an eye tucks under it instead of
+/// covering it.
+pub(crate) fn face_group(face: &mut FaceOut) -> Vec<Primitive> {
+    let mut group = Vec::new();
+    group.append(&mut face.nose);
+    group.append(&mut face.mouth);
+    group.append(&mut face.eyes);
+    group.append(&mut face.lids);
+    group.append(&mut face.brows);
+    group.append(&mut face.extra);
+    group
+}
+
 /// The whole drawing of a built creature in one mood.
 pub fn render(c: &Built, mood: Mood) -> RenderTree {
     let pal = &c.p;
     let ow = c.ow;
     let sp = spec_at(mood, c.version);
-    let face = face_prims(c, mood);
+    let mut face = face_prims(c, mood);
     let gy = c.ground_y;
     let tm = &c.temper;
 
     // The outer group's shift for a lopsided creature, then its pose.
-    let mut outer_ops = Vec::new();
-    if c.dx.abs() > 0.05 {
-        outer_ops.push(translate(q1(c.dx), 0));
-    }
+    let outer_ops = outer_ops(c);
     let mut pose = outer_ops.clone();
     if sp.lift != 0.0 {
         pose.push(translate(0, q2(-sp.lift * tm.squash)));
@@ -297,62 +388,7 @@ pub fn render(c: &Built, mood: Mood) -> RenderTree {
     }
 
     let body = body_shape(c.body_start, &c.body_segs);
-    let s = &c.surface;
-    // Everything on the surface is clipped to the body.
-    let clip = |prims: Vec<Primitive>| -> Vec<Primitive> {
-        with_ops(prims, &pose)
-            .into_iter()
-            .map(|mut p| {
-                p.clip = Some(body.clone());
-                p
-            })
-            .collect()
-    };
-    let mut surface = clip(s.flat.clone());
-    if !s.pattern.is_empty() {
-        // A mask that hides patterns over the face and lets them fade in
-        // round it: white everywhere, and an ellipse whose gradient runs from
-        // black at 0.72 of its radius to white at its edge.
-        let black = hex(0x000000);
-        let white = hex(0xffffff);
-        let fade = s.fade;
-        let mask = with_ops(
-            vec![
-                filled(
-                    Shape::Rect {
-                        x: 0,
-                        y: 0,
-                        w: 24_000,
-                        h: 24_000,
-                    },
-                    white,
-                    None,
-                    "wp-fade",
-                ),
-                prim(
-                    ellipse(fade[0], fade[1], fade[2], fade[3]),
-                    Paint::RadialGradient {
-                        stops: vec![
-                            GradientStop::with_opacity(q32(0.72), black, q32(1.0)),
-                            GradientStop::with_opacity(q32(1.0), white, q32(1.0)),
-                        ],
-                    },
-                    None,
-                    None,
-                    "wp-fade",
-                ),
-            ],
-            &pose,
-        );
-        let masked = Effect::Masked { mask };
-        for mut p in clip(s.pattern.clone()) {
-            p.effects.push(masked.clone());
-            surface.push(p);
-        }
-    }
-    surface.extend(clip(s.belly.clone()));
-    surface.extend(clip(s.creases.clone()));
-    surface.extend(clip(face.skin));
+    let surface = surface_prims(c, &body, std::mem::take(&mut face.skin), &pose);
 
     let body_prim = prim(
         body.clone(),
@@ -366,15 +402,7 @@ pub fn render(c: &Built, mood: Mood) -> RenderTree {
         None,
         "wp-body",
     );
-    // The nose and mouth lie under the eyes, so a beak that reaches up to an
-    // eye tucks under it instead of covering it.
-    let mut face_group = Vec::new();
-    face_group.extend(face.nose);
-    face_group.extend(face.mouth);
-    face_group.extend(face.eyes);
-    face_group.extend(face.lids);
-    face_group.extend(face.brows);
-    face_group.extend(face.extra);
+    let face_group = face_group(&mut face);
 
     // The shadow lies under the body, as wide as a share of the silhouette.
     let shadow_r =

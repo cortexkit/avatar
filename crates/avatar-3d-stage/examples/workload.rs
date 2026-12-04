@@ -75,6 +75,19 @@ use avatar_small_robots::{Rgb, GENOME_LEN};
 const USAGE: &str = "\
 usage: workload stage|plaza|mixed [--seconds N] [--snapshots DIR] [--offscreen]
        workload images DIR";
+/// What `--help` prints after the usage: every workload and option, one per
+/// line.
+const OPTIONS: &str = "\
+workloads:
+  stage            one robot shown alone, uncapped
+  plaza            twelve robots in the plaza, capped at 30 fps
+  mixed            the robots-only plaza, then the mixed cast of 42 Wild creatures and robots, capped at 30 fps
+  images DIR       draw the stage and plaza workloads offscreen; write their frame hashes and every 30th frame to DIR
+options:
+  --seconds N      how long to measure, in seconds (default 30)
+  --snapshots DIR  save memory snapshots of this process into DIR at each step
+  --offscreen      read each frame back instead of presenting it
+  -h, --help       print this help and exit";
 
 /// The frame, in device pixels, and the device pixels per point.
 const FRAME_PX: u32 = 1000;
@@ -802,6 +815,15 @@ fn measured(
 }
 
 fn main() -> ExitCode {
+    // Help wins wherever it appears, for every workload, even where a flag
+    // expects its value.
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--help" || arg == "-h")
+    {
+        println!("{USAGE}\n\n{OPTIONS}");
+        return ExitCode::SUCCESS;
+    }
     let mode = match parse(std::env::args().skip(1)) {
         Ok(mode) => mode,
         Err(e) => {

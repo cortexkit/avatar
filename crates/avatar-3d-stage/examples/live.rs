@@ -87,7 +87,8 @@ usage: live [--offscreen [--frames N]]
   (none)         present on the window's surface at the display's rate
   --offscreen    read frames back at 30 fps and show them in the window
   --frames N     with --offscreen: no window; render until the robot is
-                 ready, then N frames, check the last and exit";
+                 ready, then N frames, check the last and exit
+  -h, --help     print this help and exit";
 
 /// The stated robot, shown alone at start: a seed and a genome index.
 const STATED: (u64, u64) = (501, 14);
@@ -150,8 +151,18 @@ struct Options {
     help: bool,
 }
 
-fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
+fn parse(args: impl Iterator<Item = String>) -> Result<Options, String> {
+    let args: Vec<String> = args.collect();
+    // Help wins wherever it appears, even where --frames expects its count or
+    // beside an argument that would be refused.
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        return Ok(Options {
+            help: true,
+            ..Options::default()
+        });
+    }
     let mut options = Options::default();
+    let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--offscreen" => options.offscreen = true,
@@ -162,7 +173,6 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                     .map_err(|_| format!("--frames {n}: not a count of frames"))?;
                 options.frames = Some(n);
             }
-            "--help" | "-h" => options.help = true,
             other => return Err(format!("unknown argument {other}")),
         }
     }

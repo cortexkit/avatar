@@ -657,6 +657,14 @@ fn reference_and_derived_genomes() -> Vec<(String, [u8; avatar_svg::wild::GENOME
     genomes
 }
 
+/// The twelve reference genomes alone, without their derived genomes.
+pub(crate) fn reference_genomes() -> Vec<(String, [u8; avatar_svg::wild::GENOME_LEN])> {
+    reference_and_derived_genomes()
+        .into_iter()
+        .step_by(2)
+        .collect()
+}
+
 /// Runs `check` on each reference and derived genome, each on a thread of
 /// its own, and panics if any check panicked.
 fn each_genome(check: impl Fn(&str, &[u8; avatar_svg::wild::GENOME_LEN]) + Sync) {
