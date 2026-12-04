@@ -3,8 +3,9 @@
 `avatar-ffi` is a static-library C boundary around the `avatar` crate's
 versioned `render_tree_for` dispatch and canonical `serialize_tree_json`,
 around `render_image`, which draws the same tree as a finished RGBA image,
-around `identity_colour`, the colour that identifies a stored avatar, and
-around `types`, the list of creature types a person can pick. It
+around `identity_colour`, the colour that identifies a stored avatar,
+around `background_colour`, the colour an app draws behind it, and around
+`types`, the list of creature types a person can pick. It
 does not implement generation or select a default creature for unsupported
 requests.
 
@@ -79,6 +80,32 @@ length are checked, and refused with the same errors, as by
 `renderTreeViaCore`. `vectors/identity-colour/pairs.json` lists the expected
 colour for each corpus genome.
 
+An app that draws a stored avatar on a tinted square asks for its
+background colour, which `avatar_background_colour` writes to three bytes
+the caller owns, as the identity colour call does:
+
+```c
+uint8_t r, g, b;
+int32_t status = avatar_background_colour(genome, genome_len, "creature.wild",
+                                          4, &r, &g, &b);
+// On AVATAR_STATUS_OK, r, g and b are sRGB 8-bit channels. On any other
+// status they are 0, and the app draws no background.
+```
+
+The background is a light tint whose hue follows the avatar's identity
+colour, turned as genome bytes 16,000 and 16,001 pick. The
+arguments, the checks and their order, and the statuses are those of
+`avatar_identity_colour`: each output given is cleared first, a null
+argument is refused, and then the type, version and genome length are
+checked. Only the types `avatar_type_info` lists have a background.
+`creature.classic` has none: the call returns
+`AVATAR_STATUS_UNKNOWN_TYPE` for it at every version and genome length,
+although the identity colour call accepts it, and an app draws no
+background for it, as for any type it cannot draw.
+`vectors/background-colour/pairs.json` lists both colours for each
+corpus genome at every listed type and version, with rows that override
+bytes 16,000 and 16,001 to reach every background.
+
 An app that lets a person pick a creature type for a new avatar reads the
 list from the core, so every app offers the same names in the same order and
 writes the same version:
@@ -105,15 +132,18 @@ offered, but it still draws.
 status numbers. No caller memory is retained. Each successful tree or image
 call returns an independent allocation, freed **once** by
 `avatar_string_free` (trees) or `avatar_image_free` with the returned length
-(images) rather than a foreign allocator; the identity colour call writes
-three bytes the caller owns and allocates nothing, and the type list hands
-out static data. There is no mutable
+(images) rather than a foreign allocator; the identity and background colour
+calls write three bytes the caller owns and allocate nothing, and the type
+list hands out static data. There is no mutable
 global state or thread affinity.
 
 ## Verification
 
 `./scripts/check.sh` includes the crate through `cargo test --workspace` and
-runs the Swift suite on macOS. `EmbeddedCoreTests` compares every committed
+runs the Swift suite on macOS. The crate's own tests check the identity and
+background colour calls against every row of
+`vectors/background-colour/pairs.json`, with its overrides applied, and the
+background call's refusals. `EmbeddedCoreTests` compares every committed
 classic and wild tree against the embedded core using complete
 `RenderTree` equality, exercises error mapping, and makes concurrent calls.
 `EmbeddedCoreImageTests` compares the core's image for every cell of the
