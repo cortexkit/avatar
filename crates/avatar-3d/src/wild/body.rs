@@ -185,8 +185,8 @@ pub(super) fn half_width(ring: &[(f64, f64)], cut: f64) -> f64 {
             }
         }
         crossings.sort_by(f64::total_cmp);
-        for chord in crossings.chunks_exact(2) {
-            longest = longest.max(chord[1] - chord[0]);
+        for [left, right] in crossings.as_chunks::<2>().0 {
+            longest = longest.max(right - left);
         }
     }
     0.5 * longest
