@@ -11,19 +11,33 @@
 //! with [`Stage::reset_memory_peaks`]; it lasts 10 s, then 10 s follow
 //! with no command at all.
 //!
-//! From [`Stage::memory_report`] it prints, at the run's peak and at rest:
-//! robot layer storage on the GPU (array textures with every mip level,
-//! counted from allocation until freed, so a robot's old and new layers
-//! both count while they are packed anew), the resident layers alone, and
-//! the texture pixels held on the CPU (by robots, by the stage, and in
-//! finished builds not taken yet). It passes when the peak layer storage
-//! is under 40 MB and the CPU bytes at rest under 5 MB, and exits with
-//! status 1 otherwise. The frame targets, the mesh buffers and the whole
-//! plaza are reported against the 150 MB budget, with no gate.
+//! The mixed plaza: the mixed cast of 42, Wild creatures (`creature.wild`
+//! version 3) of probe genomes 0 to 20 and small robots of probe genomes
+//! 100 to 120, alternating, as the stage's mixed plaza tests cast them, in
+//! the same frame and run the same way, after the robots-only plaza.
+//!
+//! From [`Stage::memory_report`] it prints for each plaza, at the run's
+//! peak and at rest: layer storage on the GPU (array textures with every
+//! mip level, counted from allocation until freed, so a creature's old and
+//! new layers both count while they are packed anew), the resident layers
+//! alone, and the texture pixels held on the CPU (by creatures, by the
+//! stage, and in finished builds not taken yet). A plaza passes when the
+//! peak layer storage is under 40 MB and the CPU bytes at rest under 5 MB;
+//! the example exits with status 1 unless both plazas pass. The frame
+//! targets, the mesh buffers and the whole plaza are reported against the
+//! 150 MB budget, with no gate.
+//!
+//! For each plaza it also prints the frames' CPU and read-back times, the
+//! GPU time of each frame's scene pass from timestamp queries, or that the
+//! device has none, and the render thread's own CPU time over the measured
+//! run, per frame and per creature. The mixed plaza's CPU per creature is
+//! printed beside the robots-only plaza's, and a ratio above 1.5 is marked
+//! to be reported; it is no gate.
 //!
 //! The stage: the stated robot (seed 501, genome 14) alone in a 288 px
 //! square frame, its memory; and its draw and read-back times at 288 and
-//! 576 points square at scale 2, as a desktop host reads frames back.
+//! 576 points square at scale 2, as a desktop host reads frames back. Then
+//! the same for a Wild creature alone: probe genome 0 at version 3.
 //!
 //! Run with `cargo run --release -p cortexkit-avatar-3d-stage --example
 //! numbers`. MB are 10^6 bytes; times are medians and 99th percentiles by
@@ -34,10 +48,19 @@ use std::time::Instant;
 
 use avatar_3d::motion::REACTIONS;
 use avatar_3d_stage::{
-    Alpha, Background, CreatureSpec, Event, Gauge, MemoryReport, Series, Stage, StageError,
-    StageOptions, StageView, WgpuRenderer,
+    Alpha, Background, CreatureSpec, Event, FrameStats, Gauge, MemoryReport, Series, Stage,
+    StageError, StageOptions, StageView, WgpuRenderer,
 };
 use avatar_small_robots::GENOME_LEN;
+use avatar_svg::wild::probe_genome;
+
+/// The mixed cast of Wild creatures and small robots.
+#[path = "shared/cast.rs"]
+mod cast;
+
+/// CPU time in seconds: the whole process's and the calling thread's.
+#[path = "shared/cpu_time.rs"]
+mod cpu_time;
 
 /// The plaza's seed and its robots: genomes 0 to 32.
 const PLAZA_SEED: u64 = 503;
@@ -46,16 +69,21 @@ const PLAZA_ROBOTS: u64 = 33;
 const PLAZA_SIZE: (u32, u32) = (1600, 1000);
 /// The stated robot, shown alone on the stage: a seed and a genome index.
 const STATED: (u64, u64) = (501, 14);
+/// The Wild creature shown alone on the stage: a probe genome's seed.
+const STATED_WILD: u64 = 0;
 /// Stage time between frames.
 const STEP: f64 = 1.0 / 30.0;
 /// The measured run, and the rest after it, in seconds of stage time.
 const RUN: f64 = 10.0;
 const REST: f64 = 10.0;
-/// The gates: peak robot layer storage, and CPU texture pixels at rest.
+/// The gates: peak layer storage, and CPU texture pixels at rest.
 const LAYERS_LIMIT: u64 = 40_000_000;
 const CPU_REST_LIMIT: u64 = 5_000_000;
 /// The whole plaza's budget, reported against.
 const PLAZA_BUDGET: u64 = 150_000_000;
+/// The mixed plaza's render-thread CPU per creature, over the robots-only
+/// plaza's, above which the measurement is to be reported for review.
+const MIXED_LIMIT: f64 = 1.5;
 
 /// Genome `index` of the sheet drawn with `seed`, as the review sheets
 /// derive their robots': the BLAKE3 extendable output of the text `avatar
@@ -123,25 +151,79 @@ fn gauge_line(name: &str, peak: &Gauge, rest: &Gauge) {
     );
 }
 
-/// Measures and prints the plaza; whether its gates pass.
-fn plaza() -> Result<bool, StageError> {
+/// A plaza to measure.
+struct Cast {
+    /// What its report is headed with.
+    name: &'static str,
+    /// What its report's first line says of it.
+    about: String,
+    /// Its rows, in cast order.
+    specs: Vec<CreatureSpec>,
+}
+
+/// The robots-only plaza: genomes 0 to 32 of seed 503, keyed `robot-0` to
+/// `robot-32`.
+fn robots_plaza() -> Cast {
+    Cast {
+        name: "plaza",
+        about: format!("genomes 0 to {} of seed {PLAZA_SEED}", PLAZA_ROBOTS - 1),
+        specs: (0..PLAZA_ROBOTS)
+            .map(|i| CreatureSpec::small_robot(format!("robot-{i}"), genome(PLAZA_SEED, i)))
+            .collect(),
+    }
+}
+
+/// The mixed plaza: the mixed cast of 42.
+fn mixed_plaza() -> Cast {
+    let each = cast::MIXED_EACH;
+    Cast {
+        name: "mixed plaza",
+        about: format!(
+            "Wild creatures (creature.wild {}) of probe genomes 0 to {} alternating with small robots of probe genomes 100 to {}",
+            cast::WILD_VERSION,
+            each - 1,
+            100 + each - 1
+        ),
+        specs: cast::mixed_cast(),
+    }
+}
+
+/// What a measured plaza gives beside its report.
+struct Measured {
+    /// Whether its gates pass.
+    passed: bool,
+    /// The render thread's CPU time per creature per frame over the
+    /// measured run, in seconds; `None` without a thread CPU clock.
+    per_creature: Option<f64>,
+}
+
+/// The GPU times of the frames' scene passes, or why there are none.
+fn gpu_times(stats: &FrameStats) -> String {
+    if stats.gpu_timestamps {
+        ms(&stats.gpu)
+    } else {
+        "unavailable: the device has no timestamp queries".to_owned()
+    }
+}
+
+/// Measures and prints a plaza of `cast`.
+fn plaza(cast: &Cast) -> Result<Measured, StageError> {
     let (width, height) = PLAZA_SIZE;
     let stage = stage(width, height, 1.0)?;
-    let keys: Vec<String> = (0..PLAZA_ROBOTS).map(|i| format!("robot-{i}")).collect();
-    let specs: Vec<CreatureSpec> = keys
-        .iter()
-        .zip(0..)
-        .map(|(key, i)| CreatureSpec::small_robot(key.clone(), genome(PLAZA_SEED, i)))
-        .collect();
-    stage.set_creatures(&specs);
+    let keys: Vec<String> = cast.specs.iter().map(|s| s.key.clone()).collect();
+    stage.set_creatures(&cast.specs);
     let mut t = 0.0;
-    eprintln!("numbers: building the plaza");
+    eprintln!("numbers: building the {}", cast.name);
     until_ready(&stage, &keys, &mut t);
 
-    eprintln!("numbers: the measured run");
+    eprintln!("numbers: the {}'s measured run", cast.name);
     stage.reset_memory_peaks();
     let start = t;
-    // Robot i plays at 0.5 + 0.12 i + 4 k seconds into the run, the k-th
+    // The render thread's CPU in its render calls, and the frames drawn.
+    let mut thread_cpu = Some(0.0);
+    let mut frames = 0_u32;
+    let process_start = cpu_time::process();
+    // Creature i plays at 0.5 + 0.12 i + 4 k seconds into the run, the k-th
     // reaction after its own place in the list.
     let mut next: Vec<u32> = vec![0; keys.len()];
     while t - start < RUN {
@@ -154,8 +236,13 @@ fn plaza() -> Result<bool, StageError> {
                 next[i] += 1;
             }
         }
+        let before = cpu_time::thread();
         stage.render_to_image(t).expect("the frame draws");
+        let call = before.zip(cpu_time::thread()).map(|(a, b)| b - a);
+        thread_cpu = thread_cpu.zip(call).map(|(sum, c)| sum + c);
+        frames += 1;
     }
+    let process_cpu = process_start.zip(cpu_time::process()).map(|(a, b)| b - a);
     let run = stage.memory_report();
     let stats = stage.frame_stats();
 
@@ -168,14 +255,33 @@ fn plaza() -> Result<bool, StageError> {
 
     println!();
     println!(
-        "[plaza] genomes 0 to {} of seed {PLAZA_SEED}, {width} x {height} px at scale 1; neutral, a reaction every 4 s each, out of step; {RUN} s measured, then {REST} s at rest",
-        PLAZA_ROBOTS - 1
+        "[{}] {}, {width} x {height} px at scale 1; neutral, a reaction every 4 s each, out of step; {RUN} s measured, then {REST} s at rest",
+        cast.name, cast.about
     );
     println!(
         "  frames: draw {}; read-back {}",
         ms(&stats.cpu),
         ms(&stats.readback)
     );
+    println!("  frames: GPU, scene pass {}", gpu_times(&stats));
+    let creatures = cast.specs.len();
+    let per_frame = thread_cpu.map(|cpu| cpu / f64::from(frames.max(1)));
+    let per_creature = per_frame.map(|cpu| cpu / creatures.max(1) as f64);
+    match per_frame.zip(per_creature) {
+        Some((frame, creature)) => println!(
+            "  render thread CPU: {:.2} ms per frame, {:.2} us per creature per frame ({frames} frames, {creatures} creatures)",
+            1e3 * frame,
+            1e6 * creature
+        ),
+        None => println!("  render thread CPU: no clock"),
+    }
+    match process_cpu {
+        Some(cpu) => println!(
+            "  process CPU, all threads: {:.2} ms per frame ({frames} frames)",
+            1e3 * cpu / f64::from(frames.max(1))
+        ),
+        None => println!("  process CPU: no clock"),
+    }
     print_memory(&run, &rest);
     let plaza_peak = run.layers.peak + run.targets.peak + run.meshes.peak;
     println!(
@@ -189,7 +295,7 @@ fn plaza() -> Result<bool, StageError> {
     let layers_pass = run.layers.peak < LAYERS_LIMIT;
     let cpu_pass = rest.cpu_pixels.current < CPU_REST_LIMIT;
     println!(
-        "  gate: peak robot layer storage {} < {}: {}",
+        "  gate: peak layer storage {} < {}: {}",
         mb(run.layers.peak),
         mb(LAYERS_LIMIT),
         if layers_pass { "pass" } else { "FAIL" }
@@ -200,11 +306,36 @@ fn plaza() -> Result<bool, StageError> {
         mb(CPU_REST_LIMIT),
         if cpu_pass { "pass" } else { "FAIL" }
     );
-    Ok(layers_pass && cpu_pass)
+    Ok(Measured {
+        passed: layers_pass && cpu_pass,
+        per_creature,
+    })
+}
+
+/// Prints the mixed plaza's render-thread CPU per creature beside the
+/// robots-only plaza's.
+fn compare(robots: &Measured, mixed: &Measured) {
+    println!();
+    match robots.per_creature.zip(mixed.per_creature) {
+        Some((robots, mixed)) => {
+            let ratio = mixed / robots;
+            println!(
+                "[mixed against plaza] render thread CPU per creature per frame: mixed {:.2} us, robots only {:.2} us: {ratio:.2} times the robots-only plaza's{}",
+                1e6 * mixed,
+                1e6 * robots,
+                if ratio > MIXED_LIMIT {
+                    format!("; above {MIXED_LIMIT} times, to be reported")
+                } else {
+                    String::new()
+                }
+            );
+        }
+        None => println!("[mixed against plaza] no thread CPU clock"),
+    }
 }
 
 fn print_memory(run: &MemoryReport, rest: &MemoryReport) {
-    gauge_line("robot layer storage", &run.layers, &rest.layers);
+    gauge_line("layer storage (textures)", &run.layers, &rest.layers);
     gauge_line(
         "  resident layers alone",
         &run.resident_layers,
@@ -214,7 +345,7 @@ fn print_memory(run: &MemoryReport, rest: &MemoryReport) {
     gauge_line("mesh buffers", &run.meshes, &rest.meshes);
     gauge_line("CPU texture pixels", &run.cpu_pixels, &rest.cpu_pixels);
     gauge_line(
-        "  held by robots",
+        "  held by creatures",
         &run.cpu_robot_pixels,
         &rest.cpu_robot_pixels,
     );
@@ -230,19 +361,22 @@ fn print_memory(run: &MemoryReport, rest: &MemoryReport) {
     );
 }
 
-/// The stated robot alone in a `points` square frame at `scale`, after
-/// `seconds` of frames: its memory and frame statistics.
-fn staged(points: u32, scale: f64, seconds: f64) -> Result<Stage<WgpuRenderer>, StageError> {
+/// The creature of `spec` alone in a `points` square frame at `scale`,
+/// after `seconds` of frames: its memory and frame statistics.
+fn staged(
+    spec: &CreatureSpec,
+    points: u32,
+    scale: f64,
+    seconds: f64,
+) -> Result<Stage<WgpuRenderer>, StageError> {
     let px = (f64::from(points) * scale).round() as u32;
     let stage = stage(px, px, scale)?;
-    let key = "stated".to_owned();
-    stage.set_creatures(&[CreatureSpec::small_robot(
-        key.clone(),
-        genome(STATED.0, STATED.1),
-    )]);
-    stage.set_view(StageView::Stage { key: key.clone() });
+    stage.set_creatures(std::slice::from_ref(spec));
+    stage.set_view(StageView::Stage {
+        key: spec.key.clone(),
+    });
     let mut t = 0.0;
-    until_ready(&stage, &[key], &mut t);
+    until_ready(&stage, std::slice::from_ref(&spec.key), &mut t);
     let end = t + seconds;
     while t < end {
         t += STEP;
@@ -251,16 +385,14 @@ fn staged(points: u32, scale: f64, seconds: f64) -> Result<Stage<WgpuRenderer>, 
     Ok(stage)
 }
 
-/// Measures and prints the stage.
-fn single() -> Result<(), StageError> {
-    eprintln!("numbers: the stage");
-    let alone = staged(288, 1.0, 5.0)?;
+/// Measures and prints the creature of `spec` alone on the stage, under
+/// the report's `heading`.
+fn single(heading: &str, spec: &CreatureSpec) -> Result<(), StageError> {
+    eprintln!("numbers: {heading}");
+    let alone = staged(spec, 288, 1.0, 5.0)?;
     let memory = alone.memory_report();
     println!();
-    println!(
-        "[stage] seed {} genome {} alone, 288 px square at scale 1",
-        STATED.0, STATED.1
-    );
+    println!("{heading}, 288 px square at scale 1");
     print_memory(&memory, &memory);
     println!(
         "  {:<34} {:>9}   (budget 50.0 MB for a drawable up to 1000 px)",
@@ -268,7 +400,7 @@ fn single() -> Result<(), StageError> {
         mb(memory.gpu_total())
     );
     for points in [288, 576] {
-        let stage = staged(points, 2.0, 5.0)?;
+        let stage = staged(spec, points, 2.0, 5.0)?;
         let stats = stage.frame_stats();
         println!(
             "  {points} points at scale 2: draw {}; read-back {}",
@@ -277,6 +409,32 @@ fn single() -> Result<(), StageError> {
         );
     }
     Ok(())
+}
+
+/// Measures and prints both plazas and both creatures alone; whether every
+/// plaza's gates pass.
+fn measure() -> Result<bool, StageError> {
+    let robots = plaza(&robots_plaza())?;
+    let mixed = plaza(&mixed_plaza())?;
+    compare(&robots, &mixed);
+    let robot = CreatureSpec::small_robot("stated", genome(STATED.0, STATED.1));
+    single(
+        &format!("[stage] seed {} genome {} alone", STATED.0, STATED.1),
+        &robot,
+    )?;
+    let wild = CreatureSpec::wild(
+        "stated-wild",
+        probe_genome(STATED_WILD).to_vec(),
+        cast::WILD_VERSION,
+    );
+    single(
+        &format!(
+            "[wild stage] Wild probe genome {STATED_WILD} (creature.wild {}) alone",
+            cast::WILD_VERSION
+        ),
+        &wild,
+    )?;
+    Ok(robots.passed && mixed.passed)
 }
 
 fn main() -> ExitCode {
@@ -291,7 +449,7 @@ fn main() -> ExitCode {
         "numbers: {} on {:?}; MB are 10^6 bytes",
         adapter.name, adapter.backend
     );
-    let passed = match plaza().and_then(|passed| single().map(|()| passed)) {
+    let passed = match measure() {
         Ok(passed) => passed,
         Err(e) => {
             eprintln!("numbers: {e}");

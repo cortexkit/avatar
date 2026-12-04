@@ -13,6 +13,7 @@ mod shadow;
 mod texture;
 mod times;
 mod wild;
+mod wild_frames;
 
 use std::cell::RefCell;
 use std::sync::{Condvar, Mutex, PoisonError};

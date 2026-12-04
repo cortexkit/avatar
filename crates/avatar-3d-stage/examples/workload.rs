@@ -5,17 +5,24 @@
 //! cargo run --release -p cortexkit-avatar-3d-stage --example workload -- stage
 //! cargo run --release -p cortexkit-avatar-3d-stage --example workload -- plaza --seconds 60
 //! cargo run --release -p cortexkit-avatar-3d-stage --example workload -- stage --offscreen
+//! cargo run --release -p cortexkit-avatar-3d-stage --example workload -- mixed --offscreen
 //! cargo run --release -p cortexkit-avatar-3d-stage --example workload -- stage --snapshots DIR
 //! cargo run --release -p cortexkit-avatar-3d-stage --example workload -- images DIR
 //! ```
 //!
-//! It opens no window and shows nothing on screen. Both workloads draw a
+//! It opens no window and shows nothing on screen. Every workload draws a
 //! frame of 1000 × 1000 device pixels at scale 3, over an opaque
 //! background, from one render thread, as a phone host drives the stage
 //! from its display link:
 //!
 //! - `stage`: genome 14 of seed 501 shown alone, uncapped;
-//! - `plaza`: genomes 0 to 11 of seed 503 in the plaza, capped at 30 fps.
+//! - `plaza`: genomes 0 to 11 of seed 503 in the plaza, capped at 30 fps;
+//! - `mixed`: the mixed cast of 42 in the plaza, capped at 30 fps: Wild
+//!   creatures (`creature.wild` version 3) of probe genomes 0 to 20 and
+//!   small robots of probe genomes 100 to 120, alternating, as the stage's
+//!   mixed plaza tests cast them. It measures the robots-only `plaza`
+//!   first, then the mixed cast with the same options, and prints the
+//!   render thread's CPU per creature of both side by side.
 //!
 //! Render calls come at each tick of a 120 Hz clock standing in for the
 //! display link; the plaza's cap turns most of them away. On macOS the
@@ -25,14 +32,15 @@
 //! `--offscreen`, or on another system, each frame is read back instead
 //! ([`Stage::render_to_image`]).
 //!
-//! The genomes are the ones the `live` example shows. Every robot stays
-//! neutral, with no status loop and no reaction: the robots idle, blink and
-//! breathe. The run draws frames with an empty cast for
-//! [`EMPTY_SECONDS`], lists the robots, waits for every one to be ready,
-//! lets [`WARM_UP`] pass, then measures `--seconds` (30 by default) and
-//! exits. Over the measured span it prints the frames drawn, the process's
-//! CPU time (all threads) and the render thread's per frame, and what
-//! [`Stage::frame_stats`] and [`Stage::memory_report`] say.
+//! The robots' genomes are the ones the `live` example shows. Every
+//! creature stays neutral, with no status loop and no reaction: they idle,
+//! blink and breathe. The run draws frames with an empty cast for
+//! [`EMPTY_SECONDS`], lists the creatures, waits for every one to be
+//! ready, lets [`WARM_UP`] pass, then measures `--seconds` (30 by default)
+//! and exits. Over the measured span it prints the frames drawn, the
+//! process's CPU time (all threads) and the render thread's per frame and
+//! per creature, and what [`Stage::frame_stats`] and
+//! [`Stage::memory_report`] say.
 //!
 //! With `--snapshots DIR` it also saves `footprint` and `vmmap -summary` of
 //! its own process (macOS tools) into `DIR` at each step: `start` before
@@ -42,7 +50,7 @@
 //! frames, `ready` once every robot has been drawn, and `steady` after the
 //! measured span.
 //!
-//! `images DIR` draws both workloads offscreen, with builds inline and a
+//! `images DIR` draws the `stage` and `plaza` workloads offscreen, with builds inline and a
 //! clock of its own, so every run gives the same frames: [`IMAGE_FRAMES`]
 //! frames 1/30 s apart from each workload's first frame with every robot
 //! ready, each read back and hashed, with the anchors it published; then
@@ -65,7 +73,7 @@ use avatar_small_robots::{Rgb, GENOME_LEN};
 
 /// How to run it.
 const USAGE: &str = "\
-usage: workload stage|plaza [--seconds N] [--snapshots DIR] [--offscreen]
+usage: workload stage|plaza|mixed [--seconds N] [--snapshots DIR] [--offscreen]
        workload images DIR";
 
 /// The frame, in device pixels, and the device pixels per point.
@@ -88,7 +96,7 @@ const BACKGROUND: Rgb = Rgb {
     g: 0xf3,
     b: 0xf5,
 };
-/// How long frames are drawn with an empty cast before the robots are
+/// How long frames are drawn with an empty cast before the creatures are
 /// listed.
 const EMPTY_SECONDS: f64 = 2.0;
 /// How long frames are drawn after every robot is ready before measuring.
@@ -98,11 +106,15 @@ const SECONDS: f64 = 30.0;
 /// The longest `--seconds` taken: a day, well inside what a `Duration`
 /// holds, so a large value is refused rather than overflowing.
 const MAX_SECONDS: f64 = 86_400.0;
-/// How long the robots may take to be ready.
+/// How long the creatures may take to be ready.
 const READY_WITHIN: Duration = Duration::from_secs(60);
 /// Frames each workload draws in `images`, and every how many one is saved.
 const IMAGE_FRAMES: u32 = 150;
 const SAVE_EVERY: u32 = 30;
+/// The render thread's CPU per creature in the mixed cast, over the
+/// robots-only plaza's, above which the measurement is to be reported for
+/// review: it is printed, never a failure.
+const MIXED_LIMIT: f64 = 1.5;
 
 /// Genome `index` of the sheet drawn with `seed`, as avatar-3d-wgpu's
 /// `review_sheets` example derives its robots': the BLAKE3 extendable
@@ -126,6 +138,9 @@ enum Workload {
     Stage,
     /// Twelve robots in the plaza at 30 fps.
     Plaza,
+    /// The mixed cast of 42, Wild creatures and small robots, in the plaza
+    /// at 30 fps.
+    Mixed,
 }
 
 impl Workload {
@@ -133,6 +148,7 @@ impl Workload {
         match self {
             Self::Stage => "stage",
             Self::Plaza => "plaza",
+            Self::Mixed => "mixed",
         }
     }
 
@@ -154,6 +170,7 @@ impl Workload {
                     .collect(),
                 StageView::Plaza,
             ),
+            Self::Mixed => (cast::mixed_cast(), StageView::Plaza),
         }
     }
 
@@ -161,7 +178,7 @@ impl Workload {
     fn max_fps(self) -> u32 {
         match self {
             Self::Stage => 0,
-            Self::Plaza => PLAZA_FPS,
+            Self::Plaza | Self::Mixed => PLAZA_FPS,
         }
     }
 }
@@ -182,6 +199,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Mode, String> {
     let workload = match first.as_str() {
         "stage" => Workload::Stage,
         "plaza" => Workload::Plaza,
+        "mixed" => Workload::Mixed,
         "images" => {
             let dir = args.next().ok_or("images needs a directory")?;
             return match args.next() {
@@ -223,59 +241,13 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Mode, String> {
     })
 }
 
-/// CPU time in seconds, from the C library's `clock_gettime`: the whole
-/// process's, all threads together, and the calling thread's alone.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-mod cpu_time {
-    #[repr(C)]
-    struct Timespec {
-        tv_sec: i64,
-        tv_nsec: i64,
-    }
+/// CPU time in seconds: the whole process's and the calling thread's.
+#[path = "shared/cpu_time.rs"]
+mod cpu_time;
 
-    extern "C" {
-        fn clock_gettime(clock: i32, time: *mut Timespec) -> i32;
-    }
-
-    #[cfg(target_os = "macos")]
-    const PROCESS: i32 = 12;
-    #[cfg(target_os = "macos")]
-    const THREAD: i32 = 16;
-    #[cfg(target_os = "linux")]
-    const PROCESS: i32 = 2;
-    #[cfg(target_os = "linux")]
-    const THREAD: i32 = 3;
-
-    fn read(clock: i32) -> Option<f64> {
-        let mut time = Timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        };
-        // SAFETY: `time` is a timespec the call may write.
-        let status = unsafe { clock_gettime(clock, &mut time) };
-        (status == 0).then_some(time.tv_sec as f64 + time.tv_nsec as f64 * 1e-9)
-    }
-
-    pub fn process() -> Option<f64> {
-        read(PROCESS)
-    }
-
-    pub fn thread() -> Option<f64> {
-        read(THREAD)
-    }
-}
-
-/// Without a known clock, no CPU times.
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-mod cpu_time {
-    pub fn process() -> Option<f64> {
-        None
-    }
-
-    pub fn thread() -> Option<f64> {
-        None
-    }
-}
+/// The mixed cast of Wild creatures and small robots.
+#[path = "shared/cast.rs"]
+mod cast;
 
 /// A `CAMetalLayer` that no window or view shows, made through the
 /// Objective-C runtime: the kind of surface a phone host hands the stage,
@@ -513,9 +485,12 @@ impl Link<'_> {
     }
 }
 
-/// The render thread's run: empty frames, the robots listed and drawn
-/// until ready, a warm-up, then the measured span.
-fn drive(stage: &Stage<WgpuRenderer>, run: &Run) -> Result<(), String> {
+/// The render thread's run: empty frames, the creatures listed and drawn
+/// until ready, a warm-up, then the measured span. Returns the render
+/// thread's CPU time per creature per frame drawn over the measured span, in
+/// seconds: the CPU of every render call, drawing or not, over the frames
+/// drawn and the creatures listed.
+fn drive(stage: &Stage<WgpuRenderer>, run: &Run) -> Result<f64, String> {
     let snapshot = |name: &str| {
         if let Some(s) = &run.snapshots {
             s.take(name);
@@ -555,7 +530,7 @@ fn drive(stage: &Stage<WgpuRenderer>, run: &Run) -> Result<(), String> {
         }
     }
     println!(
-        "ready: {} robots after {:.2} s",
+        "ready: {} creatures after {:.2} s",
         specs.len(),
         listed.elapsed().as_secs_f64()
     );
@@ -576,7 +551,7 @@ fn drive(stage: &Stage<WgpuRenderer>, run: &Run) -> Result<(), String> {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "[{}] {FRAME_PX} x {FRAME_PX} px at scale {SCALE}, {} robots, cap {} fps, {:?} target; measured {elapsed:.1} s",
+        "[{}] {FRAME_PX} x {FRAME_PX} px at scale {SCALE}, {} creatures, cap {} fps, {:?} target; measured {elapsed:.1} s",
         run.workload.name(),
         specs.len(),
         run.workload.max_fps(),
@@ -609,10 +584,18 @@ fn drive(stage: &Stage<WgpuRenderer>, run: &Run) -> Result<(), String> {
         1e3 * calls.drawn_wall / drawn,
         1e3 * calls.other_cpu / drawn,
     );
+    let creatures = specs.len().max(1) as f64;
+    let per_creature = (calls.drawn_cpu + calls.other_cpu) / drawn / creatures;
+    let _ = writeln!(
+        out,
+        "  render thread per creature: CPU {:.2} us per frame drawn, every call counted, over {} creatures",
+        1e6 * per_creature,
+        specs.len(),
+    );
     print!("{out}");
     print_stage(&stats, &memory);
     snapshot("steady");
-    Ok(())
+    Ok(per_creature)
 }
 
 /// The renderer a measured run draws with: presenting to `layer`, a
@@ -635,13 +618,14 @@ fn renderer(layer: Option<*mut std::ffi::c_void>) -> Result<WgpuRenderer, String
         .map_err(|e| e.to_string())
 }
 
-/// Measures `workload` for `seconds`.
+/// Measures `workload` for `seconds`; the render thread's CPU per creature
+/// per frame drawn, in seconds, as [`drive`] returns it.
 fn measure(
     workload: Workload,
     seconds: f64,
     snapshots: Option<Snapshots>,
     offscreen: bool,
-) -> Result<(), String> {
+) -> Result<f64, String> {
     let snapshot = |name: &str| {
         if let Some(s) = &snapshots {
             s.take(name);
@@ -683,7 +667,7 @@ fn measure(
     })
 }
 
-/// Draws both workloads offscreen with builds inline and a clock of its
+/// Draws the `stage` and `plaza` workloads offscreen with builds inline and a clock of its
 /// own, and writes each frame's hash, and every [`SAVE_EVERY`]th frame's
 /// bytes, into `dir`.
 fn images(dir: &Path) -> Result<(), String> {
@@ -789,6 +773,34 @@ fn images(dir: &Path) -> Result<(), String> {
     std::fs::write(&path, hashes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Measures `workload`; for the mixed cast, the robots-only plaza first and
+/// then the mixed cast, each `seconds` long, with their render threads' CPU
+/// per creature side by side. `--snapshots` covers the mixed run alone.
+fn measured(
+    workload: Workload,
+    seconds: f64,
+    snapshots: Option<Snapshots>,
+    offscreen: bool,
+) -> Result<(), String> {
+    if workload != Workload::Mixed {
+        return measure(workload, seconds, snapshots, offscreen).map(drop);
+    }
+    let robots = measure(Workload::Plaza, seconds, None, offscreen)?;
+    let mixed = measure(Workload::Mixed, seconds, snapshots, offscreen)?;
+    let ratio = mixed / robots;
+    println!(
+        "[mixed against plaza] render thread per creature: mixed {:.2} us, robots-only plaza {:.2} us per frame drawn: {ratio:.2} times the robots-only run's{}",
+        1e6 * mixed,
+        1e6 * robots,
+        if ratio > MIXED_LIMIT {
+            format!("; above {MIXED_LIMIT} times, to be reported")
+        } else {
+            String::new()
+        },
+    );
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let mode = match parse(std::env::args().skip(1)) {
         Ok(mode) => mode,
@@ -808,7 +820,7 @@ fn main() -> ExitCode {
             .as_deref()
             .map(Snapshots::new)
             .transpose()
-            .and_then(|snapshots| measure(workload, seconds, snapshots, offscreen)),
+            .and_then(|snapshots| measured(workload, seconds, snapshots, offscreen)),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -97,7 +97,7 @@ fn shots() -> Vec<(&'static str, Moment, u32)> {
 }
 
 /// The repository's root.
-fn root() -> PathBuf {
+pub fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
@@ -130,7 +130,7 @@ fn genome_bytes(name: &str) -> Vec<u8> {
 
 /// lavapipe's device and queue, and its description, or `None` where no
 /// Vulkan adapter is Mesa's software driver.
-fn lavapipe() -> Option<(wgpu::Device, wgpu::Queue, wgpu::AdapterInfo)> {
+pub fn lavapipe() -> Option<(wgpu::Device, wgpu::Queue, wgpu::AdapterInfo)> {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = wgpu::Backends::VULKAN;
     let instance = wgpu::Instance::new(descriptor);
@@ -193,7 +193,7 @@ fn draw(
 }
 
 /// Reads a stored frame's RGBA bytes.
-fn read_png(path: &Path) -> (u32, Vec<u8>) {
+pub fn read_png(path: &Path) -> (u32, Vec<u8>) {
     let file = File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mut reader = png::Decoder::new(file).read_info().expect("a PNG");
     let mut pixels = vec![0; reader.output_buffer_size()];
@@ -210,7 +210,7 @@ fn read_png(path: &Path) -> (u32, Vec<u8>) {
 }
 
 /// Writes RGBA bytes as a PNG.
-fn write_png(path: &Path, size: u32, pixels: &[u8]) {
+pub fn write_png(path: &Path, size: u32, pixels: &[u8]) {
     let file = File::create(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mut encoder = png::Encoder::new(BufWriter::new(file), size, size);
     encoder.set_color(png::ColorType::Rgba);
@@ -223,7 +223,7 @@ fn write_png(path: &Path, size: u32, pixels: &[u8]) {
 
 /// How far a frame is from its reference: the per cent of pixels with a
 /// channel more than `levels` off, for each of `levels`.
-fn spread(reference: &[u8], drawn: &[u8], levels: &[u8]) -> Vec<(u8, f64)> {
+pub fn spread(reference: &[u8], drawn: &[u8], levels: &[u8]) -> Vec<(u8, f64)> {
     assert_eq!(reference.len(), drawn.len());
     let worst: Vec<u8> = reference
         .chunks(4)
