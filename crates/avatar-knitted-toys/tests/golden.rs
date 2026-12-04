@@ -1,11 +1,14 @@
 //! The committed golden corpus in `vectors/knitted-toys/`.
 //!
-//! The corpus is the eighteen trees `corpus.tsv` lists: twelve genomes in
-//! neutral and one genome in all seven moods, read from the committed
-//! `vectors/wild/<id>.hex`. Each tree is committed as canonical tree JSON
-//! (`tree/<id>__<mood>.json`) and as generic SVG
-//! (`tree-svg/<id>__<mood>.svg`), and `manifest.json` lists them with their
-//! sizes and BLAKE3 hashes.
+//! The corpus is the 42 trees `corpus.tsv` lists, each genome read from the
+//! committed `vectors/wild/<id>.hex` and drawn at its row's version. Version
+//! 1 draws twelve genomes in neutral and one of them in all seven moods;
+//! version 2 draws, in neutral, each of those twelve genomes followed by its
+//! derived genome `<id>-flip`. Each tree is committed as canonical tree JSON
+//! (`tree/<name>.json`) and as generic SVG (`tree-svg/<name>.svg`), and
+//! `manifest.json` lists them with their sizes and BLAKE3 hashes. A version
+//! 1 tree is named `<id>__<mood>`, and a later version adds the version, as
+//! in `<id>__v2__<mood>`.
 //!
 //! `golden_corpus_matches` redraws every tree and checks the directory's
 //! exact contents. To regenerate the files after an intended change, run
@@ -15,7 +18,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use avatar_knitted_toys::render_tree;
+use avatar_knitted_toys::{render_tree, render_tree_v2};
 use avatar_svg::{serialize_tree, serialize_tree_json, Mood, RenderTree, Role, Shape};
 use serde_json::{json, Value};
 
@@ -54,8 +57,24 @@ struct Case {
 }
 
 impl Case {
+    /// Version 1 trees keep the names they shipped with. Later versions add
+    /// a version infix, as wild's trees do, so one genome's trees from two
+    /// versions can sit side by side.
     fn name(&self) -> String {
-        format!("{}__{}", self.project_id, self.mood)
+        match self.version {
+            1 => format!("{}__{}", self.project_id, self.mood),
+            version => format!("{}__v{version}__{}", self.project_id, self.mood),
+        }
+    }
+
+    /// The tree this case's version draws for `genome`, at full detail.
+    fn render(&self, genome: &[u8; 16_384]) -> RenderTree {
+        let mood = mood(&self.mood);
+        match self.version {
+            1 => render_tree(genome, mood, None),
+            2 => render_tree_v2(genome, mood, None),
+            version => panic!("{TYPE} has no version {version}"),
+        }
     }
 }
 
@@ -98,8 +117,7 @@ fn render_corpus() -> Vec<(Case, RenderTree, String, Vec<u8>)> {
     cases()
         .into_iter()
         .map(|case| {
-            assert_eq!(case.version, 1, "knitted toys have only version 1");
-            let tree = render_tree(&genome(&case.project_id), mood(&case.mood), None);
+            let tree = case.render(&genome(&case.project_id));
             let json = serialize_tree_json(&tree);
             let svg = serialize_tree(&tree);
             (case, tree, json, svg)
@@ -181,7 +199,12 @@ fn golden_corpus_matches() {
     }
     let root = corpus_dir();
     let corpus = render_corpus();
-    assert_eq!(corpus.len(), 18, "the corpus is 18 trees");
+    assert_eq!(
+        corpus.len(),
+        42,
+        "at version 1, twelve genomes in neutral plus six more moods of one; at version 2, \
+         the twelve genomes and the genome derived from each, in neutral"
+    );
     assert_eq!(
         entry_names(&root),
         BTreeSet::from([
@@ -221,6 +244,76 @@ fn golden_corpus_matches() {
     let committed =
         fs::read_to_string(root.join("manifest.json")).expect("read committed manifest");
     assert_eq!(committed, manifest(&corpus), "manifest.json is stale");
+}
+
+/// The byte whose bit 0 picks the colours version 2 draws in.
+const SCHEME_BIT_BYTE: usize = 16_002;
+
+/// The version 2 rows draw, in neutral, each reference genome (a version 1
+/// row of `vectors/wild/corpus.tsv`) followed by its derived genome
+/// `<id>-flip`, which differs from it only in bit 0 of byte 16,002. The
+/// version 1 rows draw the reference genomes only.
+#[test]
+fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
+    let wild = fs::read_to_string(vectors().join("wild").join("corpus.tsv"))
+        .expect("read the wild corpus.tsv");
+    let references: Vec<String> = wild
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.is_empty())
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let [project_id, _moods, version] = fields[..] else {
+                panic!("wild corpus row is not project_id, moods and version: {line:?}")
+            };
+            (version == "1").then(|| project_id.to_owned())
+        })
+        .collect();
+    assert_eq!(references.len(), 12, "twelve reference genomes");
+
+    let text = fs::read_to_string(corpus_dir().join("corpus.tsv")).expect("read corpus.tsv");
+    let row_count = text
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.is_empty())
+        .count();
+    assert_eq!(row_count, 36, "12 rows at version 1 and 24 at version 2");
+
+    let cases = cases();
+    let version_1: Vec<&str> = cases
+        .iter()
+        .filter(|case| case.version == 1 && case.mood == "neutral")
+        .map(|case| case.project_id.as_str())
+        .collect();
+    assert_eq!(version_1, references);
+    let version_2: Vec<(&str, &str)> = cases
+        .iter()
+        .filter(|case| case.version == 2)
+        .map(|case| (case.project_id.as_str(), case.mood.as_str()))
+        .collect();
+    let expected: Vec<String> = references
+        .iter()
+        .flat_map(|id| [id.clone(), format!("{id}-flip")])
+        .collect();
+    assert_eq!(
+        version_2,
+        expected
+            .iter()
+            .map(|id| (id.as_str(), "neutral"))
+            .collect::<Vec<_>>()
+    );
+
+    for id in &references {
+        let reference = genome(id);
+        let derived = genome(&format!("{id}-flip"));
+        let differing: Vec<usize> = (0..reference.len())
+            .filter(|&i| reference[i] != derived[i])
+            .collect();
+        assert_eq!(differing, [SCHEME_BIT_BYTE], "{id}-flip");
+        assert_eq!(
+            reference[SCHEME_BIT_BYTE] ^ derived[SCHEME_BIT_BYTE],
+            1,
+            "{id}-flip"
+        );
+    }
 }
 
 /// The reference draws one ground shadow under every toy, in every mood: a

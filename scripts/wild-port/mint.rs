@@ -21,14 +21,14 @@ use std::{collections::BTreeSet, fs, path::Path};
 /// 1, two rows at version 2, one at version 3, and at version 4 the 12
 /// version 1 genomes and the genome derived from each; each newer type pins
 /// 12 genomes at version 1, one of them in all seven moods, and wild-plus,
-/// sprouts and pixel critters add at version 2 the 12 genomes and the genome
-/// derived from each, in neutral.
+/// sprouts, pixel critters and knitted toys add at version 2 the 12 genomes
+/// and the genome derived from each, in neutral.
 const TYPES: [(&str, usize, usize); 7] = [
     (WILD, 39, 57),
     (WILD_PLUS, 36, 42),
     (SPROUTS, 36, 42),
     (PIXEL_CRITTERS, 36, 42),
-    (KNITTED_TOYS, 12, 18),
+    (KNITTED_TOYS, 36, 42),
     (SMALL_ROBOTS, 12, 18),
     (DRAWN_HEADS, 12, 18),
 ];

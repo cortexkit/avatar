@@ -64,10 +64,11 @@ class CrossPlatformComparisonTests(unittest.TestCase):
     def test_every_type_has_its_own_corpus(self):
         self.assertEqual(list(self.trees), [compare.WILD, *compare.STEMS])
         self.assertEqual(len(self.names), 57)
-        # Wild-plus, sprouts and pixel critters each pin 24 version 2 trees
-        # beside their 18 at version 1.
+        # Wild-plus, sprouts, pixel critters and knitted toys each pin 24
+        # version 2 trees beside their 18 at version 1.
         expected = {stem: 18 for stem in compare.STEMS} | {
-            "wild-plus": 42, "sprouts": 42, "pixel-critters": 42}
+            "wild-plus": 42, "sprouts": 42, "pixel-critters": 42,
+            "knitted-toys": 42}
         for stem in compare.STEMS:
             self.assertEqual(len(self.trees[stem]), expected[stem], stem)
             self.assertIn(SHARED_NAME, self.trees[stem], stem)
