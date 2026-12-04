@@ -71,7 +71,7 @@ static TYPES: [TypeInfo; 7] = [
     TypeInfo {
         wire: WILD,
         current_version: 3,
-        versions: &[1, 2, 3],
+        versions: &[1, 2, 3, 4],
         label: "Wild",
     },
     TypeInfo {
@@ -322,12 +322,16 @@ pub fn render_image(
 /// then version, then the genome length that type requires, with the same
 /// errors. Nothing is drawn.
 ///
-/// Wild, at any version, and the six newer types return wild's body
+/// Wild at versions 1 to 3, and the six newer types, return wild's body
 /// colour for the genome: the solid fill of the body silhouette that
 /// `creature.wild` draws, decoded from the palette bytes all seven types
 /// share. The result is therefore the same whichever of these types the row
 /// names, so a creature keeps its colour when its type changes, even where
 /// the newer type softens or quantizes that colour when drawing it.
+///
+/// Wild version 4 returns the colour it fills its body with, in the colours
+/// bit 0 of byte 16,002 picks: today's colours when the bit is 0, so the
+/// same colour as versions 1 to 3, and the TOG colours when it is 1.
 ///
 /// Classic returns its body's base colour: the palette's primary colour,
 /// which fills the body's first, outlined layer. The shading drawn over it
@@ -395,11 +399,13 @@ fn route<'a>(
         WILD => match version {
             // Keep every shipped arm when adding a newer one. Stored rows
             // render at their named generation, so version 1 keeps drawing
-            // its off-eye mood lids, and version 2 its lopsided faces and
-            // bodies, for the rows that still store them.
+            // its off-eye mood lids, version 2 its lopsided faces and
+            // bodies, and version 3 today's colours whatever byte 16,002
+            // holds, for the rows that still store them.
             1 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V1)),
             2 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V2)),
             3 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V3)),
+            4 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V4)),
             requested => Err(DispatchError::UnsupportedVersion {
                 avatar_type: avatar_type.to_owned(),
                 requested,
@@ -485,6 +491,9 @@ impl Route<'_> {
     fn identity_colour(self) -> Rgb {
         match self {
             Self::ClassicV2(bytes) => decode(&Genome::from_bytes(*bytes)).palette.primary,
+            Self::Wild(bytes, Generation::V4) => {
+                body_colour_in(bytes, wild::Scheme::of_genome(bytes))
+            }
             Self::Wild(bytes, _)
             | Self::WildPlusV1(bytes)
             | Self::SproutsV1(bytes)
@@ -502,6 +511,22 @@ impl Route<'_> {
 fn wild_body_colour(bytes: &[u8; WILD_GENOME_BYTES]) -> Rgb {
     let creature = wild::decode_genome(bytes);
     wild::render::css_rgb(&wild::palette::resolve(creature.recipe, creature.hue).body)
+}
+
+/// The colour wild fills its body silhouette with when it draws the genome
+/// in `scheme`, as version 4 does. It decodes through
+/// [`wild::decode_genome_in`], which takes the scheme as an argument, rather
+/// than through [`wild::decode_genome`], which the colour-scheme preview's
+/// per-thread setting can reach. The colours are chosen exactly as wild's
+/// generator chooses them for the body primitive's fill: the TOG colours when
+/// the genome was decoded in them, else the recipe's.
+fn body_colour_in(bytes: &[u8; WILD_GENOME_BYTES], scheme: wild::Scheme) -> Rgb {
+    let creature = wild::decode_genome_in(bytes, scheme);
+    let colours = match &creature.tog {
+        Some(tog) => wild::palette::resolve_tog(tog),
+        None => wild::palette::resolve(creature.recipe, creature.hue),
+    };
+    wild::render::css_rgb(&colours.body)
 }
 
 fn render_classic_v2(
@@ -603,21 +628,59 @@ mod tests {
 
     #[test]
     fn wild_dispatch_renders_every_mood_on_its_own_canvas() {
-        let bytes = wild::probe_genome(0);
-        for (version, generation) in [
-            (1, Generation::V1),
-            (2, Generation::V2),
-            (3, Generation::V3),
-        ] {
-            for mood in wild::mood::ALL {
-                let tree = render_tree_for_bytes(&bytes, WILD, version, mood).unwrap();
-                assert_eq!(tree.canvas, 240);
-                assert_eq!(tree.extent(), 24_000);
-                assert_eq!(tree.background, None);
-                assert!(!tree.primitives.is_empty());
-                assert_eq!(tree, wild::render_tree(&bytes, mood, generation));
+        // Version 4 takes its colours from bit 0 of byte 16,002, so the
+        // genome is drawn with that bit clear and with it set.
+        let mut tog = wild::probe_genome(0);
+        tog[16_002] |= 1;
+        let mut today = tog;
+        today[16_002] &= !1;
+        for bytes in [today, tog] {
+            for (version, generation) in [
+                (1, Generation::V1),
+                (2, Generation::V2),
+                (3, Generation::V3),
+                (4, Generation::V4),
+            ] {
+                for mood in wild::mood::ALL {
+                    let tree = render_tree_for_bytes(&bytes, WILD, version, mood).unwrap();
+                    assert_eq!(tree.canvas, 240);
+                    assert_eq!(tree.extent(), 24_000);
+                    assert_eq!(tree.background, None);
+                    assert!(!tree.primitives.is_empty());
+                    assert_eq!(tree, wild::render_tree(&bytes, mood, generation));
+                }
             }
         }
+    }
+
+    #[test]
+    fn wild_versions_route_to_their_own_generation() {
+        let mut tog = wild::probe_genome(0);
+        tog[16_002] |= 1;
+        let mut today = tog;
+        today[16_002] &= !1;
+        for bytes in [today, tog] {
+            for (version, expected) in [
+                (1, Generation::V1),
+                (2, Generation::V2),
+                (3, Generation::V3),
+                (4, Generation::V4),
+            ] {
+                assert!(
+                    matches!(
+                        route(&bytes, WILD, version),
+                        Ok(Route::Wild(_, generation)) if generation == expected
+                    ),
+                    "version {version}"
+                );
+            }
+        }
+        // Version 4 draws version 3's tree in today's colours and differs
+        // from it in the TOG colours, so dispatch reaches the colour choice.
+        let v3 = |bytes: &[u8]| render_tree_for_bytes(bytes, WILD, 3, Mood::Neutral);
+        let v4 = |bytes: &[u8]| render_tree_for_bytes(bytes, WILD, 4, Mood::Neutral);
+        assert_eq!(v4(&today), v3(&today));
+        assert_ne!(v4(&tog), v3(&tog));
     }
 
     #[test]
@@ -630,7 +693,7 @@ mod tests {
                     requested: "creature.unknown".into()
                 })
             );
-            for version in [0, 4, u32::MAX] {
+            for version in [0, 5, u32::MAX] {
                 assert_eq!(
                     render_tree_for_bytes(&bytes, WILD, version, Mood::Neutral),
                     Err(DispatchError::UnsupportedVersion {
@@ -640,7 +703,7 @@ mod tests {
                 );
             }
             if length != wild::GENOME_LEN {
-                for version in [1, 2, 3] {
+                for version in [1, 2, 3, 4] {
                     assert_eq!(
                         render_tree_for_bytes(&bytes, WILD, version, Mood::Neutral),
                         Err(DispatchError::GenomeLength {
@@ -790,7 +853,7 @@ mod tests {
                 );
             }
             for (avatar_type, _) in new_types() {
-                for version in [0, 2, 3, u32::MAX] {
+                for version in [0, 3, 4, u32::MAX] {
                     assert_eq!(
                         render_tree_for_bytes(&bytes, avatar_type, version, Mood::Neutral),
                         Err(DispatchError::UnsupportedVersion {
@@ -862,16 +925,23 @@ mod tests {
     }
 
     /// Rows that cover the classic generation and every wild generation,
-    /// each with a genome of the length it requires. The six newer types
-    /// have their own tests below, because some of them draw less detail at
-    /// small sizes.
-    fn accepted_rows() -> [(Vec<u8>, &'static str, u32); 4] {
+    /// each with a genome of the length it requires, with version 4 in both
+    /// the colours bit 0 of byte 16,002 can pick. The six newer types have
+    /// their own tests below, because some of them draw less detail at small
+    /// sizes.
+    fn accepted_rows() -> [(Vec<u8>, &'static str, u32); 6] {
         let wild_bytes = wild::probe_genome(0).to_vec();
+        let mut today = wild_bytes.clone();
+        today[16_002] &= !1;
+        let mut tog = wild_bytes.clone();
+        tog[16_002] |= 1;
         [
             (vec![0; CLASSIC_GENOME_BYTES], CLASSIC, CLASSIC_VERSION),
             (wild_bytes.clone(), WILD, 1),
             (wild_bytes.clone(), WILD, 2),
             (wild_bytes, WILD, 3),
+            (today, WILD, 4),
+            (tog, WILD, 4),
         ]
     }
 
@@ -918,6 +988,7 @@ mod tests {
                 (WILD, 2),
                 (WILD, 3),
                 (WILD, 4),
+                (WILD, 5),
                 (WILD, u32::MAX),
             ]
             .into_iter()
@@ -1078,7 +1149,7 @@ mod tests {
         assert_eq!(
             listed,
             [
-                (WILD, "Wild", 3, &[1, 2, 3][..]),
+                (WILD, "Wild", 3, &[1, 2, 3, 4][..]),
                 (WILD_PLUS, "Wild++", 1, &[1][..]),
                 (SPROUTS, "Sprouts", 1, &[1][..]),
                 (PIXEL_CRITTERS, "Pixel critters", 1, &[1][..]),

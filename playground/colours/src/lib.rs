@@ -5,8 +5,9 @@
 //! memory, and reads results back out of that memory.
 //!
 //! Every genome is the 16,384 bytes wild and the six newer types share. A type
-//! is given by its index in `avatar::types()`, and is drawn at the newest
-//! version this build draws. A scheme is 0 for today's colours and 1 for the
+//! is given by its index in `avatar::types()`, and is drawn at the version
+//! `preview_version` names: the newest version that draws in the preview's
+//! scheme. A scheme is 0 for today's colours and 1 for the
 //! TOG preview scheme, named after the earlier project whose hand-curated
 //! palette table the classic creature still draws from: it takes each body
 //! colour from that table (see `avatar_svg::colour_scheme`); a
@@ -85,6 +86,18 @@ fn scheme_of(scheme: u32) -> Option<ColourScheme> {
     }
 }
 
+/// The version the page draws a type at: wild version 3, and version 1 of
+/// every other type. A newer version, such as wild version 4, takes its
+/// colour scheme from bit 0 of the genome's byte 16,002 and ignores the
+/// preview's scheme, so it would draw the same colours under both.
+fn preview_version(wire: &str) -> u32 {
+    if wire == WILD {
+        3
+    } else {
+        1
+    }
+}
+
 fn mood_of(mood: u32) -> Option<Mood> {
     Some(match mood {
         0 => Mood::Neutral,
@@ -127,7 +140,7 @@ pub unsafe extern "C" fn render(
     let Some(scheme) = scheme_of(scheme) else {
         return BAD_SCHEME;
     };
-    let version = *info.versions.last().expect("every type draws a version");
+    let version = preview_version(info.wire);
     // SAFETY: the caller passes a genome of GENOME_LEN bytes.
     let genome = unsafe { std::slice::from_raw_parts(genome, GENOME_LEN) };
     let options = ImageOptions {

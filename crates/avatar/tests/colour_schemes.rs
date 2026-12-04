@@ -12,11 +12,19 @@ use std::path::Path;
 
 use avatar::{
     identity_colour, identity_colour_with_scheme, render_image, render_image_with_scheme, types,
-    ColourScheme, DispatchError, ImageOptions, Mood, Rgb, CLASSIC,
+    ColourScheme, DispatchError, ImageOptions, Mood, Rgb, CLASSIC, WILD,
 };
+use avatar_svg::colour_scheme::with_scheme;
 
 /// A small size keeps the test quick; every primitive still reaches pixels.
 const SIZE_PX: u32 = 64;
+
+/// Whether a row takes its colour scheme from its own genome, from bit 0 of
+/// byte 16,002, and so ignores the preview's scheme. Every other row draws
+/// in the preview's scheme.
+fn picks_its_own_scheme(avatar_type: &str, version: u32) -> bool {
+    avatar_type == WILD && version == 4
+}
 
 /// The wild reference genomes, by file name.
 fn reference_genomes() -> Vec<(String, Vec<u8>)> {
@@ -89,11 +97,19 @@ fn today_draws_exactly_what_render_image_draws_and_tog_draws_something_else() {
                     ColourScheme::Tog,
                 )
                 .expect("a reference genome renders");
-                assert!(
-                    tog.pixels != shipped.pixels,
-                    "{name} {} v{version}: Tog draws today's colours",
-                    info.wire
-                );
+                if picks_its_own_scheme(info.wire, version) {
+                    assert!(
+                        tog == shipped,
+                        "{name} {} v{version}: the preview's scheme reached the row",
+                        info.wire
+                    );
+                } else {
+                    assert!(
+                        tog.pixels != shipped.pixels,
+                        "{name} {} v{version}: Tog draws today's colours",
+                        info.wire
+                    );
+                }
                 // The preview leaves nothing behind on the thread.
                 let after = render_image(
                     &genome,
@@ -125,7 +141,16 @@ fn identity_colour_follows_the_scheme() {
                 let tog =
                     identity_colour_with_scheme(&genome, info.wire, version, ColourScheme::Tog)
                         .expect("a reference genome has a colour");
-                tog_colours.insert((tog.r, tog.g, tog.b));
+                if picks_its_own_scheme(info.wire, version) {
+                    assert_eq!(
+                        Ok(tog),
+                        identity_colour(&genome, info.wire, version),
+                        "{name} {} v{version}",
+                        info.wire
+                    );
+                } else {
+                    tog_colours.insert((tog.r, tog.g, tog.b));
+                }
             }
         }
         // Like today's colour, the TOG colour belongs to the genome, not the
@@ -164,4 +189,53 @@ fn classic_and_refusals_are_unchanged() {
             actual: 1_024
         })
     );
+}
+
+/// The genome with bit 0 of byte 16,002, the bit that picks the colours
+/// wild version 4 draws in, set to `bit`.
+fn with_scheme_bit(genome: &[u8], bit: u8) -> Vec<u8> {
+    let mut genome = genome.to_vec();
+    genome[16_002] = (genome[16_002] & !1) | bit;
+    genome
+}
+
+/// Wild version 4's identity colour is version 3's in the preview scheme its
+/// genome picks, and the preview's own setting, the per-thread one or the
+/// one passed to `identity_colour_with_scheme`, never changes it.
+#[test]
+fn wild_version_4_identity_colour_is_version_3_in_the_scheme_its_genome_picks() {
+    let schemes = [ColourScheme::Today, ColourScheme::Tog];
+    for (name, genome) in reference_genomes() {
+        for (bit, picked) in [(0, ColourScheme::Today), (1, ColourScheme::Tog)] {
+            let genome = with_scheme_bit(&genome, bit);
+            let label = format!("{name} with bit 0 of byte 16,002 at {bit}");
+            let colour = identity_colour(&genome, WILD, 4).expect("wild version 4 is known");
+            assert_eq!(
+                identity_colour_with_scheme(&genome, WILD, 3, picked),
+                Ok(colour),
+                "{label}"
+            );
+            for setting in schemes {
+                assert_eq!(
+                    with_scheme(setting, || identity_colour(&genome, WILD, 4)),
+                    Ok(colour),
+                    "{label}, inside {setting:?}"
+                );
+                for asked in schemes {
+                    assert_eq!(
+                        identity_colour_with_scheme(&genome, WILD, 4, asked),
+                        Ok(colour),
+                        "{label}, asked for {asked:?}"
+                    );
+                    assert_eq!(
+                        with_scheme(setting, || {
+                            identity_colour_with_scheme(&genome, WILD, 4, asked)
+                        }),
+                        Ok(colour),
+                        "{label}, asked for {asked:?} inside {setting:?}"
+                    );
+                }
+            }
+        }
+    }
 }

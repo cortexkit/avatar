@@ -600,8 +600,8 @@ mod tests {
         let unicode_hex = "é".repeat(16_384);
         for (hex, type_name, version, error) in [
             (WILD_HEX, "creature.unknown", 1, "unknown avatar type"),
-            (WILD_HEX, "creature.wild", 4, "unsupported version"),
-            ("", "creature.wild", 4, "unsupported version"),
+            (WILD_HEX, "creature.wild", 5, "unsupported version"),
+            ("", "creature.wild", 5, "unsupported version"),
             (WILD_HEX, AVATAR_TYPE, 1, "unsupported version"),
             (WILD_HEX, AVATAR_TYPE, 2, "hex"),
             ("00", "creature.wild", 1, "expected 32768 hex characters"),
@@ -735,8 +735,8 @@ mod tests {
         for (type_name, _) in NEW_TYPES {
             for (hex, version, error) in [
                 (WILD_HEX, 0, "unsupported version"),
-                (WILD_HEX, 2, "unsupported version"),
-                ("", 2, "unsupported version"),
+                (WILD_HEX, 3, "unsupported version"),
+                ("", 3, "unsupported version"),
                 (classic_hex.as_str(), 1, "expected 32768 hex characters"),
                 (invalid_hex.as_str(), 1, "invalid hex"),
             ] {
