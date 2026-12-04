@@ -1,0 +1,399 @@
+//! The review sheets of the 3D Wild creatures, drawn with `--wild DIR`.
+//!
+//! Each sheet is a PNG with a TSV of the same name listing every cell's
+//! creature, mood, view, talking opening and blink. Creatures are the Wild
+//! corpus genomes (`corpus/<id>`) and probe genomes (`probe/<seed>`,
+//! `avatar_svg::wild::probe_genome`), all built at version 3. Every frame
+//! is posed at rest with the idle layer off.
+//!
+//! - `wild-random-a` and `wild-random-b`: probe genomes 0 to 7 and 8 to
+//!   15, one row each, at the solo view, the side and the back;
+//! - `wild-dark`: the six corpus creatures with the darkest bodies, as
+//!   above;
+//! - `wild-moods`: corpus creature [`MOODS_CREATURE`] in the seven moods;
+//! - `wild-faces-<creature>`: [`FACE_CREATURES`] in the seven moods, then
+//!   neutral blinking, at [`BIG`] px;
+//! - `wild-talking`: the first three probe creatures with a talking mouth,
+//!   with the mouth closed, half and fully open (2D talking steps 2 and 3),
+//!   at [`BIG`] px;
+//! - `wild-forehead`: [`FOREHEAD_CREATURES`] from the side and the
+//!   three-quarter view, at [`BIG`] px;
+//! - `wild-hide`: the first two probe creatures with a hide pattern, from
+//!   the front and the back;
+//! - `wild-exceptions-<n>`: every creature on a Wild test's exception
+//!   list ([`EXCEPTIONS`]), from the front, the three-quarter view and the
+//!   side, at [`BIG`] px, six to a sheet.
+
+use std::fs;
+use std::path::Path;
+
+use avatar_3d::model::{texture_slots, BuildOptions, Model, MoodSet};
+use avatar_3d::motion::{Actor, Pose};
+use avatar_3d::wild;
+use avatar_3d_wgpu::view::View;
+use avatar_3d_wgpu::{Background, GpuRobot, Item, Renderer, Scene};
+use avatar_small_robots::{mood_name, Mood, MOODS};
+use avatar_svg::wild::{probe_genome, Generation, Layout, GENOME_LEN};
+
+use crate::robots::BACKGROUND;
+use crate::sheet::Sheet;
+
+/// The edge of a frame on the sheets of all creatures.
+const SMALL: u32 = 288;
+/// The edge of a frame on the close sheets.
+const BIG: u32 = 512;
+
+/// The views: name, azimuth and elevation in degrees. The solo view is the
+/// stage's own for a Wild creature alone.
+const SOLO: (&str, f64, f64) = ("solo", 28.0, 12.0);
+const FRONT: (&str, f64, f64) = ("front", 0.0, 4.0);
+const SIDE: (&str, f64, f64) = ("side", 90.0, 8.0);
+const BACK: (&str, f64, f64) = ("back", 180.0, 12.0);
+
+/// The creature whose seven moods `wild-moods` shows.
+const MOODS_CREATURE: &str = "corpus/wild-port-0005";
+/// The creatures whose every face `wild-faces-*` shows.
+const FACE_CREATURES: [&str; 3] = ["probe/21", "probe/62", "corpus/wild-port-0009"];
+
+/// The creatures whose foreheads `wild-forehead` shows.
+const FOREHEAD_CREATURES: [&str; 2] = ["corpus/wild-port-0022", "probe/62"];
+
+/// Every creature on an exception list of the Wild tests in
+/// `crates/avatar-3d/tests/wild`: the silhouette, face ink and body
+/// smoothness lists.
+const EXCEPTIONS: [&str; 23] = [
+    "probe/18",
+    "corpus/wild-port-0009",
+    "corpus/wild-port-0002",
+    "probe/31",
+    "probe/32",
+    "probe/55",
+    "probe/59",
+    "probe/62",
+    "corpus/wild-port-0031",
+    "corpus/wild-port-0077",
+    "corpus/wild-port-0007",
+    "corpus/wild-port-0869",
+    "probe/1",
+    "probe/4",
+    "probe/5",
+    "probe/21",
+    "probe/25",
+    "probe/26",
+    "probe/27",
+    "probe/28",
+    "probe/30",
+    "probe/42",
+    "probe/52",
+];
+
+/// The corpus genomes of the rows at versions 1 to 3, each once, with
+/// their ids, as the Wild pins read them.
+fn corpus() -> Vec<(String, Box<[u8; GENOME_LEN]>)> {
+    let vectors = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors");
+    let text = fs::read_to_string(vectors.join("wild/corpus.tsv")).expect("read the Wild corpus");
+    let mut out: Vec<(String, Box<[u8; GENOME_LEN]>)> = Vec::new();
+    for line in text
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+    {
+        let mut columns = line.split('\t');
+        let id = columns.next().expect("a corpus row starts with its id");
+        let version: u32 = columns
+            .nth(1)
+            .and_then(|v| v.trim().parse().ok())
+            .expect("a corpus row's third column is its version");
+        if version > 3 || out.iter().any(|(seen, _)| seen == id) {
+            continue;
+        }
+        let hex =
+            fs::read_to_string(vectors.join(format!("wild/{id}.hex"))).expect("read a genome");
+        let hex = hex.trim();
+        let mut genome = Box::new([0_u8; GENOME_LEN]);
+        for (i, byte) in genome.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).expect("genome files are hex");
+        }
+        out.push((id.to_owned(), genome));
+    }
+    out
+}
+
+/// The genome a creature label names.
+fn genome(label: &str, corpus: &[(String, Box<[u8; GENOME_LEN]>)]) -> Box<[u8; GENOME_LEN]> {
+    if let Some(seed) = label.strip_prefix("probe/") {
+        return Box::new(probe_genome(seed.parse().expect("a probe seed")));
+    }
+    let id = label
+        .strip_prefix("corpus/")
+        .expect("a corpus or probe label");
+    corpus
+        .iter()
+        .find(|(i, _)| i == id)
+        .map(|(_, g)| g.clone())
+        .unwrap_or_else(|| panic!("no corpus genome {id}"))
+}
+
+/// A Wild creature built with every mood's faces and uploaded.
+struct Creature {
+    label: String,
+    genome: Box<[u8; GENOME_LEN]>,
+    model: Model,
+    gpu: GpuRobot,
+}
+
+impl Creature {
+    fn new(renderer: &Renderer, label: &str, corpus: &[(String, Box<[u8; GENOME_LEN]>)]) -> Self {
+        let genome = genome(label, corpus);
+        let options = BuildOptions::default().with_moods(MoodSet::ALL);
+        let model = wild::build_with(&genome, Generation::V3, options)
+            .unwrap_or_else(|e| panic!("build {label}: {e}"));
+        let gpu = renderer.upload(&model);
+        Self {
+            label: label.to_owned(),
+            genome,
+            model,
+            gpu,
+        }
+    }
+
+    /// The pose at rest in `mood`, eyes open or shut, mouth at `speech`.
+    fn pose(&self, mood: Mood, blink: bool, speech: f64) -> Pose {
+        let mut pose = Actor::new(&self.model, mood).without_idle().evaluate(0.0);
+        pose.face = mood;
+        pose.blink = if blink { 1.0 } else { 0.0 };
+        pose.speech = speech;
+        pose
+    }
+
+    /// Makes `mood`'s talking faces resident in the talking slots.
+    fn talk(&mut self, renderer: &Renderer, mood: Mood) {
+        let px = avatar_3d::model::TEXTURE_PX;
+        let faces = wild::talking_faces(&self.genome, Generation::V3, mood, px).expect("v3");
+        let base = self.model.textures.len();
+        let keep: Vec<usize> = (0..base)
+            .filter(|i| self.model.textures[*i].pixels.is_some())
+            .collect();
+        let fresh: Vec<(usize, Vec<u8>)> = faces.into_iter().map(|(i, p)| (base + i, p)).collect();
+        assert!(fresh
+            .iter()
+            .all(|(slot, _)| *slot < texture_slots(&self.model)));
+        renderer.restock(&mut self.gpu, px, &keep, fresh);
+    }
+
+    fn render(
+        &self,
+        renderer: &Renderer,
+        pose: &Pose,
+        view: (&str, f64, f64),
+        edge: u32,
+    ) -> avatar_3d_wgpu::Image {
+        let stage = View::from(&self.model.camera());
+        renderer
+            .render(&Scene {
+                view: stage.orbit(view.1, view.2),
+                width: edge,
+                height: edge,
+                background: Background::Opaque(BACKGROUND),
+                shadows: true,
+                items: &[Item {
+                    robot: &self.model,
+                    gpu: &self.gpu,
+                    pose,
+                    offset: [0.0; 3],
+                }],
+            })
+            .unwrap_or_else(|e| panic!("render {}: {e}", self.label))
+    }
+}
+
+/// One cell of a sheet.
+struct Cell<'a> {
+    creature: &'a Creature,
+    mood: Mood,
+    view: (&'static str, f64, f64),
+    blink: bool,
+    /// The talking opening: 0 closed, 1 half, 2 full.
+    opening: usize,
+}
+
+/// Draws `cells` in rows of `columns` at `edge` px, labelled by index.
+fn sheet(renderer: &Renderer, cells: &[Cell<'_>], columns: u32, edge: u32) -> (Sheet, String) {
+    let rows = (cells.len() as u32).div_ceil(columns);
+    let mut sheet = Sheet::grid(columns, rows, edge, edge);
+    let mut tsv = String::from("cell\tcreature\tmood\tview\topening\tblink\n");
+    for (i, c) in cells.iter().enumerate() {
+        let speech = avatar_3d::model::TALK_OPENINGS[c.opening];
+        let image = c.creature.render(
+            renderer,
+            &c.creature.pose(c.mood, c.blink, speech),
+            c.view,
+            edge,
+        );
+        let (column, row) = (i as u32 % columns, i as u32 / columns);
+        let (x, y) = Sheet::cell_origin(column, row, edge, edge);
+        sheet.blit(&image, x, y);
+        sheet.label(&format!("{i:02}"), i64::from(x) + 2, i64::from(y) + 2, 2);
+        tsv.push_str(&format!(
+            "{i:02}\t{}\t{}\t{}\t{}\t{}\n",
+            c.creature.label,
+            mood_name(c.mood),
+            c.view.0,
+            ["closed", "half", "full"][c.opening],
+            c.blink
+        ));
+    }
+    (sheet, tsv)
+}
+
+fn at_rest<'a>(creature: &'a Creature, view: (&'static str, f64, f64)) -> Cell<'a> {
+    Cell {
+        creature,
+        mood: Mood::Neutral,
+        view,
+        blink: false,
+        opening: 0,
+    }
+}
+
+/// How light a creature's body colour is: its sRGB channels weighted by
+/// the luminance weights, which ranks colours closely enough to pick the
+/// darkest.
+fn lightness(model: &Model) -> f64 {
+    let base = model.materials[model.parts[0].material].base;
+    0.2126 * f64::from(base.r) + 0.7152 * f64::from(base.g) + 0.0722 * f64::from(base.b)
+}
+
+/// The first `n` probe genomes from seed 0 whose version 3 layout `keep`
+/// accepts, as labels.
+fn first_probes(n: usize, keep: impl Fn(&Layout) -> bool) -> Vec<String> {
+    (0..)
+        .filter(|s| keep(&Layout::from_genome(&probe_genome(*s), Generation::V3).expect("v3")))
+        .take(n)
+        .map(|s| format!("probe/{s}"))
+        .collect()
+}
+
+/// Draws every Wild sheet into `dir`.
+pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    let renderer = Renderer::new().map_err(|e| e.to_string())?;
+    eprintln!(
+        "review_sheets: {} on {:?}",
+        renderer.adapter().name,
+        renderer.adapter().backend
+    );
+    let corpus = corpus();
+    let make = |label: &str| Creature::new(&renderer, label, &corpus);
+    let mut out: Vec<(String, (Sheet, String))> = Vec::new();
+    let three_views = |creatures: &[Creature], edge: u32, views: &[(&'static str, f64, f64)]| {
+        let cells: Vec<Cell> = creatures
+            .iter()
+            .flat_map(|c| views.iter().map(move |v| at_rest(c, *v)))
+            .collect();
+        sheet(&renderer, &cells, views.len() as u32, edge)
+    };
+    for (name, seeds) in [("wild-random-a", 0..8), ("wild-random-b", 8..16)] {
+        if wanted(name) {
+            let creatures: Vec<Creature> = seeds.map(|s| make(&format!("probe/{s}"))).collect();
+            out.push((
+                name.into(),
+                three_views(&creatures, SMALL, &[SOLO, SIDE, BACK]),
+            ));
+        }
+    }
+    if wanted("wild-dark") {
+        let mut all: Vec<Creature> = corpus
+            .iter()
+            .map(|(id, _)| make(&format!("corpus/{id}")))
+            .collect();
+        all.sort_by(|a, b| lightness(&a.model).total_cmp(&lightness(&b.model)));
+        all.truncate(6);
+        out.push((
+            "wild-dark".into(),
+            three_views(&all, SMALL, &[SOLO, SIDE, BACK]),
+        ));
+    }
+    if wanted("wild-moods") {
+        let c = make(MOODS_CREATURE);
+        let cells: Vec<Cell> = MOODS
+            .iter()
+            .map(|m| Cell {
+                mood: *m,
+                ..at_rest(&c, SOLO)
+            })
+            .collect();
+        out.push(("wild-moods".into(), sheet(&renderer, &cells, 7, SMALL)));
+    }
+    for label in FACE_CREATURES {
+        let name = format!("wild-faces-{}", label.replace('/', "-"));
+        if wanted("wild-faces") {
+            let c = make(label);
+            let mut cells: Vec<Cell> = MOODS
+                .iter()
+                .map(|m| Cell {
+                    mood: *m,
+                    ..at_rest(&c, SOLO)
+                })
+                .collect();
+            cells.push(Cell {
+                blink: true,
+                ..at_rest(&c, SOLO)
+            });
+            out.push((name, sheet(&renderer, &cells, 4, BIG)));
+        }
+    }
+    if wanted("wild-talking") {
+        let labels = first_probes(3, |l| l.talking_steps() > 0);
+        let mut creatures: Vec<Creature> = labels.iter().map(|l| make(l)).collect();
+        for c in &mut creatures {
+            c.talk(&renderer, Mood::Neutral);
+        }
+        let cells: Vec<Cell> = creatures
+            .iter()
+            .flat_map(|c| {
+                (0..3).map(move |opening| Cell {
+                    opening,
+                    ..at_rest(c, SOLO)
+                })
+            })
+            .collect();
+        out.push(("wild-talking".into(), sheet(&renderer, &cells, 3, BIG)));
+    }
+    if wanted("wild-forehead") {
+        let creatures: Vec<Creature> = FOREHEAD_CREATURES.iter().map(|l| make(l)).collect();
+        out.push((
+            "wild-forehead".into(),
+            three_views(&creatures, BIG, &[SIDE, SOLO]),
+        ));
+    }
+    if wanted("wild-hide") {
+        let labels = first_probes(2, |l| !l.hide().is_empty());
+        let creatures: Vec<Creature> = labels.iter().map(|l| make(l)).collect();
+        out.push((
+            "wild-hide".into(),
+            three_views(&creatures, SMALL, &[FRONT, BACK]),
+        ));
+    }
+    if wanted("wild-exceptions") {
+        for (n, chunk) in EXCEPTIONS.chunks(6).enumerate() {
+            let creatures: Vec<Creature> = chunk.iter().map(|l| make(l)).collect();
+            out.push((
+                format!("wild-exceptions-{}", n + 1),
+                three_views(&creatures, BIG, &[FRONT, SOLO, SIDE]),
+            ));
+        }
+    }
+    for (name, (sheet, tsv)) in &out {
+        let png = dir.join(format!("{name}.png"));
+        sheet.write_png(&png).map_err(|e| e.to_string())?;
+        let path = dir.join(format!("{name}.tsv"));
+        fs::write(&path, tsv).map_err(|e| format!("write {}: {e}", path.display()))?;
+        eprintln!(
+            "review_sheets: wrote {} ({}x{})",
+            png.display(),
+            sheet.width,
+            sheet.height
+        );
+    }
+    Ok(())
+}
