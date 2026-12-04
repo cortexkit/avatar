@@ -30,8 +30,32 @@ use std::{env, fs};
 use avatar_3d::model::BuildOptions;
 use avatar_3d::robot::build_with;
 
+/// What `--help` prints: the usage and every option, one per line.
+const HELP: &str = "\
+usage: robot_pins [--write | --check]
+
+With no option, prints the pins of the 3D small robots' rest meshes, poses and stage cameras.
+
+options:
+  --write     run the coverage search and write the pins to the files under vectors/robots-3d/
+  --check     exit non-zero unless the pins equal the committed files
+  -h, --help  print this help and exit
+";
+
 fn main() -> ExitCode {
-    let mode = env::args().nth(1).unwrap_or_default();
+    let args: Vec<String> = env::args().skip(1).collect();
+    // Help wins wherever it appears.
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print!("{HELP}");
+        return ExitCode::SUCCESS;
+    }
+    if let Some(extra) = args.get(1) {
+        eprintln!(
+            "robot_pins: unexpected argument {extra:?}; give at most one of --write or --check"
+        );
+        return ExitCode::FAILURE;
+    }
+    let mode = args.first().cloned().unwrap_or_default();
     let count = match mode.as_str() {
         "--write" => match cases::coverage_search(cases::COVERAGE_SEED, cases::COVERAGE_LIMIT) {
             Ok(count) => count,

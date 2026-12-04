@@ -66,8 +66,31 @@ fn times() {
     );
 }
 
+/// What `--help` prints: the usage and every option, one per line.
+const HELP: &str = "\
+usage: wild_pins [--write | --check | --times]
+
+With no option, prints the pins of the Wild creatures' 3D meshes, models and poses.
+
+options:
+  --write     also write the pins to vectors/wild-3d/meshes.tsv, models.tsv and poses.tsv
+  --check     exit non-zero unless the pins equal the committed files
+  --times     time each model's full build instead, as the median of five cold runs
+  -h, --help  print this help and exit
+";
+
 fn main() -> ExitCode {
-    let mode = env::args().nth(1).unwrap_or_default();
+    let args: Vec<String> = env::args().skip(1).collect();
+    // Help wins wherever it appears.
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print!("{HELP}");
+        return ExitCode::SUCCESS;
+    }
+    if let Some(extra) = args.get(1) {
+        eprintln!("wild_pins: unexpected argument {extra:?}; give at most one of --write, --check or --times");
+        return ExitCode::FAILURE;
+    }
+    let mode = args.first().cloned().unwrap_or_default();
     if !matches!(mode.as_str(), "" | "--write" | "--check" | "--times") {
         eprintln!("wild_pins: unknown argument {mode:?}; use --write, --check or --times");
         return ExitCode::FAILURE;

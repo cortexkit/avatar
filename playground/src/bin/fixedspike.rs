@@ -146,7 +146,29 @@ fn smin_fixed(a: i64, b: i64, k: i64) -> i64 {
     mul(b, ONE - h) + mul(a, h) - mul(mul(k, h), ONE - h)
 }
 
+/// What `--help` prints. This tool takes no other arguments.
+const USAGE: &str = "\
+usage: fixedspike [-h | --help]
+
+Checks whether the Wild pipeline's numeric operations could be made exact in
+every language: compares fixed-point square root, signed-distance fields,
+smooth-min welds and marching-squares contours with their floating-point
+versions on real Wild bodies, and prints the findings as a report. It takes no
+options; -h or --help prints this help and exits.
+";
+
 fn main() {
+    // Help wins wherever it appears; any other argument is refused by name,
+    // since this tool takes none.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print!("{USAGE}");
+        return;
+    }
+    if let Some(arg) = args.first() {
+        eprint!("fixedspike: unknown argument {arg:?}\n\n{USAGE}");
+        std::process::exit(2);
+    }
     println!("== fixed-point spike: wild pipeline portability ==\n");
 
     // 1. sqrt exactness against f64 over the value range the pipeline uses.

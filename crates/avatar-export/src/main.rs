@@ -26,6 +26,8 @@
 //!   avatar-export --mint-genomes <id,id,...|@file> [--type <type>] [--out <file>]
 //!     With @file, reads one agent ID per line, ignoring blank lines and # comments.
 //!     Writes a JSON genome manifest, to standard output if --out is absent.
+//!   avatar-export --help (or -h)
+//!     Prints every option and exits, wherever it appears on the command line.
 
 use avatar::{render_tree_for_bytes, serialize_tree, serialize_tree_json, Mood};
 use avatar_genome::{decode, derive_genome_bytes, Genome, SeatIdentity};
@@ -386,13 +388,50 @@ impl Options {
     }
 }
 
+/// Every form of the command, then every option on a line of its own.
+const USAGE: &str = "\
+usage: avatar-export (--genome <hex> | --genome-file <path|->) [--type <type>] [--version N] [--mood M] [--size N] [--out <file>]
+       avatar-export --mint-genomes <id,id,...|@file> [--type <type>] [--out <file>]
+       avatar-export --help
+
+options:
+  --genome <hex>          the stored genome to draw, as hex
+  --genome-file <path|->  read the stored genome's hex from a file, or from standard input for -
+  --type <type>           the avatar type (default creature.classic)
+  --version N             the type's generation version to draw (default: the version new avatars of the type are written at)
+  --mood M                neutral, working, happy, waiting, blocked, sad or sleepy (default neutral)
+  --size N                PNG width and height in pixels, 16 to 4096 (default 400; PNG only)
+  --out <file>            where to write; .png or no extension (PNG), .svg, or .json (render tree); default avatar.png; with --mint-genomes, the manifest, default standard output
+  --mint-genomes <ids>    mint genomes for agent ids, given as id,id,... or as @file with one id per line (# comments allowed), and write a JSON genome manifest
+  -h, --help              print this help and exit
+";
+
+/// The usage with the types this build renders, which come from the
+/// library's type catalogue and so cannot be part of a constant.
+fn usage() -> String {
+    format!("{USAGE}\ntypes: {}\n", type_names().join(", "))
+}
+
+/// Whether the command line asks for help. Help wins wherever it appears,
+/// even where a flag expects a value, so `--out -h` prints the usage rather
+/// than writing a file named `-h`.
+fn asks_for_help(args: &[std::ffi::OsString]) -> bool {
+    args.iter().any(|arg| arg == "--help" || arg == "-h")
+}
+
 fn input_error(message: &str) -> ! {
     eprintln!("{message}");
     std::process::exit(2);
 }
 
 fn main() {
-    let options = Options::parse(std::env::args_os().skip(1)).unwrap_or_else(|e| input_error(&e));
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    // Checked before parsing, so help reads no file and writes no output file.
+    if asks_for_help(&args) {
+        print!("{}", usage());
+        return;
+    }
+    let options = Options::parse(args.into_iter()).unwrap_or_else(|e| input_error(&e));
     if options.mint_genomes.is_some() {
         if options.genome.is_some() || options.genome_file.is_some() {
             input_error("--mint-genomes cannot be combined with --genome or --genome-file");
@@ -494,11 +533,8 @@ fn main() {
         return;
     }
 
-    let types = type_names();
-    input_error(&format!(
-        "usage: avatar-export (--genome <hex> | --genome-file <path|->) [--type <type>] [--version N] [--out f.png|f.svg|f.json]\n       options: --size N (default 400, PNG only), --mood neutral|working|happy|waiting|blocked|sad|sleepy\n       stored-genome defaults: creature.classic; the version new avatars of the type are written at\n       avatar-export --mint-genomes <id,id,...|@file> [--type <type>] [--out <file>]\n       types: {}",
-        types.join(", ")
-    ));
+    // No input mode was chosen: the usage is the error.
+    input_error(usage().trim_end());
 }
 
 #[cfg(test)]

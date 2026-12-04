@@ -283,7 +283,29 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
+/// What `--help` prints. This example takes no other arguments.
+const USAGE: &str = "\
+usage: plaza_layers [-h | --help]
+
+Replays the numbers example's mixed plaza of Wild creatures and robots on the
+GPU-free fake renderer and prints which texture layers stay resident, by
+creature type and by what each layer shows, at the measured run's busiest frame
+and at the end of the rest. It takes no options; -h or --help prints this help
+and exits.
+";
+
 fn main() -> ExitCode {
+    // Help wins wherever it appears; any other argument is refused by name,
+    // since this example takes none.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if let Some(arg) = args.first() {
+        eprint!("plaza_layers: unknown argument {arg:?}\n\n{USAGE}");
+        return ExitCode::from(2);
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

@@ -342,6 +342,81 @@ fn cli_rejects_retired_backfill_options() {
     }
 }
 
+/// Every option the tool takes; the help must name each one.
+const OPTIONS: [&str; 10] = [
+    "--genome",
+    "--genome-file",
+    "--type",
+    "--version",
+    "--mood",
+    "--size",
+    "--out",
+    "--mint-genomes",
+    "--help",
+    "-h",
+];
+
+#[test]
+fn help_lists_every_option_and_writes_nothing() {
+    let genome = GenomeFile::new(WILD_HEX.trim());
+    for args in [
+        vec!["--help"],
+        vec!["-h"],
+        // Help wins wherever it appears: after a complete export, after an
+        // unknown option, and where a flag expects its value.
+        vec![
+            "--genome-file",
+            genome.path.as_str(),
+            "--type",
+            "creature.wild",
+            "--out",
+            "wild.png",
+            "-h",
+        ],
+        vec!["--colour", "red", "--help"],
+        vec!["--mint-genomes", "agent_x", "--out", "-h"],
+        vec!["--mint-genomes", "agent_x", "--out", "--help"],
+    ] {
+        let dir = ExportDir::new();
+        let output = dir.run(&args);
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let words: Vec<&str> = stdout
+            .split_whitespace()
+            .map(|word| word.trim_matches(|c| matches!(c, '(' | ')' | '[' | ']' | ',')))
+            .collect();
+        for option in OPTIONS {
+            assert!(words.contains(&option), "{args:?}: help omits {option}");
+        }
+        assert!(stdout.contains("creature.wild"), "help lists the types");
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0, "{args:?}");
+    }
+}
+
+#[test]
+fn an_unknown_option_is_named_and_writes_nothing() {
+    let genome = GenomeFile::new(WILD_HEX.trim());
+    let dir = ExportDir::new();
+    let output = dir.run(&[
+        "--genome-file",
+        &genome.path,
+        "--type",
+        "creature.wild",
+        "--colour",
+        "red",
+        "--out",
+        "wild.png",
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("unknown option \"--colour\""),
+        "{output:?}"
+    );
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+}
+
 /// The six types that draw the wild genome in other styles, with the
 /// directory under `vectors/` that holds each one's golden trees.
 const NEW_TYPES: [(&str, &str); 6] = [

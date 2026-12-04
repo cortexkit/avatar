@@ -76,6 +76,23 @@ use sheet::Sheet;
 const RANDOM_SEEDS: [u64; 2] = [501, 509];
 /// The edge of a single-robot frame.
 const FRAME: u32 = 288;
+/// How to run it.
+const USAGE: &str = "\
+usage: review_sheets --out DIR [--only random,random-509,moods,reactions,views,plaza]
+       review_sheets --numbers
+       review_sheets --film DIR [--only stage,variety,plaza]
+       review_sheets --desk DIR [--only side,three-quarter,film]
+       review_sheets --wild DIR [--only wild-random-a,...]";
+/// What `--help` prints after the usage: every option, one per line.
+const OPTIONS: &str = "\
+options:
+  --out DIR     draw the small robots' review sheets into DIR
+  --numbers     draw no sheet; print the first numbers of the stage and the plaza
+  --film DIR    draw no sheet; film the robots moving into DIR as MP4 videos, encoded with the ffmpeg found on PATH
+  --desk DIR    draw the robots typing at workstations into DIR: two sheets and a film
+  --wild DIR    draw the 3D Wild creatures' sheets into DIR
+  --only NAMES  draw only the named sheets or films, separated by commas
+  -h, --help    print this help and exit";
 
 /// A robot built and uploaded.
 struct Built {
@@ -356,6 +373,14 @@ fn main() -> ExitCode {
     let mut wild_dir: Option<PathBuf> = None;
     let mut only: Option<Vec<String>> = None;
     let mut numbers = false;
+    // Help wins wherever it appears, even where a flag expects its value.
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--help" || arg == "-h")
+    {
+        println!("{USAGE}\n\n{OPTIONS}");
+        return ExitCode::SUCCESS;
+    }
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -414,9 +439,7 @@ fn main() -> ExitCode {
         };
     }
     let Some(out) = out else {
-        eprintln!(
-            "usage: review_sheets --out DIR [--only random,random-509,moods,reactions,views,plaza]\n       review_sheets --numbers\n       review_sheets --film DIR [--only stage,variety,plaza]\n       review_sheets --desk DIR [--only side,three-quarter,film]\n       review_sheets --wild DIR [--only wild-random-a,...]"
-        );
+        eprintln!("{USAGE}");
         return ExitCode::FAILURE;
     };
     if let Err(e) = fs::create_dir_all(&out) {

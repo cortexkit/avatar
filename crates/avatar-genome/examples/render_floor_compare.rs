@@ -6,7 +6,28 @@ use avatar_genome::{decode, derive_genome, Genome, SeatIdentity};
 use avatar_phenotype::Q32;
 use avatar_svg::{render_svg, Mood, RenderParams};
 
+/// What `--help` prints. This example takes no other arguments.
+const USAGE: &str = "\
+usage: render_floor_compare [-h | --help]
+
+Draws the two sample seats whose genomes give a 2-point body, as they are and
+with the point count raised to 4, and writes the four SVGs into
+/tmp/ava-samples/ to compare the point-count floor. It takes no options; -h or
+--help prints this help and exits.
+";
+
 fn main() {
+    // Help wins wherever it appears; any other argument is refused by name,
+    // since this example takes none.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print!("{USAGE}");
+        return;
+    }
+    if let Some(arg) = args.first() {
+        eprint!("render_floor_compare: unknown argument {arg:?}\n\n{USAGE}");
+        std::process::exit(2);
+    }
     for seat in ["basil", "fern"] {
         let genome = derive_genome(&SeatIdentity::Registered {
             project_id: format!("pj-sample-{seat}"),

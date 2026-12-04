@@ -41,6 +41,20 @@ use avatar_svg::wild::mood;
 const USAGE: &str = "usage: random_sheet --type TYPE [--version N] [--seed N] [--count N] \
                      [--columns N] [--cell PX] [--mood MOOD | --moods] \
                      [--genome-out DIR] --out PNG";
+/// What `--help` prints after the usage: every option, one per line.
+const OPTIONS: &str = "\
+options:
+  --type TYPE       the avatar type to draw (required)
+  --version N       the type's generation version (default 1)
+  --seed N          the sheet's seed (default 1)
+  --count N         how many genomes to draw (default 16)
+  --columns N       cells per row (default 4)
+  --cell PX         each cell's edge in pixels (default 256)
+  --mood MOOD       the mood every cell is drawn in (default neutral)
+  --moods           draw 4 genomes in each of the 7 moods instead, ignoring --count, --columns and --mood
+  --genome-out DIR  also write each cell's whole genome to DIR/<cell>.hex
+  --out PNG         where to write the sheet; a .tsv of the same name lists the cells (required)
+  -h, --help        print this help and exit";
 /// How many genomes `--moods` draws, each in every mood.
 const MOOD_GENOMES: u64 = 4;
 const SEPARATOR_GREY: u8 = 0xd0;
@@ -173,29 +187,42 @@ fn parse_args() -> Args {
         out: PathBuf::new(),
     };
     let mut words = std::env::args().skip(1);
+    // Help wins wherever it appears, even where a flag expects its value.
+    if std::env::args()
+        .skip(1)
+        .any(|word| word == "--help" || word == "-h")
+    {
+        println!("{USAGE}\n\n{OPTIONS}");
+        process::exit(0);
+    }
     while let Some(flag) = words.next() {
         if flag == "--moods" {
             args.moods = true;
             continue;
         }
-        let value = words
-            .next()
-            .unwrap_or_else(|| fail(&format!("{flag} needs a value\n{USAGE}")));
+        // Read only once the flag is known, so an unknown flag at the end is
+        // named as unknown rather than as missing its value.
+        let mut value = || {
+            words
+                .next()
+                .unwrap_or_else(|| fail(&format!("{flag} needs a value\n{USAGE}")))
+        };
         match flag.as_str() {
-            "--type" => args.avatar_type = value,
-            "--version" => args.version = number(&flag, &value),
-            "--seed" => args.seed = number(&flag, &value),
-            "--count" => args.count = number(&flag, &value),
-            "--columns" => args.columns = number(&flag, &value),
-            "--cell" => args.cell = number(&flag, &value),
+            "--type" => args.avatar_type = value(),
+            "--version" => args.version = number(&flag, &value()),
+            "--seed" => args.seed = number(&flag, &value()),
+            "--count" => args.count = number(&flag, &value()),
+            "--columns" => args.columns = number(&flag, &value()),
+            "--cell" => args.cell = number(&flag, &value()),
             "--mood" => {
+                let value = value();
                 args.mood = mood::ALL
                     .into_iter()
                     .find(|&mood| mood::name(mood) == value)
                     .unwrap_or_else(|| fail(&format!("unknown mood {value:?}")));
             }
-            "--genome-out" => args.genome_out = Some(PathBuf::from(value)),
-            "--out" => args.out = PathBuf::from(value),
+            "--genome-out" => args.genome_out = Some(PathBuf::from(value())),
+            "--out" => args.out = PathBuf::from(value()),
             _ => fail(&format!("unknown argument {flag:?}\n{USAGE}")),
         }
     }

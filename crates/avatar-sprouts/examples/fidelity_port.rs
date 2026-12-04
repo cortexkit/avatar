@@ -24,6 +24,16 @@ fn fail(message: &str) -> ! {
     process::exit(2);
 }
 
+/// What `--help` prints: the usage and every option, one per line.
+const HELP: &str = "\
+usage: fidelity_port --manifest FILE --out DIR
+
+options:
+  --manifest FILE  the fidelity case manifest
+  --out DIR        where to write each case's .svg and .choices.json
+  -h, --help       print this help and exit
+";
+
 fn mood(name: &str) -> Mood {
     match name {
         "neutral" => Mood::Neutral,
@@ -105,13 +115,24 @@ fn main() {
     let mut manifest = None;
     let mut out = None;
     let mut args = env::args().skip(1);
+    // Help wins wherever it appears, even where a flag expects its value.
+    if env::args()
+        .skip(1)
+        .any(|arg| arg == "--help" || arg == "-h")
+    {
+        print!("{HELP}");
+        return;
+    }
     while let Some(flag) = args.next() {
-        let value = args
-            .next()
-            .unwrap_or_else(|| fail(&format!("{flag} needs a value")));
+        // Read only once the flag is known, so an unknown flag at the end is
+        // named as unknown rather than as missing its value.
+        let mut value = || {
+            args.next()
+                .unwrap_or_else(|| fail(&format!("{flag} needs a value")))
+        };
         match flag.as_str() {
-            "--manifest" => manifest = Some(PathBuf::from(value)),
-            "--out" => out = Some(PathBuf::from(value)),
+            "--manifest" => manifest = Some(PathBuf::from(value())),
+            "--out" => out = Some(PathBuf::from(value())),
             other => fail(&format!("unknown argument {other:?}")),
         }
     }

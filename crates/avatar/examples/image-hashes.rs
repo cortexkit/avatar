@@ -33,13 +33,27 @@ use std::{
 use avatar::{render_image, Alpha, GroundShadow, ImageOptions, Mood};
 
 const USAGE: &str = "usage: image-hashes [--dump DIR]";
+/// What `--help` prints after the usage line: every option, one per line.
+const OPTIONS: &str = "\
+options:
+  --dump DIR  also write each image to DIR/<file> as an RGBA PNG
+  -h, --help  print this help and exit";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Help wins wherever it appears, even where --dump expects its directory.
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("{USAGE}\n\n{OPTIONS}");
+        return;
+    }
     let dump = match args.as_slice() {
         [] => None,
         [flag, directory] if flag == "--dump" => Some(PathBuf::from(directory)),
-        _ => fail(USAGE),
+        [flag] if flag == "--dump" => fail(&format!("--dump needs a directory\n{USAGE}")),
+        [flag, _, extra, ..] if flag == "--dump" => {
+            fail(&format!("unexpected argument {extra:?}\n{USAGE}"))
+        }
+        [unknown, ..] => fail(&format!("unknown argument {unknown:?}\n{USAGE}")),
     };
     if let Some(directory) = &dump {
         fs::create_dir_all(directory)

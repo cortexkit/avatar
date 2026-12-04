@@ -372,7 +372,29 @@ fn run() -> Result<bool, String> {
     Ok(median_pass && largest_pass && triangles_pass)
 }
 
+/// What `--help` prints. This example takes no other arguments.
+const USAGE: &str = "\
+usage: wild_budget [-h | --help]
+
+Times the stage's build of every Wild corpus genome and of probe genomes 0 to
+63, in the plaza and shown alone, on the GPU-free fake renderer, and counts
+their triangles. It exits 1 when the plaza build's median time is over 25 ms,
+its largest over 100 ms, or a creature has more than 12,000 triangles. Build it
+with --release. It takes no options; -h or --help prints this help and exits.
+";
+
 fn main() -> ExitCode {
+    // Help wins wherever it appears; any other argument is refused by name,
+    // since this example takes none.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if let Some(arg) = args.first() {
+        eprint!("wild_budget: unknown argument {arg:?}\n\n{USAGE}");
+        return ExitCode::from(2);
+    }
     match run() {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),

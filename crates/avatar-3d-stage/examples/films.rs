@@ -49,6 +49,14 @@ mod cast;
 
 /// How to run it.
 const USAGE: &str = "usage: films DIR [--probe N]";
+/// What `--help` prints after the usage: every argument and option, one per
+/// line.
+const OPTIONS: &str = "\
+arguments:
+  DIR         where to write the two films and their reaction timings
+options:
+  --probe N   the probe genome of the Wild creature filmed alone (default 1)
+  -h, --help  print this help and exit";
 
 /// Frames a second, of the video and of stage time.
 const FPS: u32 = 30;
@@ -275,7 +283,12 @@ fn record(film: &Film, out: &Path) -> Result<(), String> {
 
 /// The output folder and the probe genome to film alone.
 fn parse(mut args: impl Iterator<Item = String>) -> Result<(PathBuf, u64), String> {
-    let out = PathBuf::from(args.next().ok_or("no output folder")?);
+    let out = args.next().ok_or("no output folder")?;
+    // An option where the folder belongs is refused, not made a folder.
+    if out.starts_with('-') {
+        return Err(format!("unknown argument {out}"));
+    }
+    let out = PathBuf::from(out);
     let mut probe = SOLO_PROBE;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -290,6 +303,14 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<(PathBuf, u64), Strin
 }
 
 fn main() -> ExitCode {
+    // Help wins wherever it appears, even where a flag expects its value.
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--help" || arg == "-h")
+    {
+        println!("{USAGE}\n\n{OPTIONS}");
+        return ExitCode::SUCCESS;
+    }
     let (out, probe) = match parse(std::env::args().skip(1)) {
         Ok(args) => args,
         Err(e) => {
