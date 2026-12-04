@@ -85,7 +85,8 @@ const README: &str = "# Background colours
 as `avatar::identity_colour` returns it. The background is a light tint whose
 hue follows the identity colour, turned as genome bytes 16,000 and 16,001
 pick; `avatar_svg::wild::palette::background` documents the rule. The C
-boundary's `avatar_background_colour` and `avatar_identity_colour` return
+boundary's `avatar_background_colour` and `avatar_identity_colour`, and
+AvatarKit's `backgroundColourViaCore` and `identityColourViaCore`, return
 the same colours, and an app checks its bindings against every row.
 
 Each row has these keys:
