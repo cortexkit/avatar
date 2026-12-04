@@ -1,9 +1,13 @@
 //! The committed golden corpus in `vectors/sprouts/`.
 //!
-//! The corpus is the eighteen trees `vectors/sprouts/corpus.tsv` names: each
-//! genome is read from the committed `vectors/wild/<id>.hex` and drawn at
-//! version 1 in the listed moods. `manifest.json`, `tree/<id>__<mood>.json`
-//! and `tree-svg/<id>__<mood>.svg` are written by the ignored `mint` test:
+//! The corpus is the 42 trees `vectors/sprouts/corpus.tsv` names: each genome
+//! is read from the committed `vectors/wild/<id>.hex` and drawn at its row's
+//! version in the listed moods. Version 1 draws twelve genomes in neutral and
+//! one of them in six more moods; version 2 draws, in neutral, each of those
+//! twelve genomes followed by its derived genome `<id>-flip`. Version 1 trees
+//! are named `<id>__<mood>`, and later versions add the version, as in
+//! `<id>__v2__<mood>`. `manifest.json`, `tree/<name>.json` and
+//! `tree-svg/<name>.svg` are written by the ignored `mint` test:
 //!
 //! ```sh
 //! UPDATE_GOLDEN=1 cargo test -p cortexkit-avatar-sprouts --test golden mint -- --ignored --nocapture
@@ -19,7 +23,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use avatar_sprouts::{render_tree, GENOME_LEN, TYPE};
+use avatar_sprouts::{render_tree, render_tree_v2, GENOME_LEN, TYPE};
 use avatar_svg::{serialize_tree, serialize_tree_json, Effect, Mood, Primitive, Role};
 
 const CORPUS: &str = include_str!("../../../vectors/sprouts/corpus.tsv");
@@ -117,12 +121,153 @@ const TREE_PINS: &[(&str, usize, &str)] = &[
         168089,
         "7fa49a88b0d95ef7ce5a1c97d14d5b140083cdf6eb15525d031a1897452756d7",
     ),
+    (
+        "wild-port-0005__v2__neutral.json",
+        86429,
+        "e168d036ecd9e8def4066e3df4ba6e468646bf14036737d34b3677a4baa07d78",
+    ),
+    (
+        "wild-port-0005-flip__v2__neutral.json",
+        86412,
+        "c03a61d6a1583b429c406f63e10678685a0dcb7cf6efbd5b5f33717a8b9bea27",
+    ),
+    (
+        "wild-port-0031__v2__neutral.json",
+        136362,
+        "d8ec058ce63b99377dbaf982bd0e275b6654c03520a6c8721055fae4dc80f1cc",
+    ),
+    (
+        "wild-port-0031-flip__v2__neutral.json",
+        136376,
+        "5dca290b7e7d635693c7ea59230b5023becfdf76cac4b1f0cecceb00c30bcbc5",
+    ),
+    (
+        "wild-port-0009__v2__neutral.json",
+        76346,
+        "fe600de8594c7818d49dbe623b20394943add18fb4a294d0cbd200d16a9293b8",
+    ),
+    (
+        "wild-port-0009-flip__v2__neutral.json",
+        76340,
+        "0853a5e424e2df75a6fb6cab35e68f3fb44d748db91ea89ddde179a371aaf465",
+    ),
+    (
+        "wild-port-0022__v2__neutral.json",
+        172827,
+        "11dfcd3259a0e86cfd915bc304931301e1164c172adc9832e2c58e8f806ed2f2",
+    ),
+    (
+        "wild-port-0022-flip__v2__neutral.json",
+        172756,
+        "d9843b0d10841639ae35b91b9be2932d50297019543b49faa0534177d8d179f9",
+    ),
+    (
+        "wild-port-0077__v2__neutral.json",
+        79977,
+        "2b56a267ce5a82ed7430c470566f46a57ed58d444ef02e6d8912638230d20d88",
+    ),
+    (
+        "wild-port-0077-flip__v2__neutral.json",
+        79151,
+        "4c21a54f8f9755f2fbb41c6e8cdb83c8d8711ec8a422131af2869f6192d50074",
+    ),
+    (
+        "wild-port-0043__v2__neutral.json",
+        40443,
+        "613ddfa762082101d925b9a5505eabc3b8c4c45b62a2743d4c52ffdde374abdd",
+    ),
+    (
+        "wild-port-0043-flip__v2__neutral.json",
+        40448,
+        "c3eb0b75a299f7e8fc2c3c94f66e8adb2fac4efca5f0f3f88b7a62e1850aed43",
+    ),
+    (
+        "wild-port-0016__v2__neutral.json",
+        91199,
+        "4dff38fe847cd07468cf90051d0c08a2a49263c02582b6aed4311bd37cb3dfa1",
+    ),
+    (
+        "wild-port-0016-flip__v2__neutral.json",
+        91222,
+        "e79f992f146d35878e83975b9754d333dbb4dbb70eafb6ead3c3f93ae9ebd0b7",
+    ),
+    (
+        "wild-port-0021__v2__neutral.json",
+        31416,
+        "1bfb143ed888848b41a93fdce6ff103a749545245266e5d32938dcc9596dd360",
+    ),
+    (
+        "wild-port-0021-flip__v2__neutral.json",
+        31414,
+        "61ba8f311654c42aae37dc1fc9b3cead63adb247009a0b70b245306609b682bf",
+    ),
+    (
+        "wild-port-0000__v2__neutral.json",
+        91709,
+        "6bb83849f4425daa68db22143ea2a0a0d98cfea20d10c90ca5a6627604e4aea3",
+    ),
+    (
+        "wild-port-0000-flip__v2__neutral.json",
+        92481,
+        "5dc8115d315505e134078bfbc5278d9f2a9ba25ce492da13d2f5b65cab63dd2f",
+    ),
+    (
+        "wild-port-0001__v2__neutral.json",
+        99099,
+        "3ad348d8dbebe23c62b234cc8f3f4454726c7e1e3a1304a75767f5ecb1a47ed4",
+    ),
+    (
+        "wild-port-0001-flip__v2__neutral.json",
+        99115,
+        "4366de96e889f78d990bcc486171268523d04ed044c9d57797028c67663ebadb",
+    ),
+    (
+        "wild-port-0002__v2__neutral.json",
+        80821,
+        "ac91707934823fd80ad73dd9f2321e711344c51533c2198f8e511b45bf8286bc",
+    ),
+    (
+        "wild-port-0002-flip__v2__neutral.json",
+        80861,
+        "d9c7e4732b2a7c034ceb9d9ccf74689ba9da4b4576a6574b0197b7bec3894537",
+    ),
+    (
+        "wild-port-0007__v2__neutral.json",
+        168089,
+        "7fa49a88b0d95ef7ce5a1c97d14d5b140083cdf6eb15525d031a1897452756d7",
+    ),
+    (
+        "wild-port-0007-flip__v2__neutral.json",
+        168033,
+        "c026cedea196d5a4ac980f12231fe8b075e682893bfc7215cdd5b42d2a48567a",
+    ),
 ];
 
 struct Row {
     project_id: String,
     moods: Vec<String>,
     version: u32,
+}
+
+impl Row {
+    /// Version 1 trees keep the names they shipped with. Later versions add
+    /// a version infix, as wild's trees do, so one genome's trees from two
+    /// versions can sit side by side.
+    fn tree_name(&self, mood: &str) -> String {
+        match self.version {
+            1 => format!("{}__{mood}", self.project_id),
+            version => format!("{}__v{version}__{mood}", self.project_id),
+        }
+    }
+
+    /// The tree this row's version draws for `genome` in `mood`.
+    fn render(&self, genome: &[u8; GENOME_LEN], mood: Mood) -> avatar_svg::RenderTree {
+        match self.version {
+            1 => render_tree(genome, mood),
+            2 => render_tree_v2(genome, mood),
+            version => panic!("creature.sprouts has no version {version}"),
+        }
+    }
 }
 
 fn rows() -> Vec<Row> {
@@ -182,13 +327,9 @@ fn mood(name: &str) -> Mood {
 fn trees() -> Vec<(String, avatar_svg::RenderTree)> {
     let mut out = Vec::new();
     for row in rows() {
-        assert_eq!(row.version, 1, "creature.sprouts has only version 1");
         let bytes = genome(&row.project_id);
         for name in &row.moods {
-            out.push((
-                format!("{}__{name}", row.project_id),
-                render_tree(&bytes, mood(name)),
-            ));
+            out.push((row.tree_name(name), row.render(&bytes, mood(name))));
         }
     }
     out
@@ -272,7 +413,12 @@ fn corpus_matches_committed_files() {
     assert_same(&root.join("manifest.json"), &manifest_bytes(sha));
 
     let trees = trees();
-    assert_eq!(trees.len(), 18, "the corpus is eighteen trees");
+    assert_eq!(
+        trees.len(),
+        42,
+        "at version 1, twelve genomes in neutral plus six more moods of one; at version 2, \
+         the twelve genomes and the genome derived from each, in neutral"
+    );
     let names: BTreeSet<String> = trees.iter().map(|(name, _)| name.clone()).collect();
     let pinned: BTreeSet<String> = TREE_PINS
         .iter()
@@ -318,6 +464,69 @@ fn corpus_matches_committed_files() {
         svg_names,
         "vectors/sprouts/tree-svg entries"
     );
+}
+
+/// The byte whose bit 0 picks the colours version 2 draws in.
+const SCHEME_BIT_BYTE: usize = 16_002;
+
+/// The version 2 rows draw, in neutral, each reference genome (a version 1
+/// row of `vectors/wild/corpus.tsv`) followed by its derived genome
+/// `<id>-flip`, which differs from it only in bit 0 of byte 16,002. The
+/// version 1 rows draw the reference genomes only.
+#[test]
+fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
+    let path = vectors_root().join("wild").join("corpus.tsv");
+    let wild = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let references: Vec<String> = wild
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.is_empty())
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let [project_id, _moods, version] = fields[..] else {
+                panic!("wild corpus row is not project_id, moods and version: {line:?}")
+            };
+            (version == "1").then(|| project_id.to_owned())
+        })
+        .collect();
+    assert_eq!(references.len(), 12, "twelve reference genomes");
+
+    let rows = rows();
+    let version_1: Vec<&str> = rows
+        .iter()
+        .filter(|row| row.version == 1)
+        .map(|row| row.project_id.as_str())
+        .collect();
+    assert_eq!(version_1, references);
+    let version_2: Vec<&Row> = rows.iter().filter(|row| row.version == 2).collect();
+    let expected: Vec<String> = references
+        .iter()
+        .flat_map(|id| [id.clone(), format!("{id}-flip")])
+        .collect();
+    assert_eq!(
+        version_2
+            .iter()
+            .map(|row| row.project_id.clone())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    for row in &version_2 {
+        assert_eq!(row.moods, ["neutral"], "{}", row.project_id);
+    }
+    assert_eq!(rows.len(), 36, "12 rows at version 1 and 24 at version 2");
+
+    for id in &references {
+        let reference = genome(id);
+        let derived = genome(&format!("{id}-flip"));
+        let differing: Vec<usize> = (0..GENOME_LEN)
+            .filter(|&i| reference[i] != derived[i])
+            .collect();
+        assert_eq!(differing, [SCHEME_BIT_BYTE], "{id}-flip");
+        assert_eq!(
+            reference[SCHEME_BIT_BYTE] ^ derived[SCHEME_BIT_BYTE],
+            1,
+            "{id}-flip"
+        );
+    }
 }
 
 #[test]

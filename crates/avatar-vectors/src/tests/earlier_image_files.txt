@@ -1,6 +1,7 @@
-# The golden images vectors/image/manifest.json listed before wild-plus
+# The golden images vectors/image/manifest.json listed before sprouts
 # version 2's images were added, in manifest order, one file name per line:
-# the 139 images it listed before wild version 4's, then wild version 4's 12.
+# the 139 images it listed before wild version 4's, then wild version 4's 12,
+# then wild-plus version 2's 12.
 # Each name spells out its manifest key: the type's stem, the genome, v and
 # the version, the mood, the size in px, the ground shadow option and the
 # alpha option. A later version adds images; it never removes or renames one
@@ -156,3 +157,15 @@ wild__wild-port-0000-flip__v4__neutral__256px__keep__premultiplied.png
 wild__wild-port-0001__v4__neutral__256px__keep__premultiplied.png
 wild__wild-port-0002__v4__neutral__256px__keep__premultiplied.png
 wild__wild-port-0007-flip__v4__neutral__256px__keep__premultiplied.png
+wild-plus__wild-port-0005-flip__v2__neutral__256px__keep__premultiplied.png
+wild-plus__wild-port-0031__v2__neutral__256px__keep__premultiplied.png
+wild-plus__wild-port-0009-flip__v2__neutral__256px__keep__premultiplied.png
+wild-plus__wild-port-0022-flip__v2__neutral__256px__keep__premultiplied.png
+wild-plus__wild-port-0077-flip__v2__neutral__256px__keep__premultiplied.png
+wild-plus__wild-port-0043-flip__v2__neutral__256px__keep__premultiplied.png
+wild-plus__wild-port-0016__v2__neutral__256px__keep__premultiplied.png
+wild-plus__wild-port-0021__v2__neutral__256px__keep__premultiplied.png
+wild-plus__wild-port-0000-flip__v2__neutral__256px__keep__premultiplied.png
+wild-plus__wild-port-0001__v2__neutral__256px__keep__premultiplied.png
+wild-plus__wild-port-0002__v2__neutral__256px__keep__premultiplied.png
+wild-plus__wild-port-0007-flip__v2__neutral__256px__keep__premultiplied.png

@@ -64,8 +64,9 @@ class CrossPlatformComparisonTests(unittest.TestCase):
     def test_every_type_has_its_own_corpus(self):
         self.assertEqual(list(self.trees), [compare.WILD, *compare.STEMS])
         self.assertEqual(len(self.names), 57)
-        # Wild-plus pins 24 version 2 trees beside its 18 at version 1.
-        expected = {stem: 18 for stem in compare.STEMS} | {"wild-plus": 42}
+        # Wild-plus and sprouts each pin 24 version 2 trees beside their 18
+        # at version 1.
+        expected = {stem: 18 for stem in compare.STEMS} | {"wild-plus": 42, "sprouts": 42}
         for stem in compare.STEMS:
             self.assertEqual(len(self.trees[stem]), expected[stem], stem)
             self.assertIn(SHARED_NAME, self.trees[stem], stem)
@@ -178,7 +179,7 @@ class CrossPlatformComparisonTests(unittest.TestCase):
                     (mint / "sprouts" / SHARED_NAME).write_bytes(replacement)
                 passed, output = self.run_platforms(*mints)
                 self.assertFalse(passed, output)
-                self.assertIn(f"{failing}: expected=18 actual=18 identical=17 differing=1",
+                self.assertIn(f"{failing}: expected=42 actual=42 identical=41 differing=1",
                               output)
                 self.assertIn(f"FAIL {failing}\n", output)
                 # Every other type, the same file name included, still passes.
