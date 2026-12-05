@@ -41,11 +41,11 @@ use avatar_small_robots::{Mood, GENOME_LEN, MOODS};
 use crate::{genome, place_plaza, BACKGROUND, FRAME, PLAZA_ROBOTS, PLAZA_SEED, PLAZA_SIZE, STATED};
 
 /// Seconds of animation a frame advances.
-const STEP: f64 = 1.0 / 30.0;
+pub(crate) const STEP: f64 = 1.0 / 30.0;
 /// The stage's warmup and measured frames.
 const STAGE_FRAMES: (usize, usize) = (60, 600);
 /// The plaza's warmup and measured frames.
-const PLAZA_FRAMES: (usize, usize) = (30, 300);
+pub(crate) const PLAZA_FRAMES: (usize, usize) = (30, 300);
 /// How many times the stage robot is built, and uploaded, for its times.
 const STAGE_RUNS: usize = 15;
 /// Genomes of the plaza's seed counted, built without textures, for how
@@ -57,7 +57,7 @@ const MB: f64 = 1e6;
 const MOOD_SETS: u64 = MOODS.len() as u64;
 
 /// The median and the 95th percentile (nearest rank) of samples.
-fn median_p95(samples: &[f64]) -> (f64, f64) {
+pub(crate) fn median_p95(samples: &[f64]) -> (f64, f64) {
     assert!(!samples.is_empty(), "a statistic needs samples");
     let mut s = samples.to_vec();
     s.sort_by(f64::total_cmp);
@@ -72,7 +72,7 @@ fn median_p95(samples: &[f64]) -> (f64, f64) {
 }
 
 /// Seconds as milliseconds.
-fn ms(seconds: f64) -> String {
+pub(crate) fn ms(seconds: f64) -> String {
     format!("{:.3} ms", seconds * 1e3)
 }
 
@@ -183,7 +183,7 @@ fn stage_actor(robot: &Model, until: f64) -> Actor<'_> {
 /// neutral throughout: a reaction every 4 s from `0.5 + 0.12 i` s, robot
 /// `i` starting at the `i`-th of `REACTIONS`, so the robots move out of
 /// step.
-fn plaza_actor(robot: &Model, i: usize, until: f64) -> Actor<'_> {
+pub(crate) fn plaza_actor(robot: &Model, i: usize, until: f64) -> Actor<'_> {
     let mut actor = Actor::new(robot, Mood::Neutral);
     for (k, t) in every(0.5 + 0.12 * i as f64, 4.0, until) {
         actor.play(t, REACTIONS[(i + k) % REACTIONS.len()]);

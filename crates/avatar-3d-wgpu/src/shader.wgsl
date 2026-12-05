@@ -334,14 +334,32 @@ fn value_noise(p: vec2<f32>) -> f32 {
     return mix(low, high, f.y);
 }
 
-// The topmost stitch leg of row `r` at angle `u`, row place `v` and round
-// perimeter `perimeter`: its height (0 for none), which leg (-1 left,
-// +1 right) and the height's gradient in row heights.
-fn stitch_row(head: vec4<u32>, drift: f32, r: i32, u: f32, v: f32, perimeter: f32) -> vec4<f32> {
-    if (r < 0) {
+// The topmost stitch leg of row `r`, whose row table entry is `entry`, at
+// angle `u`, row place `v` and round perimeter `perimeter`: its height (0
+// for none), which leg (-1 left, +1 right) and the height's gradient in
+// row heights. The Knitted toys
+// 3D lead looks at the legs of the fragment's column and of both its
+// neighbours; this looks only where a leg can reach the fragment, which
+// finds the same leg with less work.
+fn stitch_row(
+    head: vec4<u32>,
+    drift: f32,
+    r: i32,
+    entry: u32,
+    u: f32,
+    v: f32,
+    perimeter: f32,
+) -> vec4<f32> {
+    // A row's legs reach from a leg's radius above their tops (0.07 rows
+    // into the row) to a radius below their feet (at its end), and no
+    // further, so a fragment beyond that, a hair's margin past rounding,
+    // has none of the row's legs.
+    let reach = LEG_RADIUS + 1e-4;
+    let y = v - f32(r);
+    if (r < 0 || y < 0.07 - reach || y > 1.0 + reach) {
         return vec4<f32>(0.0);
     }
-    let level = f32(knit_row(head, r) >> 16u);
+    let level = f32(entry >> 16u);
     var count = 6.0 * f32(r + 1);
     var shift = 0.0;
     if (head.w > 0u) {
@@ -350,47 +368,73 @@ fn stitch_row(head: vec4<u32>, drift: f32, r: i32, u: f32, v: f32, perimeter: f3
     }
     let cu = u * count + shift;
     let cw = max(perimeter / count, 0.06);
-    let p = vec2<f32>(cu * cw, v - f32(r));
+    let p = vec2<f32>(cu * cw, y);
     let c0 = floor(cu);
-    var best = vec4<f32>(0.0);
-    for (var k = -1; k <= 1; k++) {
-        let column = c0 + f32(k);
-        // Each foot is pulled a little off its column by a fixed hash of
-        // its place.
-        let wrapped = column - count * floor(column / count);
-        let jitter = (hash12(vec2<f32>(wrapped, f32(r))) - 0.5) * 0.1;
-        let foot = vec2<f32>((column + 0.5 + jitter) * cw, 1.0);
-        for (var s = 0; s < 2; s++) {
-            var top = vec2<f32>((column + 0.063) * cw, 0.07);
-            if (s == 1) {
-                top = vec2<f32>((column + 0.937) * cw, 0.07);
-            }
-            let ab = foot - top;
-            let ap = p - top;
-            let t = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
-            let q = ap - ab * t;
-            let d2 = dot(q, q);
-            let r2 = LEG_RADIUS * LEG_RADIUS;
-            if (d2 < r2) {
-                let e = sqrt(1.0 - d2 / r2);
-                let h = e * (0.82 + 0.18 * sin(PI * t));
-                if (h > best.x) {
-                    let g = -q / r2 / max(e, 0.22);
-                    best = vec4<f32>(h, f32(2 * s - 1), g);
-                }
-            }
-        }
+    // A column's legs lie between 0.063 and 0.937 of the way across it and
+    // reach a radius beyond, so only the fragment's own column and its
+    // nearer neighbour hold legs that reach it, unless the columns are
+    // under 0.48 rows wide, when the farther neighbour's may too.
+    var side = 1.0;
+    if (cu - c0 < 0.5) {
+        side = -1.0;
+    }
+    var best = stitch_column(c0, count, cw, p, r, vec4<f32>(0.0));
+    best = stitch_column(c0 + side, count, cw, p, r, best);
+    if (cw < 0.5) {
+        best = stitch_column(c0 - side, count, cw, p, r, best);
     }
     return best;
 }
 
+// `best`, or the leg of column `column` of row `r` at `p` (across the row
+// and down it, in row heights) where it stands higher, for a row of
+// `count` columns `cw` rows wide.
+fn stitch_column(column: f32, count: f32, cw: f32, p: vec2<f32>, r: i32, best: vec4<f32>) -> vec4<f32> {
+    let reach = LEG_RADIUS + 1e-4;
+    if (p.x < (column + 0.063) * cw - reach || p.x > (column + 0.937) * cw + reach) {
+        return best;
+    }
+    // Each foot is pulled a little off its column by a fixed hash of its
+    // place.
+    let wrapped = column - count * floor(column / count);
+    let jitter = (hash12(vec2<f32>(wrapped, f32(r))) - 0.5) * 0.1;
+    let foot = vec2<f32>((column + 0.5 + jitter) * cw, 1.0);
+    // Of the V's two legs, the one on the fragment's side of the V's
+    // middle line, from between the legs' tops to the foot, lies nearer it
+    // and so stands higher there.
+    let middle = (column + 0.5 + jitter * (p.y - 0.07) / 0.93) * cw;
+    var top = vec2<f32>((column + 0.063) * cw, 0.07);
+    var leg = -1.0;
+    if (p.x >= middle) {
+        top = vec2<f32>((column + 0.937) * cw, 0.07);
+        leg = 1.0;
+    }
+    let ab = foot - top;
+    let ap = p - top;
+    let t = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+    let q = ap - ab * t;
+    let d2 = dot(q, q);
+    let r2 = LEG_RADIUS * LEG_RADIUS;
+    if (d2 >= r2) {
+        return best;
+    }
+    let e = sqrt(1.0 - d2 / r2);
+    let h = e * (0.82 + 0.18 * sin(PI * t));
+    if (h <= best.x) {
+        return best;
+    }
+    let g = -q / r2 / max(e, 0.22);
+    return vec4<f32>(h, leg, g);
+}
+
 // A knitted fragment: its row's plain yarn colour, the rows' grooves and
 // the stitches over it as far as the creature's knit detail size and the
-// rows' size on screen allow. `kdx` and `kdy` are the knit coordinates'
+// rows' size on screen allow. `n` is its unit view-space normal, turned
+// to the viewer on a back face; `kdx` and `kdy` are the knit coordinates'
 // rates across the screen, `pdx` and `pdy` the view position's.
 fn knit_surface(
     in: VertexOut,
-    front: bool,
+    n: vec3<f32>,
     kdx: vec3<f32>,
     kdy_down: vec3<f32>,
     pdx: vec3<f32>,
@@ -431,31 +475,38 @@ fn knit_surface(
         }
     }
     if (stitch > 0.0) {
-        // The topmost leg of this row's stitches and its neighbours'.
-        var st = stitch_row(head, drift, r, u, v, perimeter);
-        var sr = r;
-        let above = stitch_row(head, drift, r + 1, u, v, perimeter);
-        if (above.x > st.x) {
-            st = above;
-            sr = r + 1;
+        // The topmost leg of this row's stitches and of the nearer
+        // neighbouring row's: the next row's legs reach 0.2 rows into this
+        // one and the last row's 0.27, so the farther row's never do.
+        var st = stitch_row(head, drift, r, row, u, v, perimeter);
+        var leg_row = row;
+        if (fv >= 0.8 - 1e-4 || fv <= 0.27 + 1e-4) {
+            var near = r - 1;
+            if (fv >= 0.5) {
+                near = r + 1;
+            }
+            let near_row = knit_row(head, near);
+            let other = stitch_row(head, drift, near, near_row, u, v, perimeter);
+            if (other.x > st.x) {
+                st = other;
+                leg_row = near_row;
+            }
         }
-        let below = stitch_row(head, drift, r - 1, u, v, perimeter);
-        if (below.x > st.x) {
-            st = below;
-            sr = r - 1;
-        }
-        let leg_row = knit_row(head, sr);
-        var tone = knit_tone(head, row, TONE_GAP);
-        if (st.y < -0.5) {
-            tone = knit_tone(head, leg_row, TONE_LIT);
-        } else if (st.y > 0.5) {
-            tone = knit_tone(head, leg_row, TONE_MID);
-        }
-        var plain = knit_tone(head, row, TONE_BASE);
+        // A leg shows its lit (left) or shaded (right) tone, and a gap
+        // this row's gap tone, each pulled toward its row's plain colour.
+        var kind = TONE_GAP;
         if (st.x > 0.0) {
-            plain = knit_tone(head, leg_row, TONE_BASE);
+            kind = TONE_MID;
+            if (st.y < 0.0) {
+                kind = TONE_LIT;
+            }
         }
-        tone = mix(plain, tone, CONTRAST);
+        let tone_row = select(row, leg_row, st.x > 0.0);
+        var tone = mix(
+            knit_tone(head, tone_row, TONE_BASE),
+            knit_tone(head, tone_row, kind),
+            CONTRAST,
+        );
         // The yarn's fibres, at close range.
         let fibre = smoothstep(9.0, 22.0, px_per_row);
         if (fibre > 0.0 && st.x > 0.0) {
@@ -463,10 +514,6 @@ fn knit_surface(
         }
         // The surface's directions of rising angle (in row heights along
         // the round) and rising row, from the screen-space rates.
-        var n = normalize(in.view_normal);
-        if (!front) {
-            n = -n;
-        }
         let d1 = vec2<f32>(kdx.x * perimeter, kdx.y);
         let d2 = vec2<f32>(kdy.x * perimeter, kdy.y);
         let q2 = cross(pdy, n);
@@ -484,52 +531,36 @@ fn knit_surface(
     return out;
 }
 
-@fragment
-fn fs_robot(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let dx = dpdx(in.projection);
-    let dy = dpdy(in.projection);
-    // The knit's rates across the screen, taken here, where every fragment
-    // of a quad still runs, as derivatives must be.
-    let knit_dx = dpdx(in.knit);
-    let knit_dy = dpdy(in.knit);
-    let place_dx = dpdx(in.view_position);
-    let place_dy = dpdy(in.view_position);
-    if ((in.info.y & FLAG_PIXEL) != 0u) {
-        return vec4<f32>(pixel_finish(in, dx, dy), 1.0);
-    }
-    let m = materials[in.info.x];
+// A shaded fragment: `paint` with its material's shaded layer over it,
+// lit by the shading model with the normal `n`, its dark tone `paint`'s
+// times `dark_ratio` (both after the layer), the light kept scaled by
+// `cavity`, and the face, unlit, over everything.
+fn shade(
+    in: VertexOut,
+    m: Material,
+    paint: vec3<f32>,
+    dark_ratio: vec3<f32>,
+    n: vec3<f32>,
+    cavity: f32,
+    dx: vec2<f32>,
+    dy: vec2<f32>,
+) -> vec4<f32> {
     let flags = in.info.y;
     let fade = smoothstep(FADE.x, FADE.y, in.rest_nz);
 
     // Paint, then the shaded layer over it, shaded together. The vertex
     // carries a layer only on triangles its binding admits. A layer drawn
-    // on the back fades as the rest normal turns away from -z. A knitted
-    // part's paint is its yarn.
+    // on the back fades as the rest normal turns away from -z.
     var layer_fade = fade;
     if ((flags & FLAG_BACK_LAYER) != 0u) {
         layer_fade = smoothstep(FADE.x, FADE.y, -in.rest_nz);
     }
-    var base = m.base.rgb;
-    var dark_ratio = m.dark.rgb;
-    let knitted = (flags & FLAG_KNIT) != 0u;
-    var knit: Knit;
-    if (knitted) {
-        knit = knit_surface(in, front, knit_dx, knit_dy, place_dx, place_dy);
-        base = knit.colour;
-        dark_ratio = knit.dark;
-    }
+    var base = paint;
     if (in.info.w != NO_TEXTURE) {
         let t = layer_sample(in.info.w, in.projection, dx, dy) * layer_fade;
         base = t.rgb + base * (1.0 - t.a);
     }
 
-    var n = normalize(in.view_normal);
-    if (!front) {
-        n = -n;
-    }
-    if (knitted && knit.stitch > 0.0) {
-        n = knit.normal;
-    }
     let v = normalize(-in.view_position);
     let key = normalize(KEY);
     let dark = base * dark_ratio;
@@ -540,10 +571,7 @@ fn fs_robot(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) v
     col += base * 0.03 * max(dot(n, normalize(FILL)), 0.0);
     let graze = 1.0 - max(dot(n, v), 0.0);
     col = mix(col, dark * 0.82, graze * graze * graze * m.finish.z);
-    // The gaps between a knitted part's stitch legs take less light.
-    if (knitted) {
-        col *= knit.cavity;
-    }
+    col *= cavity;
     // Lamps and flames show their own colour whatever the light.
     col = mix(col, base, m.base.a);
     let h = normalize(key + v);
@@ -564,6 +592,36 @@ fn fs_robot(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) v
         }
     }
     return vec4<f32>(col, 1.0);
+}
+
+@fragment
+fn fs_robot(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let dx = dpdx(in.projection);
+    let dy = dpdy(in.projection);
+    // The knit's rates across the screen, taken here, where every fragment
+    // of a quad still runs, as derivatives must be.
+    let knit_dx = dpdx(in.knit);
+    let knit_dy = dpdy(in.knit);
+    let place_dx = dpdx(in.view_position);
+    let place_dy = dpdy(in.view_position);
+    if ((in.info.y & FLAG_PIXEL) != 0u) {
+        return vec4<f32>(pixel_finish(in, dx, dy), 1.0);
+    }
+    let m = materials[in.info.x];
+    var n = normalize(in.view_normal);
+    if (!front) {
+        n = -n;
+    }
+    // A knitted part's paint is its yarn: each row's plain colour, with
+    // the grooves and stitches over it.
+    if ((in.info.y & FLAG_KNIT) != 0u) {
+        let knit = knit_surface(in, n, knit_dx, knit_dy, place_dx, place_dy);
+        if (knit.stitch > 0.0) {
+            n = knit.normal;
+        }
+        return shade(in, m, knit.colour, knit.dark, n, knit.cavity, dx, dy);
+    }
+    return shade(in, m, m.base.rgb, m.dark.rgb, n, 1.0, dx, dy);
 }
 
 struct ShadowIn {
