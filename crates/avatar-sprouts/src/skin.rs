@@ -6,6 +6,9 @@ use crate::body::{walk_outline, Body, Kind};
 use crate::geometry::{
     box_of, curve, curve_v, disc, line_path, oval, path_item, pt, shape, Node, PathD, Pt, Style,
 };
+use crate::layout::shapes::{
+    dir as dir_of, Coat as LCoat, CoatElement, CoatSite as LCoatSite, Frame, Side,
+};
 use crate::maths::{lerp, rot, unit, TAU, UP, V};
 use crate::mood::Mood;
 use crate::organs::lens;
@@ -69,8 +72,19 @@ pub(crate) fn build_coat(r: &Reader<'_>, b: &Body) -> Coat {
 }
 
 pub(crate) fn coat_items(coat: &Coat, p: &Palette, m: &Mood) -> Vec<Node> {
+    coat_parts(coat, p, m, None).0
+}
+
+/// [`coat_items`], and the coat as geometry in the canvas `frame` when one
+/// is given.
+pub(crate) fn coat_parts(
+    coat: &Coat,
+    p: &Palette,
+    m: &Mood,
+    frame: Option<&Frame>,
+) -> (Vec<Node>, Option<LCoat>) {
     if coat.kind == "none" || coat.sites.is_empty() {
-        return Vec::new();
+        return (Vec::new(), None);
     }
     let len = coat.len
         * if coat.kind == "fuzz" {
@@ -78,6 +92,24 @@ pub(crate) fn coat_items(coat: &Coat, p: &Palette, m: &Mood) -> Vec<Node> {
         } else {
             m.bristle
         };
+    let line_width = match coat.kind {
+        "thorns" => 1.1,
+        "bracts" => 1.2,
+        "spines" => 1.3,
+        _ => 1.1,
+    };
+    let mut kept = frame.map(|fr| LCoat {
+        kind: coat.kind,
+        base_length: fr.len(coat.len),
+        length: fr.len(len),
+        line_width,
+        fill: match coat.kind {
+            "thorns" => Some(p.thorn),
+            "bracts" => Some(p.tone_down),
+            _ => None,
+        },
+        sites: Vec::new(),
+    });
     let mut pts = Vec::new();
     let mut d = PathD::default();
     for side in [1.0, -1.0] {
@@ -85,6 +117,8 @@ pub(crate) fn coat_items(coat: &Coat, p: &Palette, m: &Mood) -> Vec<Node> {
             let q = [side * s.p[0], s.p[1]];
             let n = [side * s.n[0], s.n[1]];
             let l = len * s.k;
+            // Each element as its root, direction, tip and half-width.
+            let mut elements: Vec<(V, V, V, f64)> = Vec::new();
             if coat.kind == "thorns" || coat.kind == "bracts" {
                 let v = if coat.kind == "bracts" {
                     unit(n[0] * 0.7, n[1] * 0.7 - 0.75)
@@ -101,6 +135,7 @@ pub(crate) fn coat_items(coat: &Coat, p: &Palette, m: &Mood) -> Vec<Node> {
                 ];
                 d.append(line_path(&tri, true));
                 pts.extend([tri[1], tri[0], tri[2]]);
+                elements.push((base, v, tri[1], w));
             } else {
                 let angles: &[f64] = if coat.kind == "spines" {
                     &[-0.45, 0.0, 0.45]
@@ -118,9 +153,28 @@ pub(crate) fn coat_items(coat: &Coat, p: &Palette, m: &Mood) -> Vec<Node> {
                     );
                     let k = if a != 0.0 { 0.8 } else { 1.0 };
                     let e = [q[0] + v[0] * l * k, q[1] + v[1] * l * k];
-                    d.push_line([q[0] - n[0], q[1] - n[1]], e);
+                    let root = [q[0] - n[0], q[1] - n[1]];
+                    d.push_line(root, e);
                     pts.push(e);
+                    elements.push((root, v, e, 0.0));
                 }
+            }
+            if let (Some(fr), Some(kept)) = (frame, kept.as_mut()) {
+                kept.sites.push(LCoatSite {
+                    side: if side > 0.0 { Side::Right } else { Side::Left },
+                    point: fr.point(q),
+                    normal: dir_of(n),
+                    length_factor: s.k,
+                    elements: elements
+                        .iter()
+                        .map(|&(root, v, tip, w)| CoatElement {
+                            root: fr.point(root),
+                            direction: dir_of(v),
+                            tip: fr.point(tip),
+                            half_width: fr.len(w),
+                        })
+                        .collect(),
+                });
             }
         }
     }
@@ -136,7 +190,7 @@ pub(crate) fn coat_items(coat: &Coat, p: &Palette, m: &Mood) -> Vec<Node> {
         )
         .round_cap(),
     };
-    vec![path_item(d, bx, style)]
+    (vec![path_item(d, bx, style)], kept)
 }
 
 pub(crate) struct Skin {

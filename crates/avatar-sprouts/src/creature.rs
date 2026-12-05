@@ -9,7 +9,8 @@ use crate::face::{build_face, face_items, Face};
 use crate::geometry::{
     circle_d, inside, join_box, limb_path, pad_box, smooth_axis, Bx, Node, PathD,
 };
-use crate::growth::{build_habit, build_rules, build_sites, interpret, Habit, Site};
+use crate::growth::{build_habit, build_rules, build_sites, interpret, Axis, Habit, Organ, Site};
+use crate::layout::shapes::{DrawOrder, Frame, OrganShape};
 use crate::limits::{
     blooms_beside_face, blooms_too_close, bunches_too_close, hold_out, limit_bunches, limit_ears,
     limit_held, limit_reach,
@@ -17,7 +18,7 @@ use crate::limits::{
 use crate::maths::{clamp, max, min, r3, rot, DEG, V};
 use crate::mood::{build_temper, mood_of, Mood, Temper, Version, MOODS, NEUTRAL};
 use crate::organs::{
-    build_lobes, build_organs, lobe_quads, lobe_shapes, organ_item, Has, Lobes, Organs,
+    build_lobes, build_organs, lobe_quads, lobe_shapes, organ_parts, Has, Lobes, Organs,
 };
 use crate::palette::{build_accents, build_palette, Palette};
 use crate::reader::{dna, Reader, GENOME_LEN};
@@ -272,19 +273,90 @@ pub(crate) fn creature(
     }
 }
 
+/// What one side of one shoot draws in a mood: its stems, and each organ's
+/// items with where they are drawn (and, when a canvas `frame` is given,
+/// its geometry there).
+pub(crate) struct ShootSide {
+    /// The class its stems are drawn with.
+    pub(crate) cls: String,
+    pub(crate) late: bool,
+    pub(crate) axes: Vec<Axis>,
+    /// The organs as `interpret` placed them along the stems, in its order.
+    pub(crate) placed: Vec<Organ>,
+    pub(crate) organs: Vec<(Node, Option<OrganShape>, DrawOrder)>,
+}
+
+/// Grows the shoot `site` on side `side` (+1 as the site gives it, -1 for
+/// its mirror image) in mood `m`.
+pub(crate) fn shoot_side(
+    c: &Creature,
+    site: &Site,
+    side: f64,
+    m: &Mood,
+    frame: Option<&Frame>,
+) -> ShootSide {
+    let b = &c.b;
+    let mut g = interpret(&c.hb, site, side, m);
+    let cls = format!(
+        "sp-stem sp-shoot-{}{}",
+        site.name.name(),
+        if site.pair {
+            if side > 0.0 {
+                "-r"
+            } else {
+                "-l"
+            }
+        } else {
+            ""
+        }
+    );
+    let late = site.pair && site.late_on(side);
+    // Leaves, thorns and tendrils go behind the stems. Flowers and fruit go
+    // in front of them, and in front of the body too when they grow on
+    // something welded to it, unless that would put them over the body.
+    let mut organs = Vec::new();
+    for o in g.organs.iter_mut() {
+        o.late = late;
+        let (it, shape) = organ_parts(c, o, m, frame);
+        let ib = it.bx().expect("an organ has a box");
+        let order = if o.kind != 'U' && o.kind != 'K' {
+            DrawOrder::BehindStems
+        } else if site.weld && !inside(&b.poly, (ib[0] + ib[2]) / 2.0, (ib[1] + ib[3]) / 2.0) {
+            DrawOrder::OverBody
+        } else {
+            DrawOrder::BehindBody
+        };
+        organs.push((it, shape, order));
+    }
+    ShootSide {
+        cls,
+        late,
+        axes: g.axes,
+        placed: g.organs,
+        organs,
+    }
+}
+/// Where a point of the body is in mood `m`: squashed about its base,
+/// tipped about it, carried on its legs.
+pub(crate) fn body_tf(c: &Creature, m: &Mood) -> impl Fn(V) -> V {
+    let bottom = c.b.bottom;
+    let lift = r3(c.rt.lift * m.lift);
+    let shift = r3(m.shift);
+    let tilt = m.tilt * DEG;
+    let (sx, sy) = (m.sx, m.sy);
+    move |q: V| {
+        let q = rot([q[0] * sx, (q[1] - bottom) * sy], tilt);
+        [q[0] + shift, q[1] - lift]
+    }
+}
+
 fn pose_of(c: &Creature, index: usize) -> Pose {
     let m = c.mood(index);
     let b = &c.b;
     let p = &c.p;
     let lift = r3(c.rt.lift * m.lift);
     let shift = r3(m.shift);
-    let tilt = m.tilt * DEG;
-    // Where a point of the body is in this mood: squashed about its base,
-    // tipped about it, carried on its legs.
-    let tf = |q: V| {
-        let q = rot([q[0] * m.sx, (q[1] - b.bottom) * m.sy], tilt);
-        [q[0] + shift, q[1] - lift]
-    };
+    let tf = body_tf(c, &m);
     let mut leaves = Vec::new();
     let mut stems = Vec::new();
     let mut blooms = Vec::new();
@@ -295,40 +367,15 @@ fn pose_of(c: &Creature, index: usize) -> Pose {
     for site in &c.s {
         let sides: &[f64] = if site.pair { &[1.0, -1.0] } else { &[1.0] };
         for &side in sides {
-            let mut g = interpret(&c.hb, site, side, &m);
-            let cls = format!(
-                "sp-stem sp-shoot-{}{}",
-                site.name.name(),
-                if site.pair {
-                    if side > 0.0 {
-                        "-r"
-                    } else {
-                        "-l"
-                    }
-                } else {
-                    ""
-                }
-            );
-            let late = site.pair && site.late_on(side);
-            // Leaves, thorns and tendrils go behind the stems. Flowers and
-            // fruit go in front of them, and in front of the body too when
-            // they grow on something welded to it, unless that would put
-            // them over the body.
+            let grown = shoot_side(c, site, side, &m, None);
             let mut behind = Vec::new();
             let mut after = Vec::new();
             let mut ahead = Vec::new();
-            for o in g.organs.iter_mut() {
-                o.late = late;
-                let it = organ_item(c, o, &m);
-                let ib = it.bx().expect("an organ has a box");
-                if o.kind != 'U' && o.kind != 'K' {
-                    behind.push(it);
-                } else if site.weld
-                    && !inside(&b.poly, (ib[0] + ib[2]) / 2.0, (ib[1] + ib[3]) / 2.0)
-                {
-                    ahead.push(it);
-                } else {
-                    after.push(it);
+            for (it, _, order) in grown.organs {
+                match order {
+                    DrawOrder::BehindStems => behind.push(it),
+                    DrawOrder::BehindBody => after.push(it),
+                    DrawOrder::OverBody => ahead.push(it),
                 }
             }
             if !behind.is_empty() {
@@ -340,12 +387,12 @@ fn pose_of(c: &Creature, index: usize) -> Pose {
             if !ahead.is_empty() {
                 front.push(crate::geometry::group(ahead));
             }
-            for ax in &g.axes {
+            for ax in &grown.axes {
                 let (d, bx) = limb_path(&ax.pts);
                 let mass = Mass {
                     d,
                     bx,
-                    cls: cls.clone(),
+                    cls: grown.cls.clone(),
                     fill: site.stalk.then_some(p.leaf_dark),
                 };
                 if site.weld && ax.from.is_none() {
