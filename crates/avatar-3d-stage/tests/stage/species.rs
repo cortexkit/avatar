@@ -293,8 +293,9 @@ fn wild_plus_and_pixel_critter_rows_are_built_as_their_own_type_and_version() {
     let genome = probe_genome(TOG).to_vec();
     let mut short = CreatureSpec::pixel_critter("short", genome.clone(), 1);
     short.genome.pop();
-    let sprout = CreatureSpec {
-        avatar_type: "creature.sprouts".into(),
+    // A shipped 2D type the stage does not draw in 3D.
+    let head = CreatureSpec {
+        avatar_type: "creature.drawn-heads".into(),
         ..CreatureSpec::wild_plus("s", genome.clone(), 1)
     };
     h.stage.set_creatures(&[
@@ -305,7 +306,7 @@ fn wild_plus_and_pixel_critter_rows_are_built_as_their_own_type_and_version() {
         CreatureSpec::pixel_critter("c3", genome.clone(), 3),
         short,
         CreatureSpec::wild_plus("p2", genome.clone(), 2),
-        sprout,
+        head,
         CreatureSpec::pixel_critter("c1", genome.clone(), 1),
     ]);
     let drawn = ["p1", "c2", "p2", "c1"];

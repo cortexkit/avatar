@@ -96,6 +96,24 @@ impl Row {
         }
     }
 
+    /// A Sprout at `version`.
+    pub fn sprout(key: &str, seed: u32, version: u32) -> Self {
+        Self {
+            avatar_type: c("creature.sprouts"),
+            version,
+            ..Self::robot(key, seed)
+        }
+    }
+
+    /// A Knitted toy at `version`.
+    pub fn knitted_toy(key: &str, seed: u32, version: u32) -> Self {
+        Self {
+            avatar_type: c("creature.knitted-toys"),
+            version,
+            ..Self::robot(key, seed)
+        }
+    }
+
     /// The row as C passes it; it points into `self`.
     pub fn spec(&self) -> AvatarCreatureSpec {
         AvatarCreatureSpec {

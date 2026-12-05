@@ -6,11 +6,13 @@ use std::sync::Arc;
 
 use avatar_3d::pixel_critters::Version as PixelVersion;
 use avatar_3d::robot::Version as RobotVersion;
+use avatar_knitted_toys::layout::Version as KnittedToysVersion;
 use avatar_small_robots::GENOME_LEN;
+use avatar_sprouts::Version as SproutsVersion;
 use avatar_svg::wild::Generation;
 use avatar_wild_plus::Version as WildPlusVersion;
 
-/// The small robots, one of the four creature types the stage draws in 3D.
+/// The small robots, one of the six creature types the stage draws in 3D.
 /// A stored row names its type with this string, the same one
 /// `cortexkit-avatar` uses to draw the robot in 2D.
 pub const SMALL_ROBOTS: &str = "creature.small-robots";
@@ -61,9 +63,34 @@ pub const PIXEL_CRITTERS: &str = "creature.pixel-critters";
 const PIXEL_CRITTERS_VERSIONS: [(u32, PixelVersion); 2] =
     [(1, PixelVersion::V1), (2, PixelVersion::V2)];
 
+/// The Sprouts, a creature type the stage draws in 3D: the shipped 2D type
+/// of that name, which `cortexkit-avatar` draws in 2D.
+pub const SPROUTS: &str = "creature.sprouts";
+
+/// The versions of [`SPROUTS`] the stage draws in 3D, each with the 2D
+/// version whose layout the 3D creature is built from: version 1, and
+/// version 2, the same creature in the colours bit 0 of byte 16,002 picks,
+/// whose Waiting face keeps its resting mouth. This is the one list of
+/// them.
+const SPROUTS_VERSIONS: [(u32, SproutsVersion); 2] =
+    [(1, SproutsVersion::V1), (2, SproutsVersion::V2)];
+
+/// The Knitted toys, a creature type the stage draws in 3D: the shipped 2D
+/// type of that name, which `cortexkit-avatar` draws in 2D.
+pub const KNITTED_TOYS: &str = "creature.knitted-toys";
+
+/// The versions of [`KNITTED_TOYS`] the stage draws in 3D, each with the
+/// 2D version whose layout the 3D toy is built from: version 1, and
+/// version 2, the same toy in the colours bit 0 of byte 16,002 picks. This
+/// is the one list of them.
+const KNITTED_TOYS_VERSIONS: [(u32, KnittedToysVersion); 2] =
+    [(1, KnittedToysVersion::V1), (2, KnittedToysVersion::V2)];
+
 // Every type stores genomes of one length, so one genome type holds any.
 const _: () = assert!(avatar_svg::wild::GENOME_LEN == GENOME_LEN);
 const _: () = assert!(avatar_pixel_critters::GENOME_LEN == GENOME_LEN);
+const _: () = assert!(avatar_sprouts::GENOME_LEN == GENOME_LEN);
+const _: () = assert!(avatar_3d::knitted_toys::GENOME_LEN == GENOME_LEN);
 
 /// A creature type and version the stage draws, as its builder needs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +106,12 @@ pub(crate) enum Kind {
     /// [`PIXEL_CRITTERS`] at a version the stage draws, built from the grid
     /// of this version.
     PixelCritters(PixelVersion),
+    /// [`SPROUTS`] at a version the stage draws, built from the layout of
+    /// this version.
+    Sprouts(SproutsVersion),
+    /// [`KNITTED_TOYS`] at a version the stage draws, built from the layout
+    /// of this version.
+    KnittedToys(KnittedToysVersion),
 }
 
 /// What a row of `avatar_type` at `avatar_version` is drawn as; `None` for
@@ -95,6 +128,8 @@ pub(crate) fn kind(avatar_type: &str, avatar_version: u32) -> Option<Kind> {
         WILD => find(&WILD_GENERATIONS, avatar_version).map(Kind::Wild),
         WILD_PLUS => find(&WILD_PLUS_VERSIONS, avatar_version).map(Kind::WildPlus),
         PIXEL_CRITTERS => find(&PIXEL_CRITTERS_VERSIONS, avatar_version).map(Kind::PixelCritters),
+        SPROUTS => find(&SPROUTS_VERSIONS, avatar_version).map(Kind::Sprouts),
+        KNITTED_TOYS => find(&KNITTED_TOYS_VERSIONS, avatar_version).map(Kind::KnittedToys),
         _ => None,
     }
 }
@@ -162,19 +197,45 @@ impl CreatureSpec {
             avatar_version,
         }
     }
+
+    /// A Sprout stored at `avatar_version`.
+    pub fn sprout(key: impl Into<String>, genome: impl Into<Vec<u8>>, avatar_version: u32) -> Self {
+        Self {
+            key: key.into(),
+            genome: genome.into(),
+            avatar_type: SPROUTS.to_owned(),
+            avatar_version,
+        }
+    }
+
+    /// A Knitted toy stored at `avatar_version`.
+    pub fn knitted_toy(
+        key: impl Into<String>,
+        genome: impl Into<Vec<u8>>,
+        avatar_version: u32,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            genome: genome.into(),
+            avatar_type: KNITTED_TOYS.to_owned(),
+            avatar_version,
+        }
+    }
 }
 
 /// Why a row of [`crate::Stage::set_creatures`] was skipped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SkipReason {
-    /// The type is none of [`SMALL_ROBOTS`], [`WILD`], [`WILD_PLUS`] and
-    /// [`PIXEL_CRITTERS`]. Checked first, so a row of an unknown type is
-    /// reported as this whatever its version and genome.
+    /// The type is none of [`SMALL_ROBOTS`], [`WILD`], [`WILD_PLUS`],
+    /// [`PIXEL_CRITTERS`], [`SPROUTS`] and [`KNITTED_TOYS`]. Checked first,
+    /// so a row of an unknown type is reported as this whatever its version
+    /// and genome.
     UnknownType,
     /// The type is known but the stage does not draw this version of it:
     /// any but versions 1 and 2 of the small robots, any but versions 3
     /// and 4 of the Wild creatures, and any but versions 1 and 2 of the
-    /// Wild++ creatures and of the Pixel critters.
+    /// Wild++ creatures, the Pixel critters, the Sprouts and the Knitted
+    /// toys.
     UnknownVersion,
     /// The genome is not [`GENOME_LEN`] (16,384) bytes long.
     GenomeLength,
@@ -188,7 +249,8 @@ pub enum SkipReason {
 pub(crate) struct Accepted {
     pub key: String,
     /// One of the types the stage draws, [`SMALL_ROBOTS`], [`WILD`],
-    /// [`WILD_PLUS`] or [`PIXEL_CRITTERS`], as the stage's own name for it.
+    /// [`WILD_PLUS`], [`PIXEL_CRITTERS`], [`SPROUTS`] or [`KNITTED_TOYS`],
+    /// as the stage's own name for it.
     pub avatar_type: &'static str,
     pub avatar_version: u32,
     pub genome: Arc<[u8; GENOME_LEN]>,
@@ -218,11 +280,18 @@ pub(crate) fn refusal(spec: &CreatureSpec) -> Option<SkipReason> {
 }
 
 /// The stage's own name for a type it draws: [`SMALL_ROBOTS`], [`WILD`],
-/// [`WILD_PLUS`] or [`PIXEL_CRITTERS`].
+/// [`WILD_PLUS`], [`PIXEL_CRITTERS`], [`SPROUTS`] or [`KNITTED_TOYS`].
 fn own_name(avatar_type: &str) -> Option<&'static str> {
-    [SMALL_ROBOTS, WILD, WILD_PLUS, PIXEL_CRITTERS]
-        .into_iter()
-        .find(|t| *t == avatar_type)
+    [
+        SMALL_ROBOTS,
+        WILD,
+        WILD_PLUS,
+        PIXEL_CRITTERS,
+        SPROUTS,
+        KNITTED_TOYS,
+    ]
+    .into_iter()
+    .find(|t| *t == avatar_type)
 }
 
 /// Checks a batch in order. The new cast is the first valid row of each
@@ -276,6 +345,8 @@ mod tests {
         assert_eq!(WILD, avatar::WILD);
         assert_eq!(WILD_PLUS, avatar::WILD_PLUS);
         assert_eq!(PIXEL_CRITTERS, avatar::PIXEL_CRITTERS);
+        assert_eq!(SPROUTS, avatar::SPROUTS);
+        assert_eq!(KNITTED_TOYS, avatar::KNITTED_TOYS);
         assert_eq!(GENOME_LEN, 16_384);
     }
 
@@ -344,6 +415,70 @@ mod tests {
     }
 
     #[test]
+    fn sprout_and_knitted_toy_rows_are_checked_for_type_then_version_then_length() {
+        for (avatar_type, at) in [
+            (
+                SPROUTS,
+                (
+                    Kind::Sprouts(SproutsVersion::V1),
+                    Kind::Sprouts(SproutsVersion::V2),
+                ),
+            ),
+            (
+                KNITTED_TOYS,
+                (
+                    Kind::KnittedToys(KnittedToysVersion::V1),
+                    Kind::KnittedToys(KnittedToysVersion::V2),
+                ),
+            ),
+        ] {
+            let mut row = CreatureSpec {
+                key: "a".into(),
+                genome: vec![1; GENOME_LEN - 1],
+                avatar_type: format!("{avatar_type}-3d"),
+                avatar_version: 0,
+            };
+            assert_eq!(refusal(&row), Some(SkipReason::UnknownType));
+            row.avatar_type = avatar_type.into();
+            for version in [0, 3, 4] {
+                row.avatar_version = version;
+                assert_eq!(
+                    refusal(&row),
+                    Some(SkipReason::UnknownVersion),
+                    "{avatar_type} {version}"
+                );
+            }
+            for version in [1, 2] {
+                row.avatar_version = version;
+                assert_eq!(refusal(&row), Some(SkipReason::GenomeLength));
+            }
+            row.genome.push(1);
+            for version in [1, 2] {
+                row.avatar_version = version;
+                assert_eq!(refusal(&row), None, "{avatar_type} {version}");
+            }
+            row.genome.push(1);
+            assert_eq!(refusal(&row), Some(SkipReason::GenomeLength));
+            assert_eq!(kind(avatar_type, 1), Some(at.0));
+            assert_eq!(kind(avatar_type, 2), Some(at.1));
+            assert_eq!(kind(avatar_type, 3), None);
+        }
+        let built = |row: CreatureSpec| {
+            let cast = check(&[row]);
+            assert!(cast.skipped.is_empty());
+            (cast.rows[0].avatar_type, cast.rows[0].avatar_version)
+        };
+        assert_eq!(
+            built(CreatureSpec::sprout("a", vec![0; GENOME_LEN], 2)),
+            (SPROUTS, 2)
+        );
+        assert_eq!(
+            built(CreatureSpec::knitted_toy("a", vec![0; GENOME_LEN], 1)),
+            (KNITTED_TOYS, 1)
+        );
+    }
+
+    #[test]
     fn wild_rows_are_checked_for_type_then_version_then_length() {
         let mut row = CreatureSpec::wild("a", vec![1; GENOME_LEN - 1], 1);
         assert_eq!(refusal(&row), Some(SkipReason::UnknownVersion));
@@ -364,7 +499,7 @@ mod tests {
     #[test]
     fn rows_are_checked_for_type_then_version_then_length() {
         let mut row = robot("a", 1);
-        row.avatar_type = "creature.sprouts".into();
+        row.avatar_type = "creature.drawn-heads".into();
         row.avatar_version = 9;
         row.genome.pop();
         assert_eq!(refusal(&row), Some(SkipReason::UnknownType));
@@ -443,7 +578,7 @@ mod tests {
         );
         assert_eq!(kind(WILD, SMALL_ROBOTS_VERSION), None);
         assert_eq!(kind(SMALL_ROBOTS, 3), None);
-        assert_eq!(kind("creature.sprouts", 1), None);
+        assert_eq!(kind("creature.drawn-heads", 1), None);
     }
 
     #[test]

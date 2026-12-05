@@ -226,6 +226,47 @@ fn wild_plus_and_pixel_critter_rows_at_versions_1_and_2_are_drawn_and_others_ski
 }
 
 #[test]
+fn sprout_and_knitted_toy_rows_at_versions_1_and_2_are_drawn_beside_every_other_type() {
+    let mut f = Fixture::new(Target::Image);
+    let mut short = Row::knitted_toy("s", 7, 1);
+    short.genome.pop();
+    let rows = [
+        Row::sprout("sp0", 7, 0),
+        Row::sprout("sp1", 7, 1),
+        Row::knitted_toy("kt3", 7, 3),
+        Row::knitted_toy("kt1", 7, 1),
+        Row::sprout("sp3", 7, 3),
+        short,
+        Row::sprout("sp2", 8, 2),
+        Row::knitted_toy("kt2", 8, 2),
+        Row::wild_plus("p", 9, 1),
+        Row::pixel_critter("c", 9, 2),
+        Row::wild("w", 9, 3),
+        Row::robot("r", 9),
+    ];
+    assert_eq!(f.set_creatures(&rows), OK);
+    let keys = ["sp1", "kt1", "sp2", "kt2", "p", "c", "w", "r"];
+    let events = f.until_ready(&keys);
+    let skipped: Vec<(Option<String>, u32)> = events
+        .into_iter()
+        .filter(|e| e.kind == EVENT_SKIPPED)
+        .map(|e| (e.key, e.reason))
+        .collect();
+    let row = |key: &str, reason| (Some(key.to_owned()), reason);
+    assert_eq!(
+        skipped,
+        [
+            row("sp0", SKIP_UNKNOWN_VERSION),
+            row("kt3", SKIP_UNKNOWN_VERSION),
+            row("sp3", SKIP_UNKNOWN_VERSION),
+            row("s", SKIP_GENOME_LENGTH),
+        ]
+    );
+    let drawn = f.fake.last_frame().expect("a frame was drawn");
+    assert_eq!(drawn.keys(), keys);
+}
+
+#[test]
 fn a_malformed_set_creatures_leaves_the_cast_untouched() {
     let mut f = Fixture::new(Target::Image);
     assert_eq!(f.set_creatures(&[Row::robot("a", 1)]), OK);

@@ -598,7 +598,7 @@ impl Renderer for WgpuRenderer {
                 gpu: &item.gpu.gpu,
                 pose: item.pose,
                 offset: item.offset,
-                knit_detail_px: 0.0,
+                knit_detail_px: item.knit_detail_px,
             })
             .collect();
         let scene = Scene {

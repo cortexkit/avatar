@@ -3,16 +3,19 @@
 `avatar-3d-ffi` is a static-library C boundary over the 3D stage
 (`avatar-3d-stage`): a scene of creatures keyed by the host's strings,
 their motion and a clock, drawn with wgpu on a `CAMetalLayer` or read back
-as images. It draws four creature types, mixed freely in one plaza: the
+as images. It draws six creature types, mixed freely in one plaza: the
 small robots (`"creature.small-robots"` versions 1 and 2), the Wild
 creatures (`"creature.wild"` versions 3 and 4), the Wild++ creatures
-(`"creature.wild-plus"` versions 1 and 2) and the Pixel critters
-(`"creature.pixel-critters"` versions 1 and 2). Robot, Wild++ and Pixel
-critter version 2 and Wild version 4 are the same creatures in the colours
+(`"creature.wild-plus"` versions 1 and 2), the Pixel critters
+(`"creature.pixel-critters"` versions 1 and 2), the Sprouts
+(`"creature.sprouts"` versions 1 and 2) and the Knitted toys
+(`"creature.knitted-toys"` versions 1 and 2). Robot, Wild++, Pixel
+critter, Sprouts and Knitted toys version 2 and Wild version 4 are the
+same creatures in the colours
 bit 0 of genome byte 16,002 picks: today's colours when it is 0, the TOG
-colours when it is 1. Robot version 2 and Wild version 4 also wait with
-the creature's resting mouth where robot version 1 and Wild version 3 can
-show a small round o. A row of
+colours when it is 1. Robot version 2, Wild version 4 and Sprouts version
+2 also wait with the creature's resting mouth where robot version 1, Wild
+version 3 and Sprouts version 1 can show a small round o. A row of
 any other type or version, Wild versions 1 and 2 included,
 is skipped and reported, and the app keeps
 drawing that creature in 2D. It is built into the Swift package's
@@ -96,8 +99,8 @@ a module map at the top of `Headers/`, so the nesting lets the app link both.
   its mouth to the nearest of its mood's own mouth, half open and fully
   open, nods and tilts its head a little and pulses its status lights. The
   drawn mood's talking faces are made when it first talks; until they are on
-  the GPU only the head and lights move. A Wild or Wild++ creature whose
-  face draws no mouth, or that has no face, makes no talking faces and
+  the GPU only the head and lights move. A Wild, Wild++ or Sprouts creature
+  whose face draws no mouth, or that has no face, makes no talking faces and
   speaks with the nod alone. A settle given while it talks waits
   until the speech has been 0 for half a second.
 
@@ -154,14 +157,17 @@ the status.
   duplicate key arrives once as an `AVATAR_EVENT_SKIPPED` event. The
   accepted rows are type `"creature.small-robots"` versions 1 and 2, type
   `"creature.wild"` versions 3 and 4, type `"creature.wild-plus"` versions
-  1 and 2 and type `"creature.pixel-critters"` versions 1 and 2, each with
+  1 and 2, type `"creature.pixel-critters"` versions 1 and 2, type
+  `"creature.sprouts"` versions 1 and 2 and type `"creature.knitted-toys"`
+  versions 1 and 2, each with
   a 16,384-byte genome;
   the first
   valid row of a key wins whatever its type. A key whose new row is
   skipped is removed; one whose type or version changes keeps its old
   creature drawn until the new one is built.
 - The stage camera shows a creature alone from its own type's yaw (11° for
-  a small robot, a Wild++ creature or a Pixel critter, 28° for a Wild
+  a small robot, a Wild++ creature, a Pixel critter, a Sprout or a Knitted
+  toy, 28° for a Wild
   creature) at a pitch of 12° until the first
   `avatar_stage_orbit`, whose angles then hold for every creature. A
   creature in the plaza is built without its stage camera; staging one

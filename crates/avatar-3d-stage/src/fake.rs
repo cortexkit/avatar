@@ -70,8 +70,8 @@ pub struct FakeItem {
     /// drawn mood, blinking when the pose's blink is at least 0.5.
     pub faces: Vec<usize>,
     /// The front surface it showed with those faces: a Wild++ creature's
-    /// [`TextureContent::Surface`] in the drawn mood, which belongs to that
-    /// mood's face set; `None` for a creature without one.
+    /// or a Sprout's [`TextureContent::Surface`] in the drawn mood, which
+    /// belongs to that mood's face set; `None` for a creature without one.
     pub surface: Option<usize>,
     /// The talking-face slot it showed over the head face, at the opening
     /// nearest its pose's speech level
@@ -86,6 +86,13 @@ pub struct FakeItem {
     ///
     /// [`Model::framed`]: avatar_3d::model::Model::framed
     pub framed: bool,
+    /// The knit detail size its knitting was drawn at
+    /// ([`crate::DrawItem::knit_detail_px`]); 0 for a creature that is not
+    /// a Knitted toy.
+    pub knit_detail_px: f64,
+    /// The knit detail size a Knitted toy's faces in its layers were drawn
+    /// at when drawn ([`FakeLayers::detail`]); 0 for every other type.
+    pub detail: u32,
 }
 
 /// The layers of one robot the fake holds.
@@ -93,6 +100,12 @@ pub struct FakeItem {
 pub struct FakeLayers {
     /// Their edge in pixels.
     pub edge: u32,
+    /// The knit detail size a Knitted toy's faces in them are drawn at:
+    /// the one its build was drawn at
+    /// ([`avatar_3d::knitted_toys::KnittedToysExtension::detail_px`]) until
+    /// a change names another ([`LayerChange::knit_detail_px`]). 0 for
+    /// every other type.
+    pub detail: u32,
     /// The resident bindings, in binding order.
     pub resident: Vec<usize>,
 }
@@ -294,8 +307,8 @@ pub fn face_bindings(robot: &Model, mood: Mood, blinking: bool) -> Vec<usize> {
 }
 
 /// The binding of `robot`'s front surface in `mood`, if it has one: a
-/// Wild++ creature's [`TextureContent::Surface`], which a renderer shows
-/// with that mood's faces.
+/// Wild++ creature's or a Sprout's [`TextureContent::Surface`], which a
+/// renderer shows with that mood's faces.
 pub fn surface_binding(robot: &Model, mood: Mood) -> Option<usize> {
     robot
         .textures
@@ -394,6 +407,7 @@ impl Renderer for FakeRenderer {
         let mut log = self.shared.log();
         log.fault(Step::Upload)?;
         let edge = robot.textures.first().map_or(0, |t| t.px);
+        let detail = robot.knitted_toys.as_ref().map_or(0, |toy| toy.detail_px);
         let mut resident = Vec::new();
         let mut kept = HashMap::new();
         // Take the pixels, as a renderer that frees them on upload does.
@@ -411,8 +425,14 @@ impl Renderer for FakeRenderer {
         };
         log.uploads.push(gpu.clone());
         log.resident.push(gpu.clone());
-        log.layers
-            .insert((key.to_owned(), generation), FakeLayers { edge, resident });
+        log.layers.insert(
+            (key.to_owned(), generation),
+            FakeLayers {
+                edge,
+                detail,
+                resident,
+            },
+        );
         if let Some(pixels) = &mut log.pixels {
             pixels.insert((key.to_owned(), generation), kept);
         }
@@ -448,6 +468,7 @@ impl Renderer for FakeRenderer {
         }
         let layers = FakeLayers {
             edge: change.edge,
+            detail: change.knit_detail_px,
             resident: change.resident,
         };
         log.layer_changes.push(FakeLayerChange {
@@ -514,6 +535,8 @@ impl Renderer for FakeRenderer {
                     talking,
                     missing,
                     framed: item.robot.framed(),
+                    knit_detail_px: item.knit_detail_px,
+                    detail: layers.detail,
                 }
             })
             .collect();

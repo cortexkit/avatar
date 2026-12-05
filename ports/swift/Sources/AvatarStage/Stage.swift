@@ -7,12 +7,15 @@ import QuartzCore
 
 /// The 3D stage: a scene of creatures keyed by the host's strings (an
 /// agent's id, say), their motion and a clock, drawn with the GPU onto a
-/// `CAMetalLayer` or read back as images. It draws four creature types,
+/// `CAMetalLayer` or read back as images. It draws six creature types,
 /// mixed freely in one plaza: the small robots (`creature.small-robots`
 /// versions 1 and 2), the Wild creatures (`creature.wild` versions 3 and
-/// 4), the Wild++ creatures (`creature.wild-plus` versions 1 and 2) and the
-/// Pixel critters (`creature.pixel-critters` versions 1 and 2), robot,
-/// Wild++ and Pixel critter version 2 and Wild version 4 being the same
+/// 4), the Wild++ creatures (`creature.wild-plus` versions 1 and 2), the
+/// Pixel critters (`creature.pixel-critters` versions 1 and 2), the Sprouts
+/// (`creature.sprouts` versions 1 and 2) and the Knitted toys
+/// (`creature.knitted-toys` versions 1 and 2), robot, Wild++, Pixel
+/// critter, Sprouts and Knitted toys version 2 and Wild version 4 being the
+/// same
 /// creatures in the colours bit 0 of genome byte 16,002 picks (today's
 /// colours when it is 0, the TOG colours when it is 1); rows of
 /// any other type or version are skipped and reported, so the app keeps
@@ -163,8 +166,9 @@ public final class Stage: @unchecked Sendable {
     /// Replaces the cast. Rows are checked in order for their type, then
     /// version, then genome length; the accepted creatures are
     /// `creature.small-robots` versions 1 and 2, `creature.wild` versions
-    /// 3 and 4, `creature.wild-plus` versions 1 and 2 and
-    /// `creature.pixel-critters` versions 1 and 2, each
+    /// 3 and 4, `creature.wild-plus` versions 1 and 2,
+    /// `creature.pixel-critters` versions 1 and 2, `creature.sprouts`
+    /// versions 1 and 2 and `creature.knitted-toys` versions 1 and 2, each
     /// with a 16,384-byte genome (Wild versions 1 and 2 are skipped as
     /// unknown versions). A row
     /// failing a check, or a valid row whose key an earlier valid row
@@ -308,7 +312,8 @@ public final class Stage: @unchecked Sendable {
     /// degrees above the floor, clamped to 0...60. Absolute, and kept for
     /// every creature shown alone from then on; until the first call each
     /// creature is seen from its own type's yaw, 11 for a small robot, a
-    /// Wild++ creature or a Pixel critter and 28 for a Wild creature, at
+    /// Wild++ creature, a Pixel critter, a Sprout or a Knitted toy and 28
+    /// for a Wild creature, at
     /// pitch 12. The plaza is always seen
     /// straight ahead. Throws
     /// `invalidArgument`, changing nothing, for an angle that is not finite.

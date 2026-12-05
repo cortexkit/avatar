@@ -12,7 +12,7 @@ use avatar_3d_stage::fake::{FakeControl, FakeFrame, FakeItem, FakeRenderer};
 use avatar_3d_stage::{
     BuildMode, BuildRequest, Builder, CreatureBuilder, CreatureSpec, Event, FaceRequest, Footprint,
     JobInfo, LayersRequest, LayoutRequest, Plaza, RenderStatus, Stage, StageOptions, Target, Work,
-    PIXEL_CRITTERS, SMALL_ROBOTS, SMALL_ROBOTS_VERSION, WILD, WILD_PLUS,
+    KNITTED_TOYS, PIXEL_CRITTERS, SMALL_ROBOTS, SMALL_ROBOTS_VERSION, SPROUTS, WILD, WILD_PLUS,
 };
 use avatar_small_robots::{Mood, GENOME_LEN};
 use avatar_svg::wild::Generation;
@@ -60,7 +60,7 @@ pub fn robot(genome: &[u8]) -> Model {
 /// The untextured creature a genome builds as `avatar_type` at
 /// `avatar_version`, built once per type, version and genome: a small
 /// robot at version 1 or 2, a Wild creature at version 3 or 4, or a Wild++
-/// creature or a Pixel critter at version 1 or 2.
+/// creature, a Pixel critter, a Sprout or a Knitted toy at version 1 or 2.
 pub fn model(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Model {
     (*cached(avatar_type, avatar_version, genome)).clone()
 }
@@ -114,6 +114,23 @@ pub fn fresh(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Model {
             };
             avatar_3d::pixel_critters::build_with(genome, version, untextured)
         }
+        (SPROUTS, 1 | 2) => {
+            let version = if avatar_version == 1 {
+                avatar_sprouts::Version::V1
+            } else {
+                avatar_sprouts::Version::V2
+            };
+            avatar_3d::sprouts::build_with(genome, version, untextured).expect("the Sprout builds")
+        }
+        (KNITTED_TOYS, 1 | 2) => {
+            let version = if avatar_version == 1 {
+                avatar_knitted_toys::layout::Version::V1
+            } else {
+                avatar_knitted_toys::layout::Version::V2
+            };
+            avatar_3d::knitted_toys::build_with(genome, version, untextured)
+                .expect("the Knitted toy builds")
+        }
         other => panic!("the tests build no {other:?} creature"),
     }
 }
@@ -166,6 +183,16 @@ pub fn textured_model(mut model: Model, moods: MoodSet, px: u32) -> Model {
     model
 }
 
+/// `model` as a build at knit detail size `detail` makes it: a Knitted
+/// toy's says its faces are drawn at that size, as the stage's own
+/// builder's do; any other model is unchanged.
+pub fn drawn_at(mut model: Model, detail: u32) -> Model {
+    if let Some(toy) = model.knitted_toys.as_mut() {
+        toy.detail_px = detail;
+    }
+    model
+}
+
 /// The pose a fresh actor in `mood`, with `status_loop` started at `t0`,
 /// has at `t`, as the stage starts a robot that appears at `t0`.
 pub fn fresh_pose(
@@ -193,6 +220,8 @@ pub struct BuildCall {
     pub tag: [u8; 8],
     pub mood: Mood,
     pub px: u32,
+    /// The knit detail size the request named.
+    pub detail: u32,
     /// Whether its robot waits in the stage's queue, or was taken.
     pub finished: bool,
 }
@@ -217,6 +246,8 @@ pub struct TextureCall {
     pub kind: (String, u32),
     pub work: TextureWork,
     pub px: u32,
+    /// The knit detail size the request named.
+    pub detail: u32,
     /// Whether its pixels wait in the stage's queue, or were taken.
     pub finished: bool,
 }
@@ -386,6 +417,7 @@ impl BuilderState {
                         && c.generation == job.generation
                         && c.work == work
                         && c.px == job.texture_px
+                        && c.detail == job.knit_detail_px
                 })
                 .map(|c| &mut c.finished),
         };
@@ -404,6 +436,7 @@ impl Builder for TestBuilder {
                 tag: tag(request.genome),
                 mood: request.mood,
                 px: request.texture_px,
+                detail: request.knit_detail_px,
                 finished: false,
             });
             self.changed.notify_all();
@@ -422,10 +455,13 @@ impl Builder for TestBuilder {
         if self.lock().framed_only_staged {
             // As the stage's own builder does: a model of its own, framed
             // only when its key is staged.
-            let model = textured_model(
-                fresh(avatar_type, avatar_version, request.genome),
-                MoodSet::NONE.with(request.mood),
-                request.texture_px,
+            let model = drawn_at(
+                textured_model(
+                    fresh(avatar_type, avatar_version, request.genome),
+                    MoodSet::NONE.with(request.mood),
+                    request.texture_px,
+                ),
+                request.knit_detail_px,
             );
             let _ = model.bound();
             if request.staged {
@@ -435,10 +471,13 @@ impl Builder for TestBuilder {
         }
         // So no frame works the reach box out.
         warm_reach_of(avatar_type, avatar_version, request.genome);
-        textured_model(
-            model(avatar_type, avatar_version, request.genome),
-            MoodSet::NONE.with(request.mood),
-            request.texture_px,
+        drawn_at(
+            textured_model(
+                model(avatar_type, avatar_version, request.genome),
+                MoodSet::NONE.with(request.mood),
+                request.texture_px,
+            ),
+            request.knit_detail_px,
         )
     }
 
@@ -482,7 +521,7 @@ impl Builder for TestBuilder {
             request.generation,
             (request.avatar_type, request.avatar_version),
             work,
-            request.texture_px,
+            (request.texture_px, request.knit_detail_px),
             |real| {
                 if real {
                     return CreatureBuilder.face_set(request);
@@ -503,7 +542,7 @@ impl Builder for TestBuilder {
             request.generation,
             (request.avatar_type, request.avatar_version),
             work,
-            request.texture_px,
+            (request.texture_px, request.knit_detail_px),
             |real| {
                 if real {
                     return CreatureBuilder.layers(request);
@@ -526,7 +565,7 @@ impl Builder for TestBuilder {
             request.generation,
             (request.avatar_type, request.avatar_version),
             work,
-            request.texture_px,
+            (request.texture_px, request.knit_detail_px),
             |real| {
                 if empty {
                     return Vec::new();
@@ -798,16 +837,17 @@ impl TestBuilder {
         }
     }
 
-    /// Logs a texture call, waits while texture work is held, then makes
-    /// its pixels with `make`, told whether to make them with the stage's
-    /// own builder; those it keeps, for [`TestBuilder::texture_results`].
+    /// Logs a texture call at edge and knit detail size `(px, detail)`,
+    /// waits while texture work is held, then makes its pixels with `make`,
+    /// told whether to make them with the stage's own builder; those it
+    /// keeps, for [`TestBuilder::texture_results`].
     fn texture_work(
         &self,
         key: &str,
         generation: u64,
         kind: (&str, u32),
         work: TextureWork,
-        px: u32,
+        (px, detail): (u32, u32),
         make: impl FnOnce(bool) -> Pixels,
     ) -> Pixels {
         let (index, real) = {
@@ -819,6 +859,7 @@ impl TestBuilder {
                 kind: (kind.0.to_owned(), kind.1),
                 work,
                 px,
+                detail,
                 finished: false,
             });
             self.changed.notify_all();

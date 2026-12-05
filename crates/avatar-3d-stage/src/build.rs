@@ -71,6 +71,10 @@ pub struct BuildRequest<'a> {
     /// The edge in pixels every texture of the creature is rasterized at:
     /// a power of two from 64 to 512.
     pub texture_px: u32,
+    /// The knit detail size in pixels a Knitted toy's faces are drawn at
+    /// ([`avatar_3d::knitted_toys::build_detail`]); 0 for every other type,
+    /// whose drawings do not depend on it.
+    pub knit_detail_px: u32,
     /// Whether the key was shown alone on the stage
     /// ([`crate::StageView::Stage`]) when the build was asked for, so the
     /// build works out the creature's reach box and stage camera
@@ -82,8 +86,10 @@ pub struct BuildRequest<'a> {
 /// One mood's face set to rasterize for a creature already built: on a
 /// robot the head face and each stalk eye, on a Wild creature or a Pixel
 /// critter its face, on a Wild++ creature its face, each stalk eye and its
-/// front surface in that mood, the faces as drawn and blinking; or that
-/// mood's talking faces ([`Builder::talking_faces`]).
+/// front surface in that mood, on a Sprout its face and its front surface
+/// in that mood, on a Knitted toy its face and each mounted eye, the faces
+/// as drawn and blinking; or that mood's talking faces
+/// ([`Builder::talking_faces`]).
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct FaceRequest<'a> {
@@ -102,13 +108,17 @@ pub struct FaceRequest<'a> {
     pub mood: Mood,
     /// The edge in pixels: a power of two from 64 to 512.
     pub texture_px: u32,
+    /// The knit detail size in pixels a Knitted toy's faces are drawn at;
+    /// 0 for every other type ([`BuildRequest::knit_detail_px`]).
+    pub knit_detail_px: u32,
 }
 
-/// Every layer a creature keeps on the GPU, rasterized again at a new edge:
-/// its shaded layers (a robot's marks and chest drawing, a Wild creature's
-/// front marks and the hide on its back, a Wild++ creature's hide on its
-/// back) and the face sets of some moods, a Wild++ creature's front
-/// surface in each of those moods included.
+/// Every layer a creature keeps on the GPU, rasterized again at a new edge
+/// or, for a Knitted toy, a new knit detail size: its shaded layers (a
+/// robot's marks and chest drawing, a Wild creature's front marks and the
+/// hide on its back, a Wild++ creature's or a Sprout's hide on its back)
+/// and the face sets of some moods, a Wild++ creature's or a Sprout's
+/// front surface in each of those moods included.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct LayersRequest<'a> {
@@ -127,6 +137,9 @@ pub struct LayersRequest<'a> {
     pub moods: MoodSet,
     /// The new edge in pixels: a power of two from 64 to 512.
     pub texture_px: u32,
+    /// The knit detail size in pixels a Knitted toy's faces are drawn at;
+    /// 0 for every other type ([`BuildRequest::knit_detail_px`]).
+    pub knit_detail_px: u32,
 }
 
 /// Builds creatures for a stage, and rasterizes their textures again when
@@ -138,9 +151,11 @@ pub struct LayersRequest<'a> {
 /// ones the creature they land on was built as. The provided methods draw
 /// each type's textures as its own builder in `avatar_3d` does, a small
 /// robot's ([`avatar_3d::robot`]), a Wild creature's
-/// ([`avatar_3d::wild`]), a Wild++ creature's ([`avatar_3d::wild_plus`])
-/// or a Pixel critter's ([`avatar_3d::pixel_critters`]), and nothing for a
-/// type or version the stage does not draw.
+/// ([`avatar_3d::wild`]), a Wild++ creature's ([`avatar_3d::wild_plus`]),
+/// a Pixel critter's ([`avatar_3d::pixel_critters`]), a Sprout's
+/// ([`avatar_3d::sprouts`]) or a Knitted toy's
+/// ([`avatar_3d::knitted_toys`], at the request's knit detail size), and
+/// nothing for a type or version the stage does not draw.
 ///
 /// Every call may block; each runs on a worker thread unless the stage
 /// builds inline. Textures come as `(binding index, pixels)` pairs: the
@@ -152,8 +167,10 @@ pub trait Builder: Send + Sync + 'static {
     fn build(&self, request: &BuildRequest<'_>) -> Model;
 
     /// Rasterizes one mood's face set: as [`avatar_3d::robot::face_set_at`],
-    /// [`avatar_3d::wild::face_set`], [`avatar_3d::wild_plus::face_set`] or
-    /// [`avatar_3d::pixel_critters::face_set`] does, by the request's type
+    /// [`avatar_3d::wild::face_set`], [`avatar_3d::wild_plus::face_set`],
+    /// [`avatar_3d::pixel_critters::face_set`],
+    /// [`avatar_3d::sprouts::face_set`] or
+    /// [`avatar_3d::knitted_toys::face_set`] does, by the request's type
     /// and version.
     fn face_set(&self, request: &FaceRequest<'_>) -> Vec<(usize, Vec<u8>)> {
         let (genome, mood, px) = (request.genome, request.mood, request.texture_px);
@@ -170,6 +187,10 @@ pub trait Builder: Send + Sync + 'static {
             Some(Kind::PixelCritters(version)) => {
                 avatar_3d::pixel_critters::face_set(genome, version, mood, px)
             }
+            Some(Kind::Sprouts(version)) => avatar_3d::sprouts::face_set(genome, version, mood, px),
+            Some(Kind::KnittedToys(version)) => {
+                avatar_3d::knitted_toys::face_set(genome, version, mood, px, request.knit_detail_px)
+            }
             None => Vec::new(),
         }
     }
@@ -177,10 +198,12 @@ pub trait Builder: Send + Sync + 'static {
     /// Rasterizes one mood's talking faces: as
     /// [`avatar_3d::robot::talking_faces_at`],
     /// [`avatar_3d::wild::talking_faces`],
-    /// [`avatar_3d::wild_plus::talking_faces`] or
-    /// [`avatar_3d::pixel_critters::talking_faces`] does, by the request's
-    /// type and version; none for a Wild or Wild++ creature whose face
-    /// draws no mouth. Each comes with its talk index
+    /// [`avatar_3d::wild_plus::talking_faces`],
+    /// [`avatar_3d::pixel_critters::talking_faces`],
+    /// [`avatar_3d::sprouts::talking_faces`] or
+    /// [`avatar_3d::knitted_toys::talking_faces`] does, by the request's
+    /// type and version; none for a Wild, Wild++ or Sprouts creature whose
+    /// face draws no mouth. Each comes with its talk index
     /// ([`avatar_3d::model::talk_index`]) in place of a binding index.
     fn talking_faces(&self, request: &FaceRequest<'_>) -> Vec<(usize, Vec<u8>)> {
         let (genome, mood, px) = (request.genome, request.mood, request.texture_px);
@@ -197,17 +220,28 @@ pub trait Builder: Send + Sync + 'static {
             Some(Kind::PixelCritters(version)) => {
                 avatar_3d::pixel_critters::talking_faces(genome, version, mood, px)
             }
+            Some(Kind::Sprouts(version)) => {
+                avatar_3d::sprouts::talking_faces(genome, version, mood, px)
+            }
+            Some(Kind::KnittedToys(version)) => avatar_3d::knitted_toys::talking_faces(
+                genome,
+                version,
+                mood,
+                px,
+                request.knit_detail_px,
+            ),
             None => Vec::new(),
         }
     }
 
     /// Rasterizes the shaded layers and the face sets of
-    /// [`LayersRequest::moods`] at a new edge, by building the creature
-    /// again with those textures: for a small robot its marks, chest
-    /// drawing and those face sets, for a Wild creature its front marks,
-    /// its hide on the back and those face sets, for a Wild++ creature its
-    /// hide on the back and those face sets with their front surfaces, and
-    /// for a Pixel critter those face sets.
+    /// [`LayersRequest::moods`] at a new edge or knit detail size, by
+    /// building the creature again with those textures: for a small robot
+    /// its marks, chest drawing and those face sets, for a Wild creature its
+    /// front marks, its hide on the back and those face sets, for a Wild++
+    /// creature or a Sprout its hide on the back and those face sets with
+    /// their front surfaces, for a Pixel critter those face sets, and for a
+    /// Knitted toy those face sets drawn at the request's knit detail size.
     fn layers(&self, request: &LayersRequest<'_>) -> Vec<(usize, Vec<u8>)> {
         let options = BuildOptions::default()
             .with_texture_px(request.texture_px)
@@ -231,6 +265,21 @@ pub trait Builder: Send + Sync + 'static {
             Some(Kind::PixelCritters(version)) => {
                 avatar_3d::pixel_critters::build_with(request.genome, version, options)
             }
+            Some(Kind::Sprouts(version)) => {
+                match avatar_3d::sprouts::build_with(request.genome, version, options) {
+                    Ok(model) => model,
+                    Err(_) => return Vec::new(),
+                }
+            }
+            Some(Kind::KnittedToys(version)) => match avatar_3d::knitted_toys::build_detail(
+                request.genome,
+                version,
+                options,
+                request.knit_detail_px,
+            ) {
+                Ok(model) => model,
+                Err(_) => return Vec::new(),
+            },
             None => return Vec::new(),
         };
         model
@@ -285,9 +334,12 @@ pub trait Builder: Send + Sync + 'static {
 
 /// The stage's own builder. It builds each creature by its type and
 /// version, a small robot with [`avatar_3d::robot`], a Wild creature with
-/// [`avatar_3d::wild`], a Wild++ creature with [`avatar_3d::wild_plus`] and
-/// a Pixel critter with [`avatar_3d::pixel_critters`], with the face set of
-/// its mood drawn at the edge asked for. On the same thread it works out
+/// [`avatar_3d::wild`], a Wild++ creature with [`avatar_3d::wild_plus`], a
+/// Pixel critter with [`avatar_3d::pixel_critters`], a Sprout with
+/// [`avatar_3d::sprouts`] and a Knitted toy with
+/// [`avatar_3d::knitted_toys`], with the face set of its mood drawn at the
+/// edge, and a Knitted toy's at the knit detail size, asked for. On the
+/// same thread it works out
 /// what frames read of the creature's motion, so no render call, command
 /// or read ever waits for it: for a creature built for the plaza the cheap
 /// box that holds its reach ([`Model::bound`]), and for one built while its
@@ -297,8 +349,8 @@ pub trait Builder: Send + Sync + 'static {
 ///
 /// The stage never asks it to build a row of a type or version it does
 /// not draw, which its row check skips; asked anyway, or given a genome
-/// whose Wild or Wild++ mesh cannot be built, the build panics, which the
-/// stage contains as a build that made nothing.
+/// whose Wild, Wild++, Sprouts or Knitted toys mesh cannot be built, the
+/// build panics, which the stage contains as a build that made nothing.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CreatureBuilder;
 
@@ -324,6 +376,17 @@ impl Builder for CreatureBuilder {
             Some(Kind::PixelCritters(version)) => {
                 avatar_3d::pixel_critters::build_with(request.genome, version, options)
             }
+            Some(Kind::Sprouts(version)) => {
+                avatar_3d::sprouts::build_with(request.genome, version, options)
+                    .unwrap_or_else(|e| panic!("the Sprout of {} is not built: {e}", request.key))
+            }
+            Some(Kind::KnittedToys(version)) => avatar_3d::knitted_toys::build_detail(
+                request.genome,
+                version,
+                options,
+                request.knit_detail_px,
+            )
+            .unwrap_or_else(|e| panic!("the Knitted toy of {} is not built: {e}", request.key)),
             None => panic!(
                 "the stage builds no {} version {} creature",
                 request.avatar_type, request.avatar_version
@@ -354,8 +417,8 @@ pub enum Work {
         /// The mood.
         mood: Mood,
     },
-    /// The marks, chest and these face sets at a new edge:
-    /// [`Builder::layers`].
+    /// The marks, chest and these face sets at a new edge or, for a
+    /// Knitted toy, a new knit detail size: [`Builder::layers`].
     Layers {
         /// The moods whose face sets come along.
         moods: MoodSet,
@@ -367,12 +430,12 @@ pub enum Work {
         mood: Mood,
     },
     /// A plaza layout: [`Builder::layout`]. Its [`JobInfo`] has an empty
-    /// key, the layout job's number for a generation and a `texture_px` of
-    /// 0.
+    /// key, the layout job's number for a generation and a `texture_px` and
+    /// `knit_detail_px` of 0.
     Layout,
     /// The reach box and stage camera of a creature built before, now
     /// shown alone: [`Builder::frame`]. Its [`JobInfo`] has a `texture_px`
-    /// of 0.
+    /// and `knit_detail_px` of 0.
     Frame,
 }
 
@@ -389,6 +452,9 @@ pub struct JobInfo<'a> {
     pub work: Work,
     /// The edge in pixels its textures are rasterized at.
     pub texture_px: u32,
+    /// The knit detail size in pixels a Knitted toy's faces are drawn at;
+    /// 0 for every other type's jobs and for a layout or framing job.
+    pub knit_detail_px: u32,
 }
 
 /// Work waiting for a worker.
@@ -402,6 +468,9 @@ pub(crate) struct Job {
     pub genome: Arc<[u8; GENOME_LEN]>,
     /// The edge the textures are rasterized at.
     pub texture_px: u32,
+    /// The knit detail size a Knitted toy's faces are drawn at; 0 for
+    /// every other type.
+    pub knit_detail_px: u32,
     pub task: Work,
     /// For a build, whether its key is staged ([`BuildRequest::staged`]).
     pub staged: bool,
@@ -420,6 +489,7 @@ impl Job {
             generation: self.generation,
             work: self.task,
             texture_px: self.texture_px,
+            knit_detail_px: self.knit_detail_px,
         }
     }
 }
@@ -449,6 +519,9 @@ pub(crate) struct Built {
     pub key: String,
     pub generation: u64,
     pub texture_px: u32,
+    /// The knit detail size its faces were drawn at, which a result must
+    /// match to land, as its edge must.
+    pub knit_detail_px: u32,
     pub output: Output,
 }
 
@@ -677,6 +750,7 @@ fn work(
 fn run(builder: &dyn Builder, job: &Job) -> Option<Built> {
     let (key, generation, genome, px) = (&job.key, job.generation, &*job.genome, job.texture_px);
     let (avatar_type, avatar_version) = (job.avatar_type, job.avatar_version);
+    let knit_detail_px = job.knit_detail_px;
     let output = panic::catch_unwind(AssertUnwindSafe(|| match job.task {
         Work::Build { mood } => Some(Output::Model(Box::new(builder.build(&BuildRequest {
             key,
@@ -686,6 +760,7 @@ fn run(builder: &dyn Builder, job: &Job) -> Option<Built> {
             genome,
             mood,
             texture_px: px,
+            knit_detail_px,
             staged: job.staged,
         })))),
         Work::Faces { mood } => Some(Output::Faces {
@@ -698,6 +773,7 @@ fn run(builder: &dyn Builder, job: &Job) -> Option<Built> {
                 genome,
                 mood,
                 texture_px: px,
+                knit_detail_px,
             }),
         }),
         Work::Layers { moods } => Some(Output::Layers {
@@ -709,6 +785,7 @@ fn run(builder: &dyn Builder, job: &Job) -> Option<Built> {
                 genome,
                 moods,
                 texture_px: px,
+                knit_detail_px,
             }),
         }),
         Work::Talk { mood } => Some(Output::Talk {
@@ -721,6 +798,7 @@ fn run(builder: &dyn Builder, job: &Job) -> Option<Built> {
                 genome,
                 mood,
                 texture_px: px,
+                knit_detail_px,
             }),
         }),
         // Layouts run on their own queue, never as a job.
@@ -735,6 +813,7 @@ fn run(builder: &dyn Builder, job: &Job) -> Option<Built> {
         key: job.key.clone(),
         generation: job.generation,
         texture_px: job.texture_px,
+        knit_detail_px: job.knit_detail_px,
         output,
     })
 }
@@ -746,6 +825,7 @@ fn layout_info(job: u64) -> JobInfo<'static> {
         generation: job,
         work: Work::Layout,
         texture_px: 0,
+        knit_detail_px: 0,
     }
 }
 

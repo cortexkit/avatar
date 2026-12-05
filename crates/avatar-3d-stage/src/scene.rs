@@ -19,13 +19,16 @@ use crate::build::{Builds, Job, Output, Work};
 use crate::camera::Orbit;
 use crate::clock::{Clock, Tick};
 use crate::events::{CommandKind, Event, EventQueue};
-use crate::faces::{edge_target, talks, Ask, EdgeCanvas, Faces, FIRST_EDGE};
+use crate::faces::{
+    edge_target, knit_detail_px, knit_detail_target, talks, Ask, EdgeCanvas, Faces, Raster,
+    FIRST_EDGE, FIRST_KNIT_DETAIL,
+};
 use crate::held::{FaceCommand, Held};
 use crate::layout::Layouts;
 use crate::memory::Memory;
 use crate::renderer::{DrawItem, Failure, Frame, Image, Renderer, Target};
 use crate::screen::{Drawn, HitShape, Projection, Screen};
-use crate::spec::{Accepted, Cast};
+use crate::spec::{Accepted, Cast, KNITTED_TOYS};
 use crate::stats::{FrameStats, Window};
 use crate::{RenderStatus, StageView};
 
@@ -142,6 +145,10 @@ struct Creature<G> {
     /// The edge the key's next build is rasterized at: the latest edge of
     /// its robot, or [`FIRST_EDGE`] before it had one.
     edge: u32,
+    /// The knit detail size a Knitted toy's next build draws its faces at:
+    /// the size its robot was last drawn at, or a first guess before it
+    /// was drawn. Only a Knitted toy's build reads it.
+    detail: u32,
     /// Face commands waiting for their face sets, in the host's order.
     held: Held,
     /// That build once uploaded, until it takes over.
@@ -161,8 +168,9 @@ impl<G> Creature<G> {
     }
 
     /// A key first listed as `row`, whose first build is rasterized at
-    /// `edge`.
-    fn new(row: Accepted, edge: u32) -> Self {
+    /// `edge` and, if it is a Knitted toy, draws its faces at knit detail
+    /// size `detail`.
+    fn new(row: Accepted, edge: u32, detail: u32) -> Self {
         Self {
             avatar_type: row.avatar_type,
             avatar_version: row.avatar_version,
@@ -173,6 +181,7 @@ impl<G> Creature<G> {
             wanted: None,
             cancel: None,
             edge,
+            detail,
             held: Held::default(),
             landed: None,
             shown: None,
@@ -223,10 +232,10 @@ impl<G> Body<G> {
     /// Asks the workers for the texture work `asks` names.
     fn ask(&self, builds: &Builds, key: &str, asks: Vec<Ask>) {
         for ask in asks {
-            let (texture_px, task) = match ask {
-                Ask::Faces { mood, edge } => (edge, Work::Faces { mood }),
-                Ask::Layers { moods, edge } => (edge, Work::Layers { moods }),
-                Ask::Talk { mood, edge } => (edge, Work::Talk { mood }),
+            let (raster, task) = match ask {
+                Ask::Faces { mood, raster } => (raster, Work::Faces { mood }),
+                Ask::Layers { moods, raster } => (raster, Work::Layers { moods }),
+                Ask::Talk { mood, raster } => (raster, Work::Talk { mood }),
             };
             builds.request(Job {
                 key: key.to_owned(),
@@ -234,7 +243,8 @@ impl<G> Body<G> {
                 avatar_type: self.avatar_type,
                 avatar_version: self.avatar_version,
                 genome: Arc::clone(&self.genome),
-                texture_px,
+                texture_px: raster.edge,
+                knit_detail_px: raster.detail,
                 task,
                 staged: false,
                 model: None,
@@ -257,6 +267,7 @@ impl<G> Body<G> {
             avatar_version: self.avatar_version,
             genome: Arc::clone(&self.genome),
             texture_px: 0,
+            knit_detail_px: 0,
             task: Work::Frame,
             staged: true,
             model: Some(Arc::clone(&self.robot)),
@@ -344,6 +355,10 @@ pub(crate) struct Core<R: Renderer> {
     /// at, which a key first listed is built at; `None` before any plaza
     /// frame drew a robot.
     plaza_edge: Option<u32>,
+    /// The largest knit detail size the Knitted toys of the latest plaza
+    /// frame were drawn at, which a toy first listed is built at; `None`
+    /// before any plaza frame drew a toy.
+    plaza_detail: Option<u32>,
     /// What the latest successful frame published for reads.
     screen: Arc<Screen>,
     paused: bool,
@@ -395,6 +410,7 @@ impl<R: Renderer> Core<R> {
             orbit: Orbit::default(),
             layouts: Layouts::default(),
             plaza_edge: None,
+            plaza_detail: None,
             screen: Arc::default(),
             paused: false,
             released: false,
@@ -567,6 +583,7 @@ impl<R: Renderer> Core<R> {
                 pose,
                 posed_face: *posed_face,
                 offset: *offset,
+                knit_detail_px: body.faces.knit_px(),
             })
             .collect();
         let frame = Frame {
@@ -881,9 +898,12 @@ impl<R: Renderer> Core<R> {
                 None => {
                     // A key first listed is built at the edge the plaza's
                     // robots were last aimed at, the size it is likely to
-                    // be drawn at.
+                    // be drawn at, and a Knitted toy at the knit detail
+                    // size the plaza's toys were last drawn at.
                     let edge = self.plaza_edge.unwrap_or(FIRST_EDGE);
-                    self.creatures.insert(key.clone(), Creature::new(row, edge));
+                    let detail = self.plaza_detail.unwrap_or(FIRST_KNIT_DETAIL);
+                    self.creatures
+                        .insert(key.clone(), Creature::new(row, edge, detail));
                 }
             }
             self.order.push(key);
@@ -891,7 +911,8 @@ impl<R: Renderer> Core<R> {
     }
 
     /// Asks for a build of every key that needs one, in cast order, in the
-    /// key's latest mood and at its edge.
+    /// key's latest mood and at its edge, and a Knitted toy at its knit
+    /// detail size.
     fn request_builds(&mut self) {
         for key in &self.order {
             let creature = self
@@ -914,6 +935,11 @@ impl<R: Renderer> Core<R> {
                 avatar_version: creature.avatar_version,
                 genome: Arc::clone(&creature.genome),
                 texture_px: creature.edge,
+                knit_detail_px: if creature.avatar_type == KNITTED_TOYS {
+                    creature.detail
+                } else {
+                    0
+                },
                 task: Work::Build {
                     mood: creature.face(),
                 },
@@ -948,23 +974,27 @@ impl<R: Renderer> Core<R> {
             let Some(creature) = self.creatures.get_mut(&built.key) else {
                 continue;
             };
+            let raster = Raster {
+                edge: built.texture_px,
+                detail: built.knit_detail_px,
+            };
             let mut robot = match built.output {
                 Output::Model(robot) => *robot,
                 Output::Faces { mood, pixels } => {
                     if let Some(body) = creature.body(built.generation) {
-                        body.faces.land_faces(mood, built.texture_px, pixels);
+                        body.faces.land_faces(mood, raster, pixels);
                     }
                     continue;
                 }
                 Output::Layers { pixels } => {
                     if let Some(body) = creature.body(built.generation) {
-                        body.faces.land_layers(built.texture_px, pixels);
+                        body.faces.land_layers(raster, pixels);
                     }
                     continue;
                 }
                 Output::Talk { mood, pixels } => {
                     if let Some(body) = creature.body(built.generation) {
-                        body.faces.land_talk(mood, built.texture_px, pixels);
+                        body.faces.land_talk(mood, raster, pixels);
                     }
                     continue;
                 }
@@ -981,7 +1011,8 @@ impl<R: Renderer> Core<R> {
             creature.cancel = None;
             // Read before the upload takes the pixels.
             let edge = robot.textures.first().map_or(built.texture_px, |t| t.px);
-            let faces = Faces::new(&robot, edge, creature.face(), t);
+            let raster = Raster { edge, ..raster };
+            let faces = Faces::new(&robot, raster, creature.face(), t);
             match self
                 .renderer
                 .upload(&built.key, built.generation, &mut robot)
@@ -1153,7 +1184,8 @@ impl<R: Renderer> Core<R> {
     /// and asks for, each robot's drawn set, its pose's set, the sets its
     /// coming face changes show and those its held commands need, and the
     /// drawn mood's talking faces while it talks; and
-    /// aims the edge of each robot drawn at the size it is drawn at,
+    /// aims the edge of each robot drawn, and a Knitted toy's knit detail
+    /// size, at the size it is drawn at,
     /// through the frame's `view` at its offset. `drawn` are the keys
     /// drawn, `offsets` where each stands, `poses` their poses with the
     /// face each pose asks for, and `talking` whether each talks.
@@ -1169,6 +1201,7 @@ impl<R: Renderer> Core<R> {
         let height_px = self.height_px;
         let plaza = self.drawn_view == StageView::Plaza;
         let mut largest = None;
+        let mut largest_detail = None;
         for (key, creature) in &mut self.creatures {
             let Some(shown) = &mut creature.shown else {
                 continue;
@@ -1211,7 +1244,12 @@ impl<R: Renderer> Core<R> {
                 .zip(view)
                 .map(|(i, view)| edge_target(robot, canvas, bounds, view, offsets[i], height_px));
             largest = largest.max(target);
-            shown.body.faces.aim(target, t);
+            // A Knitted toy's knit detail size, at the same place in the
+            // same box.
+            let knit = drawn_at.zip(view).and_then(|(i, view)| {
+                knit_detail_target(robot, bounds, view, offsets[i], height_px)
+            });
+            shown.body.faces.aim(target, knit, t);
             // A creature whose face draws a mouth needs its drawn mood's
             // talking faces while it talks, at the edge its layers have; one
             // without never asks for them, so nothing is asked again and
@@ -1222,9 +1260,17 @@ impl<R: Renderer> Core<R> {
             let asks = shown.body.faces.asks(&needed, talk, t);
             shown.body.ask(&self.builds, key, asks);
             creature.edge = shown.body.faces.edge();
+            if let Some(px) = knit {
+                let detail = knit_detail_px(px);
+                creature.detail = detail;
+                largest_detail = largest_detail.max(Some(detail));
+            }
         }
         if plaza && largest.is_some() {
             self.plaza_edge = largest;
+        }
+        if plaza && largest_detail.is_some() {
+            self.plaza_detail = largest_detail;
         }
     }
 

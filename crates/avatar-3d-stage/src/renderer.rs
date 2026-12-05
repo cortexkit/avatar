@@ -93,16 +93,24 @@ pub struct LayerChange {
     /// The edge in pixels every layer has after the change. All of a
     /// robot's layers share one edge.
     pub edge: u32,
+    /// The knit detail size in pixels a Knitted toy's faces in the layers
+    /// are drawn at after the change; 0 for every other type. A renderer
+    /// needs nothing of it: it names what the layers' drawings are, as
+    /// `edge` names their size, and a change to it alone redraws every
+    /// layer.
+    pub knit_detail_px: u32,
     /// The bindings resident after the change, in binding order: every
     /// mark and chest binding, and the bindings of the face sets the stage
     /// keeps.
     pub resident: Vec<usize>,
     /// The pixels of each binding that needs them, in binding order: every
     /// binding resident after the change and not before, or, when the edge
-    /// changes, every resident binding. Each is `edge` × `edge` RGBA8, as
-    /// [`avatar_3d::model::Texture::pixels`] holds them. A binding resident
-    /// before and after at the same edge keeps the layer it has on the GPU.
-    /// The renderer takes the pixels and keeps no copy once uploaded.
+    /// changes or a Knitted toy's faces are drawn again at another knit
+    /// detail size, every resident binding. Each is `edge` × `edge` RGBA8,
+    /// as [`avatar_3d::model::Texture::pixels`] holds them. A binding
+    /// resident before and after that has no pixels here keeps the layer it
+    /// has on the GPU. The renderer takes the pixels and keeps no copy once
+    /// uploaded.
     pub fresh: Vec<(usize, Vec<u8>)>,
 }
 
@@ -135,6 +143,14 @@ pub struct DrawItem<'a, G> {
     /// Where its model origin stands, in model units: its place in the
     /// installed plaza layout, or the origin when shown alone.
     pub offset: [f64; 3],
+    /// For a Knitted toy, the knit detail size its knitting is drawn at
+    /// this frame (`avatar_3d_wgpu::gpu::Item::knit_detail_px`): the size
+    /// its 2D drawing's whole frame would be shown at for the toy to look
+    /// as large as it is drawn, kept within the detail tier
+    /// ([`crate::KNIT_TIERS`]) of the faces its layers hold, so its
+    /// knitting and its faces always show one tier. 0 for every other
+    /// type.
+    pub knit_detail_px: f64,
 }
 
 /// What one frame draws.

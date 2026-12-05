@@ -246,7 +246,8 @@ impl std::error::Error for StageError {}
 /// [`avatar_3d::model::camera::frame_box`] from [`Stage::orbit`]'s yaw
 /// and pitch on the frame's aspect, at [`Stage::zoom`]'s zoom. Until the
 /// host first orbits, each creature is seen from its own type's yaw: a
-/// robot, a Wild++ creature or a Pixel critter from
+/// robot, a Wild++ creature, a Pixel critter, a Sprout or a Knitted toy
+/// from
 /// [`avatar_3d::model::camera::AZIMUTH`], where on a square frame at the
 /// default pitch and zoom a robot's camera is the robot's own
 /// ([`avatar_3d::model::Model::camera`]), and a Wild creature from
@@ -274,13 +275,13 @@ impl std::error::Error for StageError {}
 /// # Faces
 ///
 /// A robot is built with the face set (the head face and each stalk eye,
-/// open and blinking, and on a Wild++ creature its front surface in that
-/// mood) of the key's latest mood. Each other set is
+/// open and blinking, and on a Wild++ creature or a Sprout its front
+/// surface in that mood) of the key's latest mood. Each other set is
 /// rasterized from the genome on a worker when first needed and uploaded
 /// at the start of a frame; none stays on the CPU after upload. A Wild++
-/// creature's front surface is resident, released and drawn again at a new
-/// edge with the rest of its mood's set, and the surface shown is always
-/// the drawn mood's.
+/// creature's or a Sprout's front surface is resident, released and drawn
+/// again at a new edge with the rest of its mood's set, and the surface
+/// shown is always the drawn mood's.
 ///
 /// - **Drawn mood.** Each robot has a drawn mood: the mood whose set its
 ///   head and stalk eyes show, and whose status lights, LEDs, bulb and
@@ -330,6 +331,25 @@ impl std::error::Error for StageError {}
 ///   dropped. Robots not drawn keep their edge. A key first listed is
 ///   built at the largest edge the latest plaza frame aimed its robots at,
 ///   or [`crate::FIRST_EDGE`] before any plaza frame drew a robot.
+/// - **Knit detail.** A Knitted toy's faces are drawn at a knit detail
+///   size ([`crate::knit_detail_target`]): the size its 2D drawing's
+///   whole frame would be shown at for the toy to look as large as it is
+///   drawn, worked out on every drawn frame with its edge. Its first frame
+///   chooses its active detail tier ([`crate::KNIT_TIERS`]) from that size
+///   and wants its faces drawn at it, rounded to a whole pixel; from then
+///   on the tier changes only when the size passes a tier boundary by more
+///   than [`crate::KNIT_HYSTERESIS`], which wants the faces drawn at the
+///   new size, and within a tier they keep the size that chose it. The
+///   size travels with the edge in every request, and a face set, talking
+///   faces or layers land only on layers of the same edge and size: one
+///   asked for before the tier changed is never shown after. The move to
+///   the new size is made as a move to a new edge is, the old layers
+///   showing until it lands. The toy's knitting is drawn each frame at its
+///   size kept within the tier of the faces its layers hold
+///   ([`crate::DrawItem::knit_detail_px`]), so knitting and faces change
+///   tier on the same frame.
+///   A toy first listed is built at the largest size the latest plaza
+///   frame drew a toy at, or [`crate::FIRST_KNIT_DETAIL`] before any did.
 ///
 /// # Rest
 ///
@@ -592,8 +612,9 @@ impl<R: Renderer> Stage<R> {
     /// for every creature shown alone from then on; the pitch is clamped to
     /// [`crate::MIN_PITCH`]..[`crate::MAX_PITCH`]. Until the first call
     /// each creature is seen from its own type's yaw,
-    /// [`avatar_3d::model::camera::AZIMUTH`] for a robot, a Wild++ creature
-    /// or a Pixel critter and [`crate::WILD_AZIMUTH`] for a Wild creature,
+    /// [`avatar_3d::model::camera::AZIMUTH`] for a robot, a Wild++
+    /// creature, a Pixel critter, a Sprout or a Knitted toy and
+    /// [`crate::WILD_AZIMUTH`] for a Wild creature,
     /// and from
     /// [`avatar_3d::model::camera::ELEVATION`]. The plaza is always seen
     /// straight ahead. A non-finite angle is refused and changes nothing.

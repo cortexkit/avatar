@@ -72,8 +72,9 @@ pub fn skips(events: &[Event]) -> Vec<(String, SkipReason)> {
 fn rows_of_other_types_and_wild_versions_1_and_2_are_skipped_and_reported() {
     let mut h = harness(Target::Image, BuildMode::Inline);
     let at = |key: &str, version| CreatureSpec::wild(key, probe_genome(5).to_vec(), version);
-    let sprout = CreatureSpec {
-        avatar_type: "creature.sprouts".into(),
+    // A shipped 2D type the stage does not draw in 3D.
+    let head = CreatureSpec {
+        avatar_type: "creature.drawn-heads".into(),
         ..spec("s", 1)
     };
     let robot_at = |key: &str, version| CreatureSpec {
@@ -83,7 +84,7 @@ fn rows_of_other_types_and_wild_versions_1_and_2_are_skipped_and_reported() {
     h.stage.set_creatures(&[
         at("v1", 1),
         at("v2", 2),
-        sprout,
+        head,
         at("v5", 5),
         robot_at("r3", 3),
         wild("w", 5),

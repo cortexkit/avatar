@@ -1,11 +1,13 @@
 //! The 3D stage: a scene of creatures keyed by the caller's strings (an
 //! agent's id, say), their motion, and a clock, drawn through a renderer.
-//! It draws four creature types, mixed freely in one plaza: the small
+//! It draws six creature types, mixed freely in one plaza: the small
 //! robots ([`SMALL_ROBOTS`] versions 1 and 2), the Wild creatures
 //! ([`WILD`] versions 3 and 4), the Wild++ creatures ([`WILD_PLUS`]
-//! versions 1 and 2) and the Pixel critters ([`PIXEL_CRITTERS`] versions 1
-//! and 2). Rows of any other type or version are skipped and reported, so
-//! the host keeps drawing those creatures in 2D.
+//! versions 1 and 2), the Pixel critters ([`PIXEL_CRITTERS`] versions 1
+//! and 2), the Sprouts ([`SPROUTS`] versions 1 and 2) and the Knitted toys
+//! ([`KNITTED_TOYS`] versions 1 and 2). Rows of any other type or version
+//! are skipped and reported, so the host keeps drawing those creatures in
+//! 2D.
 //!
 //! [`Stage`] is the whole interface a host uses. Its scene core decides on
 //! the CPU everything a frame shows: the cast and each key's builds, the
@@ -155,8 +157,8 @@ pub use camera::{MAX_PITCH, MAX_ZOOM, MIN_PITCH, MIN_ZOOM, WILD_AZIMUTH};
 pub use clock::{DUE_SLACK, MAX_STEP, UNCAPPED_PERIOD};
 pub use events::{CommandKind, Event, EVENT_CAPACITY};
 pub use faces::{
-    edge_target, EdgeCanvas, FIRST_EDGE, HOLD_AT_MOST, LATE_AFTER, RELEASE_AFTER, SHRINK_AFTER,
-    SHUT,
+    edge_target, knit_detail_target, EdgeCanvas, FIRST_EDGE, FIRST_KNIT_DETAIL, HOLD_AT_MOST,
+    KNIT_HYSTERESIS, KNIT_TIERS, LATE_AFTER, RELEASE_AFTER, SHRINK_AFTER, SHUT,
 };
 #[cfg(feature = "gpu")]
 pub use gpu::{DeviceLoss, WgpuRenderer, WgpuRobot};
@@ -167,7 +169,8 @@ pub use renderer::{
 };
 pub use screen::{ScreenAnchor, ANCHOR_NAMES};
 pub use spec::{
-    CreatureSpec, SkipReason, PIXEL_CRITTERS, SMALL_ROBOTS, SMALL_ROBOTS_VERSION, WILD, WILD_PLUS,
+    CreatureSpec, SkipReason, KNITTED_TOYS, PIXEL_CRITTERS, SMALL_ROBOTS, SMALL_ROBOTS_VERSION,
+    SPROUTS, WILD, WILD_PLUS,
 };
 pub use stage::{InvalidArgument, RenderStatus, Stage, StageError, StageView};
 pub use stats::{FrameStats, Series, Times, STATS_WINDOW};
