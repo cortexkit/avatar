@@ -94,6 +94,34 @@ int32_t avatar_background_colour(const uint8_t *genome_ptr, size_t genome_len,
                                  uint8_t *out_r, uint8_t *out_g,
                                  uint8_t *out_b);
 
+/* Writes the identity colour for a dark page to *out_r, *out_g and *out_b as
+ * sRGB 8-bit channels: the colour avatar_identity_colour gives, made to read
+ * on a dark page. In OKLCH it keeps that colour's hue, holds its lightness
+ * to 0.72 to 0.82 and its chroma to at most 0.13. Arguments, checks and
+ * statuses are those of avatar_identity_colour, creature.classic included:
+ * each non-NULL output is first set to 0, a NULL argument returns
+ * AVATAR_STATUS_INVALID_ARGUMENT before anything else is checked, and then
+ * come type, version and genome length, in that order. The outputs are
+ * written only on success, and nothing is allocated. */
+int32_t avatar_identity_colour_dark(const uint8_t *genome_ptr,
+                                    size_t genome_len, const char *type_cstr,
+                                    uint32_t version, uint8_t *out_r,
+                                    uint8_t *out_g, uint8_t *out_b);
+
+/* Writes the background colour for a dark page to *out_r, *out_g and *out_b
+ * as sRGB 8-bit channels. In OKLCH it is a deep tint, at lightness 0.27 and
+ * chroma 0.045, in the hue of the background avatar_background_colour gives.
+ * When the identity colour's lightness is below 0.56, a dark creature that
+ * would vanish on that tint, it is instead a lighter card in the identity
+ * colour's own hue, which genome bytes 16,000 and 16,001 do not change.
+ * Arguments, checks and statuses are those of avatar_background_colour:
+ * creature.classic, which has no background, returns
+ * AVATAR_STATUS_UNKNOWN_TYPE at every version and genome length. */
+int32_t avatar_background_colour_dark(const uint8_t *genome_ptr,
+                                      size_t genome_len, const char *type_cstr,
+                                      uint32_t version, uint8_t *out_r,
+                                      uint8_t *out_g, uint8_t *out_b);
+
 /* One creature type a person can pick for an avatar, as avatar_type_info
  * writes it. Every pointer is static: it stays valid for the life of the
  * process and must not be freed.
