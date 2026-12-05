@@ -1,6 +1,6 @@
 # cortexkit-avatar-3d-stage
 
-The 3D stage: the runtime a host drives to show small robots in motion, keyed by the host's own strings, drawn with wgpu onto a window's surface, into a texture the host owns, or read back as images. The module documentation in `src/lib.rs` (`cargo doc -p cortexkit-avatar-3d-stage --open`) states the API and the rules every host follows; `ARCHITECTURE.md` places the stage among the other crates.
+The 3D stage: the runtime a host drives to show creatures in motion (the small robots, Wild creatures, Wild++ creatures and Pixel critters), keyed by the host's own strings, drawn with wgpu onto a window's surface, into a texture the host owns, or read back as images. The module documentation in `src/lib.rs` (`cargo doc -p cortexkit-avatar-3d-stage --open`) states the API and the rules every host follows; `ARCHITECTURE.md` places the stage among the other crates.
 
 ## Costs
 

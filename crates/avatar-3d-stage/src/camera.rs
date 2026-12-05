@@ -56,7 +56,8 @@ impl Default for Orbit {
 }
 
 /// The yaw a creature shown alone is seen from until the host turns the
-/// camera: [`WILD_AZIMUTH`] for a Wild creature, [`AZIMUTH`] for a robot.
+/// camera: [`WILD_AZIMUTH`] for a Wild creature, [`AZIMUTH`] for a robot,
+/// a Wild++ creature or a Pixel critter.
 pub(crate) fn own_yaw(model: &Model) -> f64 {
     if model.wild.is_some() {
         WILD_AZIMUTH

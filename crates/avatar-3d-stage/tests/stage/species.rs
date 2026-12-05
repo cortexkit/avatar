@@ -42,8 +42,11 @@ struct Row {
     avatar_type: &'static str,
     version: u32,
     genome: Box<[u8; GENOME_LEN]>,
-    made: RefCell<HashMap<(&'static str, usize, u32), Arc<Pixels>>>,
+    made: RefCell<HashMap<Made, Arc<Pixels>>>,
 }
+
+/// One drawing a [`Row`] keeps: what it is, the mood's index and the edge.
+type Made = (&'static str, usize, u32);
 
 impl Row {
     fn new(avatar_type: &'static str, version: u32, seed: u64) -> Self {
@@ -655,6 +658,12 @@ fn a_stale_job_never_fills_a_row_recast_as_another_type_or_version() {
         // face set as the waiting job.
         h.stage.set_state("k", Mood::Neutral, None);
         h.stage.set_creatures(&[new.spec("k")]);
+        h.frame().unwrap();
+        h.builder.wait_for("the new row's build", |calls| {
+            calls
+                .iter()
+                .any(|c| c.key == "k" && c.generation > stale_generation)
+        });
         h.until_latest_drawn("k");
         let generation = h.drawn_generation("k").unwrap();
         assert_eq!(h.builder.calls_for("k").last().unwrap().kind, new.kind());

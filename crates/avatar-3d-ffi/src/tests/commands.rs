@@ -189,6 +189,43 @@ fn wild_rows_at_version_3_are_drawn_beside_robots_and_earlier_versions_skipped()
 }
 
 #[test]
+fn wild_plus_and_pixel_critter_rows_at_versions_1_and_2_are_drawn_and_others_skipped() {
+    let mut f = Fixture::new(Target::Image);
+    let mut short = Row::pixel_critter("s", 7, 1);
+    short.genome.pop();
+    let rows = [
+        Row::wild_plus("p0", 7, 0),
+        Row::wild_plus("p1", 7, 1),
+        Row::pixel_critter("c3", 7, 3),
+        Row::pixel_critter("c1", 7, 1),
+        Row::wild_plus("p3", 7, 3),
+        short,
+        Row::wild_plus("p2", 8, 2),
+        Row::pixel_critter("c2", 8, 2),
+    ];
+    assert_eq!(f.set_creatures(&rows), OK);
+    let keys = ["p1", "c1", "p2", "c2"];
+    let events = f.until_ready(&keys);
+    let skipped: Vec<(Option<String>, u32)> = events
+        .into_iter()
+        .filter(|e| e.kind == EVENT_SKIPPED)
+        .map(|e| (e.key, e.reason))
+        .collect();
+    let row = |key: &str, reason| (Some(key.to_owned()), reason);
+    assert_eq!(
+        skipped,
+        [
+            row("p0", SKIP_UNKNOWN_VERSION),
+            row("c3", SKIP_UNKNOWN_VERSION),
+            row("p3", SKIP_UNKNOWN_VERSION),
+            row("s", SKIP_GENOME_LENGTH),
+        ]
+    );
+    let drawn = f.fake.last_frame().expect("a frame was drawn");
+    assert_eq!(drawn.keys(), keys);
+}
+
+#[test]
 fn a_malformed_set_creatures_leaves_the_cast_untouched() {
     let mut f = Fixture::new(Target::Image);
     assert_eq!(f.set_creatures(&[Row::robot("a", 1)]), OK);

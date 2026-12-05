@@ -11,12 +11,15 @@ extern "C" {
 /*
  * The 3D stage: a scene of creatures keyed by the host's strings (an
  * agent's id, say), their motion and a clock, drawn with the GPU onto a
- * CAMetalLayer or read back as images. It draws two creature types, mixed
+ * CAMetalLayer or read back as images. It draws four creature types, mixed
  * freely in one plaza: the small robots ("creature.small-robots" versions 1
- * and 2) and the Wild creatures ("creature.wild" versions 3 and 4); version
- * 2 of the robots and version 4 of the Wild creatures are the same creature
- * in the colours bit 0 of genome byte 16,002 picks: today's colours when it
- * is 0, the TOG colours when it is 1. Rows of any other
+ * and 2), the Wild creatures ("creature.wild" versions 3 and 4), the Wild++
+ * creatures ("creature.wild-plus" versions 1 and 2) and the Pixel critters
+ * ("creature.pixel-critters" versions 1 and 2); version 2 of the robots,
+ * the Wild++ creatures and the Pixel critters and version 4 of the Wild
+ * creatures are the same creature in the colours bit 0 of genome byte
+ * 16,002 picks: today's colours when it is 0, the TOG colours when it is
+ * 1. Rows of any other
  * type or version are skipped and reported, so the host keeps drawing
  * those creatures in 2D. Only the app links this library;
  * extensions (notification and widget extensions) link only AvatarKit and
@@ -213,11 +216,14 @@ extern "C" {
 /* AvatarEvent.reason, for AVATAR_EVENT_SKIPPED. Rows are checked for their
  * type, then version, then genome length, as AvatarCore checks a stored
  * avatar. */
-#define AVATAR_SKIP_UNKNOWN_TYPE 1u    /* neither "creature.small-robots" nor
-                                        * "creature.wild" */
+#define AVATAR_SKIP_UNKNOWN_TYPE 1u    /* none of "creature.small-robots",
+                                        * "creature.wild",
+                                        * "creature.wild-plus" and
+                                        * "creature.pixel-critters" */
 #define AVATAR_SKIP_UNKNOWN_VERSION 2u /* not version 1 or 2 of the small
-                                        * robots or version 3 or 4 of the
-                                        * Wild creatures */
+                                        * robots, the Wild++ creatures or
+                                        * the Pixel critters, or version 3
+                                        * or 4 of the Wild creatures */
 #define AVATAR_SKIP_GENOME_LENGTH 3u   /* not 16,384 bytes */
 #define AVATAR_SKIP_DUPLICATE_KEY 4u   /* an earlier valid row has the key */
 
@@ -458,9 +464,10 @@ char *avatar_stage_last_error(void);
 
 /* Replaces the cast with count rows. Rows are checked in order for their
  * type, then version, then genome length; the accepted creatures are type
- * "creature.small-robots" versions 1 and 2 and type "creature.wild"
- * versions 3 and 4, each with a 16,384-byte genome. Wild versions 1 and 2
- * are skipped as unknown versions. A
+ * "creature.small-robots" versions 1 and 2, type "creature.wild" versions
+ * 3 and 4, type "creature.wild-plus" versions 1 and 2 and type
+ * "creature.pixel-critters" versions 1 and 2, each with a 16,384-byte
+ * genome. Wild versions 1 and 2 are skipped as unknown versions. A
  * row failing a check is skipped with that reason, and a valid row whose
  * key already has a valid row earlier in the call is skipped as a
  * duplicate, whatever its type. The new cast is the first valid row of
@@ -533,8 +540,8 @@ int32_t avatar_stage_settle(AvatarStageHandle *stage, const char *key,
  * the smoothed level: the mood's own, half open or fully open. The drawn
  * mood's talking faces are made when the creature first talks, at its
  * current texture size, and until they are on the GPU only the head and the
- * lights move. A Wild creature whose face draws no mouth, or that has no
- * face, makes no talking faces and speaks with the nod alone. A level
+ * lights move. A Wild or Wild++ creature whose face draws no mouth, or that
+ * has no face, makes no talking faces and speaks with the nod alone. A level
  * above silence wakes a creature at rest (see REST).
  * Never held behind other commands. A level for a key whose robot is not
  * built yet, or not in the cast, is dropped without an event. Returns
@@ -560,8 +567,8 @@ int32_t avatar_stage_set_view(AvatarStageHandle *stage, uint32_t view,
  * from its front toward the viewer's right, and pitch_deg degrees above the
  * floor, clamped to 0..60. Absolute, and kept for every creature shown
  * alone from then on. Until the first call each creature is seen from its
- * own type's yaw, 11 for a small robot and 28 for a Wild creature, at
- * pitch 12. The
+ * own type's yaw, 11 for a small robot, a Wild++ creature or a Pixel
+ * critter and 28 for a Wild creature, at pitch 12. The
  * plaza is always seen straight ahead. Returns INVALID_ARGUMENT, changing
  * nothing, for a NULL stage or an angle that is not finite. */
 int32_t avatar_stage_orbit(AvatarStageHandle *stage, double yaw_deg,
@@ -600,8 +607,9 @@ int32_t avatar_stage_resume(AvatarStageHandle *stage);
 
 /* Finds the creature at (x, y) in view points in the latest drawn frame,
  * using that frame's size and camera, and queues a "poke" reaction for it.
- * Each part of a drawn small robot is hit within the outline of its
- * bounding box as posed in that frame; a Wild creature's body and limbs
+ * Each part of a drawn small robot, Wild++ creature or Pixel critter is hit
+ * within the outline of its bounding box as posed in that frame; a Wild
+ * creature's body and limbs
  * are hit within the outlines of the boxes round small groups of their
  * triangles as posed. Where outlines overlap, the part nearest the
  * camera wins, and the ground shadow is never hit. On a hit, *out_key

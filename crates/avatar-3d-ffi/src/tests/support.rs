@@ -78,6 +78,24 @@ impl Row {
         }
     }
 
+    /// A Wild++ creature at `version`.
+    pub fn wild_plus(key: &str, seed: u32, version: u32) -> Self {
+        Self {
+            avatar_type: c("creature.wild-plus"),
+            version,
+            ..Self::robot(key, seed)
+        }
+    }
+
+    /// A Pixel critter at `version`.
+    pub fn pixel_critter(key: &str, seed: u32, version: u32) -> Self {
+        Self {
+            avatar_type: c("creature.pixel-critters"),
+            version,
+            ..Self::robot(key, seed)
+        }
+    }
+
     /// The row as C passes it; it points into `self`.
     pub fn spec(&self) -> AvatarCreatureSpec {
         AvatarCreatureSpec {

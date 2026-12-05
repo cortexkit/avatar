@@ -148,6 +148,10 @@ impl FakeFrame {
     }
 }
 
+/// The pixels of one robot's resident layers, by binding or talking-face
+/// slot.
+type LayerPixels = HashMap<usize, Vec<u8>>;
+
 #[derive(Default)]
 struct Log {
     frames: Vec<FakeFrame>,
@@ -158,7 +162,7 @@ struct Log {
     layers: HashMap<(String, u64), FakeLayers>,
     /// With [`FakeControl::keep_pixels`], the pixels of each resident
     /// layer, by key and generation, then binding.
-    pixels: Option<HashMap<(String, u64), HashMap<usize, Vec<u8>>>>,
+    pixels: Option<HashMap<(String, u64), LayerPixels>>,
     layer_changes: Vec<FakeLayerChange>,
     /// The frame targets' size, from the first frame after a release.
     targets: Option<(u32, u32)>,
