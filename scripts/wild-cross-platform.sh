@@ -108,6 +108,15 @@
 #       every platform and equal to the committed
 #       vectors/sprouts-3d/meshes.tsv, models.tsv and poses.tsv, in that
 #       order.
+#
+#       The mode leaves out the Sprouts reference frames in
+#       vectors/sprouts-3d-frames/. They are drawn on lavapipe, not pinned,
+#       and a frame drawn elsewhere is held to the tolerance their README
+#       states, so they are checked on a Linux host with lavapipe by the
+#       ignored GPU test that README names:
+#           cargo test -p cortexkit-avatar-3d-stage --test gpu \
+#               sprouts_frames::the_sprouts_reference_frames_match_lavapipe \
+#               -- --exact --ignored --nocapture
 #   scripts/wild-cross-platform.sh knitted-toys-3d
 #       Run the 3D Knitted toys pins example (crates/avatar-3d,
 #       knitted_toys_pins) on the same three platforms. Each prints the
@@ -123,6 +132,15 @@
 #       identical on every platform and equal to the committed
 #       vectors/knitted-toys-3d/meshes.tsv, models.tsv and poses.tsv, in
 #       that order.
+#
+#       The mode leaves out the Knitted toys reference frames in
+#       vectors/knitted-toys-3d-frames/. They are drawn on lavapipe, not
+#       pinned, and a frame drawn elsewhere is held to the tolerance their
+#       README states, so they are checked on a Linux host with lavapipe by
+#       the ignored GPU test that README names:
+#           cargo test -p cortexkit-avatar-3d-stage --test gpu \
+#               knitted_toys_frames::the_knitted_toys_reference_frames_match_lavapipe \
+#               -- --exact --ignored --nocapture
 set -euo pipefail
 usage() {
     echo "usage: $0 [image [WINDOWS_HASHES [WINDOWS_DUMP]] | robots-3d | wild-3d | wild-plus-3d | pixel-critters-3d | sprouts-3d | knitted-toys-3d]" >&2
