@@ -11,10 +11,11 @@
 //! with [`Stage::reset_memory_peaks`]; it lasts 10 s, then 10 s follow
 //! with no command at all.
 //!
-//! The mixed plaza: the mixed cast of 42, Wild creatures (`creature.wild`
-//! version 3) of probe genomes 0 to 20 and small robots of probe genomes
-//! 100 to 120, alternating, as the stage's mixed plaza tests cast them, in
-//! the same frame and run the same way, after the robots-only plaza.
+//! The mixed plaza: the mixed cast of 42 of all four types the stage draws,
+//! 11 Wild++ creatures, 11 Pixel critters, 10 Wild creatures and 10 small
+//! robots, as the stage's four-type plaza test casts them (see
+//! `shared/cast.rs`), in the same frame and run the same way, after the
+//! robots-only plaza.
 //!
 //! From [`Stage::memory_report`] it prints for each plaza, at the run's
 //! peak and at rest: layer storage on the GPU (array textures with every
@@ -22,22 +23,27 @@
 //! new layers both count while they are packed anew), the resident layers
 //! alone, and the texture pixels held on the CPU (by creatures, by the
 //! stage, and in finished builds not taken yet). A plaza passes when the
-//! peak layer storage is under 40 MB and the CPU bytes at rest under 5 MB;
-//! the example exits with status 1 unless both plazas pass. The frame
-//! targets, the mesh buffers and the whole plaza are reported against the
-//! 150 MB budget, with no gate.
+//! peak layer storage is under 40 MB and the CPU bytes at rest under 5 MB.
+//! The frame targets, the mesh buffers and the whole plaza are reported
+//! against the 150 MB budget, with no gate.
 //!
 //! For each plaza it also prints the frames' CPU and read-back times, the
 //! GPU time of each frame's scene pass from timestamp queries, or that the
 //! device has none, and the render thread's own CPU time over the measured
-//! run, per frame and per creature. The mixed plaza's CPU per creature is
-//! printed beside the robots-only plaza's, and a ratio above 1.5 is marked
-//! to be reported; it is no gate.
+//! run, per frame and per creature; that time includes encoding the draw
+//! call of every part of every creature. The mixed plaza's CPU per creature
+//! is printed beside the robots-only plaza's, measured at the same size
+//! with the same reactions, and is held to at most 1.5 times it. The
+//! example exits with status 1 unless both plazas pass their memory gates
+//! and the mixed plaza holds that ratio.
 //!
 //! The stage: the stated robot (seed 501, genome 14) alone in a 288 px
-//! square frame, its memory; and its draw and read-back times at 288 and
-//! 576 points square at scale 2, as a desktop host reads frames back. Then
-//! the same for a Wild creature alone: probe genome 0 at version 3.
+//! square frame, its memory; and its draw, GPU and read-back times at 288
+//! and 576 points square at scale 2, as a desktop host reads frames back.
+//! Then the same for one creature of each other type alone: a Wild creature
+//! (probe genome 0 at version 3), a Wild++ creature and a Pixel critter
+//! (probe genomes [`STATED_WILD_PLUS`] and [`STATED_PIXEL_CRITTER`] at
+//! version 1).
 //!
 //! Run with `cargo run --release -p cortexkit-avatar-3d-stage --example
 //! numbers`. MB are 10^6 bytes; times are medians and 99th percentiles by
@@ -54,7 +60,7 @@ use avatar_3d_stage::{
 use avatar_small_robots::GENOME_LEN;
 use avatar_svg::wild::probe_genome;
 
-/// The mixed cast of Wild creatures and small robots.
+/// The mixed cast of all four creature types.
 #[path = "shared/cast.rs"]
 mod cast;
 
@@ -71,6 +77,12 @@ const PLAZA_SIZE: (u32, u32) = (1600, 1000);
 const STATED: (u64, u64) = (501, 14);
 /// The Wild creature shown alone on the stage: a probe genome's seed.
 const STATED_WILD: u64 = 0;
+/// The Wild++ creature and the Pixel critter shown alone on the stage, each
+/// at version 1: probe genomes' seeds, the creatures the `films` example
+/// films reacting. Each gestures with a side limb or an arm on the side
+/// facing the camera, the first hand its type's priority picks.
+const STATED_WILD_PLUS: u64 = 0;
+const STATED_PIXEL_CRITTER: u64 = 1;
 /// Stage time between frames.
 const STEP: f64 = 1.0 / 30.0;
 /// The measured run, and the rest after it, in seconds of stage time.
@@ -81,8 +93,8 @@ const LAYERS_LIMIT: u64 = 40_000_000;
 const CPU_REST_LIMIT: u64 = 5_000_000;
 /// The whole plaza's budget, reported against.
 const PLAZA_BUDGET: u64 = 150_000_000;
-/// The mixed plaza's render-thread CPU per creature, over the robots-only
-/// plaza's, above which the measurement is to be reported for review.
+/// The most the mixed plaza's render-thread CPU per creature may be, as a
+/// multiple of the robots-only plaza's.
 const MIXED_LIMIT: f64 = 1.5;
 
 /// Genome `index` of the sheet drawn with `seed`, as the review sheets
@@ -175,15 +187,9 @@ fn robots_plaza() -> Cast {
 
 /// The mixed plaza: the mixed cast of 42.
 fn mixed_plaza() -> Cast {
-    let each = cast::MIXED_EACH;
     Cast {
         name: "mixed plaza",
-        about: format!(
-            "Wild creatures (creature.wild {}) of probe genomes 0 to {} alternating with small robots of probe genomes 100 to {}",
-            cast::WILD_VERSION,
-            each - 1,
-            100 + each - 1
-        ),
+        about: cast::ABOUT.to_owned(),
         specs: cast::mixed_cast(),
     }
 }
@@ -313,24 +319,28 @@ fn plaza(cast: &Cast) -> Result<Measured, StageError> {
 }
 
 /// Prints the mixed plaza's render-thread CPU per creature beside the
-/// robots-only plaza's.
-fn compare(robots: &Measured, mixed: &Measured) {
+/// robots-only plaza's; whether it is at most [`MIXED_LIMIT`] times it.
+fn compare(robots: &Measured, mixed: &Measured) -> bool {
     println!();
     match robots.per_creature.zip(mixed.per_creature) {
         Some((robots, mixed)) => {
             let ratio = mixed / robots;
+            let held = ratio <= MIXED_LIMIT;
             println!(
-                "[mixed against plaza] render thread CPU per creature per frame: mixed {:.2} us, robots only {:.2} us: {ratio:.2} times the robots-only plaza's{}",
+                "[mixed against plaza] render thread CPU per creature per frame: mixed {:.2} us, robots only {:.2} us: {ratio:.2} times the robots-only plaza's",
                 1e6 * mixed,
                 1e6 * robots,
-                if ratio > MIXED_LIMIT {
-                    format!("; above {MIXED_LIMIT} times, to be reported")
-                } else {
-                    String::new()
-                }
             );
+            println!(
+                "  gate: mixed plaza's CPU per creature {ratio:.2} <= {MIXED_LIMIT} times the robots-only plaza's: {}",
+                if held { "pass" } else { "FAIL" }
+            );
+            held
         }
-        None => println!("[mixed against plaza] no thread CPU clock"),
+        None => {
+            println!("[mixed against plaza] no thread CPU clock, so the ratio is not measured");
+            false
+        }
     }
 }
 
@@ -403,20 +413,21 @@ fn single(heading: &str, spec: &CreatureSpec) -> Result<(), StageError> {
         let stage = staged(spec, points, 2.0, 5.0)?;
         let stats = stage.frame_stats();
         println!(
-            "  {points} points at scale 2: draw {}; read-back {}",
+            "  {points} points at scale 2: draw {}; GPU, scene pass {}; read-back {}",
             ms(&stats.cpu),
+            gpu_times(&stats),
             ms(&stats.readback)
         );
     }
     Ok(())
 }
 
-/// Measures and prints both plazas and both creatures alone; whether every
-/// plaza's gates pass.
+/// Measures and prints both plazas and one creature of each type alone;
+/// whether every plaza's gates pass.
 fn measure() -> Result<bool, StageError> {
     let robots = plaza(&robots_plaza())?;
     let mixed = plaza(&mixed_plaza())?;
-    compare(&robots, &mixed);
+    let held = compare(&robots, &mixed);
     let robot = CreatureSpec::small_robot("stated", genome(STATED.0, STATED.1));
     single(
         &format!("[stage] seed {} genome {} alone", STATED.0, STATED.1),
@@ -434,7 +445,29 @@ fn measure() -> Result<bool, StageError> {
         ),
         &wild,
     )?;
-    Ok(robots.passed && mixed.passed)
+    let wild_plus = CreatureSpec::wild_plus(
+        "stated-wild-plus",
+        probe_genome(STATED_WILD_PLUS).to_vec(),
+        1,
+    );
+    single(
+        &format!(
+            "[wild-plus stage] Wild++ probe genome {STATED_WILD_PLUS} (creature.wild-plus 1) alone"
+        ),
+        &wild_plus,
+    )?;
+    let critter = CreatureSpec::pixel_critter(
+        "stated-pixel-critter",
+        probe_genome(STATED_PIXEL_CRITTER).to_vec(),
+        1,
+    );
+    single(
+        &format!(
+            "[pixel-critters stage] Pixel critters probe genome {STATED_PIXEL_CRITTER} (creature.pixel-critters 1) alone"
+        ),
+        &critter,
+    )?;
+    Ok(robots.passed && mixed.passed && held)
 }
 
 /// What `--help` prints. This example takes no other arguments.
@@ -442,10 +475,11 @@ const USAGE: &str = "\
 usage: numbers [-h | --help]
 
 Measures the 3D stage's memory and frame times through Stage on this machine's
-GPU: the robots' plaza and the mixed plaza of Wild creatures and robots, each
-for 10 s and then 10 s at rest, then one robot and one Wild creature shown
-alone. It exits 1 unless both plazas stay under their memory limits. It takes
-no options; -h or --help prints this help and exits.
+GPU: the robots' plaza and the mixed plaza of all four types, each for 10 s
+and then 10 s at rest, then one creature of each type shown alone. It exits 1
+unless both plazas stay under their memory limits and the mixed plaza's render
+thread CPU per creature is at most 1.5 times the robots' plaza's. It takes no
+options; -h or --help prints this help and exits.
 ";
 
 fn main() -> ExitCode {
