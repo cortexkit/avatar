@@ -513,9 +513,9 @@ pub enum PartKind {
     Crown(CrownKind),
     Arm(ArmKind),
     Leg(LegKind),
-    /// A felt pad on a foot's sole.
+    /// A felt pad on a foot's sole, alone or under its toe beans.
     FootPad,
-    /// One of a foot's felt toe beans and their pad.
+    /// One of a foot's three felt toe beans.
     ToeBean,
     Tail(TailKind),
     Snout(SnoutKind),
@@ -608,6 +608,10 @@ pub struct Part {
     /// The class the drawing labels the part's main shape with.
     pub class: &'static str,
     pub kind: PartKind,
+    /// The side of the toy's axis the part grows on. A sprout's leaves are
+    /// a pair about the tip of their stalk, which may lean and curl: each
+    /// is on the side of the stalk it grows toward, as seen with the stalk
+    /// pointing up.
     pub side: Side,
     pub host: Host,
     pub placement: Placement,

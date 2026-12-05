@@ -1006,11 +1006,13 @@ pub const TALK_STEPS: u8 = 3;
 /// box round everything the mood's own mouth draws: its upper edge runs
 /// straight across the top of that box (or a twentieth of the mouth's
 /// width above the line the mouth is laid out on, if that is higher), its
-/// sides run straight down the box's sides to its bottom, and below that
-/// it is rounded, half an ellipse as wide as the box. That rounded part is
-/// a third of its full depth deep at opening 1 and grows by a third at each
-/// opening, so every opening covers the whole of the mouth the mood draws
-/// and of each opening before it, and more.
+/// sides run straight down to the box's bottom, and below that it is
+/// rounded, half an ellipse as wide as the mouth. Each opening reaches
+/// past the box's sides by six hundredths of the mouth's width, times the
+/// opening, and its rounded part is a third of its full depth deep at
+/// opening 1 and a third deeper at each opening after. So every opening
+/// covers the whole of the mouth the mood draws and of each opening before
+/// it, and is wider, deeper and larger than all of them.
 fn talking_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
     let g = c.g;
     let mo = g.face().mouth;
@@ -1022,11 +1024,12 @@ fn talking_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
         return;
     };
     let cx = (b.left + b.right) / 2.0;
-    let half = (b.right - b.left) / 2.0;
+    let own_half = (b.right - b.left) / 2.0;
     let top = min(b.top, mo.y - 0.05 * w);
     let sides = b.bottom - top;
-    let opening = f64::from(c.talk.min(TALK_STEPS)) / f64::from(TALK_STEPS);
-    let depth = max(w * 0.9, half * 0.6) * opening;
+    let step = f64::from(c.talk.min(TALK_STEPS));
+    let half = own_half + w * 0.06 * step;
+    let depth = max(w * 0.9, own_half * 0.6) * step / f64::from(TALK_STEPS);
     let mut shape = vec![[cx - half, top], [cx + half, top]];
     const ROUND: usize = 16;
     for i in 0..=ROUND {
