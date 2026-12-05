@@ -13,11 +13,11 @@ import QuartzCore
 /// 4), the Wild++ creatures (`creature.wild-plus` versions 1 and 2), the
 /// Pixel critters (`creature.pixel-critters` versions 1 and 2), the Sprouts
 /// (`creature.sprouts` versions 1 and 2) and the Knitted toys
-/// (`creature.knitted-toys` versions 1 and 2), robot, Wild++, Pixel
-/// critter, Sprouts and Knitted toys version 2 and Wild version 4 being the
-/// same
-/// creatures in the colours bit 0 of genome byte 16,002 picks (today's
-/// colours when it is 0, the TOG colours when it is 1); rows of
+/// (`creature.knitted-toys` versions 1 and 2). Version 2 of the robots, the
+/// Wild++ creatures, the Pixel critters, the Sprouts and the Knitted toys
+/// and version 4 of the Wild creatures draw the same creature as the
+/// version before it, in the colours bit 0 of genome byte 16,002 picks
+/// (today's colours when it is 0, the TOG colours when it is 1). Rows of
 /// any other type or version are skipped and reported, so the app keeps
 /// drawing those creatures in 2D.
 ///
