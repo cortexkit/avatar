@@ -11,8 +11,9 @@
 //! [`Model::wild`] for Wild creatures ([`crate::wild`]),
 //! [`Model::wild_plus`] for Wild++ creatures ([`crate::wild_plus`]),
 //! [`Model::pixel_critters`] for Pixel critters
-//! ([`crate::pixel_critters`]) and [`Model::sprouts`] for Sprouts
-//! ([`crate::sprouts`]).
+//! ([`crate::pixel_critters`]), [`Model::sprouts`] for Sprouts
+//! ([`crate::sprouts`]) and [`Model::knitted_toys`] for Knitted toys
+//! ([`crate::knitted_toys`]).
 //!
 //! # Space and units
 //!
@@ -107,6 +108,7 @@ use std::sync::OnceLock;
 
 use avatar_small_robots::{Mood, MOODS};
 
+use crate::knitted_toys::KnittedToysExtension;
 use crate::mesh::Mesh;
 use crate::motion::Motion;
 use crate::pixel_critters::PixelCrittersExtension;
@@ -174,6 +176,8 @@ pub struct Model {
     pub pixel_critters: Option<PixelCrittersExtension>,
     /// What only a Sprout has; `None` for a creature of another type.
     pub sprouts: Option<SproutsExtension>,
+    /// What only a knitted toy has; `None` for a creature of another type.
+    pub knitted_toys: Option<KnittedToysExtension>,
     /// The reach box and the stage camera, worked out on first use.
     framing: OnceLock<(Bounds, Camera)>,
     /// A box holding the reach box, worked out on first use.
@@ -205,6 +209,7 @@ impl Model {
             wild_plus: None,
             pixel_critters: None,
             sprouts: None,
+            knitted_toys: None,
             framing: OnceLock::new(),
             bound: OnceLock::new(),
         }

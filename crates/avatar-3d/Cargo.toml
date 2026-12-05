@@ -26,6 +26,9 @@ avatar-pixel-critters = { version = "0.3.0", path = "../avatar-pixel-critters", 
 # The 2D Sprouts type: its layout view is the single source of every
 # Sprout's body, shoots, organs, roots, coat, colours, faces and marks.
 avatar-sprouts = { version = "0.3.1", path = "../avatar-sprouts", package = "cortexkit-avatar-sprouts" }
+# The 2D Knitted toys type: its layout view is the single source of every
+# toy's pieces, parts, yarns, knit, colours and faces.
+avatar-knitted-toys = { version = "0.3.0", path = "../avatar-knitted-toys", package = "cortexkit-avatar-knitted-toys" }
 # Draws the face and marks layers into RGBA8 textures, the same way 2D
 # images are drawn.
 avatar-raster = { version = "0.3.0", path = "../avatar-raster", package = "cortexkit-avatar-raster" }
