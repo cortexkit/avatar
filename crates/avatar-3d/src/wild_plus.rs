@@ -109,7 +109,6 @@
 mod body;
 mod depth;
 mod ground;
-mod islands;
 mod materials;
 mod motion;
 mod rig;

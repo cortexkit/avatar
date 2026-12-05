@@ -10,8 +10,8 @@
 //! [`mesh`] makes the solids the creatures are built from; [`model`] is the
 //! one creature model every type builds and every renderer draws;
 //! [`robot`] builds the small robots, [`wild`] the Wild creatures,
-//! [`wild_plus`] the Wild++ creatures and [`pixel_critters`] the Pixel
-//! critters from their 2D types, [`inflated`]
+//! [`wild_plus`] the Wild++ creatures, [`pixel_critters`] the Pixel
+//! critters and [`sprouts`] the Sprouts from their 2D types, [`inflated`]
 //! holds the steps every type whose body is inflated from a 2D outline
 //! shares, and [`motion`] poses a model.
 
@@ -22,5 +22,6 @@ pub mod model;
 pub mod motion;
 pub mod pixel_critters;
 pub mod robot;
+pub mod sprouts;
 pub mod wild;
 pub mod wild_plus;

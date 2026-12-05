@@ -17,15 +17,16 @@ use avatar_svg::wild::{Scheme, GENOME_LEN};
 use avatar_wild_plus::layout::{AnatomyPart, DrawOrder, Side};
 use avatar_wild_plus::Layout;
 
-use super::body::{self, Front};
+use super::body;
 use super::depth::Depth;
-use super::islands;
 use super::materials::{finish, Materials};
 use super::motion::{motion, posture, Rig, RigChain};
 use super::shapes::{self, shape_points, Built, Context};
 use super::{
     ground, textures, to_model, turns, Shape, WildPlusError, WildPlusExtension, WildPlusPart,
 };
+use crate::inflated::front::{back_of, Front};
+use crate::inflated::islands;
 use crate::inflated::{
     self, faceless_face, front_z, smoothstep, tag_textured_front, HandCandidate, HandSide,
 };
@@ -284,7 +285,7 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
     let bounds = [b[0] - 1.0, b[1] - 1.0, b[2] + 1.0, b[3] + 1.0];
     let mut front = Front::new(bounds);
     front.add(&body.solid.mesh);
-    let back = body::back_of(&body.solid.mesh, bounds);
+    let back = back_of(&body.solid.mesh, bounds);
     let mut parts = shapes::build(&Context {
         layout,
         depth,

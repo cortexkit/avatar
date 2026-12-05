@@ -53,7 +53,7 @@ fn group(mesh: &Mesh, id: &[usize], ids: usize) -> Vec<Vec<usize>> {
 /// vertices at exactly the same position counted as one, so a floor cap's
 /// copied rim joins the solid it closes. The largest comes first, then by
 /// their first triangle.
-pub(super) fn islands(mesh: &Mesh) -> Vec<Vec<usize>> {
+pub(crate) fn islands(mesh: &Mesh) -> Vec<Vec<usize>> {
     let n = mesh.positions.len();
     let by_index: Vec<usize> = (0..n).collect();
     let sets = group(mesh, &by_index, n);
@@ -177,7 +177,7 @@ fn reaches(mesh: &Mesh, tris: &[usize], host: &Mesh, host_tris: &[usize]) -> boo
 /// Whether island `tris` of `mesh` touches the host triangles `host_tris`
 /// of `host`: some vertex of either lies inside the other or within
 /// [`REACH`] of its surface.
-pub(super) fn touches(mesh: &Mesh, tris: &[usize], host: &Mesh, host_tris: &[usize]) -> bool {
+pub(crate) fn touches(mesh: &Mesh, tris: &[usize], host: &Mesh, host_tris: &[usize]) -> bool {
     reaches(mesh, tris, host, host_tris) || reaches(host, host_tris, mesh, tris)
 }
 
@@ -185,7 +185,7 @@ pub(super) fn touches(mesh: &Mesh, tris: &[usize], host: &Mesh, host_tris: &[usi
 /// their triangles go, and so do the vertices no other triangle uses, with
 /// their normals, projection coordinates, rough flags and pixel-finish
 /// data; the rest keep their order.
-pub(super) fn leave_out(solid: &mut Solid, apart: &[&Vec<usize>]) {
+pub(crate) fn leave_out(solid: &mut Solid, apart: &[&Vec<usize>]) {
     if apart.is_empty() {
         return;
     }

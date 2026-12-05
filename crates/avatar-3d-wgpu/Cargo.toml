@@ -44,6 +44,8 @@ avatar-wild-plus = { version = "0.3.1", path = "../avatar-wild-plus", package = 
 # Picks the Pixel critters review sheets' critters by their genes and
 # grid parts: eye plans, leg kinds and part kinds.
 avatar-pixel-critters = { version = "0.3.0", path = "../avatar-pixel-critters", package = "cortexkit-avatar-pixel-critters" }
+# Picks the Sprouts review sheets' creatures by their body kind and coat.
+avatar-sprouts = { version = "0.3.1", path = "../avatar-sprouts", package = "cortexkit-avatar-sprouts" }
 # Derives the review genomes the way the random_sheet example does.
 blake3 = "1.5"
 # Writes the review sheets.
