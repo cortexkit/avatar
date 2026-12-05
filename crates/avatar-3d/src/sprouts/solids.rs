@@ -1,0 +1,783 @@
+//! The solids a Sprout is built from, in canvas units (x across, y down, z
+//! toward the viewer): tubes along a spine with their widths, thin sheets
+//! from a lens or from an outline, balls and cones, and the cup that turns
+//! a sheet's edges toward the viewer.
+
+use avatar_sprouts::layout::Lens;
+use avatar_svg::wild::math;
+
+use crate::inflated::clip_floor;
+use crate::mesh::{
+    check, inflate, sphere, spine_tube, Inflation, Mesh, MeshError, Region, Solid, SpineTube,
+};
+
+/// How finely the shoots, roots and coat are meshed: level 0 is the
+/// finest; each level after it coarsens what costs the most triangles
+/// first (the tubes' sides and points, the sheets' rows and the balls'
+/// rings), and a creature over [`super::TRIANGLE_CAP`] is built again
+/// at the next level, up to [`Density::COARSEST`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Density(pub u8);
+
+impl Density {
+    /// The coarsest level.
+    pub const COARSEST: Density = Density(2);
+
+    fn pick<T: Copy>(self, values: [T; 3]) -> T {
+        values[usize::from(self.0.min(2))]
+    }
+
+    /// Points round a tube of `radius`: [`TUBE_SEGMENTS`] for one at least
+    /// [`THIN_TUBE`] in radius at level 0, else [`LINE_SEGMENTS`].
+    pub fn tube_segments(self, radius: f64) -> u32 {
+        if radius < THIN_TUBE || self.0 > 0 {
+            LINE_SEGMENTS
+        } else {
+            TUBE_SEGMENTS
+        }
+    }
+
+    /// The most points of its spine a tube follows: 12, 8, 6.
+    pub fn tube_points(self) -> usize {
+        self.pick([TUBE_POINTS, 8, 6])
+    }
+
+    /// Stations along a lens sheet: 9, 6, 4.
+    pub fn lens_stations(self) -> usize {
+        self.pick([LENS_STATIONS, 6, 4])
+    }
+
+    /// Points round a ball at least [`SMALL_BALL`] across: 16, 12, 8.
+    pub fn ball_segments(self) -> u32 {
+        self.pick([BALL_SEGMENTS, 12, 8])
+    }
+
+    /// How much coarser than level 0's an outline sheet's grid is: 1,
+    /// 1.4, 2.
+    pub fn sheet_scale(self) -> f64 {
+        self.pick([1.0, 1.4, 2.0])
+    }
+}
+
+/// Points round a tube at least [`THIN_TUBE`] in radius; a thinner one
+/// takes [`LINE_SEGMENTS`].
+pub const TUBE_SEGMENTS: u32 = 12;
+
+/// The radius below which a tube is thin, in canvas units.
+pub const THIN_TUBE: f64 = 2.5;
+
+/// Points round a thin tube, a cone and a lens sheet.
+pub const LINE_SEGMENTS: u32 = 8;
+
+/// The most points of its spine a tube follows before long segments are
+/// split.
+pub const TUBE_POINTS: usize = 12;
+
+/// The longest segment of a tube's spine, over its radius.
+pub const SEGMENT_REACH: f64 = 12.0;
+
+/// Points round a ball; a small one takes half as many.
+pub const BALL_SEGMENTS: u32 = 16;
+
+/// A ball less wide than this, in canvas units, is small.
+pub const SMALL_BALL: f64 = 8.0;
+
+/// Stations along a lens sheet.
+pub const LENS_STATIONS: usize = 9;
+
+/// A sheet's grid cell over the radius of the largest disc inside it,
+/// between [`SHEET_CELL_MIN`] and [`SHEET_CELL_MAX`] canvas units, and at
+/// most [`SHEET_CELLS`] cells over its area, as Wild++'s sheets are.
+pub const SHEET_CELL: f64 = 0.7;
+
+/// The finest grid a sheet is first tried on, in canvas units.
+pub const SHEET_CELL_MIN: f64 = 1.0;
+
+/// The coarsest grid a sheet is meshed on for its width alone.
+pub const SHEET_CELL_MAX: f64 = 3.0;
+
+/// The most grid cells a sheet covers.
+pub const SHEET_CELLS: f64 = 25.0;
+
+/// The coarsest a large sheet's grid may be, over its inside radius.
+pub const SHEET_CELL_WIDEST: f64 = 0.9;
+
+/// Where a sheet's grid levels next to z = 0 lie, over the cell.
+pub const SHEET_LEVELS: f64 = 0.05;
+
+/// How many grids, each finer than the last, a sheet is tried on.
+pub const SHEET_TRIES: usize = 5;
+
+/// The cosine of the sharpest turn a tube's spine keeps at one point,
+/// 50 degrees: a tendril's tight coil is eased past it so its tube does
+/// not fold.
+const TURN_COS: f64 = 0.642_787_609_686_539_3;
+
+/// The most a corner of a grown outline moves, over the distance it is
+/// grown by.
+const MITER_LIMIT: f64 = 2.0;
+
+fn len2(a: [f64; 2], b: [f64; 2]) -> f64 {
+    ((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1])).sqrt()
+}
+
+/// `ring`, wound with a positive signed area, grown outward by `by`: each
+/// corner moved along the bisector of its edges' outward normals as far as
+/// keeps both edges `by` out, at most [`MITER_LIMIT`] times `by`, as
+/// Wild++'s shapes are grown.
+pub(super) fn grown(ring: &[[f64; 2]], by: f64) -> Vec<[f64; 2]> {
+    if by <= 0.0 || ring.len() < 3 {
+        return ring.to_vec();
+    }
+    let n = ring.len();
+    let normal = |i: usize| {
+        let (a, b) = (ring[i], ring[(i + 1) % n]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let l = (dx * dx + dy * dy).sqrt();
+        if l > 0.0 {
+            [dy / l, -dx / l]
+        } else {
+            [0.0, 0.0]
+        }
+    };
+    (0..n)
+        .map(|i| {
+            let (u, v) = (normal((i + n - 1) % n), normal(i));
+            let m = [u[0] + v[0], u[1] + v[1]];
+            let l2 = m[0] * m[0] + m[1] * m[1];
+            if l2 <= 1e-12 {
+                return ring[i];
+            }
+            let step = (2.0 * by / l2).min(MITER_LIMIT * by / l2.sqrt());
+            [ring[i][0] + m[0] * step, ring[i][1] + m[1] * step]
+        })
+        .collect()
+}
+
+/// Whether some triangle of `mesh` has no area: under a millionth of the
+/// squared diagonal of the mesh's box, as [`check::well_shaped`] measures.
+pub(super) fn degenerate(mesh: &Mesh) -> bool {
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in &mesh.positions {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let d = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+    let least = 1e-6 * (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    mesh.triangles.iter().any(|t| {
+        let n = face_normal(mesh, *t);
+        let area = 0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        area.is_nan() || area < least
+    })
+}
+
+/// Whether a mesh is watertight, faces out and has no triangle without
+/// area.
+pub(super) fn sound(mesh: &Mesh) -> bool {
+    check::watertight(mesh).is_ok() && check::outward(mesh).is_ok() && !degenerate(mesh)
+}
+
+/// The face normal of triangle `t`, its length twice the triangle's area.
+pub(super) fn face_normal(mesh: &Mesh, t: [u32; 3]) -> [f64; 3] {
+    let [a, b, c] = t.map(|i| mesh.positions[i as usize]);
+    let (u, v) = (
+        [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+        [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+    );
+    [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ]
+}
+
+/// The most corrections [`mend_normals`] makes to one vertex's normal.
+const MEND_STEPS: usize = 256;
+
+/// Gives each vertex of `mesh` whose normal faces away from one of its
+/// triangles the first of these that faces every one of them: the
+/// area-weighted mean of its triangles' normals, then a direction found by
+/// adding, a fixed number of times at most, the unit normal of the
+/// triangle it faces least to the plain mean of their unit normals; with
+/// none, the last direction tried. Wild++'s leaned parts are mended the
+/// same way.
+pub(super) fn mend_normals(mesh: &mut Mesh) {
+    let n = mesh.positions.len();
+    let mut faces: Vec<Vec<[f64; 3]>> = vec![Vec::new(); n];
+    for t in &mesh.triangles {
+        let f = face_normal(mesh, *t);
+        for i in t {
+            faces[*i as usize].push(f);
+        }
+    }
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let unit = |a: [f64; 3]| {
+        let l = dot(a, a).sqrt();
+        (l > 0.0).then(|| a.map(|v| v / l + 0.0))
+    };
+    for (normal, faces) in mesh.normals.iter_mut().zip(&faces) {
+        let agrees = |c: [f64; 3]| faces.iter().all(|f| dot(c, *f) > 0.0);
+        if agrees(*normal) {
+            continue;
+        }
+        let area = faces
+            .iter()
+            .fold([0.0; 3], |s, f| [s[0] + f[0], s[1] + f[1], s[2] + f[2]]);
+        if let Some(c) = unit(area).filter(|c| agrees(*c)) {
+            *normal = c;
+            continue;
+        }
+        let units: Vec<[f64; 3]> = faces.iter().filter_map(|f| unit(*f)).collect();
+        let mut d = units
+            .iter()
+            .fold([0.0; 3], |s, f| [s[0] + f[0], s[1] + f[1], s[2] + f[2]]);
+        for _ in 0..MEND_STEPS {
+            let Some(worst) = units
+                .iter()
+                .min_by(|a, b| dot(d, **a).total_cmp(&dot(d, **b)))
+            else {
+                break;
+            };
+            if dot(d, *worst) > 0.0 {
+                break;
+            }
+            d = [d[0] + worst[0], d[1] + worst[1], d[2] + worst[2]];
+        }
+        if let Some(c) = unit(d) {
+            *normal = c;
+        }
+    }
+}
+
+/// Moves a solid along z.
+pub(super) fn shift_z(solid: &mut Solid, dz: f64) {
+    for p in &mut solid.mesh.positions {
+        p[2] = (p[2] + dz) + 0.0;
+    }
+}
+
+/// The least and greatest z of a solid's vertices.
+pub(super) fn z_range(solid: &Solid) -> [f64; 2] {
+    solid
+        .mesh
+        .positions
+        .iter()
+        .fold([f64::INFINITY, f64::NEG_INFINITY], |r, p| {
+            [r[0].min(p[2]), r[1].max(p[2])]
+        })
+}
+
+/// A tube along `spine` with half-width `half_widths[i]` at point `i`,
+/// `thickness` times as deep as wide: its spine thinned to [`TUBE_POINTS`]
+/// points, long segments split, and a point the tube turns too sharply at
+/// dropped until it can be swept. `None` when it cannot be swept.
+pub(super) fn tube(
+    spine: &[[f64; 2]],
+    half_widths: &[f64],
+    thickness: f64,
+    density: Density,
+) -> Option<Solid> {
+    let most = density.tube_points();
+    let mut points: Vec<([f64; 2], f64)> = Vec::new();
+    for (p, w) in spine.iter().zip(half_widths) {
+        if points.last().is_none_or(|q| q.0 != *p) {
+            points.push((*p, w.max(0.05)));
+        }
+    }
+    if points.len() < 2 {
+        return None;
+    }
+    if points.len() > most {
+        let last = points.len() - 1;
+        points = (0..most).map(|k| points[k * last / (most - 1)]).collect();
+    }
+    let widest = points.iter().map(|p| p.1).fold(0.0, f64::max);
+    let mut split = vec![points[0]];
+    for w in points.windows(2) {
+        let ((a, wa), (b, wb)) = (w[0], w[1]);
+        let pieces = (len2(a, b) / (SEGMENT_REACH * wa.min(wb).max(0.5)))
+            .ceil()
+            .clamp(1.0, 8.0) as usize;
+        for k in 1..=pieces {
+            let t = k as f64 / pieces as f64;
+            split.push((
+                [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])],
+                wa + t * (wb - wa),
+            ));
+        }
+    }
+    let mut points = split;
+    // A point the tube bends at more tightly than its width allows, so that
+    // the inside of the bend would fold over itself, is dropped.
+    let mut k = 1;
+    while k + 1 < points.len() {
+        let (p, q, r) = (points[k - 1].0, points[k].0, points[k + 1].0);
+        let (a, b) = ([q[0] - p[0], q[1] - p[1]], [r[0] - q[0], r[1] - q[1]]);
+        let (la, lb) = (len2(p, q), len2(q, r));
+        let cross = (a[0] * b[1] - a[1] * b[0]).abs();
+        let dot = a[0] * b[0] + a[1] * b[1];
+        // The inner side moves back by w·tan(θ/2) at a turn of θ.
+        let reach = points[k].1 * cross / (la * lb + dot).max(1e-12);
+        // A turn of more than 50 degrees at one point is dropped too.
+        if dot <= TURN_COS * la * lb || reach > 0.5 * la.min(lb) {
+            points.remove(k);
+        } else {
+            k += 1;
+        }
+    }
+    let segments = density.tube_segments(widest);
+    loop {
+        let path: Vec<[f64; 2]> = points.iter().map(|p| p.0).collect();
+        let widths: Vec<f64> = points.iter().map(|p| p.1).collect();
+        match spine_tube(&SpineTube {
+            spine: &path,
+            half_widths: &widths,
+            thickness,
+            segments,
+        }) {
+            Ok(mut solid) => {
+                mend_normals(&mut solid.mesh);
+                return Some(solid);
+            }
+            Err(MeshError::PathTooSharp { index }) if points.len() > 2 => {
+                let drop = index.clamp(1, points.len() - 2);
+                points.remove(drop);
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
+/// The half-width profile of a lens along its length: for stations along
+/// its first side, how far along the lens from its base each lies and how
+/// far from its middle line.
+fn lens_profile(lens: &Lens) -> Vec<(f64, f64)> {
+    const SAMPLES: usize = 36;
+    let [[c1, c2, tip], _] = lens.cubics();
+    let base = lens.base;
+    let d = lens.direction;
+    let n = (-d.1, d.0);
+    (1..SAMPLES)
+        .map(|k| {
+            let t = k as f64 / SAMPLES as f64;
+            let u = 1.0 - t;
+            let (a, b, c, e) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+            let p = (
+                a * base.0 + b * c1.0 + c * c2.0 + e * tip.0 - base.0,
+                a * base.1 + b * c1.1 + c * c2.1 + e * tip.1 - base.1,
+            );
+            (p.0 * d.0 + p.1 * d.1, (p.0 * n.0 + p.1 * n.1).abs())
+        })
+        .collect()
+}
+
+/// Points round a lens sheet's section.
+pub const LENS_SECTION: usize = 8;
+
+/// A thin closed sheet the shape of `lens`, widened by `extra` on each
+/// side and cupped by `cup` ([`cup`]'s amount): rings of
+/// [`LENS_SECTION`] points at stations along the lens's middle line, each
+/// as wide as the lens there and `ratio` times as deep on each side,
+/// closed by a point at the lens's base and one at its tip, so from the
+/// front it spans the lens from end to end and ends where the 2D's tip
+/// lies.
+pub(super) fn lens_sheet(
+    lens: &Lens,
+    extra: f64,
+    ratio: f64,
+    cup: f64,
+    density: Density,
+) -> Option<Solid> {
+    let length = lens.length;
+    if length <= 0.0 || lens.half_width <= 0.0 {
+        return None;
+    }
+    let profile = lens_profile(lens);
+    let count = density.lens_stations();
+    let d = lens.direction;
+    let across = [-d.1, d.0];
+    let widest = lens.half_width + extra;
+    let k = cup / widest;
+    let width_at = |s: f64| {
+        profile
+            .windows(2)
+            .find(|w| w[0].0 <= s && s <= w[1].0)
+            .map_or(0.0, |w| {
+                let span = w[1].0 - w[0].0;
+                let f = if span > 0.0 { (s - w[0].0) / span } else { 0.0 };
+                w[0].1 + f * (w[1].1 - w[0].1)
+            })
+    };
+    // The point at `along` units along the middle line, `side` across it
+    // and `up` toward the viewer, cupped.
+    let at = |along: f64, side: f64, up: f64| {
+        [
+            lens.base.0 + d.0 * along + across[0] * side,
+            lens.base.1 + d.1 * along + across[1] * side,
+            up + k * side * side,
+        ]
+    };
+    let mut positions = vec![at(0.0, 0.0, 0.0)];
+    for i in 0..count {
+        let s = length * (0.06 + 0.88 * i as f64 / (count - 1) as f64);
+        let w = width_at(s) + extra;
+        if w <= 0.0 {
+            return None;
+        }
+        for j in 0..LENS_SECTION {
+            let a = 2.0 * std::f64::consts::PI * j as f64 / LENS_SECTION as f64;
+            positions.push(at(s, w * math::cos(a), ratio * w * math::sin(a)));
+        }
+    }
+    let tip = positions.len();
+    positions.push(at(length, 0.0, 0.0));
+    let ring = |i: usize, j: usize| (1 + i * LENS_SECTION + j % LENS_SECTION) as u32;
+    let mut triangles = Vec::new();
+    for j in 0..LENS_SECTION {
+        triangles.push([0, ring(0, j + 1), ring(0, j)]);
+        for i in 0..count - 1 {
+            triangles.push([ring(i, j), ring(i, j + 1), ring(i + 1, j + 1)]);
+            triangles.push([ring(i, j), ring(i + 1, j + 1), ring(i + 1, j)]);
+        }
+        triangles.push([ring(count - 1, j), ring(count - 1, j + 1), tip as u32]);
+    }
+    let mut mesh = Mesh {
+        normals: vec![[0.0, 0.0, 1.0]; positions.len()],
+        projection: positions.iter().map(|p| [p[0], p[1]]).collect(),
+        textured_front: vec![false; triangles.len()],
+        positions,
+        triangles,
+        pixel_finish: None,
+        knit: None,
+    };
+    if check::signed_volume(&mesh) < 0.0 {
+        for t in &mut mesh.triangles {
+            t.swap(1, 2);
+        }
+    }
+    face_normals_into_vertices(&mut mesh);
+    let rough = vec![false; mesh.positions.len()];
+    Some(Solid { mesh, rough })
+}
+
+/// Gives each vertex of `mesh` the area-weighted mean of its triangles'
+/// normals, mended where that faces away from one of them.
+fn face_normals_into_vertices(mesh: &mut Mesh) {
+    let mut sums = vec![[0.0; 3]; mesh.positions.len()];
+    for t in &mesh.triangles {
+        let f = face_normal(mesh, *t);
+        for i in t {
+            let s = &mut sums[*i as usize];
+            *s = [s[0] + f[0], s[1] + f[1], s[2] + f[2]];
+        }
+    }
+    for (n, s) in mesh.normals.iter_mut().zip(&sums) {
+        let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
+        if l > 0.0 {
+            *n = s.map(|v| v / l + 0.0);
+        }
+    }
+    mend_normals(mesh);
+}
+
+/// The radius of a disc about as large as fits in `ring`: twice its area
+/// over its perimeter.
+fn inside_radius(ring: &[[f64; 2]]) -> f64 {
+    let area = super::union::signed_area(ring).abs();
+    let perimeter: f64 = (0..ring.len())
+        .map(|i| len2(ring[i], ring[(i + 1) % ring.len()]))
+        .sum();
+    if perimeter > 0.0 {
+        2.0 * area / perimeter
+    } else {
+        0.0
+    }
+}
+
+/// A thin closed sheet filling `ring` (wound with a positive signed area),
+/// inflated on each side by `ratio` times the radius of a disc about as
+/// large as fits in it, on cells as Wild++'s sheets are; `None` when it
+/// cannot be meshed.
+pub(super) fn outline_sheet(ring: &[[f64; 2]], ratio: f64, density: Density) -> Option<Solid> {
+    if ring.len() < 3 {
+        return None;
+    }
+    let radius = inside_radius(ring);
+    if radius <= 0.0 {
+        return None;
+    }
+    let region = Region::new(&[ring.to_vec()]).ok()?;
+    let area = super::union::signed_area(ring).abs();
+    let mut cell = density.sheet_scale()
+        * (SHEET_CELL * radius)
+            .clamp(SHEET_CELL_MIN, SHEET_CELL_MAX)
+            .max((area / SHEET_CELLS).sqrt().min(SHEET_CELL_WIDEST * radius));
+    let depth = ratio * radius;
+    let mut fallback = None;
+    for _ in 0..SHEET_TRIES {
+        let spec = Inflation {
+            cell,
+            front: depth.max(0.25 * cell),
+            back: depth.max(0.25 * cell),
+            base: None,
+            axis: None,
+            cap: None,
+            scale: None,
+            levels: Some(SHEET_LEVELS),
+            swell: None,
+        };
+        if let Ok(solid) = inflate(&region, &spec) {
+            if sound(&solid.mesh) {
+                return Some(solid);
+            }
+            fallback.get_or_insert(solid);
+        }
+        cell *= 0.7;
+    }
+    fallback
+}
+
+/// A sphere of `radius` round `centre` in the plane z = 0, `ratio` times
+/// as deep as wide: [`BALL_SEGMENTS`] points round, or half as many for a
+/// ball under [`SMALL_BALL`] units across.
+pub(super) fn ball(centre: [f64; 2], radius: f64, ratio: f64, density: Density) -> Option<Solid> {
+    if radius <= 0.0 {
+        return None;
+    }
+    let (segments, rings) = if radius < 0.5 * SMALL_BALL {
+        (BALL_SEGMENTS / 2, BALL_SEGMENTS / 4)
+    } else {
+        let n = density.ball_segments();
+        (n, n / 2)
+    };
+    let mut mesh = sphere(radius, segments, rings).ok()?;
+    for p in &mut mesh.positions {
+        *p = [p[0] + centre[0], p[1] + centre[1], p[2] * ratio].map(|v| v + 0.0);
+    }
+    for n in &mut mesh.normals {
+        let m = [n[0] * ratio, n[1] * ratio, n[2]];
+        let l = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt();
+        *n = m.map(|v| v / l + 0.0);
+    }
+    for (q, p) in mesh.projection.iter_mut().zip(&mesh.positions) {
+        *q = [p[0], p[1]];
+    }
+    let rough = vec![false; mesh.positions.len()];
+    Some(Solid { mesh, rough })
+}
+
+/// A closed cone from a base circle centred at `base`, `radius` across in
+/// the plane and `ratio` times that in depth, to a point at `tip`, with
+/// [`LINE_SEGMENTS`] points round; `None` for a cone with no length or
+/// width.
+pub(super) fn cone(base: [f64; 2], tip: [f64; 2], radius: f64, ratio: f64) -> Option<Solid> {
+    let l = len2(base, tip);
+    if l <= 1e-6 || radius <= 1e-6 {
+        return None;
+    }
+    let along = [(tip[0] - base[0]) / l, (tip[1] - base[1]) / l, 0.0];
+    let across = [-along[1], along[0], 0.0];
+    let n = LINE_SEGMENTS as usize;
+    let ring: Vec<[f64; 3]> = (0..n)
+        .map(|k| {
+            // Half a step off the axes, so the rings of cones that share a
+            // base never share a point.
+            let a = 2.0 * std::f64::consts::PI * (k as f64 + 0.5) / n as f64;
+            let (c, s) = (math::cos(a), math::sin(a));
+            [
+                base[0] + across[0] * radius * c,
+                base[1] + across[1] * radius * c,
+                radius * ratio * s,
+            ]
+            .map(|v| v + 0.0)
+        })
+        .collect();
+    let mut positions = ring.clone();
+    let apex = positions.len();
+    positions.push([tip[0], tip[1], 0.0]);
+    let cap = positions.len();
+    positions.extend(ring.iter().copied());
+    let centre = positions.len();
+    positions.push([base[0], base[1], 0.0]);
+    let mut triangles: Vec<[u32; 3]> = Vec::new();
+    // Each side triangle winds so its normal faces out of the cone, and
+    // each cap triangle so its normal faces back along the cone.
+    let side = |k: usize| k as u32;
+    for k in 0..n {
+        let j = (k + 1) % n;
+        let t = [side(k), side(j), apex as u32];
+        triangles.push(t);
+        triangles.push([centre as u32, (cap + j) as u32, (cap + k) as u32]);
+    }
+    let mut mesh = Mesh {
+        normals: vec![[0.0, 0.0, 1.0]; positions.len()],
+        projection: positions.iter().map(|p| [p[0], p[1]]).collect(),
+        textured_front: vec![false; triangles.len()],
+        positions,
+        triangles,
+        pixel_finish: None,
+        knit: None,
+    };
+    // The winding above faces out for one sense of `across`; flip every
+    // triangle if the cone's volume came out negative.
+    if check::signed_volume(&mesh) < 0.0 {
+        for t in &mut mesh.triangles {
+            t.swap(1, 2);
+        }
+    }
+    let back = [-along[0], -along[1], 0.0];
+    let mut sums = vec![[0.0; 3]; mesh.positions.len()];
+    for t in &mesh.triangles {
+        let f = face_normal(&mesh, *t);
+        for i in t {
+            let s = &mut sums[*i as usize];
+            *s = [s[0] + f[0], s[1] + f[1], s[2] + f[2]];
+        }
+    }
+    for (i, s) in sums.iter().enumerate() {
+        mesh.normals[i] = if i >= cap {
+            back
+        } else {
+            let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
+            s.map(|v| v / l + 0.0)
+        };
+    }
+    for (t, tag) in mesh.triangles.iter().zip(mesh.textured_front.iter_mut()) {
+        *tag = face_normal_z(&mesh.positions, *t) > 0.0;
+    }
+    let rough = vec![false; mesh.positions.len()];
+    Some(Solid { mesh, rough })
+}
+
+fn face_normal_z(positions: &[[f64; 3]], t: [u32; 3]) -> f64 {
+    let [a, b, c] = t.map(|i| positions[i as usize]);
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+/// Cups a sheet lying along the polyline `middle`: each vertex comes toward
+/// the viewer by `amount · w · (d / w)²`, `d` its distance in the plane
+/// from the middle line and `w` the sheet's half-width, so the edges curl
+/// up and the front view does not change. Normals follow the surface's new
+/// slope.
+pub(super) fn cup(solid: &mut Solid, middle: &[[f64; 2]], half_width: f64, amount: f64) {
+    if amount == 0.0 || half_width <= 0.0 || middle.len() < 2 {
+        return;
+    }
+    let k = amount / half_width;
+    let mesh = &mut solid.mesh;
+    for (p, n) in mesh.positions.iter_mut().zip(mesh.normals.iter_mut()) {
+        // The nearest point of the middle line, and the unit direction
+        // from it to the vertex in the plane.
+        let mut best = (f64::INFINITY, [0.0, 0.0]);
+        for w in middle.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let ab = [b[0] - a[0], b[1] - a[1]];
+            let l = ab[0] * ab[0] + ab[1] * ab[1];
+            let t = if l > 0.0 {
+                (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / l).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let q = [a[0] + t * ab[0], a[1] + t * ab[1]];
+            let d = [p[0] - q[0], p[1] - q[1]];
+            let dd = d[0] * d[0] + d[1] * d[1];
+            if dd < best.0 {
+                best = (dd, d);
+            }
+        }
+        let d = best.0.sqrt();
+        p[2] = (p[2] + k * d * d) + 0.0;
+        // z = z₀ + k·d² has slope 2·k·d along the direction away from the
+        // middle; a normal n of the old surface becomes n − nz·∇c.
+        if d > 0.0 {
+            let g = [2.0 * k * best.1[0], 2.0 * k * best.1[1]];
+            let m = [n[0] - n[2] * g[0], n[1] - n[2] * g[1], n[2]];
+            let l = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt();
+            if l > 0.0 {
+                *n = m.map(|v| v / l + 0.0);
+            }
+        }
+    }
+    mend_normals(mesh);
+}
+
+/// `solid` cut at the floor ([`clip_floor`]); where the cut leaves a
+/// triangle without area, as where a vertex lies a hair off the floor, the
+/// solid is cut again moved a hundredth of a unit further down, up to
+/// [`CLIP_TRIES`] times.
+pub(super) fn clip(solid: &Solid, ground: f64) -> Option<Solid> {
+    let mut out = clip_floor(solid, ground)?;
+    for k in 1..=CLIP_TRIES {
+        if !degenerate(&out.mesh) {
+            break;
+        }
+        let mut moved = solid.clone();
+        for p in &mut moved.mesh.positions {
+            p[1] += 0.01 * k as f64;
+        }
+        for q in &mut moved.mesh.projection {
+            q[1] += 0.01 * k as f64;
+        }
+        match clip_floor(&moved, ground) {
+            Some(c) => out = c,
+            None => break,
+        }
+    }
+    Some(out)
+}
+
+/// How many times [`clip`] cuts a solid again.
+pub const CLIP_TRIES: usize = 4;
+
+/// Joins solids into one mesh, each keeping its own vertices.
+pub(super) fn joined(solids: &[Solid]) -> Option<Solid> {
+    let mut out: Option<Solid> = None;
+    for s in solids {
+        match &mut out {
+            None => out = Some(s.clone()),
+            Some(o) => {
+                let base = o.mesh.positions.len() as u32;
+                o.mesh.positions.extend(&s.mesh.positions);
+                o.mesh.normals.extend(&s.mesh.normals);
+                o.mesh.projection.extend(&s.mesh.projection);
+                o.mesh
+                    .triangles
+                    .extend(s.mesh.triangles.iter().map(|t| t.map(|i| i + base)));
+                o.mesh.textured_front.extend(&s.mesh.textured_front);
+                o.rough.extend(&s.rough);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A cone is closed, faces out and has no triangle without area.
+    #[test]
+    fn a_cone_is_sound() {
+        let c = cone([0.0, 0.0], [10.0, -4.0], 2.0, 0.8).expect("a cone");
+        assert!(sound(&c.mesh));
+    }
+
+    /// A lens sheet is closed and faces out, and from the front it spans
+    /// its lens from end to end.
+    #[test]
+    fn a_lens_sheet_spans_its_lens() {
+        let lens = Lens {
+            base: (0.0, 0.0),
+            direction: (0.0, -1.0),
+            length: 20.0,
+            half_width: 5.0,
+            roundness: 0.5,
+        };
+        let s = lens_sheet(&lens, 0.0, 0.18, 0.2, Density(0)).expect("a sheet");
+        assert!(sound(&s.mesh));
+        let top = s.mesh.positions.iter().map(|p| p[1]).fold(0.0, f64::min);
+        assert_eq!(top, -20.0);
+    }
+}

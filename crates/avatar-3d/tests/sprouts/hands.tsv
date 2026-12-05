@@ -1,0 +1,38 @@
+# The hand chain each row expects: the row, the hand on the viewer's left and right (arm, ear, leaf, stem or none), and the welded shoots the chain skipped as frozen to the body.
+corpus/wild-port-0005/V1	arm	arm	-
+corpus/wild-port-0031/V1	arm	arm	-
+corpus/wild-port-0009/V1	arm	arm	-
+corpus/wild-port-0022/V1	arm	arm	-
+corpus/wild-port-0077/V1	arm	arm	-
+corpus/wild-port-0043/V1	leaf	none	-
+corpus/wild-port-0016/V1	arm	arm	-
+corpus/wild-port-0021/V1	none	none	-
+corpus/wild-port-0000/V1	arm	leaf	shoot 0
+corpus/wild-port-0001/V1	arm	arm	-
+corpus/wild-port-0002/V1	arm	arm	-
+corpus/wild-port-0007/V1	arm	arm	-
+corpus/wild-port-0005/V2	arm	arm	-
+corpus/wild-port-0005-flip/V2	arm	arm	-
+corpus/wild-port-0031/V2	arm	arm	-
+corpus/wild-port-0031-flip/V2	arm	arm	-
+corpus/wild-port-0009/V2	arm	arm	-
+corpus/wild-port-0009-flip/V2	arm	arm	-
+corpus/wild-port-0022/V2	arm	arm	-
+corpus/wild-port-0022-flip/V2	arm	arm	-
+corpus/wild-port-0077/V2	arm	arm	-
+corpus/wild-port-0077-flip/V2	arm	arm	-
+corpus/wild-port-0043/V2	leaf	none	-
+corpus/wild-port-0043-flip/V2	leaf	none	-
+corpus/wild-port-0016/V2	arm	arm	-
+corpus/wild-port-0016-flip/V2	arm	arm	-
+corpus/wild-port-0021/V2	none	none	-
+corpus/wild-port-0021-flip/V2	none	none	-
+corpus/wild-port-0000/V2	arm	leaf	shoot 0
+corpus/wild-port-0000-flip/V2	arm	leaf	shoot 0
+corpus/wild-port-0001/V2	arm	arm	-
+corpus/wild-port-0001-flip/V2	arm	arm	-
+corpus/wild-port-0002/V2	arm	arm	-
+corpus/wild-port-0002-flip/V2	arm	arm	-
+corpus/wild-port-0007/V2	arm	arm	-
+corpus/wild-port-0007-flip/V2	arm	arm	-
+probe/44/V1	leaf	arm	shoot 1

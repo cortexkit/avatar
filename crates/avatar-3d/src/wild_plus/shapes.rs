@@ -69,8 +69,8 @@ use avatar_svg::Rgb;
 use avatar_wild_plus::layout::{AnatomyPart, DrawOrder, Geometry, PartShape};
 use avatar_wild_plus::Layout;
 
-use super::body::Front;
 use super::depth::Depth;
+use crate::inflated::front::Front;
 use crate::inflated::{clip_floor, tilt};
 use crate::mesh::{
     check, inflate, mirror_pair, sphere, spine_tube, Inflation, Mesh, MeshError, Region, Solid,
@@ -241,7 +241,7 @@ pub(super) struct Context<'a> {
     pub depth: &'a Depth,
     /// The body's front.
     pub body: &'a Front,
-    /// The body's back, turned over ([`super::body::back_of`]).
+    /// The body's back, turned over ([`crate::inflated::front::back_of`]).
     pub back: &'a Front,
     /// The canvas y of the ground cut.
     pub cut: f64,

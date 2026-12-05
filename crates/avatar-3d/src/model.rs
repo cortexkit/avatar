@@ -9,9 +9,10 @@
 //! slot alone. What only one type has rides in that type's extension:
 //! [`Model::robot`] for the small robots ([`crate::robot`]),
 //! [`Model::wild`] for Wild creatures ([`crate::wild`]),
-//! [`Model::wild_plus`] for Wild++ creatures ([`crate::wild_plus`]) and
+//! [`Model::wild_plus`] for Wild++ creatures ([`crate::wild_plus`]),
 //! [`Model::pixel_critters`] for Pixel critters
-//! ([`crate::pixel_critters`]).
+//! ([`crate::pixel_critters`]) and [`Model::sprouts`] for Sprouts
+//! ([`crate::sprouts`]).
 //!
 //! # Space and units
 //!
@@ -110,6 +111,7 @@ use crate::mesh::Mesh;
 use crate::motion::Motion;
 use crate::pixel_critters::PixelCrittersExtension;
 use crate::robot::RobotExtension;
+use crate::sprouts::SproutsExtension;
 use crate::wild::WildExtension;
 use crate::wild_plus::WildPlusExtension;
 
@@ -170,6 +172,8 @@ pub struct Model {
     /// What only a Pixel critter has; `None` for a creature of another
     /// type.
     pub pixel_critters: Option<PixelCrittersExtension>,
+    /// What only a Sprout has; `None` for a creature of another type.
+    pub sprouts: Option<SproutsExtension>,
     /// The reach box and the stage camera, worked out on first use.
     framing: OnceLock<(Bounds, Camera)>,
     /// A box holding the reach box, worked out on first use.
@@ -200,6 +204,7 @@ impl Model {
             wild: None,
             wild_plus: None,
             pixel_critters: None,
+            sprouts: None,
             framing: OnceLock::new(),
             bound: OnceLock::new(),
         }

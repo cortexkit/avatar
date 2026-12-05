@@ -18,11 +18,17 @@
 //!   face, front-surface and hide textures from a type's [`Layers`].
 //! - [`choose_hand`] and [`anchors`] pick each side's reaction hand from a
 //!   priority list the type passes in, and place the anchors.
+//! - `front` gives how far a mesh reaches toward the viewer at a plane
+//!   point, for laying parts on a body's front or tucking them behind it.
+//! - `islands` finds the bits of an inflated mesh that come apart from the
+//!   rest of it, so a type can leave out those that touch nothing.
 
 mod body;
 mod edges;
 mod floor;
+pub(crate) mod front;
 mod hands;
+pub(crate) mod islands;
 pub mod scale;
 mod textures;
 mod tube;

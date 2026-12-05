@@ -1,0 +1,237 @@
+//! The body: the outline with its weld discs and rosette lobes, grown by
+//! the outline's ink and joined into one mirror-symmetric outline, then
+//! inflated as every inflated type's body is.
+
+use avatar_sprouts::layout::{Layout, Lens};
+use avatar_svg::wild::layout::Bounds;
+use avatar_svg::wild::math;
+
+use super::depth::Depth;
+use super::solids::grown;
+use super::union::{union, wound};
+use super::INK;
+use crate::inflated::islands;
+use crate::inflated::{inflate_body, BodySpec, Silhouette};
+use crate::mesh::{check, MeshError, Solid};
+
+/// The grid cell a body is inflated on, in canvas units, as for Wild++;
+/// a large body's is larger ([`BODY_ESTIMATE`]).
+pub const CELL: f64 = 4.5;
+
+/// Points each curve of the body outline is traced with.
+pub const OUTLINE_POINTS: usize = 6;
+
+/// Points round a weld disc.
+pub const DISC_POINTS: usize = 24;
+
+/// Points along each side of a rosette lobe.
+pub const LOBE_POINTS: usize = 8;
+
+/// How far the flattening band reaches past the face canvas on every side,
+/// in the body's grid cells, as for Wild++.
+pub const BAND_CELLS: f64 = 2.0;
+
+/// How many triangles a body is meshed with, as estimated before it is
+/// meshed: a body whose estimate on [`CELL`]-unit cells is larger is meshed
+/// on cells as large as make the estimate this. Lower than Wild++'s, since
+/// a Sprout's shoots take a larger share of the triangle budget.
+pub const BODY_ESTIMATE: f64 = 3400.0;
+
+/// The estimate's triangles per grid cell inside the outline, and per
+/// cell's length of outline, as for Wild++.
+const AREA_TRIANGLES: f64 = 9.0;
+const RIM_TRIANGLES: f64 = 0.51;
+
+/// The most triangles a body is meshed with before it is meshed again on
+/// a coarser grid.
+pub const BODY_TRIANGLES: f64 = 4800.0;
+
+/// The grids a body is tried on, as multiples of its cell, as for Wild++.
+pub const BODY_GRIDS: [f64; 5] = [1.0, 1.06, 0.95, 1.12, 0.9];
+
+/// A Sprout's body in canvas units (x across, y down, z toward the
+/// viewer).
+#[derive(Clone, Debug)]
+pub(super) struct Body {
+    /// The inflated body.
+    pub solid: Solid,
+    /// The canvas y of the top and the bottom of the outline it was
+    /// inflated from, which no depth byte or colour changes.
+    pub extent: [f64; 2],
+    /// Whether the weld discs and lobes joined the outline; `false` when
+    /// the body is the outline alone.
+    pub joined: bool,
+}
+
+/// A closed lens outline as a polygon, `points` along each side.
+pub(super) fn lens_polygon(lens: &Lens, points: usize) -> Vec<[f64; 2]> {
+    let start = lens.base;
+    let mut out = vec![[start.0, start.1]];
+    let mut from = start;
+    for [c1, c2, end] in lens.cubics() {
+        for k in 1..=points {
+            let t = k as f64 / points as f64;
+            let u = 1.0 - t;
+            let (a, b, c, e) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+            out.push([
+                a * from.0 + b * c1.0 + c * c2.0 + e * end.0,
+                a * from.1 + b * c1.1 + c * c2.1 + e * end.1,
+            ]);
+        }
+        from = end;
+    }
+    out
+}
+
+/// The outline the body is inflated from: the body outline, the weld discs
+/// and the rosette lobes at rest, each grown by the ink, joined into one;
+/// only the shapes reaching the right of the axis count, since the body is
+/// built from its right half and mirrored. With the shapes not joining,
+/// the outline alone.
+pub(super) fn outline(layout: &Layout) -> (Vec<[f64; 2]>, bool) {
+    let b = layout.body();
+    let axis = layout.axis_x();
+    let main: Vec<[f64; 2]> = b
+        .outline
+        .polygon(OUTLINE_POINTS)
+        .into_iter()
+        .map(|p| [p.0, p.1])
+        .collect();
+    let main = wound(&grown(&wound(&main), INK));
+    let mut rings = vec![main.clone()];
+    for d in &b.discs {
+        if d.centre.0 < axis {
+            continue;
+        }
+        let r = d.radius + INK;
+        let ring: Vec<[f64; 2]> = (0..DISC_POINTS)
+            .map(|k| {
+                let a = 2.0 * std::f64::consts::PI * k as f64 / DISC_POINTS as f64;
+                [d.centre.0 + r * math::cos(a), d.centre.1 + r * math::sin(a)]
+            })
+            .collect();
+        rings.push(wound(&ring));
+    }
+    if let Some(lobes) = &b.lobes {
+        for lens in &lobes.lobes {
+            let ring = wound(&lens_polygon(lens, LOBE_POINTS));
+            let centre = ring.iter().map(|p| p[0]).sum::<f64>() / ring.len() as f64;
+            if centre < axis {
+                continue;
+            }
+            rings.push(wound(&grown(&ring, INK)));
+        }
+    }
+    if rings.len() == 1 {
+        return (main, true);
+    }
+    match union(&rings) {
+        Some(ring) => (ring, true),
+        None => (main, false),
+    }
+}
+
+/// The body of the creature `layout` describes with depth traits `depth`,
+/// standing on canvas height `ground`, its band under the face canvas
+/// `face` flattened.
+pub(super) fn body(
+    layout: &Layout,
+    depth: &Depth,
+    ground: f64,
+    face: Option<Bounds>,
+) -> Result<Body, MeshError> {
+    let (outline, joined) = outline(layout);
+    let tuples: Vec<(f64, f64)> = outline.iter().map(|p| (p[0], p[1])).collect();
+    // The trunk is the body outline alone, grown by the ink.
+    let trunk_ring: Vec<[f64; 2]> = layout
+        .body()
+        .outline
+        .polygon(OUTLINE_POINTS)
+        .into_iter()
+        .map(|p| [p.0, p.1])
+        .collect();
+    let trunk: Vec<(f64, f64)> = grown(&wound(&trunk_ring), INK)
+        .into_iter()
+        .map(|p| (p[0], p[1]))
+        .collect();
+    // Cells as large as bring the estimated triangles down to
+    // BODY_ESTIMATE, as Wild++'s body is meshed.
+    let (mut twice, mut perimeter) = (0.0, 0.0);
+    for (i, a) in outline.iter().enumerate() {
+        let b = outline[(i + 1) % outline.len()];
+        twice += a[0] * b[1] - b[0] * a[1];
+        perimeter += ((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1])).sqrt();
+    }
+    let (a, p) = (
+        AREA_TRIANGLES * 0.5 * twice.abs(),
+        RIM_TRIANGLES * perimeter,
+    );
+    let u = (-p + (p * p + 4.0 * a * BODY_ESTIMATE).sqrt()) / (2.0 * a);
+    let mut base = (1.0 / u).max(CELL);
+    let mut made: Option<(crate::inflated::Body, f64)> = None;
+    for _ in 0..2 {
+        let band = face.map(|b| {
+            let m = BAND_CELLS * base * BODY_GRIDS.iter().copied().fold(1.0, f64::max);
+            Bounds {
+                left: b.left - m,
+                top: b.top - m,
+                right: b.right + m,
+                bottom: b.bottom + m,
+            }
+        });
+        let silhouette = Silhouette {
+            outline: &tuples,
+            trunk: &trunk,
+            welded: &[],
+            band,
+            axis: layout.axis_x(),
+        };
+        for factor in BODY_GRIDS {
+            let cell = base * factor;
+            let body = inflate_body(
+                &silhouette,
+                &BodySpec {
+                    cell,
+                    levels: crate::wild::LEVELS,
+                    front: depth.front,
+                    back: depth.back,
+                    floor: crate::wild::DEPTH_FLOOR,
+                    cut: ground,
+                },
+            )?;
+            let sound = check::watertight(&body.solid.mesh).is_ok()
+                && check::outward(&body.solid.mesh).is_ok()
+                && !super::solids::degenerate(&body.solid.mesh);
+            made = Some((body, cell));
+            if sound {
+                break;
+            }
+        }
+        let triangles = made.as_ref().map_or(0, |m| m.0.solid.mesh.triangles.len()) as f64;
+        if triangles <= BODY_TRIANGLES {
+            break;
+        }
+        base *= (triangles / BODY_TRIANGLES).sqrt();
+    }
+    let (body, _) = made.expect("the body is inflated at least once");
+    let mut solid = body.solid;
+    // Islands the grid leaves beyond a stretch of the outline thinner than
+    // its cells that do not touch the body are left out, as Wild++'s are.
+    let found = islands::islands(&solid.mesh);
+    let apart: Vec<&Vec<usize>> = found
+        .iter()
+        .skip(1)
+        .filter(|island| !islands::touches(&solid.mesh, island, &solid.mesh, &found[0]))
+        .collect();
+    islands::leave_out(&mut solid, &apart);
+    let extent = outline
+        .iter()
+        .fold([f64::INFINITY, f64::NEG_INFINITY], |e, p| {
+            [e[0].min(p[1]), e[1].max(p[1])]
+        });
+    Ok(Body {
+        solid,
+        extent,
+        joined,
+    })
+}
