@@ -561,6 +561,7 @@ mod tests {
             "identity-colour".to_owned(),
             "image".to_owned(),
             "knitted-toys".to_owned(),
+            "knitted-toys-3d".to_owned(),
             "manifest.json".to_owned(),
             "phenotype".to_owned(),
             "pixel-critters".to_owned(),

@@ -5,12 +5,18 @@
 //! `avatar_svg::wild::probe_genome(0..PROBES)`, each at version 1 and at
 //! version 2 with bit 0 of byte 16,002 clear and set.
 
+/// The pinned rest models' cases and digests, shared with the
+/// `knitted_toys_pins` example that writes the pins.
+#[path = "../../examples/knitted_toys_pins/pins.rs"]
+mod pinned;
+
 mod budget;
 mod contact;
 mod depth_bytes;
 mod faces;
 mod hands;
 mod layers;
+mod pins;
 mod same_individual;
 mod silhouette;
 mod soundness;
