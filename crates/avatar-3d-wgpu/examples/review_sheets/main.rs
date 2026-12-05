@@ -27,6 +27,10 @@
 //!     --sprouts DIR [--only sprouts-random-a,sprouts-random-b,sprouts-corpus,
 //!                           sprouts-moods,sprouts-coat,sprouts-rosette,
 //!                           sprouts-taproot,sprouts-pod]
+//! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
+//!     --knitted-toys DIR [--only knitted-random-a,knitted-random-b,knitted-corpus,
+//!                                knitted-2d,knitted-moods,knitted-faces,
+//!                                knitted-stacked,knitted-close]
 //! ```
 //!
 //! With `--numbers` it draws no sheet and prints the first numbers of the
@@ -43,7 +47,8 @@
 //! sheets instead (see the `wild` module), with `--wild-plus` the 3D
 //! Wild++ creatures' (see the `wild_plus` module), with
 //! `--pixel-critters` the 3D Pixel critters' (see the `pixel_critters`
-//! module), and with `--sprouts` the 3D Sprouts' (see the `sprouts`
+//! module), with `--sprouts` the 3D Sprouts' (see the `sprouts` module),
+//! and with `--knitted-toys` the 3D Knitted toys' (see the `knitted_toys`
 //! module).
 //!
 //! The sheets:
@@ -72,6 +77,7 @@
 mod desk;
 mod film;
 mod knit_plaza;
+mod knitted_toys;
 mod numbers;
 mod pixel_critters;
 #[path = "../shared/robots.rs"]
@@ -110,7 +116,8 @@ usage: review_sheets --out DIR [--only random,random-509,moods,reactions,views,p
        review_sheets --wild DIR [--only wild-random-a,...]
        review_sheets --wild-plus DIR [--only wild-plus-random-a,...]
        review_sheets --pixel-critters DIR [--only pixel-critters-random-a,...]
-       review_sheets --sprouts DIR [--only sprouts-random-a,...]";
+       review_sheets --sprouts DIR [--only sprouts-random-a,...]
+       review_sheets --knitted-toys DIR [--only knitted-random-a,...]";
 /// What `--help` prints after the usage: every option, one per line.
 const OPTIONS: &str = "\
 options:
@@ -125,6 +132,8 @@ options:
   --pixel-critters DIR
                 draw the 3D Pixel critters' sheets into DIR
   --sprouts DIR draw the 3D Sprouts' sheets into DIR
+  --knitted-toys DIR
+                draw the 3D Knitted toys' sheets into DIR
   --only NAMES  draw only the named sheets or films, separated by commas
   -h, --help    print this help and exit";
 
@@ -410,6 +419,7 @@ fn main() -> ExitCode {
     let mut wild_plus_dir: Option<PathBuf> = None;
     let mut pixel_critters_dir: Option<PathBuf> = None;
     let mut sprouts_dir: Option<PathBuf> = None;
+    let mut knitted_dir: Option<PathBuf> = None;
     let mut only: Option<Vec<String>> = None;
     let mut numbers = false;
     let mut knit_numbers = false;
@@ -431,6 +441,7 @@ fn main() -> ExitCode {
             "--wild-plus" => wild_plus_dir = args.next().map(PathBuf::from),
             "--pixel-critters" => pixel_critters_dir = args.next().map(PathBuf::from),
             "--sprouts" => sprouts_dir = args.next().map(PathBuf::from),
+            "--knitted-toys" => knitted_dir = args.next().map(PathBuf::from),
             "--only" => {
                 only = args
                     .next()
@@ -499,6 +510,15 @@ fn main() -> ExitCode {
     }
     if let Some(dir) = sprouts_dir {
         return match sprouts::run(&dir, &wanted) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("review_sheets: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let Some(dir) = knitted_dir {
+        return match knitted_toys::run(&dir, &wanted) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("review_sheets: {e}");

@@ -19,6 +19,7 @@
 
 use avatar_knitted_toys::layout::Piece;
 
+use super::parts::Heights;
 use super::rings::{columns, ellipse_perimeter, loop_of, surface, Ring, Shape};
 use super::Space;
 use crate::inflated::smoothstep;
@@ -39,7 +40,9 @@ const PRESS_GAP: f64 = 0.8;
 const PRESS_SLOPE: f64 = 1.35;
 const PRESS_SOFT: f64 = 2.0;
 
-/// The least thickness, in canvas units, the press leaves the body.
+/// The least room, in canvas units, between the head's front and back
+/// (less the gaps) the press keeps the body within; where the head leaves
+/// less, the body is held only behind its front.
 const PRESS_THICK: f64 = 1.0;
 
 /// A piece's outline as half-widths by height.
@@ -62,6 +65,9 @@ impl Profile {
         if n >= 2 {
             points[0].1 = 0.0;
             points[n - 1].1 = 0.0;
+            // The base sits on the outline's lowest line, which a lumpy
+            // outline's middle point may miss by a little.
+            points[n - 1].0 = piece.bottom;
         }
         if drop > 0.0 {
             let centre = 0.5 * (piece.top + piece.bottom);
@@ -154,39 +160,72 @@ pub(super) struct Section {
 pub(super) struct Press<'a> {
     pub profile: &'a Profile,
     pub section: Section,
+    /// How far, in canvas units, round each body vertex the head's front
+    /// and back are read, and how far outside the head's outline the press
+    /// holds before the collar rises: the body's mesh spacing.
+    pub margin: f64,
+    /// The head's front and back as built.
+    pub heights: &'a Heights,
 }
 
 impl Press<'_> {
-    /// The z range the body may reach at `half` across and height `y`:
-    /// behind the head's front and in front of its back, by the gap,
-    /// inside the head's outline, opening out outside it.
-    fn range(&self, half: f64, y: f64) -> (f64, f64) {
+    /// The z range the body may reach at toy-space point `p` (canvas height
+    /// `y`): behind the head's front and in front of its back, by the gap,
+    /// over the head and within [`Self::margin`] of it, opening out beyond.
+    /// The head's front and back are its mesh's, the nearest and farthest
+    /// within the margin (its rim's where the margin straddles its rim), so
+    /// a body triangle, which reaches no further than the margin from its
+    /// corners, keeps behind the head; they are read on the right of the
+    /// axis alone, so the press is mirror-exact.
+    fn range(&self, p: [f64; 3], y: f64) -> (f64, f64) {
         let s = self.section;
-        let sd = self.profile.signed_distance(half, y);
-        let (mut lo, mut hi) = if sd < 0.0 {
-            let a = self.profile.half_width(y);
-            let r = (half / a).min(1.0);
-            let e = (1.0 - r * r).max(0.0).sqrt();
-            (
-                s.zoff - s.back * a * e + PRESS_GAP,
-                s.zoff + s.front * a * e - PRESS_GAP,
-            )
-        } else {
+        let half = p[0].abs();
+        let m = self.margin;
+        let steps = [-1.0, -0.5, 0.0, 0.5, 1.0];
+        let mut fronts = Vec::new();
+        let mut backs = Vec::new();
+        let mut missed = false;
+        for dy in steps {
+            for dx in steps {
+                let q = [(half + dx * m).max(0.0), p[1] + dy * m];
+                match (self.heights.front(q), self.heights.back(q)) {
+                    (Some(f), Some(b)) => {
+                        fronts.push(f);
+                        backs.push(b);
+                    }
+                    _ => missed = true,
+                }
+            }
+        }
+        let inside = self.profile.signed_distance(half, y) < 0.0;
+        let (mut lo, hi) = if fronts.is_empty() && !inside {
+            // Beyond the margin the body rises again in a collar.
+            let sd = (self.profile.signed_distance(half, y) - m).max(0.0);
             (
                 s.zoff + PRESS_GAP - PRESS_SLOPE * sd,
                 s.zoff - PRESS_GAP + PRESS_SLOPE * sd,
             )
+        } else {
+            if missed || fronts.is_empty() {
+                fronts.push(s.zoff);
+                backs.push(s.zoff);
+            }
+            let front = fronts.into_iter().fold(f64::INFINITY, f64::min);
+            let back = backs.into_iter().fold(f64::NEG_INFINITY, f64::max);
+            (back + PRESS_GAP, front - PRESS_GAP)
         };
         if lo > hi - PRESS_THICK {
-            let m = 0.5 * (lo + hi);
-            (lo, hi) = (m - 0.5 * PRESS_THICK, m + 0.5 * PRESS_THICK);
+            // The head is too thin here to hold the body: the body keeps
+            // behind the head's front and lets its back show behind the
+            // head's, rather than be flattened into a sheet.
+            lo = f64::NEG_INFINITY;
         }
         (lo, hi)
     }
 
-    fn apply(&self, half: f64, y: f64, z: f64) -> f64 {
-        let (lo, hi) = self.range(half, y);
-        squeeze(z, lo, hi, PRESS_SOFT)
+    fn apply(&self, p: [f64; 3], y: f64) -> f64 {
+        let (lo, hi) = self.range(p, y);
+        squeeze(p[2], lo, hi, PRESS_SOFT)
     }
 }
 
@@ -327,7 +366,7 @@ pub(super) fn build(
                     }
                 }
                 if let Some(press) = press {
-                    p[2] = press.apply(half, y, p[2]);
+                    p[2] = press.apply(*p, y);
                 }
             }
             Shape::Loop(ring)

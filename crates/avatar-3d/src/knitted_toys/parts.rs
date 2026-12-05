@@ -29,8 +29,8 @@
 //! reaches below the floor is pressed onto it.
 
 use avatar_knitted_toys::layout::{
-    ArmKind, CrownKind, EarKind, Form, Host, LegKind, Material as ToyMaterial, Part, PartKind,
-    PatchKind, Placement, SnoutKind, TailKind,
+    ArmKind, Bounds, CrownKind, EarKind, Form, Host, LegKind, Material as ToyMaterial, Part,
+    PartKind, PatchKind, Placement, Side, SnoutKind, TailKind,
 };
 use avatar_svg::wild::math;
 
@@ -58,6 +58,15 @@ pub const FIN: f64 = 0.9;
 /// tube's depth.
 const UNDER: f64 = 1.08;
 
+/// How far, in canvas units, the rim of a stuffed round (a snout, a bill, a
+/// knitted belly) lies inside the surface it rises from, so the two never
+/// lie on one another.
+const BUMP_SINK: f64 = 0.15;
+
+/// How far, in canvas units, past a tube's own round a piece it keeps
+/// behind holds it back.
+const BEHIND_MARGIN: f64 = 1.0;
+
 /// The steepest a tube's spine is made to climb or dive in depth to meet
 /// a bound, over its length.
 const EASE: f64 = 0.7;
@@ -69,6 +78,9 @@ const LEAST: f64 = 0.35;
 pub(super) struct Heights {
     front: Front,
     back: Front,
+    /// The z of the rim of the surface's front-view silhouette, for a
+    /// piece: its middle plane, where its front and back meet.
+    rim: Option<f64>,
 }
 
 impl Heights {
@@ -78,7 +90,21 @@ impl Heights {
         Self {
             front,
             back: back_of(mesh, bounds),
+            rim: None,
         }
+    }
+
+    /// The heights of a piece whose silhouette's rim lies at z `rim`.
+    pub fn of_piece(mesh: &Mesh, bounds: [f64; 4], rim: f64) -> Self {
+        Self {
+            rim: Some(rim),
+            ..Self::of(mesh, bounds)
+        }
+    }
+
+    /// The rim's z, for a piece.
+    pub fn rim(&self) -> Option<f64> {
+        self.rim
     }
 
     /// The front's z at toy-space point `p`.
@@ -128,6 +154,8 @@ pub(super) struct Ctx<'a> {
     pub pieces: Vec<PieceSeen>,
     pub face_piece: usize,
     pub ink: &'a Ink,
+    /// The box each mounted eye's ink lies in, with the eye's side.
+    pub eye_ink: Vec<(Side, Bounds)>,
     /// The 3D row height in canvas units.
     pub row_height: f64,
     /// The most canvas units between columns round a tube's widest round.
@@ -187,9 +215,26 @@ struct Placing<'a> {
     clear_ink: bool,
     deep: Deep,
     tip: Tip,
-    /// Whether a stretch reaching below the floor runs forward along it.
-    floor_run: bool,
+    /// What it does where it reaches the floor.
+    floor: Floor,
 }
+
+/// What a tube does where it reaches the floor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Floor {
+    /// Whatever reaches below the floor is pressed onto it.
+    Press,
+    /// A stretch reaching below the floor runs forward along it, as the
+    /// prototype rests a long arm.
+    Run,
+    /// It stands on the floor: pressed onto it, and, when its lowest point
+    /// ends a little above it ([`SETTLE`]), lowered onto it.
+    Settle,
+}
+
+/// How far above the floor, in canvas units, a leg's lowest point may end
+/// and still be lowered onto it.
+const SETTLE: f64 = 2.0;
 
 fn canvas_normal(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
@@ -236,18 +281,45 @@ fn circumradius(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
     (dot(ab, ab).sqrt() * dot(bc, bc).sqrt() * dot(ca, ca).sqrt()) / (2.0 * area2)
 }
 
-/// Lowers what reaches below the floor onto it: every ring point below
-/// `band` above the floor is pressed into the band, keeping its order, so
-/// the lowest point lands on the floor. Nothing changes when nothing
-/// reaches below it.
-fn onto_floor(rings: &mut [Ring], band: f64) {
-    let low = rings
+/// Lowers what ends a little above the floor onto it: when the lowest ring
+/// point lies above the floor by no more than [`SETTLE`], every point below
+/// `band` is stretched down, keeping its order, so the lowest lands on the
+/// floor.
+fn settle(rings: &mut [Ring], band: f64) {
+    let low = lowest(rings);
+    if low <= 0.0 || low > SETTLE {
+        return;
+    }
+    let band = band.max(2.0 * SETTLE);
+    let press = |y: &mut f64| {
+        if *y < band {
+            *y = band * (*y - low) / (band - low) + 0.0;
+        }
+    };
+    for r in rings {
+        match &mut r.shape {
+            Shape::Pole(p) => press(&mut p[1]),
+            Shape::Loop(ps) => ps.iter_mut().for_each(|p| press(&mut p[1])),
+        }
+    }
+}
+
+fn lowest(rings: &[Ring]) -> f64 {
+    rings
         .iter()
         .flat_map(|r| match &r.shape {
             Shape::Pole(p) => vec![p[1]],
             Shape::Loop(ps) => ps.iter().map(|p| p[1]).collect(),
         })
-        .fold(f64::INFINITY, f64::min);
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// Lowers what reaches below the floor onto it: every ring point below
+/// `band` above the floor is pressed into the band, keeping its order, so
+/// the lowest point lands on the floor. Nothing changes when nothing
+/// reaches below it.
+fn onto_floor(rings: &mut [Ring], band: f64) {
+    let low = lowest(rings);
     if low >= 0.0 {
         return;
     }
@@ -275,6 +347,20 @@ fn spine_of(part: &Part) -> Option<(Vec<(f64, f64)>, Vec<f64>)> {
 }
 
 impl Ctx<'_> {
+    /// How far from `centre` the ink of the eye mounted on `part` reaches,
+    /// across or up: the radius its ball or bump needs to carry all of it.
+    fn eye_reach(&self, part: &Part, centre: (f64, f64)) -> f64 {
+        self.eye_ink
+            .iter()
+            .find(|(side, _)| *side == part.side)
+            .map_or(0.0, |(_, b)| {
+                (b.right - centre.0)
+                    .max(centre.0 - b.left)
+                    .max(b.bottom - centre.1)
+                    .max(centre.1 - b.top)
+            })
+    }
+
     fn toy(&self, x: f64, y: f64) -> [f64; 2] {
         let p = self.space.at(x, y, 0.0);
         [p[0], p[1]]
@@ -289,11 +375,19 @@ impl Ctx<'_> {
     }
 
     /// The lowest front of `heights` over canvas points `samples`.
+    /// The lowest front of `heights` over canvas points `samples`; where
+    /// some samples lie on a piece and some off it, they straddle its rim,
+    /// so the rim's z, which lies between them, counts too.
     fn front_under(&self, heights: &Heights, samples: &[(f64, f64)]) -> Option<f64> {
-        samples
+        let fronts: Vec<Option<f64>> = samples
             .iter()
-            .filter_map(|&(x, y)| heights.front(self.toy(x, y)))
-            .reduce(f64::min)
+            .map(|&(x, y)| heights.front(self.toy(x, y)))
+            .collect();
+        let low = fronts.iter().flatten().copied().reduce(f64::min)?;
+        Some(match heights.rim() {
+            Some(rim) if fronts.iter().any(Option::is_none) => low.min(rim),
+            _ => low,
+        })
     }
 
     /// The fronts of the pieces the 2D draws after `part`, which it stays
@@ -326,47 +420,87 @@ impl Ctx<'_> {
         for i in 0..n {
             let nrm = canvas_normal(spine[i.saturating_sub(1)], spine[(i + 1).min(n - 1)]);
             let reach = ws[i];
-            let samples: Vec<(f64, f64)> = [-1.0, -0.5, 0.0, 0.5, 1.0]
-                .iter()
-                .map(|k| {
-                    (
-                        spine[i].0 + nrm.0 * reach * k,
-                        spine[i].1 + nrm.1 * reach * k,
-                    )
-                })
-                .collect();
+            // Where the tube lies on a piece, just across its spine; where
+            // it must keep behind one, a wider round of it, so the rim of
+            // the piece, which the piece's height field may miss, holds it
+            // back too.
+            let across = |ks: &[f64], grow: f64| -> Vec<(f64, f64)> {
+                let along = (
+                    spine[(i + 1).min(n - 1)].0 - spine[i.saturating_sub(1)].0,
+                    spine[(i + 1).min(n - 1)].1 - spine[i.saturating_sub(1)].1,
+                );
+                let l = (along.0 * along.0 + along.1 * along.1).sqrt().max(1e-9);
+                let along = (along.0 / l, along.1 / l);
+                let mut out = Vec::new();
+                for k in ks {
+                    for t in [-grow, 0.0, grow] {
+                        out.push((
+                            spine[i].0 + nrm.0 * (reach + grow) * k + along.0 * t,
+                            spine[i].1 + nrm.1 * (reach + grow) * k + along.1 * t,
+                        ));
+                    }
+                }
+                out
+            };
+            let samples = across(&[-1.0, -0.5, 0.0, 0.5, 1.0], 0.0);
+            let wide = across(&[-1.0, -0.5, 0.0, 0.5, 1.0], BEHIND_MARGIN + ds[i]);
             if along[i] >= placing.free {
                 for h in &placing.over {
                     if let Some(f) = self.front_over(h, &samples) {
                         lo[i] = lo[i].max(f + placing.sink * ds[i]);
                     }
+                    // Near where it is sewn on, it lies on the surface under
+                    // its spine, not the highest under its width, so it
+                    // touches a surface that falls away under it.
+                    if along[i] <= placing.free + ws[0] {
+                        // The surface under the spine, or under the sample
+                        // nearest it on the surface.
+                        let nearest = [2, 1, 3, 0, 4].iter().find_map(|&k| {
+                            h.front(self.toy(samples[3 * k + 1].0, samples[3 * k + 1].1))
+                        });
+                        if let Some(f) = nearest {
+                            hi[i] = hi[i].min(f + placing.sink * ds[i]);
+                        }
+                    }
                 }
             }
             for h in &placing.under {
-                if let Some(f) = self.front_under(h, &samples) {
+                if let Some(f) = self.front_under(h, &wide) {
                     hi[i] = hi[i].min(f - UNDER * ds[i]);
                 }
             }
-            if placing.clear_ink && samples.iter().any(|&(x, y)| self.ink.at(x, y)) {
-                if let Some(f) = self.front_under(face, &samples) {
+            if placing.clear_ink && wide.iter().any(|&(x, y)| self.ink.at(x, y)) {
+                if let Some(f) = self.front_under(face, &wide) {
                     hi[i] = hi[i].min(f - UNDER * ds[i]);
                 }
             }
         }
-        // The bounds eased to a slope of at most [`EASE`] along the spine,
-        // so a bound that starts where a sample first crosses an outline
-        // makes a ramp, not a step the tube would fold over.
+        // The bounds eased along the spine, so a bound that starts where a
+        // sample first crosses an outline makes a rounded ramp, not a step
+        // or a kink the tube would fold over: away from where it binds, a
+        // bound bends away along a parabola of radius `round` (the tube's
+        // widest reach) until it climbs or dives at [`EASE`], then keeps
+        // that slope.
+        let round = 1.2 * ws.iter().chain(ds.iter()).copied().fold(1.0, f64::max);
+        let ease = |d: f64| {
+            let knee = round * EASE;
+            if d <= knee {
+                d * d / (2.0 * round)
+            } else {
+                knee * EASE / 2.0 + EASE * (d - knee)
+            }
+        };
         let eased_lo: Vec<f64> = (0..n)
             .map(|i| {
                 (0..n)
-                    .map(|j| lo[j] - EASE * (along[i] - along[j]).abs())
+                    .map(|j| lo[j] - ease((along[i] - along[j]).abs()))
                     .fold(f64::NEG_INFINITY, f64::max)
             })
             .collect();
         let eased_hi: Vec<f64> = (0..n)
             .map(|i| {
                 (0..n)
-                    .map(|j| hi[j] + EASE * (along[i] - along[j]).abs())
+                    .map(|j| hi[j] + ease((along[i] - along[j]).abs()))
                     .fold(f64::INFINITY, f64::min)
             })
             .collect();
@@ -417,7 +551,7 @@ impl Ctx<'_> {
             .zip(&z)
             .map(|(&(x, y), &z)| self.space.at(x, y, z))
             .collect();
-        if placing.floor_run {
+        if placing.floor == Floor::Run {
             run_on_floor(&mut points, &ws, &ds);
         }
         // A ring may reach no further across than the spine bends, or it
@@ -491,7 +625,7 @@ impl Ctx<'_> {
                 d: 0.0,
             }),
             Tip::Round => {
-                let reach = 0.85 * wn.max(dn);
+                let reach = wn.max(dn);
                 for k in 1..=3 {
                     let a = std::f64::consts::FRAC_PI_2 * k as f64 / 3.0;
                     let (s, c) = (math::sin(a), if k == 3 { 0.0 } else { math::cos(a) });
@@ -536,6 +670,9 @@ impl Ctx<'_> {
             })
             .collect();
         onto_floor(&mut rings, 3.0 * widest);
+        if placing.floor == Floor::Settle {
+            settle(&mut rings, 3.0 * widest);
+        }
         let mesh = surface(&rings, knit, &|p| self.space.canvas(p))?;
         let rows_n = (total / self.row_height).ceil().max(1.0) as usize;
         let radii = (0..rows_n)
@@ -732,17 +869,31 @@ fn ball(
     table: &[[f64; 2]],
     row_step: f64,
 ) -> Vec<Ring> {
+    deep_ball(space, c, zc, [rx, ry, rz, rz], table, row_step)
+}
+
+/// A ball as [`ball`] makes, reaching `front` toward the viewer and `back`
+/// away from it.
+fn deep_ball(
+    space: &Space,
+    c: (f64, f64),
+    zc: f64,
+    [rx, ry, front, back]: [f64; 4],
+    table: &[[f64; 2]],
+    row_step: f64,
+) -> Vec<Ring> {
     let k = 6;
     let centre = space.at(c.0, c.1, zc);
     let mut rings = Vec::new();
     let mut along = 0.0;
-    let mut last = add(centre, [0.0, 0.0, rz]);
+    let mut last = add(centre, [0.0, 0.0, front]);
     for i in 0..=k {
         let b = std::f64::consts::PI * i as f64 / k as f64;
         let (s, co) = (
             if i == k { 0.0 } else { math::sin(b) },
             if 2 * i == k { 0.0 } else { math::cos(b) },
         );
+        let rz = if co >= 0.0 { front } else { back };
         let at = add(centre, [0.0, 0.0, rz * co]);
         let point = add(at, [0.0, ry * s, 0.0]);
         along += dot(sub(point, last), sub(point, last)).sqrt();
@@ -843,7 +994,7 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
             clear_ink: true,
             deep,
             tip,
-            floor_run: false,
+            floor: Floor::Press,
         })
     };
     let mut out = match part.kind {
@@ -888,7 +1039,7 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
                 clear_ink: true,
                 deep,
                 tip,
-                floor_run: false,
+                floor: Floor::Press,
             })?
         }
         PartKind::InnerEar => {
@@ -909,7 +1060,7 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
                     Deep::Ratio(0.3)
                 },
                 tip: Tip::Round,
-                floor_run: false,
+                floor: Floor::Press,
             })?
         }
         PartKind::Crown(CrownKind::AntlerTine) => {
@@ -938,7 +1089,7 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
                 clear_ink: true,
                 deep: Deep::Ratio(1.0),
                 tip: Tip::Point,
-                floor_run: false,
+                floor: Floor::Press,
             })?
         }
         PartKind::Crown(CrownKind::Plate) => {
@@ -953,7 +1104,7 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
                 clear_ink: true,
                 deep: Deep::Thick(1.6 * FIN, 0.5 * FIN),
                 tip: Tip::Point,
-                floor_run: false,
+                floor: Floor::Press,
             })?
         }
         PartKind::Crown(CrownKind::SproutLeaf) => {
@@ -968,7 +1119,7 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
                 clear_ink: true,
                 deep: Deep::Thick(FIN, 0.6 * FIN),
                 tip: Tip::Point,
-                floor_run: false,
+                floor: Floor::Press,
             })?
         }
         PartKind::Crown(CrownKind::Antenna | CrownKind::SproutStalk) => {
@@ -982,7 +1133,7 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
                 clear_ink: true,
                 deep: Deep::Ratio(1.0),
                 tip: Tip::Round,
-                floor_run: false,
+                floor: Floor::Press,
             })?
         }
         PartKind::Crown(CrownKind::AntennaBall) => {
@@ -1022,7 +1173,7 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
                         clear_ink: true,
                         deep: Deep::Ratio(1.0),
                         tip: Tip::Round,
-                        floor_run: false,
+                        floor: Floor::Press,
                     },
                     false,
                 )?;
@@ -1055,20 +1206,39 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
                 free: 0.0,
                 sink: 0.35,
                 under: Vec::new(),
-                clear_ink: false,
+                clear_ink: true,
                 deep: Deep::Ratio(1.0),
                 tip: Tip::Round,
-                floor_run: false,
+                floor: Floor::Press,
             })?
         }
         PartKind::EyeBall => {
             let Form::Round { centre, rx, ry } = part.form else {
                 return Err(MeshError::Degenerate);
             };
+            let reach = cx.eye_reach(part, centre);
+            let (rx, ry) = (rx.max(reach), ry.max(reach));
             let r = rx.max(ry);
-            let tip = host_part.map_or(face.section.zoff, |h| h.spine[h.spine.len() - 1][2]);
-            let zc = cover_z(cx, &face.heights, centre, r, 0.9 * r, tip);
-            let rings = ball(space, centre, zc, [rx, ry, r], &table, row);
+            // The ball's middle stands no further back than the front of
+            // its stalk's tip, so the stalk never shows in front of the
+            // ball's rim, where the eye's ink reaches.
+            let stalk_front = match part.host {
+                Host::Part(k) => spine_of(&cx.parts[k]).map_or(0.0, |(_, ws)| ws[ws.len() - 1]),
+                Host::Piece(_) => 0.0,
+            };
+            let tip_z = host_part.map_or(face.section.zoff, |h| h.spine[h.spine.len() - 1][2]);
+            let zc = cover_z(cx, &face.heights, centre, r, 0.9 * r, tip_z + stalk_front);
+            // Its back reaches past the middle of its stalk's tip, so the
+            // ball stays on its stalk however far forward the face pushes it:
+            // deep enough that, as far back as the tip, the ball is still
+            // wide enough to reach it.
+            let tip_at = host_part.map_or([0.0; 3], |h| h.spine[h.spine.len() - 1]);
+            let at = space.at(centre.0, centre.1, zc);
+            let (dx, dy) = (tip_at[0] - at[0], tip_at[1] - at[1]);
+            let rho = (dx * dx + dy * dy).sqrt();
+            let reach = ((rho - 0.5 * stalk_front).max(0.0) / r).min(0.9);
+            let back = r.max((zc - tip_z) / (1.0 - reach * reach).sqrt() + 0.25 * r);
+            let rings = deep_ball(space, centre, zc, [rx, ry, r, back], &table, row);
             finish(
                 space,
                 rings,
@@ -1081,13 +1251,17 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
             let Form::Round { centre, rx, ry } = part.form else {
                 return Err(MeshError::Degenerate);
             };
+            let reach = cx.eye_reach(part, centre);
+            let (rx, ry) = (rx.max(reach), ry.max(reach));
             let r = rx.max(ry);
             let host = host_piece.unwrap_or(face);
             let at = cx.toy(centre.0, centre.1);
             let f = host.heights.front(at).unwrap_or(host.section.zoff);
             let least = f + d.eye_bulge * r - r;
             let zc = cover_z(cx, &host.heights, centre, r, 0.85 * r, least);
-            let rings = ball(space, centre, zc, [rx, ry, r], &table, row);
+            // Its back reaches into the piece under its middle.
+            let back = r.max(zc - f + 0.25 * r);
+            let rings = deep_ball(space, centre, zc, [rx, ry, r, back], &table, row);
             finish(
                 space,
                 rings,
@@ -1112,7 +1286,7 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
                     clear_ink: true,
                     deep: Deep::Ratio(0.42),
                     tip: Tip::Round,
-                    floor_run: false,
+                    floor: Floor::Press,
                 })?
             } else {
                 let reach = math::tan(d.arm_reach.to_radians());
@@ -1125,7 +1299,7 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
                     clear_ink: true,
                     deep: Deep::Ratio(d.limb_round),
                     tip: Tip::Round,
-                    floor_run: true,
+                    floor: Floor::Run,
                 })?
             }
         }
@@ -1156,7 +1330,7 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
                 clear_ink: true,
                 deep: Deep::Ratio(d.limb_round),
                 tip: Tip::Round,
-                floor_run: false,
+                floor: Floor::Settle,
             })?
         }
         PartKind::FootPad | PartKind::ToeBean | PartKind::Patch(_)
@@ -1248,7 +1422,7 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
                 clear_ink: true,
                 deep: Deep::Ratio(0.92),
                 tip: Tip::Round,
-                floor_run: false,
+                floor: Floor::Press,
             })?
         }
         PartKind::Snout(SnoutKind::Beak) => beak(cx, part, &face.heights, face.section.zoff)?,
@@ -1360,9 +1534,9 @@ fn bump(
         &reach,
         &table,
         &base,
-        0.0,
+        -BUMP_SINK,
         sink,
-        &|f| h * (1.0 - f * f * f * f).max(0.0).sqrt(),
+        &|f| h * (1.0 - f * f * f * f),
         &[0.35, 0.65, 0.88, 1.0],
         cx.row_height,
     );

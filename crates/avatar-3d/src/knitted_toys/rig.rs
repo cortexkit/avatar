@@ -2,8 +2,8 @@
 //! bones, the skin weights, the faces, the anchors and the finished model.
 
 use avatar_knitted_toys::layout::{
-    ArmKind, CrownKind, EarKind, FaceOwner, Host, Layout, LegKind, PartKind, Plan, Side, SnoutKind,
-    TailKind,
+    ArmKind, CrownKind, EarKind, FaceOwner, Host, Layout, LegKind, PartKind, PatchKind, Plan, Side,
+    SnoutKind, TailKind,
 };
 use avatar_raster::{rasterize_tree, ImageOptions};
 use avatar_small_robots::MOODS;
@@ -224,16 +224,34 @@ fn bone_shares(kind: PartKind) -> &'static [f64] {
 
 /// Where the face's ink lies: every mood's face at its resting mouth, as
 /// drawn and blinking, and the neutral face talking, at [`CANVAS_DETAIL`],
-/// on a grid of whole canvas units grown by one.
+/// without the mounted eyes, which lie on their own balls and bumps, on a
+/// grid of whole canvas units grown by one.
 fn ink_mask(layout: &Layout) -> Ink {
     let edge = avatar_knitted_toys::CANVAS as usize;
     let mut cells = vec![false; edge * edge];
     let mut trees = Vec::new();
+    let mut faces = Vec::new();
     for mood in MOODS {
-        trees.extend(layout.face_layer(mood, CANVAS_DETAIL, 0, false));
+        for blinking in [false, true] {
+            faces.push((mood, 0, blinking));
+        }
     }
     for opening in 1..=layout.talking_steps() {
-        trees.extend(layout.face_layer(Mood::Neutral, CANVAS_DETAIL, opening, false));
+        faces.push((Mood::Neutral, opening, false));
+    }
+    for (mood, opening, blinking) in faces {
+        let Some(mut tree) = layout.face_layer(mood, CANVAS_DETAIL, opening, blinking) else {
+            continue;
+        };
+        let mounted: usize = [Side::Right, Side::Left]
+            .into_iter()
+            .filter_map(|side| {
+                layout.owner_layer(FaceOwner::Eye(side), mood, CANVAS_DETAIL, opening, blinking)
+            })
+            .map(|t| t.primitives.len())
+            .sum();
+        tree.primitives.drain(..mounted);
+        trees.push(tree);
     }
     for tree in &trees {
         let image = rasterize_tree(tree, edge as u32, &ImageOptions::default())
@@ -378,9 +396,12 @@ pub(super) fn build(
                 fineness,
                 row_height,
             )?;
+            let head_heights = Heights::of_piece(&head.mesh, bounds, head.section.zoff);
             let press = Press {
                 profile: &head.profile,
                 section: head.section,
+                margin: ring_step.max(column_step),
+                heights: &head_heights,
             };
             let body = pieces::build(
                 &space,
@@ -416,7 +437,7 @@ pub(super) fn build(
                 .iter()
                 .zip(lp)
                 .map(|(b, p)| PieceSeen {
-                    heights: Heights::of(&b.mesh, bounds),
+                    heights: Heights::of_piece(&b.mesh, bounds, b.section.zoff),
                     section: b.section,
                     widest: p.half_width,
                     draw_order: p.draw_order,
@@ -424,6 +445,14 @@ pub(super) fn build(
                 .collect(),
             face_piece,
             ink: &ink,
+            eye_ink: [Side::Left, Side::Right]
+                .into_iter()
+                .filter_map(|side| {
+                    layout
+                        .ink_box(FaceOwner::Eye(side), CANVAS_DETAIL)
+                        .map(|b| (side, b))
+                })
+                .collect(),
             row_height,
             column_step: tube_step,
             stride,
@@ -681,6 +710,42 @@ pub(super) fn build(
         tag(&mut part.mesh, face_square, None);
         part.face_slot = FACE;
     }
+    // The 2D draws the face over everything, so where its ink falls past
+    // the face piece and the snout (a mouth opened for talking spilling
+    // onto a patch sewn on the face piece, or below a stacked head onto
+    // the body) the surface it falls on shows the face too: a stacked
+    // toy's body and the patches sewn on a piece, on their front-facing
+    // triangles over the face canvas (a stacked toy's body only outside the
+    // head's outline, which covers it).
+    let mut face_surfaces = vec![face_part];
+    face_surfaces.extend(snout.map(|k| part_index[k]));
+    let head_outline = lp[face_piece].outline.as_slice();
+    let mut also: Vec<(usize, Option<&[(f64, f64)]>)> = piece_parts
+        .iter()
+        .copied()
+        .filter(|&p| p != face_part)
+        .map(|p| (p, Some(head_outline)))
+        .collect();
+    also.extend(
+        lparts
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                matches!(
+                    p.kind,
+                    PartKind::Patch(PatchKind::Belly | PatchKind::Spot | PatchKind::Heart)
+                ) && matches!(p.host, Host::Piece(_))
+            })
+            .map(|(i, _)| (part_index[i], None)),
+    );
+    for (k, except) in also {
+        let part = &mut model_parts[k];
+        tag(&mut part.mesh, face_square, except);
+        if part.mesh.textured_front.iter().any(|t| *t) {
+            part.face_slot = FACE;
+            face_surfaces.push(k);
+        }
+    }
     let mut eyes = Vec::new();
     for (slot, (owner, canvas)) in canvases.eyes.iter().enumerate() {
         let FaceOwner::Eye(side) = owner else {
@@ -878,6 +943,7 @@ pub(super) fn build(
         pieces: piece_parts,
         face: face_part,
         snout: snout_part,
+        face_surfaces,
         parts: ext_parts,
         eyes,
         hands,

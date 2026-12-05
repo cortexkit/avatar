@@ -57,7 +57,12 @@
 //! without the mounted eyes: the head's and the snout's ink. It shows in
 //! face slot [`crate::model::FACE`] on the snout's (or beak's) front and
 //! on the face piece's front except where the snout covers it, so the
-//! mouth opens on whichever of them carries it. A mounted eye shows in
+//! mouth opens on whichever of them carries it; and, as the 2D draws the
+//! face over everything, on the front of whatever else the face's ink may
+//! fall on past them, such as a talking mouth spilling onto a belly patch
+//! or below a stacked head onto the body
+//! ([`KnittedToysExtension::face_surfaces`]). Only front-facing triangles
+//! show it. A mounted eye shows in
 //! face slot 2 (left) or 3 (right) on its ball's or bump's front, and keeps
 //! the mood's own drawing while the toy talks. The faces are drawn at the
 //! knit detail size the toy was built for ([`build_detail`]); every canvas
@@ -273,6 +278,11 @@ pub struct KnittedToysExtension {
     pub face: usize,
     /// The model part of the snout, bill or beak, when there is one.
     pub snout: Option<usize>,
+    /// Every model part that shows the face texture: the face piece and the
+    /// snout, then the surfaces the face's ink may fall on past them (a
+    /// stacked toy's body, a patch sewn on a piece) that meet the face
+    /// canvas.
+    pub face_surfaces: Vec<usize>,
     /// Each sewn-on part, in layout order.
     pub parts: Vec<ToyPart>,
     /// The mounted eyes, the left first.

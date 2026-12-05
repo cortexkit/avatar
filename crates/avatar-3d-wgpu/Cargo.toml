@@ -46,6 +46,9 @@ avatar-wild-plus = { version = "0.3.1", path = "../avatar-wild-plus", package = 
 avatar-pixel-critters = { version = "0.3.0", path = "../avatar-pixel-critters", package = "cortexkit-avatar-pixel-critters" }
 # Picks the Sprouts review sheets' creatures by their body kind and coat.
 avatar-sprouts = { version = "0.3.1", path = "../avatar-sprouts", package = "cortexkit-avatar-sprouts" }
+# Picks the Knitted toys review sheets' toys by their plan and eye mount,
+# and draws their 2D toys beside the 3D ones.
+avatar-knitted-toys = { version = "0.3.0", path = "../avatar-knitted-toys", package = "cortexkit-avatar-knitted-toys" }
 # Derives the review genomes the way the random_sheet example does.
 blake3 = "1.5"
 # Writes the review sheets.
