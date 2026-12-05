@@ -1,11 +1,12 @@
-//! What the reference frames of the Wild++ creatures (`wild_plus_frames`)
-//! and of the Pixel critters (`pixel_critters_frames`) share. Each type's
-//! frames are made as the small robots' in `vectors/robots-3d-frames/` are
-//! (see the `frames` module): the same two genomes, moments and sizes,
-//! drawn through the stage into a host's texture on lavapipe, Mesa's
-//! software Vulkan driver, for a desktop app's Linux tests to compare its
-//! own frames with. Each type has a folder, a README and a tolerance of its
-//! own, described by a [`FrameSet`].
+//! What the reference frames of the Wild++ creatures (`wild_plus_frames`),
+//! the Pixel critters (`pixel_critters_frames`), the Sprouts
+//! (`sprouts_frames`) and the Knitted toys (`knitted_toys_frames`) share.
+//! Each type's frames are made as the small robots' in
+//! `vectors/robots-3d-frames/` are (see the `frames` module): the same two
+//! genomes, moments and sizes, drawn through the stage into a host's
+//! texture on lavapipe, Mesa's software Vulkan driver, for a desktop app's
+//! Linux tests to compare its own frames with. Each type has a folder, a
+//! README and a tolerance of its own, described by a [`FrameSet`].
 
 use std::fs;
 use std::path::PathBuf;
@@ -20,7 +21,8 @@ use crate::inline_stage;
 use crate::texture::{host_device, host_texture, read_texture, DRAWN_AND_READ};
 
 /// The genomes drawn, by their file names in `vectors/wild/` less `.hex`;
-/// each is also the creature's key. Both are corpus rows of both types.
+/// each is also the creature's key. Both are corpus rows of every type
+/// drawn here.
 const GENOMES: [&str; 2] = ["wild-port-0005", "wild-port-0031"];
 
 /// The frames' edges in pixels; every frame is square, at scale 1.

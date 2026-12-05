@@ -5,6 +5,7 @@
 
 mod alpha;
 mod frames;
+mod knitted_toys_frames;
 mod latency;
 mod layers;
 mod loss;
@@ -12,6 +13,7 @@ mod memory;
 mod pixel_critters_frames;
 mod shadow;
 mod species_frames;
+mod sprouts_frames;
 mod texture;
 mod times;
 mod wild;
