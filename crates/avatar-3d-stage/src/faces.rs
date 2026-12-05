@@ -296,6 +296,11 @@ pub(crate) struct Faces {
     talk_used: f64,
     /// Talking faces asked of a worker and not landed yet, with their edge.
     talk_in_flight: Option<(Mood, u32)>,
+    /// The edge at which talking faces last came back empty, as they do for
+    /// a face that draws no mouth, in any mood: no more are asked for until
+    /// the layers move to another edge. This robot is one build, so a new
+    /// build of its key starts without it.
+    talk_empty_at: Option<u32>,
     /// Talking faces landed at the current edge, installed at the next
     /// frame's start. They are ordered by [`avatar_3d::talk_index`]: one per
     /// mouth opening, each with the eyes open and blinking.
@@ -330,6 +335,7 @@ impl Faces {
             talk: None,
             talk_used: t,
             talk_in_flight: None,
+            talk_empty_at: None,
             talk_landed: None,
             cancel: Arc::new(AtomicBool::new(false)),
         }
@@ -370,11 +376,18 @@ impl Faces {
     }
 
     /// Takes talking faces a worker rasterized: kept when they are the
-    /// ones last asked for at the current edge.
+    /// ones last asked for at the current edge. Empty ones, which a face
+    /// that draws no mouth gets, are remembered instead, so no more are
+    /// asked for at this edge.
     pub fn land_talk(&mut self, mood: Mood, edge: u32, pixels: Pixels) {
         if self.talk_in_flight == Some((mood, edge)) {
             self.talk_in_flight = None;
-            if edge == self.edge && !pixels.is_empty() {
+            if edge != self.edge {
+                return;
+            }
+            if pixels.is_empty() {
+                self.talk_empty_at = Some(edge);
+            } else {
                 self.talk_landed = Some((mood, pixels));
             }
         }
@@ -522,6 +535,9 @@ impl Faces {
             self.edge = kept.edge;
             self.landed.clear();
             self.talk_landed = None;
+            // A builder that drew no talking faces at the old edge is asked
+            // once more at the new one.
+            self.talk_empty_at = None;
         }
     }
 
@@ -611,16 +627,18 @@ impl Faces {
 
     /// Marks `needed` as used at `t`, and returns the work to ask for: each
     /// needed set not resident or on its way; the talking faces of
-    /// `talking`, the mood drawn while the robot talks, unless resident or
-    /// on their way; and, while the wanted edge differs from the edge, the
-    /// move to it, one at a time, with each set it must keep.
+    /// `talking`, the mood drawn while the robot talks, unless resident, on
+    /// their way, or come back empty at this edge before; and, while the
+    /// wanted edge differs from the edge, the move to it, one at a time,
+    /// with each set it must keep.
     pub fn asks(&mut self, needed: &[Mood], talking: Option<Mood>, t: f64) -> Vec<Ask> {
         let mut asks = Vec::new();
         if let Some(mood) = talking {
             self.talk_used = t;
             let coming = self.talk_landed.as_ref().is_some_and(|(m, _)| *m == mood)
                 || self.talk_in_flight == Some((mood, self.edge));
-            if self.talk != Some(mood) && !coming {
+            let empty = self.talk_empty_at == Some(self.edge);
+            if self.talk != Some(mood) && !coming && !empty {
                 self.talk_in_flight = Some((mood, self.edge));
                 asks.push(Ask::Talk {
                     mood,

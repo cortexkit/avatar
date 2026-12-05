@@ -917,7 +917,8 @@ fn a_plaza_of_all_four_types_labels_each_creature_at_its_anchor_with_no_overlap(
 /// mouth only when no place for the eyes leaves room for one. So a real
 /// Wild++ creature stands in for one twice: once with its model saying it
 /// does not talk and its talking faces empty, as such a face's are, and
-/// once with its talking faces coming back empty though its model talks.
+/// once with its talking faces coming back empty though its model talks,
+/// which the stage asks for once at each edge rather than on every frame.
 #[test]
 fn a_wild_plus_face_that_draws_no_mouth_speaks_with_no_talking_face() {
     let row = Row::new(WILD_PLUS, 1, TOG);
@@ -943,6 +944,7 @@ fn a_wild_plus_face_that_draws_no_mouth_speaks_with_no_talking_face() {
             item
         };
         let mut talked = Vec::new();
+        let first_frame = h.fake.frame_count();
         let t0 = h.last().unwrap().stage_time;
         speak_until(&mut h, "k", &row, &mut talked, "a second", |h, _| {
             check(h);
@@ -975,6 +977,27 @@ fn a_wild_plus_face_that_draws_no_mouth_speaks_with_no_talking_face() {
         } else {
             assert_eq!(talk.len(), 0, "no talking-face job");
         }
+        // An empty result is asked for once at each edge the creature spoke
+        // at, the mood swap asking for none, rather than on every frame.
+        let mut edges: Vec<u32> = h.fake.frames()[first_frame..]
+            .iter()
+            .filter_map(|f| f.item("k"))
+            .map(|i| i.edge)
+            .collect();
+        edges.dedup();
+        assert!(edges.len() >= 2, "the edge changed: {edges:?}");
+        let asked: Vec<u32> = h
+            .builder
+            .texture_calls()
+            .iter()
+            .filter(|c| matches!(c.work, TextureWork::Talk(_)))
+            .map(|c| c.px)
+            .collect();
+        let once_per_edge = if model_talks { edges } else { Vec::new() };
+        assert_eq!(
+            asked, once_per_edge,
+            "talking-face jobs by edge, model talks {model_talks}"
+        );
         assert!(h.builder.texture_calls()[since..]
             .iter()
             .any(|c| matches!(c.work, TextureWork::Layers(_))));
