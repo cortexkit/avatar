@@ -94,16 +94,27 @@
 #           cargo test -p cortexkit-avatar-3d-stage --test gpu \
 #               pixel_critters_frames::the_pixel_critters_reference_frames_match_lavapipe \
 #               -- --exact --ignored --nocapture
+#   scripts/wild-cross-platform.sh sprouts-3d
+#       Run the 3D Sprouts pins example (crates/avatar-3d, sprouts_pins) on
+#       the same three platforms. Each prints the labelled SHA-256 digests
+#       of every part's rest mesh, with its triangle count, of the Sprouts
+#       corpus rows at their own versions and of probe genomes 0 to 63 at
+#       version 1 and at version 2 with bit 0 of byte 16,002 set, all built
+#       without textures, then for each of those models the digests of its
+#       mesh, of its skeleton, anchors and part sources and of its
+#       materials, its triangle count and its number of parts; the output
+#       must be identical on every platform and equal to the committed
+#       vectors/sprouts-3d/meshes.tsv and models.tsv, in that order.
 set -euo pipefail
 usage() {
-    echo "usage: $0 [image [WINDOWS_HASHES [WINDOWS_DUMP]] | robots-3d | wild-3d | wild-plus-3d | pixel-critters-3d]" >&2
+    echo "usage: $0 [image [WINDOWS_HASHES [WINDOWS_DUMP]] | robots-3d | wild-3d | wild-plus-3d | pixel-critters-3d | sprouts-3d]" >&2
     exit 2
 }
 mode=${1:-trees}
 windows_hashes=
 windows_dump=
 case $mode:$# in
-    trees:0 | image:1 | robots-3d:1 | wild-3d:1 | wild-plus-3d:1 | pixel-critters-3d:1) ;;
+    trees:0 | image:1 | robots-3d:1 | wild-3d:1 | wild-plus-3d:1 | pixel-critters-3d:1 | sprouts-3d:1) ;;
     image:2 | image:3)
         # Resolve the paths before changing directory, so relative ones work.
         [[ -f $2 ]] || { echo "No such file: $2" >&2; exit 2; }
@@ -148,7 +159,8 @@ export CARGO_INCREMENTAL=0
 CARGO_TARGET_DIR="$root/target/wild-cross-platform"
 export CARGO_TARGET_DIR
 
-if [[ $mode == robots-3d || $mode == wild-3d || $mode == wild-plus-3d || $mode == pixel-critters-3d ]]; then
+if [[ $mode == robots-3d || $mode == wild-3d || $mode == wild-plus-3d ||
+    $mode == pixel-critters-3d || $mode == sprouts-3d ]]; then
     # Each example writes every pins file's lines to standard output and
     # its statistics to standard error: for robot_pins, rest meshes, poses,
     # cameras, then rest poses, and each robot's triangle count and texture
@@ -156,7 +168,8 @@ if [[ $mode == robots-3d || $mode == wild-3d || $mode == wild-plus-3d || $mode =
     # digests and the pose digests, and each body's and its tubes' triangle
     # counts; for wild_plus_pins and pixel_critters_pins, the mesh digests,
     # the model digests and the pose digests, and each model's triangle and
-    # part counts.
+    # part counts; for sprouts_pins, the mesh digests and the model
+    # digests, and each model's triangle and part counts.
     if [[ $mode == robots-3d ]]; then
         example=robot_pins
         pins=(vectors/robots-3d/digests.tsv vectors/robots-3d/poses.tsv vectors/robots-3d/cameras.tsv
@@ -171,11 +184,15 @@ if [[ $mode == robots-3d || $mode == wild-3d || $mode == wild-plus-3d || $mode =
         pins=(vectors/wild-plus-3d/meshes.tsv vectors/wild-plus-3d/models.tsv
             vectors/wild-plus-3d/poses.tsv)
         what="3D Wild++"
-    else
+    elif [[ $mode == pixel-critters-3d ]]; then
         example=pixel_critters_pins
         pins=(vectors/pixel-critters-3d/meshes.tsv vectors/pixel-critters-3d/models.tsv
             vectors/pixel-critters-3d/poses.tsv)
         what="3D Pixel critters"
+    else
+        example=sprouts_pins
+        pins=(vectors/sprouts-3d/meshes.tsv vectors/sprouts-3d/models.tsv)
+        what="3D Sprouts"
     fi
     host="macos-$(uname -m)"
     mkdir "$run/$host"

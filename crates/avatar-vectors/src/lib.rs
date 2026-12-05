@@ -570,6 +570,7 @@ mod tests {
             "robots-3d-frames".to_owned(),
             "small-robots".to_owned(),
             "sprouts".to_owned(),
+            "sprouts-3d".to_owned(),
             "svg".to_owned(),
             "tree".to_owned(),
             "tree-features".to_owned(),
