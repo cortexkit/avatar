@@ -293,6 +293,7 @@ impl Critter {
                     gpu: &self.gpu,
                     pose,
                     offset: [0.0; 3],
+                    knit_detail_px: 0.0,
                 }],
             })
             .unwrap_or_else(|e| panic!("render {}: {e}", self.label))
