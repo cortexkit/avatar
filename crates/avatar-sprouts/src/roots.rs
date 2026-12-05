@@ -3,7 +3,8 @@
 //! lowers or tips the body, the knees bend to follow.
 
 use crate::body::{bottom_at, outline_at, Body};
-use crate::geometry::{circle_d, limb_path, smooth_axis, Bx, PathD};
+use crate::geometry::{circle_d, limb_path, smooth_axis, Bx, PathD, W};
+use crate::layout::shapes::{Frame, Root as LRoot, RootPiece, Side, SupportSpan};
 use crate::maths::{hyp, max, min, rot, V};
 use crate::reader::{dna, Reader};
 
@@ -202,111 +203,165 @@ pub(crate) fn build_roots(r: &Reader<'_>, b: &Body, least: f64) -> Roots {
     Roots { layout, lift, legs }
 }
 
+/// One piece of a leg, before it is drawn.
+enum Piece {
+    Limb(Vec<W>),
+    Disc(V, f64),
+}
+
 /// The shapes of one leg: `m` is +1 for the right-hand one of a pair and -1
 /// for the left; `tf` moves a point of the body to where the mood put it.
 pub(crate) fn leg_shapes(leg: &Leg, m: f64, tf: &dyn Fn(V) -> V) -> Vec<(PathD, Bx)> {
+    leg_parts(leg, m, tf, None).0
+}
+
+/// [`leg_shapes`], and the leg as geometry in the canvas `frame` when one is
+/// given.
+pub(crate) fn leg_parts(
+    leg: &Leg,
+    m: f64,
+    tf: &dyn Fn(V) -> V,
+    frame: Option<&Frame>,
+) -> (Vec<(PathD, Bx)>, Option<LRoot>) {
     let hip = tf([m * leg.hip[0], leg.hip[1]]);
     let side = if leg.pair { m } else { leg.side };
     let fx = m * leg.foot;
+    // The leg from hip to ankle, its knee, its ankle and floor disc, and the
+    // pieces beyond the disc.
+    let (upper, knee, ankle, floor, beyond) = if leg.skirt {
+        let w = leg.w0;
+        let g = [fx, -w * 0.36];
+        let c = leg.curl;
+        // Down to the ground in one stretch, then along it and up into a
+        // curl in another: each bends gently on its own.
+        let bend = [
+            (hip[0] + g[0]) / 2.0 + side * w * 0.45,
+            (hip[1] + g[1]) / 2.0,
+        ];
+        let upper = smooth_axis(
+            &[
+                [hip[0], hip[1], w * 1.1],
+                [bend[0], bend[1], w * 0.95],
+                [g[0], g[1], w * 0.72],
+            ],
+            4,
+        );
+        let curl = smooth_axis(
+            &[
+                [g[0], g[1], w * 0.72],
+                [g[0] + side * c * 0.75, g[1] - c * 0.12, w * 0.5],
+                [g[0] + side * c * 1.15, g[1] - c * 0.7, w * 0.32],
+            ],
+            4,
+        );
+        (upper, bend, g, w * 0.36, vec![Piece::Limb(curl)])
+    } else {
+        let w = leg.w1;
+        let a = [fx, -w / 2.0];
+        let dx = a[0] - hip[0];
+        let dy = a[1] - hip[1];
+        let d = {
+            let d = hyp(dx, dy);
+            if d == 0.0 {
+                1e-6
+            } else {
+                d
+            }
+        };
+        // The knee: where a leg of fixed length has to bend to fit between
+        // hip and ankle. It bends outwards.
+        let bulge = max(0.0, leg.l * leg.l / 4.0 - d * d / 4.0).sqrt();
+        let mut nx = -dy / d;
+        let mut ny = dx / d;
+        if nx * side < 0.0 {
+            nx = -nx;
+            ny = -ny;
+        }
+        let knee = [
+            (hip[0] + a[0]) / 2.0 + nx * bulge,
+            (hip[1] + a[1]) / 2.0 + ny * bulge,
+        ];
+        let upper = smooth_axis(
+            &[
+                [hip[0], hip[1], leg.w0 * 1.12],
+                [knee[0], knee[1], (leg.w0 + w) / 2.0],
+                [a[0], a[1], w],
+            ],
+            4,
+        );
+        let tl = leg.toe_len;
+        let beyond = match leg.toe {
+            Toe::Foot => vec![Piece::Limb(vec![
+                [a[0], a[1], w],
+                [a[0] + side * tl * 0.55, a[1] + w * 0.04, w * 0.86],
+                [a[0] + side * tl, a[1] + w * 0.12, w * 0.62],
+            ])],
+            Toe::Toes => [[0.1, 1.0], [0.75, 0.7], [2.75, 0.5]]
+                .iter()
+                .map(|&[angle, k]| {
+                    let v = rot([side, 0.0], -side * angle);
+                    Piece::Limb(vec![
+                        [a[0], a[1], w * 0.7],
+                        [a[0] + v[0] * tl * k, a[1] + v[1] * tl * k, w * 0.4],
+                    ])
+                })
+                .collect(),
+            Toe::Curl => vec![Piece::Limb(smooth_axis(
+                &[
+                    [a[0], a[1], w],
+                    [a[0] + side * tl * 0.7, a[1], w * 0.8],
+                    [a[0] + side * tl, a[1] - tl * 0.45, w * 0.55],
+                    [a[0] + side * tl * 0.72, a[1] - tl * 0.85, w * 0.38],
+                ],
+                3,
+            ))],
+            Toe::Nub => {
+                let r = w * 0.74;
+                vec![Piece::Disc([a[0] + side * w * 0.16, -r], r)]
+            }
+        };
+        (upper, knee, a, w / 2.0, beyond)
+    };
     let disc = |c: V, r: f64| {
         (
             circle_d(c[0], c[1], r),
             [c[0] - r, c[1] - r, c[0] + r, c[1] + r],
         )
     };
-    if leg.skirt {
-        let w = leg.w0;
-        let g = [fx, -w * 0.36];
-        let c = leg.curl;
-        // Down to the ground in one stretch, then along it and up into a
-        // curl in another: each bends gently on its own.
-        return vec![
-            limb_path(&smooth_axis(
-                &[
-                    [hip[0], hip[1], w * 1.1],
-                    [
-                        (hip[0] + g[0]) / 2.0 + side * w * 0.45,
-                        (hip[1] + g[1]) / 2.0,
-                        w * 0.95,
-                    ],
-                    [g[0], g[1], w * 0.72],
-                ],
-                4,
-            )),
-            disc(g, w * 0.36),
-            limb_path(&smooth_axis(
-                &[
-                    [g[0], g[1], w * 0.72],
-                    [g[0] + side * c * 0.75, g[1] - c * 0.12, w * 0.5],
-                    [g[0] + side * c * 1.15, g[1] - c * 0.7, w * 0.32],
-                ],
-                4,
-            )),
-        ];
+    let mut shapes = vec![limb_path(&upper), disc(ankle, floor)];
+    for piece in &beyond {
+        shapes.push(match piece {
+            Piece::Limb(axis) => limb_path(axis),
+            Piece::Disc(c, r) => disc(*c, *r),
+        });
     }
-    let w = leg.w1;
-    let a = [fx, -w / 2.0];
-    let dx = a[0] - hip[0];
-    let dy = a[1] - hip[1];
-    let d = {
-        let d = hyp(dx, dy);
-        if d == 0.0 {
-            1e-6
+    let geometry = frame.map(|fr| LRoot {
+        side: Side::of(side),
+        back: leg.back,
+        foot: if leg.skirt {
+            "skirt"
         } else {
-            d
-        }
-    };
-    // The knee: where a leg of fixed length has to bend to fit between hip
-    // and ankle. It bends outwards.
-    let bulge = max(0.0, leg.l * leg.l / 4.0 - d * d / 4.0).sqrt();
-    let mut nx = -dy / d;
-    let mut ny = dx / d;
-    if nx * side < 0.0 {
-        nx = -nx;
-        ny = -ny;
-    }
-    let knee = [
-        (hip[0] + a[0]) / 2.0 + nx * bulge,
-        (hip[1] + a[1]) / 2.0 + ny * bulge,
-    ];
-    let mut shapes = vec![limb_path(&smooth_axis(
-        &[
-            [hip[0], hip[1], leg.w0 * 1.12],
-            [knee[0], knee[1], (leg.w0 + w) / 2.0],
-            [a[0], a[1], w],
-        ],
-        4,
-    ))];
-    shapes.push(disc(a, w / 2.0));
-    let tl = leg.toe_len;
-    match leg.toe {
-        Toe::Foot => shapes.push(limb_path(&[
-            [a[0], a[1], w],
-            [a[0] + side * tl * 0.55, a[1] + w * 0.04, w * 0.86],
-            [a[0] + side * tl, a[1] + w * 0.12, w * 0.62],
-        ])),
-        Toe::Toes => {
-            for [angle, k] in [[0.1, 1.0], [0.75, 0.7], [2.75, 0.5]] {
-                let v = rot([side, 0.0], -side * angle);
-                shapes.push(limb_path(&[
-                    [a[0], a[1], w * 0.7],
-                    [a[0] + v[0] * tl * k, a[1] + v[1] * tl * k, w * 0.4],
-                ]));
+            match leg.toe {
+                Toe::Foot => "foot",
+                Toe::Toes => "toes",
+                Toe::Curl => "curl",
+                Toe::Nub => "nub",
             }
-        }
-        Toe::Curl => shapes.push(limb_path(&smooth_axis(
-            &[
-                [a[0], a[1], w],
-                [a[0] + side * tl * 0.7, a[1], w * 0.8],
-                [a[0] + side * tl, a[1] - tl * 0.45, w * 0.55],
-                [a[0] + side * tl * 0.72, a[1] - tl * 0.85, w * 0.38],
-            ],
-            3,
-        ))),
-        Toe::Nub => {
-            let r = w * 0.74;
-            shapes.push(disc([a[0] + side * w * 0.16, -r], r));
-        }
-    }
-    shapes
+        },
+        hip: fr.point(hip),
+        knee: fr.point(knee),
+        ankle: fr.point(ankle),
+        leg: fr.tube(&upper),
+        support: SupportSpan {
+            floor: fr.disc(ankle, floor),
+            beyond: beyond
+                .iter()
+                .map(|piece| match piece {
+                    Piece::Limb(axis) => RootPiece::Tube(fr.tube(axis)),
+                    Piece::Disc(c, r) => RootPiece::Disc(fr.disc(*c, *r)),
+                })
+                .collect(),
+        },
+    });
+    (shapes, geometry)
 }

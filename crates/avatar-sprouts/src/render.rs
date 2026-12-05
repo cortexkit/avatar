@@ -177,20 +177,14 @@ fn joined(list: &[Mass]) -> Vec<(PathD, String, Option<Rgb>)> {
     out
 }
 
-/// The tree of one creature in mood `index`.
-pub(crate) fn render(c: &Creature, index: usize) -> RenderTree {
+/// The operations that place a point of the body's own coordinates where
+/// mood `index` draws it: the creature's fit, then the mood's shift and lift,
+/// tilt and squash about the body's bottom.
+pub(crate) fn posed_ops(c: &Creature, index: usize) -> Vec<TransformOp> {
     let pose = &c.poses[index];
     let m = &pose.mood;
-    let b = &c.b;
-    let f = &c.f;
-    let p = &c.p;
     let fit = c.fit;
-    let mut painter = Painter {
-        px: 1.0 / fit.s,
-        out: Vec::new(),
-    };
-    let creature = [translate(fit.x, fit.y), scale(fit.s, fit.s)];
-    let mut posed = creature.to_vec();
+    let mut posed = vec![translate(fit.x, fit.y), scale(fit.s, fit.s)];
     posed.push(translate(pose.shift, -pose.lift));
     if m.tilt != 0.0 {
         posed.push(rotate(m.tilt, 0.0, 0.0));
@@ -198,7 +192,105 @@ pub(crate) fn render(c: &Creature, index: usize) -> RenderTree {
     if m.sx != 1.0 || m.sy != 1.0 {
         posed.push(scale(m.sx, m.sy));
     }
-    posed.push(translate(0.0, r3(-b.bottom)));
+    posed.push(translate(0.0, r3(-c.b.bottom)));
+    posed
+}
+
+/// Items in the body's own coordinates, drawn as the 2D draws them and
+/// placed by `ops`.
+pub(crate) fn draw_nodes(c: &Creature, nodes: &[Node], ops: &[TransformOp]) -> Vec<Primitive> {
+    let mut painter = Painter {
+        px: 1.0 / c.fit.s,
+        out: Vec::new(),
+    };
+    painter.nodes(nodes, ops);
+    painter.out
+}
+
+/// The skin's marks placed by `ops`, each clipped to the body and, when
+/// `faded`, faded out round the face as the 2D draws them.
+pub(crate) fn draw_skin(c: &Creature, ops: &[TransformOp], faded: bool) -> Vec<Primitive> {
+    let mut painter = Painter {
+        px: 1.0 / c.fit.s,
+        out: Vec::new(),
+    };
+    paint_skin(&mut painter, c, ops, faded);
+    painter.out
+}
+
+fn paint_skin(painter: &mut Painter, c: &Creature, posed: &[TransformOp], faded: bool) {
+    if c.skin.items.is_empty() {
+        return;
+    }
+    let b = &c.b;
+    let f = &c.f;
+    let mut effects = Vec::new();
+    if faded {
+        // The skin's marks fade out round the face: a mask that is black at
+        // the middle of the face and white beyond it.
+        let cy = (f.ey + f.my) / 2.0;
+        let rx = (f.ex + f.rx) * 1.2 + f.r * 0.4;
+        let ry = (f.my - f.ey) / 2.0 + f.ry + f.r * 0.9;
+        let bx = b.bx;
+        let backing = primitive(
+            Shape::Rect {
+                x: tenths(bx[0] - 30.0),
+                y: tenths(bx[1] - 30.0),
+                w: tenths(bx[2] - bx[0] + 60.0),
+                h: tenths(bx[3] - bx[1] + 60.0),
+            },
+            posed,
+            Paint::Solid { color: WHITE },
+            "sp-mask",
+        );
+        let fade = primitive(
+            Shape::Ellipse {
+                cx: 0,
+                cy: tenths(cy),
+                rx: tenths(rx),
+                ry: tenths(ry),
+            },
+            posed,
+            Paint::RadialGradient {
+                stops: vec![
+                    GradientStop {
+                        offset_q32: Q32((0.62 * Q32::ONE.0 as f64).round() as i64),
+                        color: rgb(0x000000),
+                        opacity_q32: None,
+                    },
+                    GradientStop {
+                        offset_q32: Q32::ONE,
+                        color: WHITE,
+                        opacity_q32: None,
+                    },
+                ],
+            },
+            "sp-mask-fade",
+        );
+        effects.push(Effect::Masked {
+            mask: vec![backing, fade],
+        });
+    }
+    let extra = Extra {
+        clip: path_shape(&b.d),
+        effects,
+    };
+    for item in &c.skin.items {
+        painter.node(item, posed, &extra);
+    }
+}
+
+/// The tree of one creature in mood `index`.
+pub(crate) fn render(c: &Creature, index: usize) -> RenderTree {
+    let pose = &c.poses[index];
+    let p = &c.p;
+    let fit = c.fit;
+    let mut painter = Painter {
+        px: 1.0 / fit.s,
+        out: Vec::new(),
+    };
+    let creature = [translate(fit.x, fit.y), scale(fit.s, fit.s)];
+    let posed = posed_ops(c, index);
 
     // The ground shadow, under the feet.
     let feet = pose.feet;
@@ -229,59 +321,7 @@ pub(crate) fn render(c: &Creature, index: usize) -> RenderTree {
     painter.strokes(&pose.legs, p.outline, &creature);
     painter.fills(&pose.body, p.body, &posed);
     painter.fills(&pose.legs, p.body, &creature);
-
-    if !c.skin.items.is_empty() {
-        // The skin's marks fade out round the face: a mask that is black at
-        // the middle of the face and white beyond it.
-        let cy = (f.ey + f.my) / 2.0;
-        let rx = (f.ex + f.rx) * 1.2 + f.r * 0.4;
-        let ry = (f.my - f.ey) / 2.0 + f.ry + f.r * 0.9;
-        let bx = b.bx;
-        let backing = primitive(
-            Shape::Rect {
-                x: tenths(bx[0] - 30.0),
-                y: tenths(bx[1] - 30.0),
-                w: tenths(bx[2] - bx[0] + 60.0),
-                h: tenths(bx[3] - bx[1] + 60.0),
-            },
-            &posed,
-            Paint::Solid { color: WHITE },
-            "sp-mask",
-        );
-        let fade = primitive(
-            Shape::Ellipse {
-                cx: 0,
-                cy: tenths(cy),
-                rx: tenths(rx),
-                ry: tenths(ry),
-            },
-            &posed,
-            Paint::RadialGradient {
-                stops: vec![
-                    GradientStop {
-                        offset_q32: Q32((0.62 * Q32::ONE.0 as f64).round() as i64),
-                        color: rgb(0x000000),
-                        opacity_q32: None,
-                    },
-                    GradientStop {
-                        offset_q32: Q32::ONE,
-                        color: WHITE,
-                        opacity_q32: None,
-                    },
-                ],
-            },
-            "sp-mask-fade",
-        );
-        let extra = Extra {
-            clip: path_shape(&b.d),
-            effects: vec![Effect::Masked {
-                mask: vec![backing, fade],
-            }],
-        };
-        for item in &c.skin.items {
-            painter.node(item, &posed, &extra);
-        }
-    }
+    paint_skin(&mut painter, c, &posed, true);
     painter.nodes(&pose.front, &posed);
     painter.nodes(&pose.face, &posed);
     RenderTree {

@@ -1,13 +1,13 @@
 //! The face: eyes, cheeks, brows and a mouth on the body, and how each mood
 //! changes them.
 
-use avatar_svg::{Rgb, StrokeJoin};
+use avatar_svg::{Rgb, StrokeCap, StrokeJoin};
 
 use crate::body::{Body, Kind, Weld};
 use crate::creature::Creature;
 use crate::geometry::{
-    clip_half, curve, curve_v, disc, ellipse_poly, group, inside, oval, path_item, polygon, pt,
-    ptt, shape, Node, PathD, Pt, Style,
+    box_of, clip_half, curve, curve_v, disc, ellipse_poly, group, inside, line_path, oval,
+    path_item, polygon, pt, ptt, shape, Node, PathD, Pt, Style,
 };
 use crate::maths::{clamp, cos, hyp, max, min, rot, sin, unit, DEG, DOWN, TAU, UP, V};
 use crate::mood::{Brows, Mood, MouthMood, BLOCKED, HAPPY, SAD, SLEEPY, WORKING};
@@ -487,8 +487,92 @@ fn mouth_items(c: &Creature, kind: &str, w: f64, d: f64, y: f64) -> Vec<Node> {
     items
 }
 
+/// How a face is drawn besides its mood. The 2D drawing draws it open-eyed
+/// with the mood's own mouth ([`FaceDraw::default`]); a 3D creature also
+/// blinks and talks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FaceDraw {
+    /// Every open eye shut, as one flat line.
+    pub(crate) blink: bool,
+    /// The talking opening: 0 for the mood's own mouth, 1 to
+    /// [`TALK_STEPS`] for the mouth opened further each step.
+    pub(crate) talk: u8,
+}
+
+/// How many talking openings a face draws beyond its resting mouth.
+pub(crate) const TALK_STEPS: u8 = 3;
+
+/// How deep the fully open talking mouth may be below the line the lips
+/// meet on, deepest first, in units of the mouth's depth (0.42 eye radii):
+/// a face takes the deepest its body has room for. Each is deeper than the
+/// happy mood's open mouth (2), so every opening is deeper than every
+/// mood's own mouth.
+const TALK_DEPTHS: [f64; 4] = [2.4, 2.3, 2.2, 2.1];
+
+/// How wide the fully open talking mouth is either side of the face's
+/// middle, in units of the mouth's half-width: as wide as the happy mood's
+/// open mouth.
+const TALK_HALF: f64 = 1.15;
+
+/// A mark a mood draws by the face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FaceMark {
+    /// A bead of sweat beside the head, while working.
+    Sweat,
+    /// A tear under an eye, when sad.
+    Tear,
+    /// The letters of sleep above the head.
+    Sleep,
+}
+
+/// One eye as a mood draws it: its centre, half its drawn width and height,
+/// and whether it is open, so that a blink shuts it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EyeDrawn {
+    pub(crate) centre: V,
+    pub(crate) half_width: f64,
+    pub(crate) half_height: f64,
+    pub(crate) open: bool,
+}
+
+/// The face in one mood, group by group, back to front.
+pub(crate) struct FaceGroups {
+    pub(crate) cheeks: Vec<Node>,
+    pub(crate) eyes: Vec<Node>,
+    pub(crate) lids: Vec<Node>,
+    pub(crate) brows: Vec<Node>,
+    pub(crate) mouth: Vec<Node>,
+    pub(crate) marks: Vec<(FaceMark, Node)>,
+    pub(crate) drawn: Vec<EyeDrawn>,
+}
+
+impl FaceGroups {
+    /// The groups as the 2D drawing draws them.
+    pub(crate) fn into_items(self) -> Vec<Node> {
+        let mut out = Vec::new();
+        if !self.cheeks.is_empty() {
+            out.push(group(self.cheeks));
+        }
+        out.push(group(self.eyes));
+        out.push(group(self.lids));
+        out.push(group(self.brows));
+        out.push(group(self.mouth));
+        if !self.marks.is_empty() {
+            out.push(group(
+                self.marks.into_iter().map(|(_, node)| node).collect(),
+            ));
+        }
+        out
+    }
+}
+
 /// The face in one mood, as groups of items from back to front.
 pub(crate) fn face_items(c: &Creature, m: &Mood) -> Vec<Node> {
+    face_groups(c, m, FaceDraw::default()).into_items()
+}
+
+/// The face in one mood, drawn as `how` says.
+pub(crate) fn face_groups(c: &Creature, m: &Mood, how: FaceDraw) -> FaceGroups {
     let f = &c.f;
     let p = &c.p;
     let t = &c.t;
@@ -498,6 +582,7 @@ pub(crate) fn face_items(c: &Creature, m: &Mood) -> Vec<Node> {
     let mut lids = Vec::new();
     let mut brows = Vec::new();
     let mut marks = Vec::new();
+    let mut drawn = Vec::new();
     let whites = f.style != "bead" && f.style != "sparkle";
     if let (Some(cheek), true) = (f.cheek, f.cheeks != "none") {
         for s in [1.0, -1.0] {
@@ -535,6 +620,21 @@ pub(crate) fn face_items(c: &Creature, m: &Mood) -> Vec<Node> {
         let (x, y, side) = (e.x, e.y, e.side);
         let mut one = Vec::new();
         let mut lid = Vec::new();
+        // How far the eye is drawn either side of its centre: the white, a
+        // bead's pale backing on a dark body, or the bead.
+        let reach = if whites {
+            1.0
+        } else if p.dark {
+            1.14
+        } else {
+            0.9
+        };
+        drawn.push(EyeDrawn {
+            centre: [x, y],
+            half_width: a * reach,
+            half_height: b * reach,
+            open: !closed && !arcs,
+        });
         if closed {
             // Shut for the night: one line, curved like a lowered lid.
             lid.push(curve(
@@ -555,6 +655,13 @@ pub(crate) fn face_items(c: &Creature, m: &Mood) -> Vec<Node> {
                 ],
                 Style::line(p.ink, lid_line_width, "sp-lid-line"),
             ));
+        } else if how.blink {
+            // A blink: the open eye shut as one flat line of line-work ink
+            // through its centre, as wide as the eye is drawn.
+            let ends = [[x - a * reach, y], [x + a * reach, y]];
+            let mut style = Style::line(p.ink, lid_line_width, "sp-blink");
+            style.cap = Some(StrokeCap::Butt);
+            lid.push(path_item(line_path(&ends, false), box_of(ends), style));
         } else {
             // Where it looks. A wonky pair looks two ways at once.
             let mut gx = m.gaze[0];
@@ -754,7 +861,11 @@ pub(crate) fn face_items(c: &Creature, m: &Mood) -> Vec<Node> {
         MouthMood::Down => "down",
         MouthMood::Sleep => "sleep",
     };
-    let mouth = mouth_items(c, kind, f.mw, r * 0.42, f.my);
+    let mouth = if how.talk > 0 {
+        talking_mouth(c, kind, f.mw, r * 0.42, f.my, how.talk)
+    } else {
+        mouth_items(c, kind, f.mw, r * 0.42, f.my)
+    };
     // Mood marks: a bead of sweat, a tear, the letters of sleep.
     let wet = || {
         Style::filled(
@@ -784,7 +895,7 @@ pub(crate) fn face_items(c: &Creature, m: &Mood) -> Vec<Node> {
             0.0,
             0.0,
         );
-        marks.push(shape(&b.out, wet()));
+        marks.push((FaceMark::Sweat, shape(&b.out, wet())));
     }
     if m.index == SAD {
         let b = blade(
@@ -797,7 +908,7 @@ pub(crate) fn face_items(c: &Creature, m: &Mood) -> Vec<Node> {
             0.0,
             0.0,
         );
-        marks.push(shape(&b.out, wet()));
+        marks.push((FaceMark::Tear, shape(&b.out, wet())));
     }
     if m.index == SLEEPY {
         let x0 = t.side * (c.b.hw(f.ey - f.ry * 2.0) * 0.7 + r * 0.9);
@@ -812,23 +923,171 @@ pub(crate) fn face_items(c: &Creature, m: &Mood) -> Vec<Node> {
                 ptt(x - z, y + z, 0.0),
                 ptt(x + z, y + z, 0.0),
             ];
-            marks.push(curve(
-                &pts,
-                Style::line(WHITE, 4.6, "sp-mark-halo").op(0.75),
+            marks.push((
+                FaceMark::Sleep,
+                curve(&pts, Style::line(WHITE, 4.6, "sp-mark-halo").op(0.75)),
             ));
-            marks.push(curve(&pts, Style::line(p.outline, 2.1, "sp-mark")));
+            marks.push((
+                FaceMark::Sleep,
+                curve(&pts, Style::line(p.outline, 2.1, "sp-mark")),
+            ));
         }
     }
-    let mut out = Vec::new();
-    if !cheeks.is_empty() {
-        out.push(group(cheeks));
+    FaceGroups {
+        cheeks,
+        eyes,
+        lids,
+        brows,
+        mouth,
+        marks,
+        drawn,
     }
-    out.push(group(eyes));
-    out.push(group(lids));
-    out.push(group(brows));
-    out.push(group(mouth));
-    if !marks.is_empty() {
-        out.push(group(marks));
+}
+
+/// How wide and deep a mouth of `kind` is drawn, in units of the mouth's
+/// half-width and depth: how far it reaches either side of the middle, and
+/// how far below the line the lips meet on its open shape reaches. A
+/// mouth drawn as a line has no open shape, so its depth is 0.
+fn mouth_extent(kind: &str) -> (f64, f64) {
+    match kind {
+        "open" => (1.0, 1.55),
+        "bigopen" => (1.15, 2.0),
+        "grin" => (1.0, 1.45),
+        "grit" => (0.9, 1.1),
+        "bigsmile" => (1.15, 0.0),
+        "flat" => (0.9, 0.0),
+        "pressed" | "tongue" => (0.6, 0.0),
+        "frown" => (0.85, 0.0),
+        "down" => (0.7, 0.0),
+        _ => (1.0, 0.0),
     }
-    out
+}
+
+/// The open talking mouth: the happy mood's open mouth with its tongue,
+/// `half` either side of the middle and reaching `depth` below the line `y`
+/// the lips meet on, its corners a tenth of the mouth's depth unit `d`
+/// above that line.
+fn open_mouth(c: &Creature, half: f64, depth: f64, d: f64, y: f64) -> Vec<Node> {
+    let p = &c.p;
+    let inner = half * 0.7 / TALK_HALF;
+    vec![
+        shape(
+            &[
+                ptt(-half, y - d * 0.1, 0.2),
+                pt(-inner, y + depth * 0.75),
+                pt(0.0, y + depth),
+                pt(inner, y + depth * 0.75),
+                ptt(half, y - d * 0.1, 0.2),
+            ],
+            Style::filled(
+                p.mouth_inside,
+                if p.dark { p.mouth } else { p.outline },
+                1.5,
+                "sp-mouth-inside sp-mouth-talk",
+            )
+            .round_join(),
+        ),
+        oval(
+            0.0,
+            y + depth * 0.7,
+            half * 0.42,
+            depth * 0.2415,
+            Style::fill(p.tongue, "sp-tongue"),
+        ),
+    ]
+}
+
+/// The mouth a face draws while it talks, at opening `step` (1 to
+/// [`TALK_STEPS`]; anything above draws as the last), in place of the
+/// mood's mouth `kind`. `w`, `d` and `y` mean what they mean for the
+/// mood's own mouth. The 2D drawing never shows it.
+///
+/// A round mouth (the o of waiting, the small o of sleep) stays round and
+/// grows wider and deeper from its top. Every other mouth becomes the open
+/// mouth the happy mood draws, from the mood mouth's own width and depth (a
+/// mouth drawn as a line has none) halfway to its widest and deepest at the
+/// first opening, three quarters of the way at the second and all the way
+/// at the third: each opening at least as wide as the one before and
+/// strictly deeper, its corners just above the line the resting mouth is
+/// drawn about. Fully open, either reaches as deep as [`talk_depth`] says
+/// the body has room for.
+fn talking_mouth(c: &Creature, kind: &str, w: f64, d: f64, y: f64, step: u8) -> Vec<Node> {
+    let p = &c.p;
+    let deepest = talk_depth(c).unwrap_or(TALK_DEPTHS[0]);
+    let k = f64::from(step.clamp(1, TALK_STEPS) + 1) / f64::from(TALK_STEPS + 1);
+    let lerp = |from: f64, to: f64| from + (to - from) * k;
+    if let Some((rx, ry, top)) = round_mouth(kind) {
+        let (rx, ry) = (w * lerp(rx, 0.6), d * lerp(ry, (deepest - top) / 2.0));
+        let inside = Style::filled(
+            p.mouth_inside,
+            if p.dark { p.mouth } else { p.outline },
+            1.5,
+            "sp-mouth-inside sp-mouth-talk",
+        )
+        .round_join();
+        return vec![oval(0.0, y + d * top + ry, rx, ry, inside)];
+    }
+    let (own_half, own_depth) = mouth_extent(kind);
+    let half = w * lerp(own_half, max(own_half, TALK_HALF));
+    let depth = d * lerp(own_depth, deepest);
+    open_mouth(c, half, depth, d, y)
+}
+
+/// A round mouth's radii, in units of the mouth's half-width and depth,
+/// and how far below the lips' line its top lies: the o of waiting and the
+/// small o of sleep. `None` for every other mouth.
+fn round_mouth(kind: &str) -> Option<(f64, f64, f64)> {
+    match kind {
+        "o" => Some((0.34, 0.52, 0.5 - 0.52)),
+        "sleep" => Some((0.22, 0.3, 0.45 - 0.3)),
+        _ => None,
+    }
+}
+
+/// How deep the fully open talking mouth is below the line `y` the lips
+/// meet on, in units of the mouth's depth: the deepest of
+/// [`TALK_DEPTHS`] at which the open mouth and each round one, fully open,
+/// lie on the body, at least a unit inside its outline, whatever is welded
+/// to it and the lobes of a rosette as they lie at rest. `None` when none
+/// does: the mouth cannot open.
+pub(crate) fn talk_depth(c: &Creature) -> Option<f64> {
+    let f = &c.f;
+    let (w, d, y) = (f.mw, f.r * 0.42, f.my);
+    let lobes = c.lobes.as_ref().map_or(&[][..], |l| l.quads.as_slice());
+    let has = |x: f64, y: f64| {
+        inside(&c.b.poly, x, y)
+            || c.b.welds.iter().any(|weld| match weld {
+                Weld::Disc(disc) => hyp(x - disc[0], y - disc[1]) < disc[2],
+                Weld::Axis(_) => false,
+            })
+            || lobes.iter().any(|q| inside(q, x, y))
+    };
+    TALK_DEPTHS.into_iter().find(|&deepest| {
+        let half = w * TALK_HALF;
+        let depth = d * deepest;
+        let inner = half * 0.7 / TALK_HALF;
+        let mut outline = crate::geometry::sample_of(
+            &[
+                ptt(-half, y - d * 0.1, 0.2),
+                pt(-inner, y + depth * 0.75),
+                pt(0.0, y + depth),
+                pt(inner, y + depth * 0.75),
+                ptt(half, y - d * 0.1, 0.2),
+            ],
+            true,
+            8,
+        );
+        for kind in ["o", "sleep"] {
+            let (_, _, top) = round_mouth(kind).expect("a round mouth");
+            let (rx, ry) = (w * 0.6, d * (deepest - top) / 2.0);
+            outline.extend(ellipse_poly(0.0, y + d * top + ry, rx, ry, 24));
+        }
+        outline.iter().all(|q| {
+            has(q[0], q[1])
+                && (0..8).all(|k| {
+                    let a = TAU * f64::from(k) / 8.0;
+                    has(q[0] + cos(a), q[1] + sin(a))
+                })
+        })
+    })
 }

@@ -134,8 +134,8 @@ pub(crate) const SLEEPY: usize = 6;
 
 /// The version of `creature.sprouts` a creature is drawn at, for what the
 /// versions draw differently besides their colours.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Version {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Version {
     /// Version 1: a waiting sprout opens its mouth in a small oval o.
     V1,
     /// Version 2: a waiting sprout keeps its own resting mouth, the one the

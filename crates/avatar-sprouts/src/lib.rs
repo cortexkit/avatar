@@ -43,6 +43,7 @@ mod creature;
 mod face;
 mod geometry;
 mod growth;
+pub mod layout;
 mod limits;
 mod maths;
 mod mood;
@@ -57,8 +58,8 @@ use avatar_svg::wild::tog::TogColour;
 use avatar_svg::wild::Scheme;
 use avatar_svg::{Mood, RenderTree, Rgb};
 
-use crate::mood::Version;
-
+pub use crate::body::BODY_KINDS;
+pub use crate::mood::Version;
 pub use crate::reader::GENOME_LEN;
 
 /// The creature type this crate draws.

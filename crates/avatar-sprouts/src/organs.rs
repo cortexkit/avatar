@@ -7,6 +7,11 @@ use crate::geometry::{
     PathD, Pt, Style,
 };
 use crate::growth::Organ;
+use crate::layout::shapes::{
+    dir as dir_of, Berry, Blade as LBlade, Bud, Crozier as LCrozier, Fan as LFan,
+    Flower as LFlower, FlowerHead, Frame, Fruit as LFruit, Leaflet, Leaflets as LLeaflets, Lens,
+    Line, Lobes as LLobes, Needles as LNeedles, OrganShape, Rose, Thorn as LThorn,
+};
 use crate::maths::{
     clamp, cos, grounded, js_round, lerp, max, min, rot, sign, toward, unit, DOWN, TAU, UP, V,
 };
@@ -460,7 +465,14 @@ fn with_style(mut node: Node, style: Style) -> Node {
     node
 }
 
-fn leaf_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
+/// A leaf's drawing, and its geometry in the canvas `frame` when one is
+/// given.
+fn leaf_parts(
+    c: &Creature,
+    o: &Organ,
+    m: &Mood,
+    frame: Option<&Frame>,
+) -> (Node, Option<OrganShape>) {
     let l = c.o.leaf.expect("a leaf organ has a leaf form");
     let p = &c.p;
     let form = l.form;
@@ -485,14 +497,12 @@ fn leaf_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
             o.sign,
         );
     }
-    let len = l.len
-        * form.long
-        * o.size
-        * if m.droop < 0.0 {
-            1.0 - m.droop * 0.08
-        } else {
-            1.0
-        };
+    let perk = if m.droop < 0.0 {
+        1.0 - m.droop * 0.08
+    } else {
+        1.0
+    };
+    let len = l.len * form.long * o.size * perk;
     // A folded or wilted blade shows less of its face.
     let shut = 1.0 - 0.55 * m.fold - if m.droop > 0.0 { 0.18 * m.droop } else { 0.0 };
     let wid = len * form.wide * l.wide_k * shut;
@@ -531,18 +541,29 @@ fn leaf_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
     let stalk = |pts: &[V]| curve_v(pts, Style::line(p.leaf_dark, 2.2, "sp-leaf-stalk"));
     let along = |k: f64| [o.p[0] + dir[0] * len * k, o.p[1] + dir[1] * len * k];
     // The leaflets of a compound leaf are drawn as one path, their ribs as
-    // another.
+    // another. Each is kept with the angle it opens at, for the layout.
     let mut lobes = PathD::default();
     let mut ribs = PathD::default();
     let mut lobes_box: Option<Bx> = None;
-    let mut leaflet = |at: V, d: V, ll: f64, w: f64, round: f64| {
+    let mut kept_leaflets: Vec<(Lens, f64)> = Vec::new();
+    let mut kept_ribs: Vec<[V; 2]> = Vec::new();
+    let mut leaflet = |at: V, d: V, ll: f64, w: f64, round: f64, angle: f64| {
         let (zd, tip, zb) = lens_parts(at, d, ll, w * l.wide_k * shut, round);
         lobes.append(zd);
         lobes_box = join_box(lobes_box, Some(zb));
         if l.veins != 0 {
-            ribs.push_line(at, [lerp(at[0], tip[0], 0.78), lerp(at[1], tip[1], 0.78)]);
+            let end = [lerp(at[0], tip[0], 0.78), lerp(at[1], tip[1], 0.78)];
+            ribs.push_line(at, end);
+            if frame.is_some() {
+                kept_ribs.push([at, end]);
+            }
+        }
+        if let Some(f) = frame {
+            kept_leaflets.push((f.lens(at, d, ll, w * l.wide_k * shut, round), angle));
         }
     };
+    let mut geometry = None;
+    let mut kept_stalk: Vec<V> = Vec::new();
     if !form.compound {
         let mut f = form.blade;
         f.peak = form.blade.peak * l.peak_k;
@@ -574,14 +595,12 @@ fn leaf_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
         }
         let nf = f.n as f64;
         let idx = |k: f64| js_round(nf * k) as usize;
-        if l.veins != 0 {
-            items.push(rib(&[
-                b.mid[0],
-                b.mid[idx(0.3)],
-                b.mid[idx(0.6)],
-                b.mid[idx(0.86)],
-            ]));
+        let rib_pts =
+            (l.veins != 0).then(|| [b.mid[0], b.mid[idx(0.3)], b.mid[idx(0.6)], b.mid[idx(0.86)]]);
+        if let Some(pts) = &rib_pts {
+            items.push(rib(pts));
         }
+        let mut veins = Vec::new();
         if l.veins == 2 && l.pale == 0 {
             let mut d = PathD::default();
             let mut ends = Vec::new();
@@ -595,6 +614,7 @@ fn leaf_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
                     ];
                     d.push_line(a, e);
                     ends.push(e);
+                    veins.push([a, e]);
                 }
             }
             items.push(path_item(
@@ -603,14 +623,34 @@ fn leaf_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
                 Style::line(p.leaf_dark, 0.8, "sp-vein").round_cap(),
             ));
         }
+        geometry = frame.map(|fr| {
+            OrganShape::Blade(LBlade {
+                form: form.name,
+                direction: dir_of(dir),
+                length: fr.len(len),
+                half_width: fr.len(wid),
+                shut,
+                perk,
+                bend,
+                stalk: (l.stalk > 0.04).then(|| fr.segment([o.p, at])),
+                outline: fr.spline(&b.out, true),
+                midrib: fr.points(&b.mid),
+                right_edge: fr.points(&b.right),
+                left_edge: fr.points(&b.left),
+                rib: rib_pts.map(|pts| fr.points(&pts)),
+                veins: veins.iter().map(|&s| fr.segment(s)).collect(),
+                pale: (l.pale != 0).then(|| fr.lens(at, dir, len * 0.8, wid * 0.36, 0.2)),
+            })
+        });
     } else if form.name == "trefoil" {
         let cc = along(0.42);
         let open = 1.15 * (1.0 - 0.8 * m.fold);
         let ll = len * 0.56;
         items.push(stalk(&[o.p, cc]));
         for a in [-open, open, 0.0] {
-            leaflet(cc, rot(dir, a), ll, ll * 0.5, 1.0);
+            leaflet(cc, rot(dir, a), ll, ll * 0.5, 1.0, a);
         }
+        kept_stalk = vec![o.p, cc];
     } else if form.name == "palmate" {
         let cc = along(0.22);
         let open = 1.0 - 0.6 * m.fold;
@@ -622,8 +662,16 @@ fn leaf_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
             [0.62, 0.7],
             [0.0, 0.82],
         ] {
-            leaflet(cc, rot(dir, a * open), len * k, len * k * 0.2, 0.15);
+            leaflet(
+                cc,
+                rot(dir, a * open),
+                len * k,
+                len * k * 0.2,
+                0.15,
+                a * open,
+            );
         }
+        kept_stalk = vec![o.p, cc];
     } else if form.name == "pinnate" {
         let pairs = 2 + l.parts;
         let n = 6;
@@ -639,12 +687,8 @@ fn leaf_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
         );
         let open = 1.0 - 0.75 * m.fold;
         let ll = len * 0.36;
-        items.push(stalk(&[
-            spine.mid[0],
-            spine.mid[2],
-            spine.mid[4],
-            spine.mid[6],
-        ]));
+        let rachis = [spine.mid[0], spine.mid[2], spine.mid[4], spine.mid[6]];
+        items.push(stalk(&rachis));
         for j in 1..=pairs {
             let i = js_round(n as f64 * f64::from(j) / (f64::from(pairs) + 1.3)) as usize;
             for s in [-1.0, 1.0] {
@@ -654,15 +698,18 @@ fn leaf_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
                     ll * (1.0 - 0.1 * f64::from(j)),
                     ll * 0.36,
                     0.15,
+                    s * open,
                 );
             }
         }
-        leaflet(spine.mid[n], spine.hs[n], ll, ll * 0.4, 0.15);
+        leaflet(spine.mid[n], spine.hs[n], ll, ll * 0.4, 0.15, 0.0);
+        kept_stalk = rachis.to_vec();
     } else if form.name == "needles" {
         let cnt = 4 + l.parts;
         let spread = 0.55 * (1.0 - 0.7 * m.fold) * min(1.3, m.spread);
         let mut ends = vec![o.p];
         let mut d = PathD::default();
+        let mut needles = Vec::new();
         for j in 0..cnt {
             let v = rot(
                 dir,
@@ -672,6 +719,7 @@ fn leaf_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
             let e = [o.p[0] + v[0] * ll, o.p[1] + v[1] * ll];
             d.push_line(o.p, e);
             ends.push(e);
+            needles.push([o.p, e]);
         }
         let bx = box_of(ends);
         items.push(path_item(
@@ -684,6 +732,16 @@ fn leaf_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
             bx,
             Style::line(p.leaf, 2.0, "sp-needle").round_cap(),
         ));
+        geometry = frame.map(|fr| {
+            OrganShape::Needles(LNeedles {
+                direction: dir_of(dir),
+                length: fr.len(len),
+                spread,
+                needles: needles.iter().map(|&s| fr.segment(s)).collect(),
+                width: 2.0,
+                edge_width: 3.6,
+            })
+        });
     } else if form.name == "fan" {
         let open = 0.78 * (1.0 - 0.6 * m.fold);
         let rr0 = len * 0.9;
@@ -716,10 +774,23 @@ fn leaf_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
         }
         items.push(shape(&pts, green()));
         if l.veins != 0 {
-            for e in ribs2 {
+            for &e in &ribs2 {
                 items.push(rib(&[o.p, e]));
             }
         }
+        geometry = frame.map(|fr| {
+            OrganShape::Fan(LFan {
+                direction: dir_of(dir),
+                length: fr.len(len),
+                opening: open,
+                outline: fr.spline(&pts, true),
+                ribs: if l.veins != 0 {
+                    ribs2.iter().map(|&e| fr.segment([o.p, e])).collect()
+                } else {
+                    Vec::new()
+                },
+            })
+        });
     } else {
         // A crozier, the coiled young frond of a fern: it unrolls when the
         // creature perks up and coils tight for the night.
@@ -771,6 +842,21 @@ fn leaf_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
             style.wm = w;
             items.push(curve_v(run, style));
         }
+        geometry = frame.map(|fr| {
+            OrganShape::Crozier(LCrozier {
+                direction: dir_of(dir),
+                length: fr.len(len),
+                coil,
+                runs: parts
+                    .iter()
+                    .map(|&(run, w)| Line {
+                        points: fr.points(run),
+                        width: fr.len(w),
+                    })
+                    .collect(),
+                edge: 2.6,
+            })
+        });
     }
     if !lobes.is_empty() {
         let bx = lobes_box.expect("leaflets have a box");
@@ -782,11 +868,61 @@ fn leaf_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
                 Style::line(p.leaf_dark, 1.1, "sp-vein").round_cap(),
             ));
         }
+        geometry = frame.map(|fr| {
+            OrganShape::Leaflets(LLeaflets {
+                form: form.name,
+                direction: dir_of(dir),
+                length: fr.len(len),
+                stalk: Line {
+                    points: fr.points(&kept_stalk),
+                    width: 2.2,
+                },
+                leaflets: kept_leaflets
+                    .iter()
+                    .map(|&(lens, angle)| Leaflet { lens, angle })
+                    .collect(),
+                ribs: kept_ribs.iter().map(|&s| fr.segment(s)).collect(),
+            })
+        });
     }
-    group(items)
+    (group(items), geometry)
 }
 
-fn flower_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
+/// The petals of [`petal_ring`] as lenses on the canvas.
+#[allow(clippy::too_many_arguments)]
+fn ring_lenses(
+    fr: &Frame,
+    c: V,
+    dir: V,
+    n: u32,
+    inner: f64,
+    len: f64,
+    wid: f64,
+    round: f64,
+    phase: f64,
+) -> Vec<Lens> {
+    (0..n)
+        .map(|j| {
+            let v = rot(dir, TAU * (f64::from(j) + phase) / f64::from(n));
+            fr.lens(
+                [c[0] + v[0] * inner, c[1] + v[1] * inner],
+                v,
+                len,
+                wid,
+                round,
+            )
+        })
+        .collect()
+}
+
+/// A flower's drawing, and its geometry in the canvas `frame` when one is
+/// given.
+fn flower_parts(
+    c: &Creature,
+    o: &Organ,
+    m: &Mood,
+    frame: Option<&Frame>,
+) -> (Node, Option<OrganShape>) {
     let f = c.o.flower.expect("a flower organ has a flower form");
     let p = &c.p;
     let s = f.size * o.size;
@@ -806,6 +942,17 @@ fn flower_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
     dir = grounded(op, dir, s * 2.6, m.floor - 2.0);
     let petal = || Style::filled(p.petal, p.petal_dark, 1.1, "sp-petal").round_join();
     let along = |k: f64| [op[0] + dir[0] * s * k, op[1] + dir[1] * s * k];
+    let mut shape_of = frame.map(|fr| LFlower {
+        form: f.form,
+        base: fr.point(op),
+        direction: dir_of(dir),
+        openness: b,
+        late: o.late,
+        bud: None,
+        heads: Vec::new(),
+        bell: None,
+        rose: None,
+    });
     if b < 0.2 {
         let l = s * 1.25;
         items.push(with_style(lens(op, dir, l, l * 0.3, PETAL_CUP), petal()));
@@ -815,7 +962,14 @@ fn flower_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
                 Style::filled(p.leaf, p.leaf_dark, 1.0, "sp-sepal").round_join(),
             ));
         }
-        return group(items);
+        if let (Some(fr), Some(shape)) = (frame, shape_of.as_mut()) {
+            let sepal = |a: f64| fr.lens(op, rot(dir, a * 0.7), l * 0.62, l * 0.2, 0.15);
+            shape.bud = Some(Bud {
+                bud: fr.lens(op, dir, l, l * 0.3, PETAL_CUP),
+                sepals: [sepal(-0.5), sepal(0.5)],
+            });
+        }
+        return (group(items), shape_of.map(OrganShape::Flower));
     }
     if f.form == "daisy" || f.form == "aster" || f.form == "star" {
         let n = if f.form == "star" {
@@ -832,6 +986,7 @@ fn flower_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
         } else {
             min(len * f.wide, (s * 0.3 + len * 0.5) * 3.1 / f64::from(n))
         };
+        let round = if f.form == "star" { PETAL_SHARP } else { PETAL };
         items.push(petal_ring(
             cc,
             dir,
@@ -839,7 +994,7 @@ fn flower_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
             s * 0.22,
             len,
             wid,
-            if f.form == "star" { PETAL_SHARP } else { PETAL },
+            round,
             0.5,
             petal(),
         ));
@@ -849,6 +1004,13 @@ fn flower_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
             s * f.centre,
             Style::filled(p.centre, p.petal_dark, 1.0, "sp-flower-centre"),
         ));
+        if let (Some(fr), Some(shape)) = (frame, shape_of.as_mut()) {
+            shape.heads.push(FlowerHead {
+                centre: fr.point(cc),
+                petals: ring_lenses(fr, cc, dir, n, s * 0.22, len, wid, round, 0.5),
+                disc: Some(fr.disc(cc, s * f.centre)),
+            });
+        }
     } else if f.form == "tulip" {
         let open = 0.1 + 0.5 * b;
         let l = s * 1.7;
@@ -864,6 +1026,17 @@ fn flower_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
             lens(op, dir, l * 1.04, l * 0.3, PETAL_CUP),
             light,
         ));
+        if let (Some(fr), Some(shape)) = (frame, shape_of.as_mut()) {
+            shape.heads.push(FlowerHead {
+                centre: fr.point(op),
+                petals: vec![
+                    fr.lens(op, rot(dir, -open), l, l * 0.3, PETAL_CUP),
+                    fr.lens(op, rot(dir, open), l, l * 0.3, PETAL_CUP),
+                    fr.lens(op, dir, l * 1.04, l * 0.3, PETAL_CUP),
+                ],
+                disc: None,
+            });
+        }
     } else if f.form == "bell" {
         // A bell hangs whichever way its stalk points, and flares as it opens.
         let g = grounded(
@@ -881,21 +1054,23 @@ fn flower_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
             t: Some(t),
             ..at(u, v)
         };
-        items.push(shape(
-            &[
-                att(0.0, 0.0, 0.6),
-                at(l * 0.3, w * 0.8),
-                at(l * 0.65, w * 0.95),
-                att(l * 1.02, wide, 0.1),
-                at(l * 0.9, wide * 0.45),
-                att(l * 1.08, 0.0, 0.2),
-                at(l * 0.9, -wide * 0.45),
-                att(l * 1.02, -wide, 0.1),
-                at(l * 0.65, -w * 0.95),
-                at(l * 0.3, -w * 0.8),
-            ],
-            petal(),
-        ));
+        let outline = [
+            att(0.0, 0.0, 0.6),
+            at(l * 0.3, w * 0.8),
+            at(l * 0.65, w * 0.95),
+            att(l * 1.02, wide, 0.1),
+            at(l * 0.9, wide * 0.45),
+            att(l * 1.08, 0.0, 0.2),
+            at(l * 0.9, -wide * 0.45),
+            att(l * 1.02, -wide, 0.1),
+            at(l * 0.65, -w * 0.95),
+            at(l * 0.3, -w * 0.8),
+        ];
+        items.push(shape(&outline, petal()));
+        if let (Some(fr), Some(shape)) = (frame, shape_of.as_mut()) {
+            shape.direction = dir_of(g);
+            shape.bell = Some(fr.spline(&outline, true));
+        }
     } else if f.form == "cluster" {
         for [a, k, far] in [[-2.0, 0.55, 0.62], [2.0, 0.55, 0.62], [0.0, 0.62, 0.8]] {
             let v = rot(dir, a);
@@ -919,26 +1094,47 @@ fn flower_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
                 rr * f.centre * 0.85,
                 Style::filled(p.centre, p.petal_dark, 0.9, "sp-flower-centre"),
             ));
+            if let (Some(fr), Some(shape)) = (frame, shape_of.as_mut()) {
+                shape.heads.push(FlowerHead {
+                    centre: fr.point(cc),
+                    petals: ring_lenses(fr, cc, dir, 5, rr * 0.2, len, len * 0.46, PETAL, 0.5),
+                    disc: Some(fr.disc(cc, rr * f.centre * 0.85)),
+                });
+            }
         }
     } else {
         let cc = along(0.4);
         let rr = s * (0.5 + 0.35 * b);
         items.push(disc(cc[0], cc[1], rr, petal()));
+        let swirl = [
+            pt(cc[0] - rr * 0.55, cc[1] + rr * 0.1),
+            pt(cc[0] - rr * 0.1, cc[1] - rr * 0.5),
+            pt(cc[0] + rr * 0.5, cc[1] - rr * 0.15),
+            pt(cc[0] + rr * 0.2, cc[1] + rr * 0.4),
+            pt(cc[0] - rr * 0.15, cc[1] + rr * 0.15),
+        ];
         items.push(curve(
-            &[
-                pt(cc[0] - rr * 0.55, cc[1] + rr * 0.1),
-                pt(cc[0] - rr * 0.1, cc[1] - rr * 0.5),
-                pt(cc[0] + rr * 0.5, cc[1] - rr * 0.15),
-                pt(cc[0] + rr * 0.2, cc[1] + rr * 0.4),
-                pt(cc[0] - rr * 0.15, cc[1] + rr * 0.15),
-            ],
+            &swirl,
             Style::line(p.petal_dark, 1.1, "sp-petal-line"),
         ));
+        if let (Some(fr), Some(shape)) = (frame, shape_of.as_mut()) {
+            shape.rose = Some(Rose {
+                ball: fr.disc(cc, rr),
+                swirl: fr.spline(&swirl, false),
+            });
+        }
     }
-    group(items)
+    (group(items), shape_of.map(OrganShape::Flower))
 }
 
-fn fruit_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
+/// A fruit's drawing, and its geometry in the canvas `frame` when one is
+/// given.
+fn fruit_parts(
+    c: &Creature,
+    o: &Organ,
+    m: &Mood,
+    frame: Option<&Frame>,
+) -> (Node, Option<OrganShape>) {
     let f = c.o.fruit.expect("a fruit organ has a fruit form");
     let p = &c.p;
     let r = f.size * o.size;
@@ -955,20 +1151,27 @@ fn fruit_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
         m.floor - 2.0,
     );
     let skin = || Style::filled(p.fruit, p.fruit_dark, 1.1, "sp-fruit-skin").round_join();
+    // Each berry as its stalk's two ends, its centre and radius, and its
+    // highlight's centre and radius.
+    let mut berries: Vec<([V; 2], V, f64, V, f64)> = Vec::new();
     let mut berry = |dir: V, rr: f64| {
         let cc = [op[0] + dir[0] * (rr + 3.0), op[1] + dir[1] * (rr + 3.0)];
+        let stalk = [op, [cc[0] - dir[0] * rr, cc[1] - dir[1] * rr]];
         items.push(curve_v(
-            &[op, [cc[0] - dir[0] * rr, cc[1] - dir[1] * rr]],
+            &stalk,
             Style::line(p.outline, 1.4, "sp-fruit-stalk"),
         ));
         items.push(disc(cc[0], cc[1], rr, skin()));
+        let shine = [cc[0] - rr * 0.32, cc[1] - rr * 0.34];
         items.push(disc(
-            cc[0] - rr * 0.32,
-            cc[1] - rr * 0.34,
+            shine[0],
+            shine[1],
             rr * 0.24,
             Style::fill(WHITE, "sp-shine").op(0.55),
         ));
+        berries.push((stalk, cc, rr, shine, rr * 0.24));
     };
+    let mut outline = None;
     match f.form {
         "berry" => berry(g, r),
         "pair" => {
@@ -978,6 +1181,7 @@ fn fruit_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
         "drop" => {
             let b = blade(op, g, r * 2.5, r, &bf(6, 1.7, 1.0, 1.0, 0.4), 0.0, 0.0, 0.0);
             items.push(shape(&b.out, skin()));
+            outline = Some(b.out);
         }
         _ => {
             let b = blade(
@@ -991,12 +1195,36 @@ fn fruit_items(c: &Creature, o: &Organ, m: &Mood) -> Node {
                 0.0,
             );
             items.push(shape(&b.out, skin()));
+            outline = Some(b.out);
         }
     }
-    group(items)
+    let geometry = frame.map(|fr| {
+        OrganShape::Fruit(LFruit {
+            form: f.form,
+            base: fr.point(op),
+            direction: dir_of(g),
+            berries: berries
+                .iter()
+                .map(|&(stalk, cc, rr, shine, sr)| Berry {
+                    stalk: fr.segment(stalk),
+                    ball: fr.disc(cc, rr),
+                    shine: fr.disc(shine, sr),
+                })
+                .collect(),
+            outline: outline.as_ref().map(|pts| fr.spline(pts, true)),
+        })
+    });
+    (group(items), geometry)
 }
 
-fn thorn_item(c: &Creature, o: &Organ, m: &Mood) -> Node {
+/// A thorn's drawing, and its geometry in the canvas `frame` when one is
+/// given.
+fn thorn_parts(
+    c: &Creature,
+    o: &Organ,
+    m: &Mood,
+    frame: Option<&Frame>,
+) -> (Node, Option<OrganShape>) {
     let t = c.o.thorn.expect("a thorn organ has a thorn form");
     let l = t.len * o.size * m.bristle;
     let n = [-o.h[1], o.h[0]];
@@ -1005,23 +1233,41 @@ fn thorn_item(c: &Creature, o: &Organ, m: &Mood) -> Node {
         o.p[0] + o.h[0] * l + n[0] * t.hook * l * o.sign,
         o.p[1] + o.h[1] * l + n[1] * t.hook * l * o.sign,
     ];
-    polygon(
-        &[
-            [
-                o.p[0] - n[0] * w - o.h[0] * 2.0,
-                o.p[1] - n[1] * w - o.h[1] * 2.0,
-            ],
-            tip,
-            [
-                o.p[0] + n[0] * w - o.h[0] * 2.0,
-                o.p[1] + n[1] * w - o.h[1] * 2.0,
-            ],
+    let corners = [
+        [
+            o.p[0] - n[0] * w - o.h[0] * 2.0,
+            o.p[1] - n[1] * w - o.h[1] * 2.0,
         ],
+        tip,
+        [
+            o.p[0] + n[0] * w - o.h[0] * 2.0,
+            o.p[1] + n[1] * w - o.h[1] * 2.0,
+        ],
+    ];
+    let node = polygon(
+        &corners,
         Style::filled(c.p.thorn, c.p.outline, 1.1, "sp-thorn").round_join(),
-    )
+    );
+    let geometry = frame.map(|fr| {
+        OrganShape::Thorn(LThorn {
+            outline: [
+                fr.point(corners[0]),
+                fr.point(corners[1]),
+                fr.point(corners[2]),
+            ],
+        })
+    });
+    (node, geometry)
 }
 
-fn tendril_item(c: &Creature, o: &Organ, m: &Mood) -> Node {
+/// A tendril's drawing, and its geometry in the canvas `frame` when one is
+/// given.
+fn tendril_parts(
+    c: &Creature,
+    o: &Organ,
+    m: &Mood,
+    frame: Option<&Frame>,
+) -> (Node, Option<OrganShape>) {
     let t = c.o.tendril.expect("a tendril organ has a tendril form");
     let n = 14;
     let mut pts = vec![o.p];
@@ -1059,17 +1305,35 @@ fn tendril_item(c: &Creature, o: &Organ, m: &Mood) -> Node {
         q = [q[0] + h[0] * step, q[1] + h[1] * step];
         pts.push(q);
     }
-    curve_v(&pts, Style::line(c.p.leaf_dark, 2.4, "sp-tendril"))
+    let node = curve_v(&pts, Style::line(c.p.leaf_dark, 2.4, "sp-tendril"));
+    let geometry = frame.map(|fr| {
+        OrganShape::Tendril(Line {
+            points: fr.points(&pts),
+            width: 2.4,
+        })
+    });
+    (node, geometry)
 }
 
 /// The items one organ draws, as a group or a single item.
 pub(crate) fn organ_item(c: &Creature, o: &Organ, m: &Mood) -> Node {
+    organ_parts(c, o, m, None).0
+}
+
+/// The items one organ draws, and its geometry in the canvas `frame` when
+/// one is given.
+pub(crate) fn organ_parts(
+    c: &Creature,
+    o: &Organ,
+    m: &Mood,
+    frame: Option<&Frame>,
+) -> (Node, Option<OrganShape>) {
     match o.kind {
-        'L' => leaf_items(c, o, m),
-        'U' => flower_items(c, o, m),
-        'K' => fruit_items(c, o, m),
-        'T' => thorn_item(c, o, m),
-        _ => tendril_item(c, o, m),
+        'L' => leaf_parts(c, o, m, frame),
+        'U' => flower_parts(c, o, m, frame),
+        'K' => fruit_parts(c, o, m, frame),
+        'T' => thorn_parts(c, o, m, frame),
+        _ => tendril_parts(c, o, m, frame),
     }
 }
 
@@ -1123,6 +1387,17 @@ pub(crate) fn lobe_quads(x: &Lobes, body_w: f64, body_top: f64, body_h: f64) -> 
 /// The lobes in one mood: shapes welded to the body, and the crease down the
 /// middle of each.
 pub(crate) fn lobe_shapes(c: &Creature, m: &Mood) -> (Vec<(PathD, Bx)>, Node) {
+    let (shapes, crease, _) = lobe_parts(c, m, None);
+    (shapes, crease)
+}
+
+/// [`lobe_shapes`], and the lobes as geometry in the canvas `frame` when
+/// one is given.
+pub(crate) fn lobe_parts(
+    c: &Creature,
+    m: &Mood,
+    frame: Option<&Frame>,
+) -> (Vec<(PathD, Bx)>, Node, Option<LLobes>) {
     let b = &c.b;
     let x = c.lobes.as_ref().expect("only a rosette has lobes");
     let cc = [0.0, b.top + b.h / 2.0];
@@ -1145,9 +1420,15 @@ pub(crate) fn lobe_shapes(c: &Creature, m: &Mood) -> (Vec<(PathD, Bx)>, Node) {
         } else {
             1.0
         };
+    let round = if spiky { 0.0 } else { x.round };
     let mut shapes = Vec::new();
     let mut creases = PathD::default();
     let mut bx = None;
+    let mut kept = frame.map(|_| LLobes {
+        lobes: Vec::new(),
+        creases: Vec::new(),
+        crease_width: 1.4,
+    });
     for j in 0..x.n {
         // Half a step round from the top, so no lobe stands on the crown.
         let v0 = rot(UP, TAU * (f64::from(j) + 0.5) / f64::from(x.n));
@@ -1161,18 +1442,23 @@ pub(crate) fn lobe_shapes(c: &Creature, m: &Mood) -> (Vec<(PathD, Bx)>, Node) {
             );
         }
         let at = [cc[0] + v0[0] * b.w * 0.82, cc[1] + v0[1] * b.h * 0.41];
-        let (zd, _, zb) = lens_parts(at, v, len, wid, if spiky { 0.0 } else { x.round });
+        let (zd, _, zb) = lens_parts(at, v, len, wid, round);
         shapes.push((zd, zb));
-        creases.push_line(
+        let crease = [
             [at[0] + v[0] * len * 0.3, at[1] + v[1] * len * 0.3],
             [at[0] + v[0] * len * 0.74, at[1] + v[1] * len * 0.74],
-        );
+        ];
+        creases.push_line(crease[0], crease[1]);
         bx = join_box(bx, Some(zb));
+        if let (Some(fr), Some(kept)) = (frame, kept.as_mut()) {
+            kept.lobes.push(fr.lens(at, v, len, wid, round));
+            kept.creases.push(fr.segment(crease));
+        }
     }
     let crease = path_item(
         creases,
         bx.expect("a rosette has lobes"),
         Style::line(c.p.tone_down, 1.4, "sp-lobe-crease").round_cap(),
     );
-    (shapes, crease)
+    (shapes, crease, kept)
 }
