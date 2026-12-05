@@ -306,7 +306,9 @@ pub(super) fn build(
                 .filter(|&c| c as i32 / 24 == row)
                 .map(|c| c as i32 % 24);
             let (lo, hi) = xs.fold((i32::MAX, i32::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
-            (lo <= hi).then_some(hi - lo + 1)
+            // `then`, not `then_some`: an empty row leaves lo above hi, and
+            // the width must not be computed for it.
+            (lo <= hi).then(|| hi - lo + 1)
         })
         .max()
         .unwrap_or(1);
