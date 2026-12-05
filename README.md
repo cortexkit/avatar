@@ -365,10 +365,22 @@ version and genome length as `render_tree_for_bytes` does:
   `DispatchError::UnsupportedType`, and an app draws no background colour
   behind it. Classic's own tree still fills its canvas with its palette's
   background, as it always has.
+- **`avatar::identity_colour_dark`** and **`avatar::background_colour_dark`**
+  give the same two colours for a dark page. The dark identity colour keeps
+  the identity colour's hue at a lightness that shows on a dark page; the
+  dark background is a deep tint in the light background's hue, or, for a
+  dark creature, a lighter card in the creature's own colour, so the
+  creature never sinks into its background. Both are worked in OKLCH, so
+  equal numbers look equally light across hues
+  (`avatar_svg::wild::palette::dark_identity` and `dark_background` have
+  the rule). Classic has a dark identity
+  colour and, as in light, no background.
 
-The C boundary's `avatar_identity_colour` and `avatar_background_colour`
-return the same colours (`crates/avatar-ffi/README.md`).
-`vectors/background-colour/pairs.json` lists both colours for every corpus
+The C boundary's `avatar_identity_colour`, `avatar_background_colour` and
+their `_dark` versions return the same colours
+(`crates/avatar-ffi/README.md`); AvatarKit takes an `appearance:` argument.
+`vectors/background-colour/pairs.json` lists the light colours, and
+`vectors/dark-colours/pairs.json` both light and dark, for every corpus
 genome at every listed type and version.
 
 The dispatch arms in `crates/avatar/src/dispatch.rs` are the
