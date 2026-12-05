@@ -201,14 +201,14 @@ fn the_front_view_matches_the_2d_silhouette() {
                             model.parts[*index].name, model.parts[piece].name
                         );
                         if !what.contains_key(&key) {
+                            // Where it first shows, and how far in front.
                             let k = CANVAS / PX as f64;
                             println!(
-                                "  DEBUG {} {key} first at canvas ({:.1}, {:.1}) part z {:.2} piece z {:.2}",
+                                "  {} {key}: first at canvas ({:.1}, {:.1}), {:.2} units in front",
                                 case.label,
                                 (i % PX) as f64 * k,
                                 (i / PX) as f64 * k,
-                                covers[*index][i] / SCALE as f32,
-                                covers[piece][i] / SCALE as f32
+                                (covers[*index][i] - covers[piece][i]) / SCALE as f32
                             );
                         }
                         *what.entry(key).or_default() += 1;

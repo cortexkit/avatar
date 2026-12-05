@@ -337,8 +337,12 @@ fn onto_floor(rings: &mut [Ring], band: f64) {
     }
 }
 
+/// A tube's spine, canvas points from where it is sewn on to its tip, and
+/// its half-width at each.
+type Spine = (Vec<(f64, f64)>, Vec<f64>);
+
 /// The 2D form's spine and half-widths, for a tube or strand.
-fn spine_of(part: &Part) -> Option<(Vec<(f64, f64)>, Vec<f64>)> {
+fn spine_of(part: &Part) -> Option<Spine> {
     match &part.form {
         Form::Tube { spine, half_widths } => Some((spine.clone(), half_widths.clone())),
         Form::Strand { spine, half_width } => Some((spine.clone(), vec![*half_width; spine.len()])),
@@ -728,8 +732,8 @@ fn run_on_floor(points: &mut [[f64; 3]], ws: &[f64], ds: &[f64]) {
             points[i][1] = 0.25 * (before[i - 1][1] + 2.0 * before[i][1] + before[i + 1][1]);
             points[i][2] = 0.25 * (before[i - 1][2] + 2.0 * before[i][2] + before[i + 1][2]);
         }
-        for i in k..n {
-            points[i][1] = points[i][1].max(reach(i) * 1.02);
+        for (i, p) in points.iter_mut().enumerate().skip(k) {
+            p[1] = p[1].max(reach(i) * 1.02);
         }
     }
 }

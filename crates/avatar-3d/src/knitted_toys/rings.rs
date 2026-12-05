@@ -258,9 +258,9 @@ pub(super) fn surface(
     let mut out_coords: Vec<KnitCoord> = Vec::with_capacity(positions.len());
     let mut copies: std::collections::HashMap<(u32, [u64; 3]), u32> =
         std::collections::HashMap::new();
-    for t in 0..triangles.len() {
-        for corner in 0..3 {
-            let v = triangles[t][corner];
+    for (t, tri) in triangles.iter_mut().enumerate() {
+        for slot in tri.iter_mut() {
+            let v = *slot;
             let mut n = [0.0; 3];
             for &u in &incident[v as usize] {
                 let agree = units[u][0] * units[t][0]
@@ -285,7 +285,7 @@ pub(super) fn surface(
                 normals.push(n);
                 out_coords.push(coords[v as usize]);
             }
-            triangles[t][corner] = at;
+            *slot = at;
         }
     }
     let positions = out_positions;

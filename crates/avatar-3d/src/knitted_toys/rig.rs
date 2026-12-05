@@ -41,6 +41,9 @@ pub const TRIANGLE_CAP: usize = 12_000;
 /// over as far again.
 pub const PLANT_FLOOR: f64 = 3.0;
 
+/// A closed outline on the canvas.
+type Outline<'a> = &'a [(f64, f64)];
+
 /// What a toy may make a gesture with as a hand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -720,7 +723,7 @@ pub(super) fn build(
     let mut face_surfaces = vec![face_part];
     face_surfaces.extend(snout.map(|k| part_index[k]));
     let head_outline = lp[face_piece].outline.as_slice();
-    let mut also: Vec<(usize, Option<&[(f64, f64)]>)> = piece_parts
+    let mut also: Vec<(usize, Option<Outline>)> = piece_parts
         .iter()
         .copied()
         .filter(|&p| p != face_part)

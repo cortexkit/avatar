@@ -69,7 +69,7 @@ fn the_worst_case_genome_fits_and_holds_together() {
         knitted_toys::extension(&model).density
     );
     assert_eq!(model.bones.len(), 50);
-    assert!(MOST_POSSIBLE <= MAX_BONES);
+    const { assert!(MOST_POSSIBLE <= MAX_BONES) };
     assert!(model.triangle_count() <= TRIANGLE_CAP);
     for part in &model.parts {
         check::watertight(&part.mesh).unwrap_or_else(|e| panic!("{}: {e}", part.name));
