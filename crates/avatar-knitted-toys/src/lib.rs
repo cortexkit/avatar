@@ -16,6 +16,10 @@
 //! - [`render_tree`] builds the toy's pieces (head, body) and its sewn-on
 //!   parts in toy space, poses it for the mood, fits it into a 200-unit
 //!   frame and draws it as a render tree.
+//! - [`layout`] describes the same built toy for a 3D builder: its pieces,
+//!   parts, yarns, knit, joints and poses in canvas units, and its face as
+//!   texture drawings, whole and per carrying surface. Building a layout
+//!   changes no drawing.
 //!
 //! # Versions
 //!
@@ -42,7 +46,9 @@ mod draw;
 mod emit;
 mod face;
 mod geom;
+mod ink;
 mod knit;
+pub mod layout;
 mod palette;
 mod parts;
 mod piece;

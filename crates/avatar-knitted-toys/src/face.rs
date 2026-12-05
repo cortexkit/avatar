@@ -5,12 +5,13 @@
 use avatar_svg::{Rgb, StrokeCap, StrokeJoin};
 
 use crate::build::{EyeSpot, Part, Seam, ONE_EYE_BROW};
-use crate::draw::{drop_shadow, part_svg, running_stitch, Ctx};
+use crate::draw::{drop_shadow, make_ctx, part_svg, running_stitch, Ctx};
 use crate::emit::{circle, ellipse, eye_gloss, poly, seg, stitches, Style, WHITE};
 use crate::geom::{
     add, bbox_of, clamp, cos, crossings, dir_of, dist, ellipse_pts, flip_x, max, min, mixp, perp,
     poly_len, quad, rot, scl, sin, spline, sq, sub, unit, Pt, PI, TAU,
 };
+use crate::ink::primitives_bounds;
 use crate::palette::{hsl, rgb, Palette};
 use crate::pose::FRAME;
 
@@ -145,6 +146,45 @@ fn felt_lid(c: Pt, r: f64, p0: Pt, dir: Pt, bulge: f64) -> (Vec<Pt>, Vec<Pt>) {
     (lid, cut)
 }
 
+/// How far a felt eye's white reaches either side of its centre: the
+/// widest the shape [`draw_eye`] cuts for it reaches across, `side` being
+/// the way a drop-shaped white leans.
+fn felt_white_half_width(felt: Option<&str>, r: f64, side: f64) -> f64 {
+    let wr = r * 1.12;
+    match felt {
+        Some("oval") => wr * 0.88,
+        Some("drop") => {
+            // The drop is an ellipse turned by `tilt`; its widest reach
+            // across is that of the turned ellipse.
+            let tilt = side * 0.38;
+            let (rx, ry) = (wr * 0.86, wr * 1.14);
+            (sq(rx * cos(tilt)) + sq(ry * sin(tilt))).sqrt()
+        }
+        _ => wr,
+    }
+}
+
+/// An open eye shut for a blink: one flat line of the embroidery thread
+/// the closed eyes are sewn in, through the eye's centre and `half` either
+/// side of it, as heavy as a closed eye's line.
+fn shut_eye(c: &mut Ctx, centre: Pt, half: f64, r: f64) {
+    let g = c.g;
+    let w = max(r * 0.3, 1.6 / g.fit.s);
+    let width = max(w, c.pxu * if c.detail == 0 { 1.2 } else { 0.9 });
+    let [x, y] = centre;
+    c.out.push(
+        poly(&[[x - half, y], [x + half, y]], false),
+        Style::line(
+            g.pal.thread_dark,
+            width,
+            StrokeCap::Round,
+            StrokeJoin::Round,
+        ),
+        None,
+        "eye-shut",
+    );
+}
+
 /// Closed eyes are embroidered: arches for a laugh, hanging curves with
 /// lashes for sleep.
 fn closed_eye(c: &mut Ctx, centre: Pt, r: f64, mood: &str) {
@@ -236,6 +276,21 @@ pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
     let mut dome_r = r;
     // A dark toy's eyes sit on light felt.
     let backed = pal.dark && ek.kind != "felt";
+    // A blink shuts an open eye. An eye the mood already shuts is drawn as
+    // it is.
+    if c.blink && !closed {
+        let half = if backed {
+            r * 1.42
+        } else {
+            match ek.kind {
+                "felt" => felt_white_half_width(ek.felt, r, side),
+                "stitched" => r * 0.6,
+                _ => r * 1.14,
+            }
+        };
+        shut_eye(c, ctr, half, r);
+        return;
+    }
     if backed {
         let disc = ellipse_pts(ctr, r * 1.42, r * 1.42, 30, 0.0);
         felt_shape(
@@ -668,11 +723,9 @@ fn draw_mouth(c: &mut Ctx) {
     let g = c.g;
     let f = g.face();
     let mo = f.mouth;
-    let t = &g.t;
     let pal = &g.pal;
     let mood = c.mood_name();
     let (y, w) = (mo.y, mo.w);
-    let side = t.mood_side;
     let col = if pal.dark {
         pal.thread
     } else {
@@ -694,6 +747,22 @@ fn draw_mouth(c: &mut Ctx) {
             );
         }
     }
+    if c.talk > 0 {
+        talking_mouth(c, col, tw);
+    } else {
+        resting_mouth(c, col, tw);
+    }
+}
+
+/// The mouth the mood draws, in thread `col` sewn `tw` wide.
+fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
+    let g = c.g;
+    let mo = g.face().mouth;
+    let t = &g.t;
+    let pal = &g.pal;
+    let mood = c.mood_name();
+    let (y, w) = (mo.y, mo.w);
+    let side = t.mood_side;
     let white = pal.felt.white;
     let white_edge = pal.felt.white_edge;
     match mood {
@@ -924,6 +993,66 @@ fn draw_mouth(c: &mut Ctx) {
     }
 }
 
+/// How many talking openings a face draws beyond the mood's own mouth.
+pub const TALK_STEPS: u8 = 3;
+
+/// The mouth opened for talking, at opening `c.talk` (1 to
+/// [`TALK_STEPS`]; anything above draws as the last), in thread `col`
+/// sewn `tw` wide. The 2D drawing never talks; the layout's face layers
+/// do.
+///
+/// The open mouth is felt in the colour of the happy mouth, with a felt
+/// tongue and an embroidered rim, as the happy mouth is. It is cut from the
+/// box round everything the mood's own mouth draws: its upper edge runs
+/// straight across the top of that box (or a twentieth of the mouth's
+/// width above the line the mouth is laid out on, if that is higher), its
+/// sides run straight down to the box's bottom, and below that it is
+/// rounded, half an ellipse as wide as the mouth. Each opening reaches
+/// past the box's sides by six hundredths of the mouth's width, times the
+/// opening, and its rounded part is a third of its full depth deep at
+/// opening 1 and a third deeper at each opening after. So every opening
+/// covers the whole of the mouth the mood draws and of each opening before
+/// it, and is wider, deeper and larger than all of them.
+fn talking_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
+    let g = c.g;
+    let mo = g.face().mouth;
+    let w = mo.w;
+    // The mood's own mouth, drawn alone in toy units to measure it.
+    let mut own = make_ctx(g, c.mood, c.px);
+    resting_mouth(&mut own, col, tw);
+    let Some(b) = primitives_bounds(&own.out.primitives) else {
+        return;
+    };
+    let cx = (b.left + b.right) / 2.0;
+    let own_half = (b.right - b.left) / 2.0;
+    let top = min(b.top, mo.y - 0.05 * w);
+    let sides = b.bottom - top;
+    let step = f64::from(c.talk.min(TALK_STEPS));
+    let half = own_half + w * 0.06 * step;
+    let depth = max(w * 0.9, own_half * 0.6) * step / f64::from(TALK_STEPS);
+    let mut shape = vec![[cx - half, top], [cx + half, top]];
+    const ROUND: usize = 16;
+    for i in 0..=ROUND {
+        let a = PI * i as f64 / ROUND as f64;
+        shape.push([cx + half * cos(a), top + sides + depth * sin(a)]);
+    }
+    c.out.push(
+        poly(&shape, true),
+        Style::fill(g.pal.felt.mouth),
+        None,
+        "mouth-open felt",
+    );
+    c.out.push(
+        ellipse([cx, top + sides + depth * 0.5], half * 0.42, depth * 0.3),
+        Style::fill(g.pal.felt.tongue),
+        None,
+        "tongue felt",
+    );
+    let mut ring = shape.clone();
+    ring.push(shape[0]);
+    thread(c, &ring, tw * 0.8, col, "mouth-line");
+}
+
 fn draw_snout_marks(c: &mut Ctx) {
     let g = c.g;
     let Some(s) = g.face().snout else {
@@ -1010,12 +1139,42 @@ pub fn draw_face(c: &mut Ctx, parts: &[&Part]) {
         }
         part_svg(c, p);
     }
-    draw_snout_marks(c);
-    draw_cheeks(c);
-    draw_eyes(c);
-    draw_nose(c);
-    draw_mouth(c);
-    draw_brows(c);
+    draw_features(c, &mut |_, _| {});
+}
+
+/// One of the face's embroidered or felt features, as [`draw_features`]
+/// draws them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feature {
+    /// A pig snout's nostrils.
+    Nostrils,
+    Cheeks,
+    /// The eyes on the face; eyes on stalks or bumps are drawn with their
+    /// mounts.
+    Eyes,
+    Nose,
+    /// The mouth, with the line from a muzzle's nose down to it.
+    Mouth,
+    Brows,
+}
+
+/// The features on the face, in the order the drawing draws them. After
+/// each, `drew` is told which feature it was and how many primitives the
+/// drawing then holds, so a caller can tell whose primitives are whose.
+pub fn draw_features(c: &mut Ctx, drew: &mut dyn FnMut(Feature, usize)) {
+    type Step = (Feature, fn(&mut Ctx));
+    let steps: [Step; 6] = [
+        (Feature::Nostrils, draw_snout_marks),
+        (Feature::Cheeks, draw_cheeks),
+        (Feature::Eyes, draw_eyes),
+        (Feature::Nose, draw_nose),
+        (Feature::Mouth, draw_mouth),
+        (Feature::Brows, draw_brows),
+    ];
+    for (feature, draw) in steps {
+        draw(c);
+        drew(feature, c.out.primitives.len());
+    }
 }
 
 /// A felt drop hanging from a point.
@@ -1028,6 +1187,54 @@ fn drop_pts(ctr: Pt, rr: f64) -> Vec<Pt> {
     pts
 }
 
+/// How large the mood marks are: a seventh of the face piece's larger
+/// extent, and no smaller on screen than a few pixels.
+fn mark_size(c: &Ctx) -> f64 {
+    let [bx0, by0, bx1, by1] = bbox_of([c.g.face_piece().outline.as_slice()]);
+    max(
+        max(bx1 - bx0, by1 - by0) * 0.14,
+        c.pxu * if c.detail == 0 { 7.5 } else { 5.0 },
+    )
+}
+
+/// The tear a sad toy sheds under the eye on its mood side: a felt drop
+/// with a shine. It is drawn on the face, so the layout's face layer
+/// carries it, unlike the other mood marks. Nothing in other moods.
+pub fn draw_tear(c: &mut Ctx) {
+    if c.mood_name() != "sad" {
+        return;
+    }
+    let g = c.g;
+    let f = g.face();
+    let side = g.t.mood_side;
+    let pal = &g.pal;
+    let sz = mark_size(c);
+    let e = if f.eyes.len() == 1 {
+        f.eyes[0]
+    } else {
+        *f.eyes
+            .iter()
+            .find(|e| e.side == side)
+            .expect("a pair of eyes has one on each side")
+    };
+    let rr = max(e.r * 0.42, sz * 0.3);
+    let ctr = [e.x + side * e.r * 0.25, e.y + e.r * 1.1 + rr * 1.6];
+    felt_shape(
+        c,
+        &drop_pts(ctr, rr),
+        pal.felt.tear,
+        pal.felt.tear_edge,
+        "tear",
+        true,
+    );
+    c.out.push(
+        ellipse([ctr[0] - rr * 0.35, ctr[1] - rr * 0.1], rr * 0.2, rr * 0.28),
+        Style::fill(WHITE).with_opacity(0.8),
+        None,
+        "shine",
+    );
+}
+
 /// Mood marks, made the way a maker would: felt drops, stitched letters and
 /// French knots. They are sized for icons too.
 pub fn draw_marks(c: &mut Ctx) {
@@ -1037,16 +1244,12 @@ pub fn draw_marks(c: &mut Ctx) {
         return;
     }
     let p = g.face_piece();
-    let f = g.face();
     let side = g.t.mood_side;
     let pal = &g.pal;
     let [bx0, by0, bx1, by1] = bbox_of([p.outline.as_slice()]);
     let w = bx1 - bx0;
     let h = by1 - by0;
-    let sz = max(
-        max(w, h) * 0.14,
-        c.pxu * if c.detail == 0 { 7.5 } else { 5.0 },
-    );
+    let sz = mark_size(c);
     let fit = g.fit;
     let mg = 4.0;
     let fx0 = (mg - fit.ox) / fit.s;
@@ -1143,32 +1346,7 @@ pub fn draw_marks(c: &mut Ctx) {
                 );
             }
         }
-        "sad" => {
-            let e = if f.eyes.len() == 1 {
-                f.eyes[0]
-            } else {
-                *f.eyes
-                    .iter()
-                    .find(|e| e.side == side)
-                    .expect("a pair of eyes has one on each side")
-            };
-            let rr = max(e.r * 0.42, sz * 0.3);
-            let ctr = [e.x + side * e.r * 0.25, e.y + e.r * 1.1 + rr * 1.6];
-            felt_shape(
-                c,
-                &drop_pts(ctr, rr),
-                pal.felt.tear,
-                pal.felt.tear_edge,
-                "tear",
-                true,
-            );
-            c.out.push(
-                ellipse([ctr[0] - rr * 0.35, ctr[1] - rr * 0.1], rr * 0.2, rr * 0.28),
-                Style::fill(WHITE).with_opacity(0.8),
-                None,
-                "shine",
-            );
-        }
+        "sad" => draw_tear(c),
         _ => {
             let z = |ctr: Pt, hh: f64| {
                 [

@@ -82,6 +82,9 @@ pub struct Piece {
     pub y_bot: f64,
     pub h: f64,
     pub w: f64,
+    /// For a piece that sits on its base, the height below which its
+    /// outline is pressed flat against the table.
+    pub flat_y: Option<f64>,
 }
 
 impl Piece {
@@ -121,6 +124,7 @@ pub fn make_piece(p: &PieceGenes, c: Pt, sits: bool) -> Piece {
             [r * sin(t), -r * cos(t)]
         })
         .collect();
+    let mut flat_y = None;
     if sits {
         // A sitting piece rests on its base, pressed flat where it meets the
         // table.
@@ -132,6 +136,7 @@ pub fn make_piece(p: &PieceGenes, c: Pt, sits: bool) -> Piece {
                 q[1] = yf + (q[1] - yf) * 0.32;
             }
         }
+        flat_y = Some(yf + c[1]);
     }
     let mut outline: Vec<Pt> = right.clone();
     outline.extend(right[1..N].iter().rev().map(|&q| flip_x(q)));
@@ -150,6 +155,7 @@ pub fn make_piece(p: &PieceGenes, c: Pt, sits: bool) -> Piece {
         y_bot,
         h: y_bot - y_top,
         w,
+        flat_y,
     }
 }
 

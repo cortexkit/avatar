@@ -348,6 +348,7 @@ pub fn fit_frame(g: &mut Toy) {
         s,
         ox,
         oy,
+        full,
         bbox: [x0, y0, x1, y1],
     };
 }
