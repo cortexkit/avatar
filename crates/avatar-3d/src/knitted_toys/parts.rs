@@ -1,6 +1,5 @@
 //! The sewn-on parts, each built from its 2D form and set in depth by where
-//! it is sewn on, how it leans and how the 2D layers it, as the Knitted
-//! toys 3D prototype places them.
+//! it is sewn on, how it leans and how the 2D layers it.
 //!
 //! - **Tubes** (ears, arms, wings, legs, tentacles, tails, horns, antlers
 //!   and their tines, eye stalks) are swept along their 2D spines with
@@ -28,8 +27,9 @@
 //! that piece's front; and where the face's ink lies over it, it stays
 //! behind the face piece's front, so nothing but the face's own surfaces
 //! covers the face. A long arm that would reach below the floor runs
-//! forward along it instead, as the 3D prototype's does, and whatever else
-//! reaches below the floor is pressed onto it.
+//! forward along it instead, so it rests on the floor in front of the toy
+//! and keeps its length rather than sinking in, and whatever else reaches
+//! below the floor is pressed onto it.
 
 use avatar_knitted_toys::layout::{
     ArmKind, Bounds, CrownKind, EarKind, Form, Host, LegKind, Material as ToyMaterial, Part,
@@ -230,8 +230,8 @@ struct Placing<'a> {
 enum Floor {
     /// Whatever reaches below the floor is pressed onto it.
     Press,
-    /// A stretch reaching below the floor runs forward along it, as the
-    /// 3D prototype rests a long arm.
+    /// A stretch reaching below the floor runs forward along it, so a long
+    /// arm rests on the floor in front of the toy rather than sinking in.
     Run,
     /// It stands on the floor: pressed onto it, and, when its lowest point
     /// ends a little above it ([`SETTLE`]), lowered onto it.
@@ -718,8 +718,8 @@ impl Ctx<'_> {
 }
 
 /// Runs a spine that reaches below the floor forward along it, from the
-/// first point whose ring would dip below, as the 3D prototype rests a long
-/// arm.
+/// first point whose ring would dip below, so a long arm rests on the floor
+/// in front of the toy and keeps its length rather than sinking in.
 fn run_on_floor(points: &mut [[f64; 3]], ws: &[f64], ds: &[f64]) {
     let n = points.len();
     let reach = |i: usize| ws[i].max(ds[i]);
@@ -1682,7 +1682,8 @@ fn beak(cx: &Ctx, part: &Part, heights: &Heights, zoff: f64) -> Result<Built, Me
 }
 
 /// A foot: a stub reaching forward from under the body over the 2D
-/// ellipse, its sole to the viewer, as the 3D prototype's.
+/// ellipse, its sole to the viewer, so the round the 2D draws reads as the
+/// sole of a stuffed foot the toy sits on.
 fn foot(
     cx: &Ctx,
     body: &PieceSeen,

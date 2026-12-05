@@ -4,10 +4,10 @@
 //!
 //! The 2D Knitted toys' trait reads lie in bytes 1024 to 1279 and 160 to
 //! 163, with bit 0 of byte 16,002 and bytes 161 and 162 at version 2; the
-//! motion bytes are 14336 to 14345. The range is outside all of them. The
-//! traits and their ranges are the Knitted toys 3D prototype's, one byte
-//! each. Bytes 6150 and 6162, which the 3D prototype gave the head's nod and
-//! the yarn's sheen, shape nothing at rest and are unread.
+//! motion bytes are 14336 to 14345. The range is outside all of them. Each
+//! trait takes one byte. Bytes 6150 and 6162 lie in the range but no trait
+//! reads them: they are set aside for a nod of the head and a sheen on the
+//! yarn, which shape nothing at rest.
 
 use avatar_knitted_toys::layout::Layout;
 

@@ -10,12 +10,13 @@
 //! piece the 2D presses flat where it sits keeps that flat seat.
 //!
 //! Three things move a piece's surface from that: a body whose toy sits on
-//! its feet has its base lowered onto the floor the feet stand on, as the
-//! Knitted toys 3D prototype does; the face piece's front is flattened
-//! under the head's face ink, so the drawing lies on it with little
-//! stretch; and a stacked toy's body is pressed in under its head, wherever
-//! it would show in front of or behind the head within the head's
-//! outline, with a soft collar outside it, as the 3D prototype's is.
+//! its feet has its base lowered onto the floor the feet stand on, so the
+//! toy sits on the floor rather than perching on its feet; the face
+//! piece's front is flattened under the head's face ink, so the drawing
+//! lies on it with little stretch; and a stacked toy's body is pressed in
+//! under its head, wherever it would show in front of or behind the head
+//! within the head's outline, with a soft collar outside it, so the body
+//! never shows through the head and rises again smoothly round it.
 
 use avatar_knitted_toys::layout::Piece;
 
@@ -54,7 +55,7 @@ pub(super) struct Profile {
 
 impl Profile {
     /// The profile of `piece`, its crown and base on the axis, its base
-    /// lowered by `drop` as the 3D prototype lowers a seated toy's.
+    /// lowered by `drop` so a toy seated on its feet sits on the floor.
     pub fn new(piece: &Piece, drop: f64) -> Self {
         let mut points: Vec<(f64, f64)> = piece
             .profile
