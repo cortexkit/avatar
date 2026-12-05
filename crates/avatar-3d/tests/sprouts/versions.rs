@@ -97,7 +97,8 @@ fn version_2_with_the_bit_clear_is_version_1_but_for_waiting() {
 
 /// With the bit set, version 2 builds the same meshes and skeleton as with
 /// it clear, in other colours, but where the 2D's structure differs: the
-/// TOG colours draw some faces wider or narrower (their face box differs),
+/// bit-set colour scheme (the TOG colours, `avatar_svg::wild::Scheme`)
+/// draws some faces wider or narrower (their face box differs),
 /// and then the band under the face the body is flattened in, so the
 /// body's mesh, and the face anchor on it, differ too. Every other part
 /// and every bone is the same.
