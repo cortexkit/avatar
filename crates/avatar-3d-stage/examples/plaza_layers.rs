@@ -7,8 +7,9 @@
 //! ```
 //!
 //! It replays the `numbers` example's mixed plaza: the mixed cast of 42 of
-//! all four types (11 Wild++ creatures, 11 Pixel critters, 10 Wild
-//! creatures and 10 small robots; see `shared/cast.rs`), in a 1600 × 1000
+//! all six types (seven each of Sprouts, Knitted toys, Wild++ creatures,
+//! Pixel critters, Wild creatures and small robots; see `shared/cast.rs`),
+//! in a 1600 × 1000
 //! frame at scale 1, all neutral, creature `i` playing its `k`-th reaction
 //! (counting from 0) at 0.5 + 0.12 `i` + 4 `k` seconds into the run, each
 //! the next of [`REACTIONS`] from the `i`-th on; frames 1/30 s of stage time
@@ -20,10 +21,11 @@
 //! and at which edge, as the stage last told the renderer, and prices each
 //! as the wgpu renderer counts its resident layers: one RGBA8 layer with
 //! its whole mip chain. A builder in front of the stage's own one records
-//! what each texture of each build shows: faces and stalk eyes; a Wild++
-//! creature's front surfaces (one per mood, drawn with that mood's faces);
-//! front marks (a Wild creature's belly, blush and hide on the front, a
-//! robot's hull marks); hide on the back; and a robot's chest drawing.
+//! what each texture of each build shows: faces and stalk eyes (a Knitted
+//! toy's mounted eyes among them); a Wild++ creature's or a Sprout's front
+//! surfaces (one per mood, drawn with that mood's faces); front marks (a
+//! Wild creature's belly, blush and hide on the front, a robot's hull
+//! marks); hide or skin on the back; and a robot's chest drawing.
 //!
 //! It also checks, on every frame from the start of the measured run to the
 //! end of the rest, that every creature of the cast is drawn and that every
@@ -52,7 +54,7 @@ use avatar_3d_stage::{
 };
 use avatar_3d_wgpu::upload::mip_levels;
 
-/// The mixed cast of all four creature types.
+/// The mixed cast of all six creature types.
 #[path = "shared/cast.rs"]
 mod cast;
 
@@ -93,7 +95,9 @@ fn kind_of(avatar_type: &str, content: TextureContent, surface: TextureSurface) 
         TextureContent::Face { .. } => "faces",
         TextureContent::StalkEye { .. } => "stalk eyes",
         TextureContent::Surface { .. } => "front surfaces",
-        TextureContent::Marks if surface == TextureSurface::FacingBack => "hide on the back",
+        TextureContent::Marks if surface == TextureSurface::FacingBack => {
+            "hide or skin on the back"
+        }
         TextureContent::Marks if avatar_type == SMALL_ROBOTS => "hull marks",
         TextureContent::Marks => "front marks",
         TextureContent::Chest => "chest drawings",
@@ -356,7 +360,7 @@ fn run() -> Result<bool, String> {
 const USAGE: &str = "\
 usage: plaza_layers [-h | --help]
 
-Replays the numbers example's mixed plaza of all four creature types on the
+Replays the numbers example's mixed plaza of all six creature types on the
 GPU-free fake renderer and prints which texture layers stay resident, by
 creature type and by what each layer shows, at the measured run's busiest frame
 and at the end of the rest. It exits 1 if a frame left a creature undrawn or

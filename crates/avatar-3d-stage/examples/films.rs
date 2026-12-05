@@ -8,16 +8,19 @@
 //! It writes into `DIR`:
 //!
 //! - `mixed-plaza.mp4`, 1600 × 1000 at scale 1, [`LENGTH`] seconds: the
-//!   mixed cast of 42 of all four types (11 Wild++ creatures, 11 Pixel
-//!   critters, 10 Wild creatures and 10 small robots; see `shared/cast.rs`)
-//!   in the plaza; all neutral, creature `i` playing a reaction at 0.5 +
-//!   0.12 `i` + 4 `k` seconds, the `k`-th after its own place in
-//!   [`REACTIONS`], as the `numbers` example's plazas do.
+//!   mixed cast of 42 of all six types (seven each of Sprouts, Knitted
+//!   toys, Wild++ creatures, Pixel critters, Wild creatures and small
+//!   robots; see `shared/cast.rs`) in the plaza; all neutral, creature `i`
+//!   playing a reaction at 0.5 + 0.12 `i` + 4 `k` seconds, the `k`-th after
+//!   its own place in [`REACTIONS`], as the `numbers` example's plazas do.
 //! - one film of one creature of each type alone, 576 px square at scale 2
 //!   (the stage's 288-point view of one creature alone), [`LENGTH`]
 //!   seconds, neutral, playing each reaction of [`REACTIONS`] in turn, the
 //!   first after [`SOLO_FIRST`] seconds and each next [`SOLO_GAP`] seconds
-//!   later: `wild-plus-reacting.mp4`, the Wild++ creature of probe genome
+//!   later: `sprouts-reacting.mp4`, the Sprout of probe genome
+//!   [`SOLO_SPROUT`] at version 1; `knitted-toys-reacting.mp4`, the Knitted
+//!   toy of probe genome [`SOLO_KNITTED_TOY`] at version 1;
+//!   `wild-plus-reacting.mp4`, the Wild++ creature of probe genome
 //!   [`SOLO_WILD_PLUS`] at version 1; `pixel-critters-reacting.mp4`, the
 //!   Pixel critter of probe genome [`SOLO_PIXEL_CRITTER`] at version 1;
 //!   `wild-reacting.mp4`, the Wild creature of probe genome [`SOLO_WILD`] at
@@ -51,13 +54,13 @@ use avatar_3d_stage::{
 use avatar_small_robots::Rgb;
 use avatar_svg::wild::probe_genome;
 
-/// The mixed cast of all four creature types.
+/// The mixed cast of all six creature types.
 #[path = "shared/cast.rs"]
 mod cast;
 
 /// How to run it.
-const USAGE: &str =
-    "usage: films DIR [--only NAMES] [--probe N] [--wild-plus N] [--pixel-critter N] [--robot N]";
+const USAGE: &str = "usage: films DIR [--only NAMES] [--probe N] [--sprout N] [--knitted-toy N] \
+     [--wild-plus N] [--pixel-critter N] [--robot N]";
 /// What `--help` prints after the usage: every argument and option, one per
 /// line.
 const OPTIONS: &str = "\
@@ -65,9 +68,12 @@ arguments:
   DIR                where to write the films and their reaction timings
 options:
   --only NAMES       film only these, a comma-separated list of mixed-plaza,
+                     sprouts-reacting, knitted-toys-reacting,
                      wild-plus-reacting, pixel-critters-reacting,
                      wild-reacting and robot-reacting (default all)
   --probe N          the probe genome of the Wild creature filmed alone (default 1)
+  --sprout N         the probe genome of the Sprout filmed alone (default 0)
+  --knitted-toy N    the probe genome of the Knitted toy filmed alone (default 2)
   --wild-plus N      the probe genome of the Wild++ creature filmed alone (default 0)
   --pixel-critter N  the probe genome of the Pixel critter filmed alone (default 1)
   --robot N          the probe genome of the small robot filmed alone (default 100)
@@ -86,9 +92,14 @@ const SOLO_SCALE: f64 = 2.0;
 /// genome's seed. The Wild creature of probe genome 1 has welded side arms
 /// to react with; the Wild++ creature of probe genome 0 a side limb and the
 /// Pixel critter of probe genome 1 an arm, on the side facing the camera,
-/// the first hand each type's priority picks. The small robot of probe
-/// genome 100 is the mixed cast's first robot.
+/// the first hand each type's priority picks. The Sprout of probe genome 0
+/// and the Knitted toy of probe genome 2, the first probe genomes whose
+/// creature has an arm on each side, gesture with the arm on the side
+/// facing the camera. The small robot of probe genome 100 is the mixed
+/// cast's first robot.
 const SOLO_WILD: u64 = 1;
+const SOLO_SPROUT: u64 = 0;
+const SOLO_KNITTED_TOY: u64 = 2;
 const SOLO_WILD_PLUS: u64 = 0;
 const SOLO_PIXEL_CRITTER: u64 = 1;
 const SOLO_ROBOT: u64 = 100;
@@ -175,6 +186,14 @@ fn films(args: &Args) -> Vec<Film> {
     let probe = |seed: u64| probe_genome(seed).to_vec();
     vec![
         mixed_plaza(),
+        reacting(
+            "sprouts-reacting",
+            CreatureSpec::sprout(format!("s{}", args.sprout), probe(args.sprout), 1),
+        ),
+        reacting(
+            "knitted-toys-reacting",
+            CreatureSpec::knitted_toy(format!("t{}", args.knitted_toy), probe(args.knitted_toy), 1),
+        ),
         reacting(
             "wild-plus-reacting",
             CreatureSpec::wild_plus(format!("p{}", args.wild_plus), probe(args.wild_plus), 1),
@@ -339,6 +358,8 @@ struct Args {
     only: Option<Vec<String>>,
     /// The probe genomes of the creatures filmed alone.
     wild: u64,
+    sprout: u64,
+    knitted_toy: u64,
     wild_plus: u64,
     pixel_critter: u64,
     robot: u64,
@@ -355,6 +376,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         out: PathBuf::from(out),
         only: None,
         wild: SOLO_WILD,
+        sprout: SOLO_SPROUT,
+        knitted_toy: SOLO_KNITTED_TOY,
         wild_plus: SOLO_WILD_PLUS,
         pixel_critter: SOLO_PIXEL_CRITTER,
         robot: SOLO_ROBOT,
@@ -367,6 +390,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
                 continue;
             }
             "--probe" => &mut parsed.wild,
+            "--sprout" => &mut parsed.sprout,
+            "--knitted-toy" => &mut parsed.knitted_toy,
             "--wild-plus" => &mut parsed.wild_plus,
             "--pixel-critter" => &mut parsed.pixel_critter,
             "--robot" => &mut parsed.robot,

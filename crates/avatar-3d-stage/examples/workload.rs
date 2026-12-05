@@ -17,13 +17,13 @@
 //!
 //! - `stage`: genome 14 of seed 501 shown alone, uncapped;
 //! - `plaza`: genomes 0 to 11 of seed 503 in the plaza, capped at 30 fps;
-//! - `mixed`: the mixed cast of 42 in the plaza, capped at 30 fps: all four
-//!   types the stage draws, 11 Wild++ creatures, 11 Pixel critters, 10
-//!   Wild creatures (`creature.wild` version 3) and 10 small robots, as the
-//!   stage's four-type plaza test casts them (see `shared/cast.rs`). It
-//!   measures the robots-only `plaza`
-//!   first, then the mixed cast with the same options, and prints the
-//!   render thread's CPU per creature of both side by side.
+//! - `mixed`: the mixed cast of 42 in the plaza, capped at 30 fps: all six
+//!   types the stage draws, seven each of Sprouts, Knitted toys, Wild++
+//!   creatures, Pixel critters, Wild creatures and small robots, as the
+//!   stage's six-type plaza test casts them (see `shared/cast.rs`). It
+//!   measures the robots-only `plaza` first, then the mixed cast with the
+//!   same options, and prints the render thread's CPU per creature of both
+//!   side by side.
 //!
 //! Render calls come at each tick of a 120 Hz clock standing in for the
 //! display link; the plaza's cap turns most of them away. On macOS the
@@ -82,7 +82,7 @@ const OPTIONS: &str = "\
 workloads:
   stage            one robot shown alone, uncapped
   plaza            twelve robots in the plaza, capped at 30 fps
-  mixed            the robots-only plaza, then the mixed cast of 42 of all four types, capped at 30 fps
+  mixed            the robots-only plaza, then the mixed cast of 42 of all six types, capped at 30 fps
   images DIR       draw the stage and plaza workloads offscreen; write their frame hashes and every 30th frame to DIR
 options:
   --seconds N      how long to measure, in seconds (default 30)
@@ -152,7 +152,7 @@ enum Workload {
     Stage,
     /// Twelve robots in the plaza at 30 fps.
     Plaza,
-    /// The mixed cast of 42 of all four types in the plaza at 30 fps.
+    /// The mixed cast of 42 of all six types in the plaza at 30 fps.
     Mixed,
 }
 
@@ -258,7 +258,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Mode, String> {
 #[path = "shared/cpu_time.rs"]
 mod cpu_time;
 
-/// The mixed cast of all four creature types.
+/// The mixed cast of all six creature types.
 #[path = "shared/cast.rs"]
 mod cast;
 
