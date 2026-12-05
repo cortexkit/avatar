@@ -565,6 +565,7 @@ mod tests {
             "phenotype".to_owned(),
             "pixel-critters".to_owned(),
             "pixel-critters-3d".to_owned(),
+            "pixel-critters-3d-frames".to_owned(),
             "robots-3d".to_owned(),
             "robots-3d-frames".to_owned(),
             "small-robots".to_owned(),
@@ -578,6 +579,7 @@ mod tests {
             "wild-3d-frames".to_owned(),
             "wild-plus".to_owned(),
             "wild-plus-3d".to_owned(),
+            "wild-plus-3d-frames".to_owned(),
         ]);
         assert_directory_entry_names("vectors", &expected_root);
         assert!(

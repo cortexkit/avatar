@@ -60,6 +60,15 @@
 #       motion script; the output must be identical on every platform and
 #       equal to the committed vectors/wild-plus-3d/meshes.tsv, models.tsv
 #       and poses.tsv, in that order.
+#
+#       The mode leaves out the Wild++ reference frames in
+#       vectors/wild-plus-3d-frames/. They are drawn on lavapipe, not
+#       pinned, and a frame drawn elsewhere is held to the tolerance their
+#       README states, so they are checked on a Linux host with lavapipe by
+#       the ignored GPU test that README names:
+#           cargo test -p cortexkit-avatar-3d-stage --test gpu \
+#               wild_plus_frames::the_wild_plus_reference_frames_match_lavapipe \
+#               -- --exact --ignored --nocapture
 #   scripts/wild-cross-platform.sh pixel-critters-3d
 #       Run the 3D Pixel critters pins example (crates/avatar-3d,
 #       pixel_critters_pins) on the same three platforms. Each prints the
@@ -76,6 +85,15 @@
 #       identical on every platform and equal to the committed
 #       vectors/pixel-critters-3d/meshes.tsv, models.tsv and poses.tsv, in
 #       that order.
+#
+#       The mode leaves out the Pixel critters reference frames in
+#       vectors/pixel-critters-3d-frames/. They are drawn on lavapipe, not
+#       pinned, and a frame drawn elsewhere is held to the tolerance their
+#       README states, so they are checked on a Linux host with lavapipe by
+#       the ignored GPU test that README names:
+#           cargo test -p cortexkit-avatar-3d-stage --test gpu \
+#               pixel_critters_frames::the_pixel_critters_reference_frames_match_lavapipe \
+#               -- --exact --ignored --nocapture
 set -euo pipefail
 usage() {
     echo "usage: $0 [image [WINDOWS_HASHES [WINDOWS_DUMP]] | robots-3d | wild-3d | wild-plus-3d | pixel-critters-3d]" >&2

@@ -9,11 +9,14 @@ mod latency;
 mod layers;
 mod loss;
 mod memory;
+mod pixel_critters_frames;
 mod shadow;
+mod species_frames;
 mod texture;
 mod times;
 mod wild;
 mod wild_frames;
+mod wild_plus_frames;
 
 use std::cell::RefCell;
 use std::sync::{Condvar, Mutex, PoisonError};
