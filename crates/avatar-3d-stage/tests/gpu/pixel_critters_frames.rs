@@ -35,7 +35,7 @@ use avatar_3d_stage::{CreatureSpec, PIXEL_CRITTERS};
 use crate::species_frames::FrameSet;
 
 /// The Pixel critters frames. Version 1 is the type's own colours; version
-/// 2 with bit 0 of byte 16,002 clear draws the same critter.
+/// 2 with bit 0 of the genome's byte 16,002 clear draws the same critter.
 const PIXEL_CRITTERS_FRAMES: FrameSet = FrameSet {
     creatures: "Pixel critters",
     creature: "critter",
@@ -45,14 +45,18 @@ const PIXEL_CRITTERS_FRAMES: FrameSet = FrameSet {
     spec_name: "CreatureSpec::pixel_critter",
     spec: |key, genome, version| CreatureSpec::pixel_critter(key, genome, version),
     // Drawn on an Apple M5 Max through Metal, the worst of the frames had
-    // TODO of its pixels more than 4 levels off; the tolerance allows
-    // about three and a half times that, as the small robots' frames'
-    // tolerance does theirs.
-    tolerance_percent: 2.75,
-    metal_row: "| Apple M5 Max, Metal | TODO |",
-    tolerance_note: "Most pixels a GPU draws differently are a level or two off; the \
-                     tolerance allows about three and a half times the share the Apple GPU had \
-                     more than 4 levels off, as the small robots' frames' tolerance does theirs.",
+    // 0.008% of its pixels (3 of the 192 px frame's 36,864) more than 4
+    // levels off; the tolerance allows about three and a half times that,
+    // as the tolerance of the small robots' frames in
+    // vectors/robots-3d-frames/ does theirs.
+    tolerance_percent: 0.03,
+    metal_row:
+        "| Apple M5 Max, Metal | 1.785% | 0.008% | 0.008% | 0.008% | 0.008% | 0.008% | 0.005% \
+                | 0.005% |",
+    tolerance_note: "Nearly every pixel the Apple GPU drew differently is one level off; the \
+                     tolerance allows about three and a half times the share it had more than 4 \
+                     levels off, as the tolerance of the small robots' frames in \
+                     `vectors/robots-3d-frames/` does theirs.",
     update_var: "UPDATE_PIXEL_CRITTERS_FRAMES",
     mint_test: "pixel_critters_frames::mint_pixel_critters_reference_frames",
     match_test: "pixel_critters_frames::the_pixel_critters_reference_frames_match_lavapipe",

@@ -35,7 +35,7 @@ use avatar_3d_stage::{CreatureSpec, WILD_PLUS};
 use crate::species_frames::FrameSet;
 
 /// The Wild++ frames. Version 1 is the type's own colours; version 2 with
-/// bit 0 of byte 16,002 clear draws the same creature.
+/// bit 0 of the genome's byte 16,002 clear draws the same creature.
 const WILD_PLUS_FRAMES: FrameSet = FrameSet {
     creatures: "Wild++ creatures",
     creature: "creature",
@@ -45,14 +45,17 @@ const WILD_PLUS_FRAMES: FrameSet = FrameSet {
     spec_name: "CreatureSpec::wild_plus",
     spec: |key, genome, version| CreatureSpec::wild_plus(key, genome, version),
     // Drawn on an Apple M5 Max through Metal, the worst of the frames had
-    // TODO of its pixels more than 4 levels off; the tolerance allows
-    // about three and a half times that, as the small robots' frames'
-    // tolerance does theirs.
-    tolerance_percent: 2.75,
-    metal_row: "| Apple M5 Max, Metal | TODO |",
+    // 0.911% of its pixels more than 4 levels off; the tolerance allows
+    // about three and a half times that, as the tolerance of the small
+    // robots' frames in vectors/robots-3d-frames/ does theirs.
+    tolerance_percent: 3.25,
+    metal_row:
+        "| Apple M5 Max, Metal | 5.648% | 1.953% | 1.451% | 0.911% | 0.483% | 0.179% | 0.068% \
+                | 0.005% |",
     tolerance_note: "Most pixels a GPU draws differently are a level or two off; the \
                      tolerance allows about three and a half times the share the Apple GPU had \
-                     more than 4 levels off, as the small robots' frames' tolerance does theirs.",
+                     more than 4 levels off, as the tolerance of the small robots' frames in \
+                     `vectors/robots-3d-frames/` does theirs.",
     update_var: "UPDATE_WILD_PLUS_FRAMES",
     mint_test: "wild_plus_frames::mint_wild_plus_reference_frames",
     match_test: "wild_plus_frames::the_wild_plus_reference_frames_match_lavapipe",
