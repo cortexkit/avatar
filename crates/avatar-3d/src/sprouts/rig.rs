@@ -48,7 +48,8 @@ pub const PLANT_FLOOR: f64 = 3.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Reduction {
-    /// Every leaflet's and needle's bone merged into its leaf's base bone.
+    /// Every leaflet's, needle's and rachis bone merged into its leaf's
+    /// base bone.
     MergedLeaflets(usize),
     /// Each petal hinge after the first of a head shares the hinge of the
     /// petal before it, two petals to a hinge.
@@ -89,7 +90,7 @@ fn reduce(plan: &Plan, room: usize) -> (Vec<Fate>, Vec<Reduction>) {
     }
     let mut n = 0;
     for (i, r) in reqs.iter().enumerate() {
-        if let Class::Leaflet { leaf } = r.class {
+        if let Class::Leaflet { leaf } | Class::Rachis { leaf, .. } = r.class {
             fate[i] = Fate::Into(leaf);
             n += 1;
         }
@@ -159,7 +160,7 @@ fn reduce(plan: &Plan, room: usize) -> (Vec<Fate>, Vec<Reduction>) {
     }
     let mut n = 0;
     for (i, r) in reqs.iter().enumerate() {
-        if r.class == Class::Fold {
+        if matches!(r.class, Class::Fold { .. }) {
             if let Parent::Req(p) = r.parent {
                 fate[i] = Fate::Into(p);
                 n += 1;
@@ -506,26 +507,37 @@ pub(super) fn build(
                 vec![(body_bone, 1.0 - r), (root, r)]
             }
             Weights::Fold {
-                leaf,
-                left,
-                right,
+                folds,
+                splits,
                 midrib,
                 half_width,
-                hand,
             } => {
                 let s = side_distance(midrib, [p[0], p[1]]);
                 let band = 0.1 * half_width.max(0.1);
                 let r = smoothstep(-band, band, s);
-                let mut out = vec![(bone_of[*left], 1.0 - r), (bone_of[*right], r)];
-                if *hand && midrib.len() >= 2 {
-                    let along = arclengths(midrib);
-                    let f = nearest_fraction(midrib, &along, [p[0], p[1]]);
-                    let k = smoothstep(0.0, super::organs::HAND_BONE_AT, f);
-                    out = out
-                        .into_iter()
-                        .map(|(b, w)| (b, w * k))
-                        .chain([(bone_of[*leaf], 1.0 - k)])
-                        .collect();
+                let f = if midrib.len() >= 2 {
+                    nearest_fraction(midrib, &arclengths(midrib), [p[0], p[1]])
+                } else {
+                    0.0
+                };
+                // Handed from one span's pair to the next, evenly, between
+                // the spans' middles, so the blade bends along its length.
+                let middles: Vec<f64> = splits.windows(2).map(|w| 0.5 * (w[0] + w[1])).collect();
+                let k = middles.iter().rposition(|m| *m <= f).unwrap_or(0);
+                let u = if k + 1 < middles.len() && f > middles[k] {
+                    (f - middles[k]) / (middles[k + 1] - middles[k])
+                } else {
+                    0.0
+                };
+                let pair = |k: usize, share: f64| {
+                    [
+                        (bone_of[folds[k][0]], (1.0 - r) * share),
+                        (bone_of[folds[k][1]], r * share),
+                    ]
+                };
+                let mut out = pair(k, 1.0 - u).to_vec();
+                if u > 0.0 {
+                    out.extend(pair(k + 1, u));
                 }
                 out
             }
@@ -827,28 +839,8 @@ pub(super) fn build(
         axis,
         ground,
         leaf_cup: depth.leaf_cup,
-        rims: plan
-            .pieces
-            .iter()
-            .filter_map(|piece| match (&piece.weights, piece.source) {
-                (
-                    Weights::Fold {
-                        midrib, half_width, ..
-                    },
-                    Source::Organ { shoot, organ },
-                ) if *half_width > 0.0 => {
-                    let reach = piece
-                        .solid
-                        .mesh
-                        .positions
-                        .iter()
-                        .map(|p| side_distance(midrib, [p[0], p[1]]).abs())
-                        .fold(0.0, f64::max);
-                    Some(((shoot, organ), (reach / half_width).min(1.0)))
-                }
-                _ => None,
-            })
-            .collect(),
+        petal_cup: depth.petal_cup,
+        sheet: depth.sheet,
         hands: shoot_reqs
             .iter()
             .enumerate()

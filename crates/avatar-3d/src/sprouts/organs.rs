@@ -11,7 +11,10 @@ use avatar_svg::Rgb;
 use super::depth::Depth;
 use super::materials::Look;
 use super::plan::{Class, Parent, Plan, Weights};
-use super::solids::{ball, cone, cup, lens_sheet, outline_sheet, shift_z, tube, z_range, Density};
+use super::solids::{
+    ball, blade_sheet, cone, cup, lens_sheet, outline_sheet, shift_z, star_sheet, tube, z_range,
+    Density,
+};
 use super::union::wound;
 use crate::mesh::Solid;
 
@@ -21,6 +24,42 @@ pub const ORGAN_POINTS: usize = 5;
 /// How far along a hand leaf its second bone lies, as a share of the
 /// blade's length.
 pub const HAND_BONE_AT: f64 = 0.45;
+
+/// Where a simple blade's midrib is cut into the spans its pairs of fold
+/// bones carry, as shares of its length: two spans, cut at the hand bone on
+/// a hand leaf and else halfway, and on a long blade one more span for each
+/// [`LONG_BLADE`] times its half-width it is long past the first, up to
+/// [`MOST_SPANS`], the spans past the hand bone or past the base cut evenly.
+/// Each span turns as the 2D turns that span's chord, so the blade bends as
+/// the 2D bends its midrib by mood.
+pub fn blade_splits(hand: bool, blade: &Blade) -> Vec<f64> {
+    let long = if blade.half_width > 0.0 {
+        blade.length / (LONG_BLADE * blade.half_width)
+    } else {
+        0.0
+    };
+    let spans = (long.floor() as usize + 1).clamp(2, MOST_SPANS);
+    let (first, rest) = if hand {
+        (HAND_BONE_AT, spans - 1)
+    } else {
+        (0.0, spans)
+    };
+    let mut out = vec![0.0];
+    for k in 1..=rest {
+        out.push(first + (1.0 - first) * k as f64 / rest as f64);
+    }
+    if hand {
+        out.insert(1, first);
+    }
+    out
+}
+
+/// How many times as long as its half-width a blade is for each span it
+/// bends in past the first: a blade under twice this bends in two spans.
+pub const LONG_BLADE: f64 = 2.0;
+
+/// The most spans a blade bends in.
+pub const MOST_SPANS: usize = 4;
 
 /// How far into a blade, as a share of its midrib, its stalk reaches.
 const JOIN: f64 = 0.15;
@@ -69,6 +108,11 @@ fn polygon(spline: &Spline) -> Vec<[f64; 2]> {
 
 fn pt(p: (f64, f64)) -> [f64; 2] {
     [p.0, p.1]
+}
+
+/// The distance between two points.
+fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
+    ((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1])).sqrt()
 }
 
 fn line_tube(line: &Line, extra: f64, thickness: f64, density: Density) -> Option<Solid> {
@@ -125,8 +169,11 @@ pub(super) fn organ(cx: &mut OrganContext, plan: &mut Plan, organ: &Organ) -> Ve
                     s
                 }),
             );
-            if let Some(mut solid) = outline_sheet(&polygon(&f.outline), cx.depth.sheet, cx.density)
-            {
+            // Built out from its middle, so its rim is the 2D outline; an
+            // outline that cannot be is inflated on a grid instead.
+            let sheet = star_sheet(&f.outline, cx.depth.sheet, cx.density)
+                .or_else(|| outline_sheet(&polygon(&f.outline), cx.depth.sheet, cx.density));
+            if let Some(mut solid) = sheet {
                 let tip = [
                     organ.base.0 + f.direction.0 * f.length,
                     organ.base.1 + f.direction.1 * f.length,
@@ -220,7 +267,8 @@ fn blade(
     let leaf = leaf_bone(cx, plan, organ);
     let midrib: Vec<[f64; 2]> = b.midrib.iter().map(|p| pt(*p)).collect();
     let base = midrib.first().copied().unwrap_or(pt(organ.base));
-    let hinge = if cx.hand && midrib.len() >= 2 {
+    let hand = cx.hand && midrib.len() >= 2;
+    let hinge = if hand {
         let at = along(&midrib, HAND_BONE_AT);
         Some(plan.req(
             format!("leaf.{}.hand", cx.name),
@@ -231,19 +279,30 @@ fn blade(
     } else {
         None
     };
-    let fold_parent = Parent::Req(hinge.unwrap_or(leaf));
-    let left = plan.req(
-        format!("leaf.{}.fold.L", cx.name),
-        fold_parent,
-        [base[0], base[1], 0.0],
-        Class::Fold,
-    );
-    let right = plan.req(
-        format!("leaf.{}.fold.R", cx.name),
-        fold_parent,
-        [base[0], base[1], 0.0],
-        Class::Fold,
-    );
+    // A pair of fold bones to each span of the midrib, at the span's start:
+    // the spans past the hand bone hang on it.
+    let splits = blade_splits(hand, b);
+    let mut folds = Vec::new();
+    for (segment, &from) in splits[..splits.len() - 1].iter().enumerate() {
+        let parent = match hinge {
+            Some(h) if from >= HAND_BONE_AT => h,
+            _ => leaf,
+        };
+        let at = if midrib.len() >= 2 {
+            along(&midrib, from)
+        } else {
+            base
+        };
+        let pair = ["L", "R"].map(|side| {
+            plan.req(
+                format!("leaf.{}.fold.{segment}.{side}", cx.name),
+                Parent::Req(parent),
+                [at[0], at[1], 0.0],
+                Class::Fold { segment },
+            )
+        });
+        folds.push(pair);
+    }
     let mut out = Vec::new();
     // The stalk, or where there is none a short one from the leaf's node,
     // reaches into the blade along its midrib, so the blade, whose pointed
@@ -261,7 +320,11 @@ fn blade(
         }
         s
     }));
-    if let Some(mut solid) = outline_sheet(&polygon(&b.outline), cx.depth.sheet, cx.density) {
+    // Built along the midrib, so its rim is the 2D outline; an outline
+    // that sheet cannot follow is inflated on a grid instead.
+    let sheet = blade_sheet(b, cx.depth.sheet, cx.density)
+        .or_else(|| outline_sheet(&polygon(&b.outline), cx.depth.sheet, cx.density));
+    if let Some(mut solid) = sheet {
         if midrib.len() >= 2 {
             cup(&mut solid, &midrib, b.half_width, cx.depth.leaf_cup);
         }
@@ -270,17 +333,19 @@ fn blade(
             look: Look::Leaf,
             solid,
             weights: Weights::Fold {
-                leaf,
-                left,
-                right,
+                folds,
+                splits: splits.to_vec(),
                 midrib,
                 half_width: b.half_width,
-                hand: hinge.is_some(),
             },
         });
     }
     out
 }
+
+/// Where a pinnate leaf's rachis bones lie, as shares of the rachis's
+/// length.
+pub const RACHIS_AT: [f64; 3] = [0.0, 1.0 / 3.0, 2.0 / 3.0];
 
 /// A lens sheet cupped across its own middle line.
 fn cupped_lens(lens: &Lens, ratio: f64, amount: f64, density: Density) -> Option<Solid> {
@@ -296,12 +361,39 @@ fn leaflets(
 ) -> Vec<OrganSolid> {
     let leaf = leaf_bone(cx, plan, organ);
     let mut out = Vec::new();
+    // A rachis (a stalk of more than one stroke) has a chain of bones along
+    // it, so it bends as the 2D bends it by mood.
+    let spine: Vec<[f64; 2]> = l.stalk.points.iter().map(|p| pt(*p)).collect();
+    let mut chain: Vec<usize> = Vec::new();
+    if spine.len() >= 3 {
+        for (k, &at) in RACHIS_AT.iter().enumerate() {
+            let j = along(&spine, at);
+            let parent = chain.last().copied().unwrap_or(leaf);
+            chain.push(plan.req(
+                format!("leaf.{}.rachis.{k}", cx.name),
+                Parent::Req(parent),
+                [j[0], j[1], 0.0],
+                Class::Rachis { leaf, k },
+            ));
+        }
+    }
     if let Some(solid) = line_tube(&l.stalk, 0.0, 1.0, cx.density) {
+        let weights = if chain.is_empty() {
+            Weights::Rigid(leaf)
+        } else {
+            Weights::Chain {
+                bones: chain,
+                at: RACHIS_AT.to_vec(),
+                spine,
+                from: Parent::Req(leaf),
+                blend: 0.0,
+            }
+        };
         out.push(OrganSolid {
             colour: cx.colours.leaf_dark,
             look: Look::Leaf,
             solid,
-            weights: Weights::Rigid(leaf),
+            weights,
         });
     }
     for (k, leaflet) in l.leaflets.iter().enumerate() {
@@ -343,7 +435,9 @@ fn needles(
             Class::Leaflet { leaf },
         );
         let spine = [pt(*a), pt(*b)];
-        if let Some(solid) = tube(&spine, &[radius, 0.6 * radius], 1.0, cx.density) {
+        // As wide all along as the 2D's stroke, whose round cap the tube's
+        // pointed tip stands for.
+        if let Some(solid) = tube(&spine, &[radius, radius], 1.0, cx.density) {
             out.push(OrganSolid {
                 colour: fill,
                 look: Look::Leaf,
@@ -395,19 +489,47 @@ fn crozier(
         ));
     }
     let mut out = Vec::new();
+    let weights = Weights::Chain {
+        bones: bones.clone(),
+        at: CROZIER_AT.to_vec(),
+        spine: spine.clone(),
+        from: Parent::Req(first),
+        blend: 0.0,
+    };
     for run in &c.runs {
         if let Some(solid) = line_tube(run, 0.5 * c.edge, 1.0, cx.density) {
             out.push(OrganSolid {
                 colour: fill,
                 look: Look::Leaf,
                 solid,
-                weights: Weights::Chain {
-                    bones: bones.clone(),
-                    at: CROZIER_AT.to_vec(),
-                    spine: spine.clone(),
-                    from: Parent::Req(first),
-                    blend: 0.0,
-                },
+                weights: weights.clone(),
+            });
+        }
+    }
+    // The 2D's stroke coils tighter at its tip than a tube can follow, so
+    // its tip is a round blob the tube's point comes short of: a ball as
+    // wide as the stroke round the points of the coil near the tip.
+    if let Some(run) = c.runs.last() {
+        let half = 0.5 * run.width + 0.5 * c.edge;
+        let tail: Vec<[f64; 2]> = run.points.iter().rev().map(|p| pt(*p)).collect();
+        let end = tail.first().copied().unwrap_or(pt(organ.base));
+        let near: Vec<[f64; 2]> = tail
+            .iter()
+            .copied()
+            .take_while(|p| dist(*p, end) <= half)
+            .collect();
+        let count = near.len().max(1) as f64;
+        let centre = [
+            near.iter().map(|p| p[0]).sum::<f64>() / count,
+            near.iter().map(|p| p[1]).sum::<f64>() / count,
+        ];
+        let spread = near.iter().map(|p| dist(*p, centre)).fold(0.0, f64::max);
+        if let Some(solid) = ball(centre, half + spread, 1.0, cx.density) {
+            out.push(OrganSolid {
+                colour: fill,
+                look: Look::Leaf,
+                solid,
+                weights,
             });
         }
     }
@@ -463,7 +585,9 @@ fn flower(
         return out;
     }
     if let Some(bell) = &f.bell {
-        if let Some(solid) = outline_sheet(&polygon(bell), cx.depth.soft, cx.density) {
+        let sheet = star_sheet(bell, cx.depth.soft, cx.density)
+            .or_else(|| outline_sheet(&polygon(bell), cx.depth.soft, cx.density));
+        if let Some(solid) = sheet {
             out.push(OrganSolid {
                 colour: fill,
                 look: Look::Petal,

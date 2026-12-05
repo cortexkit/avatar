@@ -7,8 +7,6 @@
 //! point the layout gives in the rest frame is drawn by a mood where its
 //! [`MoodPose::place`] puts it.
 
-use std::collections::HashMap;
-
 use avatar_3d::model::BuildOptions;
 use avatar_3d::model::{Model, Skin};
 use avatar_3d::motion::math::{compose, m_mul, q_from_euler, q_mul, IDENTITY, M4, V3};
@@ -23,17 +21,16 @@ use avatar_svg::wild::math::{atan2, cos, sin};
 use avatar_svg::wild::probe_genome;
 
 use crate::posing::{apply, apply_vector, held, posed, skins};
-use crate::support::{corpus_cases, Case};
+use crate::support::{cases, corpus_cases, models, Case};
 
 /// The least front-view IoU of a flower or a leaf against the 2D organ in a
-/// mood, as a share of the organ's own IoU at neutral (the rest shape the
-/// motion starts from).
+/// mood.
 const IOU: f64 = 0.85;
 /// How far a petal ring's spread, or a closed ring's width and height, may
 /// stray from the 2D's, as a share.
 const SPREAD: f64 = 0.10;
-/// How far a blade's change from neutral in width and in length may stray
-/// from the layout's, as a share.
+/// How far a blade's front-view length and width may stray from the 2D's
+/// in a mood, as a share.
 const BLADE: f64 = 0.05;
 /// How far, in radians, a mood may bend a blade's midrib from its rest
 /// bend before a blade with no bone along it is counted as unable to
@@ -48,42 +45,19 @@ const SHIFT: f64 = 0.5;
 const TILT: f64 = 2.0;
 /// The stroke a blade's stalk is drawn with, in canvas units.
 const LEAF_STALK: f64 = 2.2;
-/// The checks known to fail on the rest shapes and bones the 3D Sprouts
-/// builder makes today, by corpus genome (every version and scheme of it),
-/// mood, shoot, organ and check. Each waits on the follow-up that fixes
-/// those shapes; any failure not listed here fails the test.
+/// The checks known to fail, by corpus genome (every version and scheme of
+/// it), mood, shoot, organ and check; any failure not listed here fails
+/// the test.
 ///
-/// - The pinnate leaves of `wild-port-0002`: their rachis is rigid to the
-///   leaf's base bone and their thin leaflets roll to their mood width, so
-///   their outline comes short of the 2D's (IoU).
-/// - Flowers whose petal ring is held near the centre its stem carries
-///   where the 2D lifts the flower from its node (IoU).
-/// - Lobed and round blades folded hard for the night, whose cup the fold
-///   allows for at their widest point only, and hand leaves the mood bends
-///   past their 45% bone (blade change).
-/// - The strap blade of `wild-port-0000` folded for the night (IoU).
+/// - A flower whose petal ring the 3D holds within half its hole of the
+///   centre its stem carries, where the 2D lifts the flower from its node
+///   differently: the ring lies off the 2D's (`wild-port-0043` in Sad, IoU
+///   0.68).
+/// - The daisy of `wild-port-0007` in Waiting: every petal lies a little to
+///   one side of the 2D's, all the way round the ring (IoU 0.82).
 const RESIDUALS: &[(&str, Mood, usize, usize, &str)] = &[
-    ("wild-port-0000", Mood::Sleepy, 0, 2, "IoU"),
-    ("wild-port-0000", Mood::Sleepy, 0, 2, "blade change"),
-    ("wild-port-0001", Mood::Sad, 2, 3, "blade change"),
-    ("wild-port-0002", Mood::Working, 1, 2, "IoU"),
-    ("wild-port-0002", Mood::Waiting, 0, 0, "IoU"),
-    ("wild-port-0002", Mood::Waiting, 1, 0, "IoU"),
-    ("wild-port-0002", Mood::Sad, 0, 0, "IoU"),
-    ("wild-port-0002", Mood::Sad, 0, 2, "IoU"),
-    ("wild-port-0002", Mood::Sad, 0, 3, "IoU"),
-    ("wild-port-0002", Mood::Sad, 1, 0, "IoU"),
-    ("wild-port-0002", Mood::Sad, 1, 2, "IoU"),
-    ("wild-port-0002", Mood::Sad, 1, 3, "IoU"),
-    ("wild-port-0002", Mood::Sleepy, 0, 2, "IoU"),
-    ("wild-port-0002", Mood::Sleepy, 1, 2, "IoU"),
-    ("wild-port-0007", Mood::Sleepy, 0, 0, "blade change"),
-    ("wild-port-0007", Mood::Sleepy, 0, 2, "blade change"),
-    ("wild-port-0007", Mood::Sleepy, 1, 2, "blade change"),
-    ("wild-port-0031", Mood::Sad, 0, 1, "blade change"),
-    ("wild-port-0031", Mood::Sad, 1, 1, "blade change"),
     ("wild-port-0043", Mood::Sad, 0, 2, "IoU"),
-    ("wild-port-0043", Mood::Sleepy, 0, 1, "blade change"),
+    ("wild-port-0007", Mood::Waiting, 0, 4, "IoU"),
 ];
 /// The raster's cell, in canvas units.
 const CELL: f64 = 0.2;
@@ -324,18 +298,10 @@ fn iou(shapes: &[Shape], triangles: &[[[f64; 2]; 3]]) -> f64 {
     }
 }
 
-/// How far a polyline turns from its first stroke to its last, in radians.
-fn turning(points: &[Point]) -> f64 {
-    if points.len() < 3 {
-        return 0.0;
-    }
-    let n = points.len();
-    let h = |a: Point, b: Point| heading([b.0 - a.0, b.1 - a.1]);
-    wrap(h(points[n - 2], points[n - 1]) - h(points[0], points[1]))
-}
-
 /// Whether a mood bends a blade's midrib from its rest bend by more than
-/// [`BEND`] where the blade has no bone along it to follow the bend.
+/// [`BEND`] where the blade has no bone along it to follow the bend: its
+/// fold bones, one pair to each span of the midrib, merged into its base
+/// bone to fit the bone budget.
 fn bent_blade(
     model: &Model,
     organ: &avatar_3d::sprouts::SproutOrgan,
@@ -346,7 +312,7 @@ fn bent_blade(
         && !organ
             .bones
             .iter()
-            .any(|&b| model.bones[b].name.ends_with(".hand"))
+            .any(|&b| model.bones[b].name.contains(".fold.1."))
 }
 
 /// The posed triangles of the model parts `parts`, on the canvas.
@@ -475,23 +441,25 @@ struct Tally {
     organ: Option<(String, Mood, usize, usize)>,
     /// Failed checks the residual list allows.
     residuals: usize,
-    /// Each organ's neutral IoU and, for a simple blade, its 3D and 2D
-    /// length and width, by case, shoot and organ.
-    neutral: HashMap<(String, usize, usize), Rest>,
-    /// The organs below [`IOU`] at neutral, for the report.
-    rest_shortfalls: Vec<(f64, String)>,
+    /// Every organ's IoU, by mood in `MOODS` order, for the report.
+    by_mood: [Vec<f64>; 7],
     /// Each bud's front-view width against the 2D's, and its IoU, for the
     /// report.
     bud_widths: Vec<f64>,
     bud_ious: Vec<f64>,
 }
 
-/// An organ at neutral: its IoU against the 2D, and a simple blade's 3D
-/// and 2D length and width.
-#[derive(Clone, Copy)]
-struct Rest {
-    iou: f64,
-    blade: Option<[f64; 4]>,
+/// What an organ is, for the failures and the report.
+fn organ_kind(o: &Organ) -> String {
+    match &o.shape {
+        OrganShape::Blade(b) => format!("blade {}", b.form),
+        OrganShape::Flower(f) => format!("flower {}", f.form),
+        OrganShape::Leaflets(l) => format!("leaf {}", l.form),
+        OrganShape::Fan(_) => "leaf fan".into(),
+        OrganShape::Needles(_) => "leaf needles".into(),
+        OrganShape::Crozier(_) => "leaf crozier".into(),
+        _ => "organ".into(),
+    }
 }
 
 impl Tally {
@@ -585,61 +553,30 @@ fn measure(case: &Case, model: &Model, layout: &Layout, mood: Mood, tally: &mut 
             let triangles = posed_triangles(model, &skins, &organ.parts);
             let v = iou(&shapes, &triangles);
             tally.ious.push(v);
-            let key = (case.label.clone(), si, oi);
-            if mood == Mood::Neutral {
-                tally.neutral.insert(
-                    key.clone(),
-                    Rest {
-                        iou: v,
-                        blade: None,
-                    },
-                );
-            } else if let Some(rest) = tally.neutral.get(&key).copied() {
-                // A blade whose midrib the mood bends and which has no
-                // bone along it cannot follow the bend; it is counted.
-                // Closed petals come short of the bud's width (a petal is
-                // narrower for its length than the bud): counted, with
-                // their IoU printed, rather than compared.
-                let budded = matches!(&mo.shape, OrganShape::Flower(f) if f.bud.is_some())
-                    && matches!(&ro.shape, OrganShape::Flower(f) if f.bud.is_none());
-                if budded {
-                    tally.bud_ious.push(v);
-                }
-                let bent = budded
-                    || match (&ro.shape, &mo.shape) {
-                        (OrganShape::Blade(a), OrganShape::Blade(b)) => {
-                            bent_blade(model, organ, a, b)
-                        }
-                        (OrganShape::Leaflets(a), OrganShape::Leaflets(b)) => {
-                            (turning(&b.stalk.points) - turning(&a.stalk.points)).abs() > BEND
-                        }
-                        _ => false,
-                    };
-                if bent {
-                    if !budded {
-                        tally.bent += 1;
-                    }
-                } else {
-                    tally.check(
-                        v >= IOU * rest.iou,
-                        "IoU",
-                        format!("{what}: IoU {v:.3}, {:.3} at neutral", rest.iou),
-                    );
-                }
+            tally.by_mood[MOODS.iter().position(|m| *m == mood).unwrap_or(0)].push(v);
+            // Closed petals come short of the bud's width (a petal is
+            // narrower for its length than the bud): counted, with their IoU
+            // printed, rather than compared. A blade whose midrib the mood
+            // bends and which has no bone along it (its fold bones merged
+            // to fit the bone budget) cannot follow the bend: counted.
+            let budded = matches!(&mo.shape, OrganShape::Flower(f) if f.bud.is_some())
+                && matches!(&ro.shape, OrganShape::Flower(f) if f.bud.is_none());
+            if budded {
+                tally.bud_ious.push(v);
             }
-            if mood == Mood::Neutral && v < IOU && !matches!(mo.shape, OrganShape::Blade(_)) {
-                let kind = match &mo.shape {
-                    OrganShape::Flower(f) => format!("flower {}", f.form),
-                    OrganShape::Leaflets(l) => format!("leaf {}", l.form),
-                    OrganShape::Fan(_) => "leaf fan".into(),
-                    OrganShape::Needles(_) => "leaf needles".into(),
-                    OrganShape::Crozier(_) => "leaf crozier".into(),
-                    _ => "organ".into(),
-                };
-                tally.rest_shortfalls.push((
-                    v,
-                    format!("{} shoot {si} organ {oi} {kind}: IoU {v:.3}", case.label),
-                ));
+            let bent = match (&ro.shape, &mo.shape) {
+                (OrganShape::Blade(a), OrganShape::Blade(b)) => bent_blade(model, organ, a, b),
+                _ => false,
+            };
+            if bent {
+                tally.bent += 1;
+            }
+            if !budded && !bent {
+                tally.check(
+                    v >= IOU,
+                    "IoU",
+                    format!("{what} {}: IoU {v:.3}", organ_kind(mo)),
+                );
             }
             match (&ro.shape, &mo.shape) {
                 (OrganShape::Flower(rf), OrganShape::Flower(mf)) => {
@@ -650,35 +587,12 @@ fn measure(case: &Case, model: &Model, layout: &Layout, mood: Mood, tally: &mut 
                         continue;
                     };
                     tally.blades += 1;
-                    if mood == Mood::Neutral {
-                        if let Some(rest) = tally.neutral.get_mut(&key) {
-                            rest.blade = Some(m);
-                        }
-                        if v < IOU {
-                            tally.rest_shortfalls.push((
-                                v,
-                                format!(
-                                    "{} shoot {si} organ {oi} blade {}: IoU {v:.3}, length {:+.3}, width {:+.3}",
-                                    case.label,
-                                    mb.form,
-                                    m[0] / m[1] - 1.0,
-                                    m[2] / m[3] - 1.0
-                                ),
-                            ));
-                        }
-                    } else if let Some(r) = tally
-                        .neutral
-                        .get(&key)
-                        .and_then(|r| r.blade)
-                        .filter(|_| !bent_blade(model, organ, rb, mb))
-                    {
-                        // The blade's change from neutral against the 2D's.
-                        let ol = (m[0] / r[0]) / (m[1] / r[1]) - 1.0;
-                        let ow = (m[2] / r[2]) / (m[3] / r[3]) - 1.0;
+                    if !bent {
+                        let (ol, ow) = (m[0] / m[1] - 1.0, m[2] / m[3] - 1.0);
                         tally.check(
                             ol.abs() <= BLADE && ow.abs() <= BLADE,
-                            "blade change",
-                            format!("{what} blade change: length {ol:+.3}, width {ow:+.3}"),
+                            "blade",
+                            format!("{what} blade {}: length {ol:+.3}, width {ow:+.3}", mb.form),
                         );
                     }
                 }
@@ -1002,30 +916,24 @@ fn late_pair() -> Option<(u64, [u8; GENOME_LEN])> {
 }
 
 /// Over the corpus in every mood, held with the idle off, each flower and
-/// leaf against the 2D organ the mood draws, as far as the motion controls
-/// it: the motion starts from the organ's rest mesh as the builder makes
-/// it, whose outline already differs from the 2D's at rest (the inflated
-/// sheet's rim lies inside the 2D outline), so the IoU and blade checks
-/// are against the organ's own neutral, and the absolute numbers are
-/// printed for the report.
+/// leaf against the 2D organ the mood draws:
 ///
 /// - Each flower's and leaf's front-view IoU against the 2D organ at least
-///   [`IOU`] of its own at neutral; a blade with no bone along it whose
-///   midrib the mood bends by more than [`BEND`], a compound leaf whose
-///   stalk or rachis (rigid to its base bone) the mood bends as much, and
-///   a flower open at rest
-///   that the mood draws as a bud (a petal is narrower for its length than
-///   the bud, so the closed petals come short of its width), are counted
-///   and printed instead.
+///   [`IOU`]; a flower open at rest that the mood draws as a bud (a petal
+///   is narrower for its length than the bud, so the closed petals come
+///   short of its width), and a blade with no bone along it (its fold bones
+///   merged to fit the bone budget) whose midrib the mood bends by more
+///   than [`BEND`], are counted and printed instead.
 /// - Per flower and side, where the 2D draws petals, the petal tips' spread
 ///   about the flower's own centre within [`SPREAD`] of the 2D's; where it
 ///   draws a bud, the closed petals' length along the bud within [`SPREAD`]
 ///   of the bud's (their width is printed); a late-flowering pair shows one
 ///   side open and one budded.
-/// - Each simple blade's change in width and length from neutral within
-///   [`BLADE`] of the layout's, but for a blade bent past its bones.
+/// - Each simple blade's front-view length and width within [`BLADE`] of
+///   the 2D's, but for a blade bent past its bones.
 /// - A flower built without petal hinges (a bud at rest, a bell, a rose)
-///   keeps its rest shape in every mood: counted, not compared.
+///   keeps its rest shape in every mood: counted, and compared at neutral
+///   only.
 /// - Leaflet openings, needle spreads and crozier coils within [`ANGLE`]
 ///   degrees of the 2D's.
 #[test]
@@ -1084,6 +992,16 @@ fn every_flower_and_leaf_holds_the_2d_organ_in_every_mood() {
         bud_ious.first().copied().unwrap_or(1.0),
         bud_ious.last().copied().unwrap_or(1.0)
     );
+    for (mood, ious) in MOODS.iter().zip(&tally.by_mood) {
+        let mut ious = ious.clone();
+        ious.sort_by(f64::total_cmp);
+        println!(
+            "{mood:?}: {} organs, IoU least {:.3}, median {:.3}",
+            ious.len(),
+            ious.first().copied().unwrap_or(1.0),
+            ious.get(ious.len() / 2).copied().unwrap_or(1.0)
+        );
+    }
     println!(
         "organs compared: {}; IoU against the 2D least {:.3}, median {:.3}; petal rings {}; buds {} (front-view width against the 2D's from {:+.3} to {:+.3}); blades {}; leaflet, needle and coil angles {}; late pairs (case and mood) {}; moods of flowers without hinges {}; shoots the floor rule clears {}; blades bent past their bones {}",
         sorted.len(),
@@ -1105,10 +1023,6 @@ fn every_flower_and_leaf_holds_the_2d_organ_in_every_mood() {
         RESIDUALS.len(),
         tally.residuals
     );
-    tally.rest_shortfalls.sort_by(|a, b| a.0.total_cmp(&b.0));
-    for (_, line) in &tally.rest_shortfalls {
-        println!("below {IOU} at neutral: {line}");
-    }
     for f in &tally.failures {
         println!("FAIL {f}");
     }
@@ -1116,6 +1030,38 @@ fn every_flower_and_leaf_holds_the_2d_organ_in_every_mood() {
     assert!(
         tally.failures.is_empty(),
         "{} organ checks failed",
+        tally.failures.len()
+    );
+}
+
+/// Every case at rest, the corpus rows at their own versions and the probe
+/// genomes at both versions: each flower's and leaf's front-view IoU
+/// against the 2D organ at least [`IOU`], and each simple blade's length
+/// and width within [`BLADE`] of the 2D's, as
+/// [`every_flower_and_leaf_holds_the_2d_organ_in_every_mood`] measures
+/// them.
+#[test]
+fn every_flower_and_leaf_matches_the_2d_organ_at_rest() {
+    let mut tally = Tally::default();
+    for (case, model) in cases().iter().zip(models()) {
+        let layout = case.layout();
+        measure(case, model, &layout, Mood::Neutral, &mut tally);
+    }
+    let mut sorted = tally.ious.clone();
+    sorted.sort_by(f64::total_cmp);
+    println!(
+        "organs compared at rest: {}; IoU least {:.3}, median {:.3}; blades {}",
+        sorted.len(),
+        sorted.first().copied().unwrap_or(1.0),
+        sorted.get(sorted.len() / 2).copied().unwrap_or(1.0),
+        tally.blades
+    );
+    for f in &tally.failures {
+        println!("FAIL {f}");
+    }
+    assert!(
+        tally.failures.is_empty(),
+        "{} organ checks failed at rest",
         tally.failures.len()
     );
 }

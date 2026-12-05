@@ -3,7 +3,7 @@
 //! from a lens or from an outline, balls and cones, and the cup that turns
 //! a sheet's edges toward the viewer.
 
-use avatar_sprouts::layout::Lens;
+use avatar_sprouts::layout::{Blade, Lens, Spline};
 use avatar_svg::wild::math;
 
 use crate::inflated::clip_floor;
@@ -537,6 +537,359 @@ pub(super) fn outline_sheet(ring: &[[f64; 2]], ratio: f64, density: Density) -> 
         cell *= 0.7;
     }
     fallback
+}
+
+/// Points taken along each cubic piece of a blade's outline while its
+/// stations are chosen: every station count tried ([`BLADE_STEPS`])
+/// divides it.
+pub const BLADE_SAMPLES: usize = 12;
+
+/// The station counts each piece of a blade's outline is tried with,
+/// fewest first.
+pub const BLADE_STEPS: [usize; 5] = [1, 2, 3, 4, 6];
+
+/// The farthest, in canvas units, the 2D outline may stray from a blade
+/// sheet's rim between two stations at the finest density; coarser
+/// densities allow [`Density::sheet_scale`] times as far.
+pub const BLADE_TOLERANCE: f64 = 0.15;
+
+/// The directions round a blade sheet's section, as (across, depth): an
+/// eighth of a turn apart, from the rim on the outline's right side up over
+/// the midrib to its left side and back under.
+const BLADE_SECTION: [[f64; 2]; LENS_SECTION] = [
+    [1.0, 0.0],
+    [SQRT_HALF, SQRT_HALF],
+    [0.0, 1.0],
+    [-SQRT_HALF, SQRT_HALF],
+    [-1.0, 0.0],
+    [-SQRT_HALF, -SQRT_HALF],
+    [0.0, -1.0],
+    [SQRT_HALF, -SQRT_HALF],
+];
+
+/// The square root of one half.
+const SQRT_HALF: f64 = std::f64::consts::FRAC_1_SQRT_2;
+
+/// Point `s` of [`BLADE_SAMPLES`] along piece `j` of the right side (from
+/// the base to the tip) of a blade outline traced into `poly`, `n` pieces
+/// to a side, or of its left side, which the outline traces back from the
+/// tip to the base.
+fn blade_side(poly: &[[f64; 2]], n: usize, j: usize, s: usize, right: bool) -> [f64; 2] {
+    let i = if right {
+        j * BLADE_SAMPLES + s
+    } else {
+        (2 * n - j) * BLADE_SAMPLES - s
+    };
+    poly[i % poly.len()]
+}
+
+/// The farthest one piece of an outline, its [`BLADE_SAMPLES`] points and
+/// the next piece's first given by `point`, strays from the polyline
+/// through every `stride`-th of them.
+fn piece_strays(point: &dyn Fn(usize) -> [f64; 2], stride: usize) -> f64 {
+    let mut most: f64 = 0.0;
+    for s in 0..=BLADE_SAMPLES {
+        let from = (s / stride).min(BLADE_SAMPLES / stride - 1) * stride;
+        let (a, b) = (point(from), point(from + stride));
+        let p = point(s);
+        let ab = [b[0] - a[0], b[1] - a[1]];
+        let l = ab[0] * ab[0] + ab[1] * ab[1];
+        let t = if l > 0.0 {
+            (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / l).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        most = most.max(len2(p, [a[0] + t * ab[0], a[1] + t * ab[1]]));
+    }
+    most
+}
+
+/// The fewest of [`BLADE_STEPS`] stations that keep each of `pieces`
+/// within `tolerance` of the polyline through them.
+fn piece_steps(pieces: &[&dyn Fn(usize) -> [f64; 2]], tolerance: f64) -> usize {
+    BLADE_STEPS
+        .iter()
+        .copied()
+        .find(|&steps| {
+            pieces
+                .iter()
+                .all(|point| piece_strays(*point, BLADE_SAMPLES / steps) <= tolerance)
+        })
+        .unwrap_or(BLADE_STEPS[BLADE_STEPS.len() - 1])
+}
+
+/// The signed area of the triangle `abc`, positive when it turns
+/// counterclockwise in x and y.
+fn turn(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    0.5 * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+}
+
+/// A thin closed sheet the shape of `blade`, built along its midrib rather
+/// than on a grid, so that from the front its rim is the 2D outline
+/// itself: `None` where the outline does not run as the 2D's blades do
+/// (the base, the right edge, the tip, the left edge back, one cubic piece
+/// per midrib segment on each side) or the sheet would fold over itself.
+///
+/// Each piece of the outline and its mirror piece on the other side are
+/// cut at the fewest of [`BLADE_STEPS`] stations that keep the outline
+/// within [`BLADE_TOLERANCE`] of the rim between them; the midrib is cut at
+/// the same shares of its matching segment. At each station a ring of
+/// [`LENS_SECTION`] points runs from the outline's point on the right side
+/// over the midrib's point to the outline's point on the left side and back
+/// under, each half an elliptic arc as deep at the midrib as `ratio` times
+/// the radius of a disc about as large as fits in the blade, times the
+/// station's half-width over the widest's (as an inflated sheet is), with
+/// the base and the tip closed by single points.
+pub(super) fn blade_sheet(blade: &Blade, ratio: f64, density: Density) -> Option<Solid> {
+    let n = blade.midrib.len().checked_sub(1)?;
+    if n < 2 || !blade.outline.closed || blade.outline.points.len() != 2 * n {
+        return None;
+    }
+    let poly: Vec<[f64; 2]> = blade
+        .outline
+        .polygon(BLADE_SAMPLES)
+        .into_iter()
+        .map(|p| [p.0, p.1])
+        .collect();
+    if poly.len() != 2 * n * BLADE_SAMPLES {
+        return None;
+    }
+    let mid: Vec<[f64; 2]> = blade.midrib.iter().map(|p| [p.0, p.1]).collect();
+    let tolerance = BLADE_TOLERANCE * density.sheet_scale();
+    // Each station: the midrib's point and the outline's on the right and
+    // the left.
+    let mut stations: Vec<[[f64; 2]; 3]> = Vec::new();
+    for j in 0..n {
+        let steps = piece_steps(
+            &[&|s| blade_side(&poly, n, j, s, true), &|s| {
+                blade_side(&poly, n, j, s, false)
+            }],
+            tolerance,
+        );
+        let stride = BLADE_SAMPLES / steps;
+        for q in 0..steps {
+            let s = q * stride;
+            let t = s as f64 / BLADE_SAMPLES as f64;
+            let (a, b) = (mid[j], mid[j + 1]);
+            stations.push([
+                [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])],
+                blade_side(&poly, n, j, s, true),
+                blade_side(&poly, n, j, s, false),
+            ]);
+        }
+    }
+    stations.push([mid[n]; 3]);
+    let last = stations.len() - 1;
+    let halves: Vec<[f64; 2]> = stations
+        .iter()
+        .map(|[m, r, l]| [len2(*m, *r), len2(*m, *l)])
+        .collect();
+    let widest = halves
+        .iter()
+        .map(|h| 0.5 * (h[0] + h[1]))
+        .fold(0.0, f64::max);
+    if widest <= 0.0
+        || halves[1..last]
+            .iter()
+            .any(|h| h[0].min(h[1]) <= 0.01 * widest)
+    {
+        return None;
+    }
+    // Each half's quads from the midrib to the rim must all turn the same
+    // way in the front view: the right half one way, the left the other.
+    let mut sense = [0.0_f64; 2];
+    for (side, s) in sense.iter_mut().enumerate() {
+        for w in stations.windows(2) {
+            let ([m0, ..], [m1, ..]) = (w[0], w[1]);
+            let (e0, e1) = (w[0][1 + side], w[1][1 + side]);
+            for [a, b, c] in [[m0, m1, e1], [m0, e1, e0]] {
+                if a == b || b == c || a == c {
+                    continue;
+                }
+                let area = turn(a, b, c);
+                if *s == 0.0 {
+                    *s = area.signum();
+                }
+                if area * *s <= 0.0 {
+                    return None;
+                }
+            }
+        }
+    }
+    if sense[0] * sense[1] >= 0.0 {
+        return None;
+    }
+    let mut ring: Vec<[f64; 2]> = stations.iter().map(|s| s[1]).collect();
+    ring.extend(stations[1..last].iter().rev().map(|s| s[2]));
+    let depth = ratio * inside_radius(&ring);
+    let mut positions = vec![[mid[0][0], mid[0][1], 0.0]];
+    for (k, [m, r, l]) in stations.iter().enumerate().take(last).skip(1) {
+        let thick = depth * 0.5 * (halves[k][0] + halves[k][1]) / widest;
+        for [across, up] in BLADE_SECTION {
+            let (edge, share) = if across >= 0.0 {
+                (r, across)
+            } else {
+                (l, -across)
+            };
+            positions.push([
+                m[0] + share * (edge[0] - m[0]),
+                m[1] + share * (edge[1] - m[1]),
+                thick * up,
+            ]);
+        }
+    }
+    let tip = positions.len();
+    positions.push([mid[n][0], mid[n][1], 0.0]);
+    let count = last - 1;
+    let ring = |i: usize, j: usize| (1 + i * LENS_SECTION + j % LENS_SECTION) as u32;
+    let mut triangles = Vec::new();
+    for j in 0..LENS_SECTION {
+        triangles.push([0, ring(0, j + 1), ring(0, j)]);
+        for i in 0..count - 1 {
+            triangles.push([ring(i, j), ring(i, j + 1), ring(i + 1, j + 1)]);
+            triangles.push([ring(i, j), ring(i + 1, j + 1), ring(i + 1, j)]);
+        }
+        triangles.push([ring(count - 1, j), ring(count - 1, j + 1), tip as u32]);
+    }
+    let mut mesh = Mesh {
+        normals: vec![[0.0, 0.0, 1.0]; positions.len()],
+        projection: positions.iter().map(|p| [p[0], p[1]]).collect(),
+        textured_front: vec![false; triangles.len()],
+        positions,
+        triangles,
+        pixel_finish: None,
+        knit: None,
+    };
+    if check::signed_volume(&mesh) < 0.0 {
+        for t in &mut mesh.triangles {
+            t.swap(1, 2);
+        }
+    }
+    face_normals_into_vertices(&mut mesh);
+    if !sound(&mesh) {
+        return None;
+    }
+    let rough = vec![false; mesh.positions.len()];
+    Some(Solid { mesh, rough })
+}
+
+/// Where the ring of a [`star_sheet`] between its centre and its rim lies,
+/// as a share of the way out.
+const STAR_RING: f64 = 0.6;
+
+/// A thin closed sheet filling the closed outline `outline`, built out from
+/// a centre rather than on a grid, so that from the front its rim is the
+/// outline itself: `None` where some ray from the outline's centroid would
+/// leave it and come back (the outline is not star-shaped about it).
+///
+/// Each cubic piece of the outline is cut at the fewest of [`BLADE_STEPS`]
+/// points that keep it within [`BLADE_TOLERANCE`] of the rim, as a blade's
+/// is. A ring of those points drawn toward the centroid ([`STAR_RING`])
+/// stand off the plane, front and back, as an ellipsoid's do, as deep at
+/// the centre as `ratio` times the radius of a disc about as large as fits
+/// in the outline, as an inflated sheet is.
+pub(super) fn star_sheet(outline: &Spline, ratio: f64, density: Density) -> Option<Solid> {
+    let m = outline.points.len();
+    if m < 3 || !outline.closed {
+        return None;
+    }
+    let poly: Vec<[f64; 2]> = outline
+        .polygon(BLADE_SAMPLES)
+        .into_iter()
+        .map(|p| [p.0, p.1])
+        .collect();
+    if poly.len() != m * BLADE_SAMPLES {
+        return None;
+    }
+    let tolerance = BLADE_TOLERANCE * density.sheet_scale();
+    let mut ring: Vec<[f64; 2]> = Vec::new();
+    for j in 0..m {
+        let point = |s: usize| poly[(j * BLADE_SAMPLES + s) % poly.len()];
+        let steps = piece_steps(&[&point], tolerance);
+        let stride = BLADE_SAMPLES / steps;
+        ring.extend((0..steps).map(|q| point(q * stride)));
+    }
+    let area = super::union::signed_area(&ring);
+    if area == 0.0 {
+        return None;
+    }
+    // The area centroid.
+    let mut c = [0.0, 0.0];
+    for (i, p) in ring.iter().enumerate() {
+        let q = ring[(i + 1) % ring.len()];
+        let k = p[0] * q[1] - q[0] * p[1];
+        c = [c[0] + (p[0] + q[0]) * k, c[1] + (p[1] + q[1]) * k];
+    }
+    let c = [c[0] / (6.0 * area), c[1] / (6.0 * area)];
+    let n = ring.len();
+    let biggest = (0..n)
+        .map(|i| turn(c, ring[i], ring[(i + 1) % n]).abs())
+        .fold(0.0, f64::max);
+    if (0..n).any(|i| turn(c, ring[i], ring[(i + 1) % n]) * area <= 1e-3 * biggest) {
+        return None;
+    }
+    let depth = ratio * inside_radius(&ring);
+    let shares: &[f64] = &[STAR_RING];
+    // Front centre, back centre, then for each ring its front and back
+    // copies, then the rim.
+    let mut positions = vec![[c[0], c[1], depth], [c[0], c[1], -depth]];
+    for &u in shares {
+        let up = depth * (1.0 - u * u).sqrt();
+        for z in [up, -up] {
+            positions.extend(
+                ring.iter()
+                    .map(|p| [c[0] + u * (p[0] - c[0]), c[1] + u * (p[1] - c[1]), z]),
+            );
+        }
+    }
+    let rim = positions.len();
+    positions.extend(ring.iter().map(|p| [p[0], p[1], 0.0]));
+    let at = |level: usize, back: bool, i: usize| -> u32 {
+        let i = i % n;
+        if level == shares.len() {
+            (rim + i) as u32
+        } else {
+            (2 + (2 * level + usize::from(back)) * n + i) as u32
+        }
+    };
+    let mut triangles = Vec::new();
+    for back in [false, true] {
+        let centre = u32::from(back);
+        for i in 0..n {
+            triangles.push([centre, at(0, back, i), at(0, back, i + 1)]);
+            for level in 0..shares.len() {
+                let (a, b) = (at(level, back, i), at(level, back, i + 1));
+                let (d, e) = (at(level + 1, back, i), at(level + 1, back, i + 1));
+                triangles.push([a, d, e]);
+                triangles.push([a, e, b]);
+            }
+        }
+    }
+    // The back's triangles wind the other way round.
+    let half = triangles.len() / 2;
+    for t in &mut triangles[half..] {
+        t.swap(1, 2);
+    }
+    let mut mesh = Mesh {
+        normals: vec![[0.0, 0.0, 1.0]; positions.len()],
+        projection: positions.iter().map(|p| [p[0], p[1]]).collect(),
+        textured_front: vec![false; triangles.len()],
+        positions,
+        triangles,
+        pixel_finish: None,
+        knit: None,
+    };
+    if check::signed_volume(&mesh) < 0.0 {
+        for t in &mut mesh.triangles {
+            t.swap(1, 2);
+        }
+    }
+    face_normals_into_vertices(&mut mesh);
+    if !sound(&mesh) {
+        return None;
+    }
+    let rough = vec![false; mesh.positions.len()];
+    Some(Solid { mesh, rough })
 }
 
 /// A sphere of `radius` round `centre` in the plane z = 0, `ratio` times
