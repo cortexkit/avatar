@@ -1003,9 +1003,11 @@ fn late_pair() -> Option<(u64, [u8; GENOME_LEN])> {
 
 /// Over the corpus in every mood, held with the idle off, each flower and
 /// leaf against the 2D organ the mood draws, as far as the motion controls
-/// it: the rest shape it starts from is slice-4 geometry, so the IoU and
-/// blade checks are against the organ's own neutral, and the absolute
-/// numbers are printed for the report.
+/// it: the motion starts from the organ's rest mesh as the builder makes
+/// it, whose outline already differs from the 2D's at rest (the inflated
+/// sheet's rim lies inside the 2D outline), so the IoU and blade checks
+/// are against the organ's own neutral, and the absolute numbers are
+/// printed for the report.
 ///
 /// - Each flower's and leaf's front-view IoU against the 2D organ at least
 ///   [`IOU`] of its own at neutral; a blade with no bone along it whose

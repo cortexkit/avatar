@@ -7,8 +7,9 @@
 //! face: each reaction from the three-quarter view, then hello and done
 //! from the side; each status loop, its frames a sixth of its period
 //! apart once it has faded in; the change from neutral into the happy and
-//! the sad moods at 0.2 s; a settle awake and a settle asleep starting at
-//! 0.5 s over the working loop; and talking. Reactions, loops and mood
+//! the sad moods at 0.2 s; the creature settling down at 0.5 s from the
+//! working status loop (`Actor::settle`), once to rest awake and once to
+//! fall asleep; and talking. Reactions, loops and mood
 //! changes are posed with the idle layer off; the settles, whose idle
 //! fades out, and talking with it on.
 

@@ -24,8 +24,9 @@ use crate::support::{cases, corpus_cases, models};
 const SHUT: f64 = 0.5;
 
 /// How far below the floor, in model units, a vertex posed by the test's
-/// own skinning may lie: the rule clears each pose to within its give, and
-/// posing the same transforms again may round twice as far.
+/// own skinning may lie: the floor rule leaves no vertex more than
+/// `FLOOR_GIVE` (0.001) below the floor as it poses it, and posing the same
+/// transforms again may round up to twice as far.
 const FLOOR_ROUNDING: f64 = 0.002;
 
 /// How many probe genomes, from seed 0, the fixtures are looked for in.
