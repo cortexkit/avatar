@@ -4,7 +4,8 @@
 //! The pinned cases are the Sprouts corpus rows (`vectors/sprouts/corpus.tsv`),
 //! each once at its own version, then probe genomes 0 to 63
 //! (`avatar_svg::wild::probe_genome`), each at version 1 and at version 2
-//! with bit 0 of byte 16,002 set, so in the curated-palette colours.
+//! with bit 0 of byte 16,002 set, so in the colour scheme that bit picks
+//! (the TOG colours, `avatar_svg::wild::Scheme`).
 //! Version 2 with the bit clear builds version 1's model but for its
 //! Waiting face texture, whose pixels the digests leave out, so it adds no
 //! pin. Every case is built without textures.
