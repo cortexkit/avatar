@@ -16,8 +16,8 @@
 //! - `knitted-corpus`: the corpus genomes at the solo view;
 //! - `knitted-2d`: the first eight corpus genomes, one row each: the 2D
 //!   toy, then the 3D from the front and the solo view;
-//! - `knitted-moods`: the first probe toy in the seven moods (the faces
-//!   change; the posture keeps its rest);
+//! - `knitted-moods`: the first probe toy in the seven moods, each held in
+//!   its posture;
 //! - `knitted-faces`: the first probe toys with stalk eyes, with eye bumps
 //!   and with a muzzle, one row each: from the front, the solo view, the
 //!   solo view talking with the mouth fully open, and blinking;
@@ -27,7 +27,10 @@
 //!   and the solo view, so the stitches can be judged against the face;
 //! - `knitted-probe-3`: probe 3 at [`LARGE`] px: its 2D drawing, then the
 //!   3D from the front and the solo view, so its felt belly, which lies on
-//!   a strongly curved body, can be checked for the body showing through.
+//!   a strongly curved body, can be checked for the body showing through;
+//! - `knitted-strips-probe-<seed>`: probes [`STRIP_SEEDS`] at version 1 in
+//!   motion (see `strips.rs`): an arm, an ear and no hand at all serving
+//!   as the camera-side hand.
 
 use std::fs;
 use std::path::Path;
@@ -44,6 +47,7 @@ use avatar_svg::wild::probe_genome;
 
 use crate::robots::BACKGROUND;
 use crate::sheet::Sheet;
+use crate::strips;
 
 /// The genome's length in bytes.
 const GENOME_LEN: usize = 16_384;
@@ -72,6 +76,10 @@ const DRAWING: (&str, f64, f64) = ("2d", 0.0, 0.0);
 
 /// The byte whose bit 0 picks the colours version 2 draws in.
 const SCHEME_BYTE: usize = 16_002;
+
+/// The probe genomes the motion strips show, at version 1, by the hand on
+/// the camera side: an arm, an ear, and none (the body gesture).
+const STRIP_SEEDS: [(&str, u64); 3] = [("arm", 2), ("ear", 26), ("none", 1)];
 
 /// What a cell shows of the face.
 #[derive(Clone, Copy, PartialEq)]
@@ -403,6 +411,38 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
         let toy = Toy::probe(&renderer, 3, Mood::Neutral);
         let cells: Vec<Cell> = [DRAWING, FRONT, SOLO].map(|v| (&toy, v, rest)).to_vec();
         out.push(("knitted-probe-3".into(), sheet(&renderer, &cells, 3, LARGE)));
+    }
+    if wanted("knitted-strips") {
+        for (hand, seed) in STRIP_SEEDS {
+            let genome = probe_genome(seed);
+            let options = BuildOptions::default().with_texture_px(TEXTURE_PX);
+            let model = knitted_toys::build_with(&genome, Version::V1, options)
+                .unwrap_or_else(|e| panic!("build probe/{seed}: {e}"));
+            let mut gpu = renderer.upload(&model);
+            let faces = knitted_toys::talking_faces(
+                &genome,
+                Version::V1,
+                Mood::Neutral,
+                TEXTURE_PX,
+                KNIT_DETAIL as u32,
+            );
+            let base = model.textures.len();
+            let keep: Vec<usize> = (0..base)
+                .filter(|i| model.textures[*i].pixels.is_some())
+                .collect();
+            let fresh = faces.into_iter().map(|(i, p)| (base + i, p)).collect();
+            renderer.restock(&mut gpu, TEXTURE_PX, &keep, fresh);
+            let subject = strips::Subject {
+                label: format!("probe/{seed}/V1 ({hand} hand)"),
+                model: &model,
+                gpu: &gpu,
+                knit_detail_px: KNIT_DETAIL,
+            };
+            out.push((
+                format!("knitted-strips-probe-{seed}"),
+                strips::strips(&renderer, &subject),
+            ));
+        }
     }
     for (name, (sheet, tsv)) in &out {
         let png = dir.join(format!("{name}.png"));

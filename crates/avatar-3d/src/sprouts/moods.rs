@@ -519,7 +519,8 @@ impl Roll {
 /// no narrower.
 fn narrowing(from: &Lens, to: &Lens, k: f64) -> Option<Roll> {
     let share = to.half_width / (k * from.half_width);
-    if from.half_width <= 0.0 || !(share < 1.0) {
+    // A share that is NaN (a lens with no length) rolls nothing either.
+    if from.half_width <= 0.0 || share.is_nan() || share >= 1.0 {
         return None;
     }
     Some(Roll {

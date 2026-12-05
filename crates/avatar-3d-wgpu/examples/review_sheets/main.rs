@@ -26,11 +26,14 @@
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
 //!     --sprouts DIR [--only sprouts-random-a,sprouts-random-b,sprouts-corpus,
 //!                           sprouts-moods,sprouts-coat,sprouts-rosette,
-//!                           sprouts-taproot,sprouts-pod]
+//!                           sprouts-taproot,sprouts-pod,sprouts-rosette-moods,
+//!                           sprouts-blooms,sprouts-strips,sprouts-close-probe-3,
+//!                           sprouts-close-probe-44,sprouts-close-worst]
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
 //!     --knitted-toys DIR [--only knitted-random-a,knitted-random-b,knitted-corpus,
 //!                                knitted-2d,knitted-moods,knitted-faces,
-//!                                knitted-stacked,knitted-close,knitted-probe-3]
+//!                                knitted-stacked,knitted-close,knitted-probe-3,
+//!                                knitted-strips]
 //! ```
 //!
 //! With `--numbers` it draws no sheet and prints the first numbers of the
@@ -84,6 +87,7 @@ mod pixel_critters;
 mod robots;
 mod sheet;
 mod sprouts;
+mod strips;
 mod wild;
 mod wild_plus;
 

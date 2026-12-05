@@ -13,7 +13,7 @@
 //!   to 15, one row each, at the solo view, the side and the back;
 //! - `sprouts-corpus`: the corpus genomes at the solo view;
 //! - `sprouts-moods`: the first probe creature with a coat, in the seven
-//!   moods (the faces change; the posture keeps its rest);
+//!   moods, each held in its posture;
 //! - `sprouts-coat`: that creature's coat ring from the front, the solo
 //!   view, the side and the back;
 //! - `sprouts-rosette`, `sprouts-taproot` and `sprouts-pod`: the first
@@ -24,7 +24,16 @@
 //!   the seven moods, one row each: its 2D drawing in that mood, then the
 //!   3D from the front and the solo view, so the lobes the 2D lengthens,
 //!   narrows and droops by mood can be set against the 3D's, which keep
-//!   their rest shape.
+//!   their rest shape;
+//! - `sprouts-blooms`: probe [`LATE_PAIR`] at version 1, whose flower pair
+//!   blooms on one side while the other is still a bud in some moods, in
+//!   the seven moods: its 2D drawings in one row, then the 3D from the
+//!   front, each held in its posture, so the blooms opening and closing,
+//!   the blades folding and the body's shift and tilt can be set against
+//!   the 2D's;
+//! - `sprouts-strips-probe-<seed>`: probes [`STRIP_SEEDS`] at version 1 in
+//!   motion (see `strips.rs`): a welded arm, a leaf and no hand at all
+//!   serving as the camera-side hand.
 //!
 //! The close-ups are drawn at [`LARGE`] px, the creatures at version 1:
 //!
@@ -57,6 +66,7 @@ use avatar_svg::wild::probe_genome;
 
 use crate::robots::BACKGROUND;
 use crate::sheet::Sheet;
+use crate::strips;
 
 /// The constructed worst-case genome and the poses its budget test checks
 /// it in, shared with the 3D Sprouts tests.
@@ -82,6 +92,13 @@ const DRAWING: (&str, f64, f64) = ("2d", 0.0, 0.0);
 
 /// The byte whose bit 0 picks the colours version 2 draws in.
 const SCHEME_BYTE: usize = 16_002;
+
+/// The probe genome whose flower pair blooms late on one side.
+const LATE_PAIR: u64 = 35;
+
+/// The probe genomes the motion strips show, at version 1, by the hand on
+/// the camera side: a welded arm, a leaf, and none (the body gesture).
+const STRIP_SEEDS: [(&str, u64); 3] = [("arm", 0), ("leaf", 39), ("none", 2)];
 
 /// A Sprout built with one mood's textures and uploaded.
 struct Creature {
@@ -410,6 +427,43 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
             "sprouts-rosette-moods".into(),
             sheet(&renderer, &cells, 3, SMALL),
         ));
+    }
+    if wanted("sprouts-blooms") {
+        let creatures: Vec<Creature> = MOODS
+            .iter()
+            .map(|&m| Creature::probe_at(&renderer, LATE_PAIR, Version::V1, m))
+            .collect();
+        let cells: Vec<_> = [DRAWING, FRONT]
+            .into_iter()
+            .flat_map(|v| creatures.iter().map(move |c| (c, v)))
+            .collect();
+        out.push(("sprouts-blooms".into(), sheet(&renderer, &cells, 7, SMALL)));
+    }
+    if wanted("sprouts-strips") {
+        for (hand, seed) in STRIP_SEEDS {
+            let genome = probe_genome(seed);
+            let model = sprouts::build_with(&genome, Version::V1, BuildOptions::default())
+                .unwrap_or_else(|e| panic!("build probe/{seed}: {e}"));
+            let mut gpu = renderer.upload(&model);
+            let px = BuildOptions::default().texture_px;
+            let faces = sprouts::talking_faces(&genome, Version::V1, Mood::Neutral, px);
+            let base = model.textures.len();
+            let keep: Vec<usize> = (0..base)
+                .filter(|i| model.textures[*i].pixels.is_some())
+                .collect();
+            let fresh = faces.into_iter().map(|(i, p)| (base + i, p)).collect();
+            renderer.restock(&mut gpu, px, &keep, fresh);
+            let subject = strips::Subject {
+                label: format!("probe/{seed}/V1 ({hand} hand)"),
+                model: &model,
+                gpu: &gpu,
+                knit_detail_px: 0.0,
+            };
+            out.push((
+                format!("sprouts-strips-probe-{seed}"),
+                strips::strips(&renderer, &subject),
+            ));
+        }
     }
     for (name, seed, views) in [
         ("sprouts-close-probe-3", 3, [FRONT, SIDE]),

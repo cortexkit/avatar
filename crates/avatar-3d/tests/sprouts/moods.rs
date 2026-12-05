@@ -511,9 +511,7 @@ impl Tally {
             .next()
             .unwrap_or("")
             .trim_end_matches("-flip");
-        let residual = RESIDUALS
-            .iter()
-            .any(|r| *r == (id, *mood, *shoot, *organ, kind));
+        let residual = RESIDUALS.contains(&(id, *mood, *shoot, *organ, kind));
         if residual {
             self.residuals += 1;
         } else {
