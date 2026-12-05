@@ -1,23 +1,31 @@
-//! Films of the stage drawing Wild creatures, rendered offscreen and encoded
+//! Films of the stage drawing its creatures, rendered offscreen and encoded
 //! to H.264 MP4 with the `ffmpeg` found on `PATH`. It opens no window.
 //!
 //! ```text
-//! cargo run --release -p cortexkit-avatar-3d-stage --example films -- DIR [--probe N]
+//! cargo run --release -p cortexkit-avatar-3d-stage --example films -- DIR [--only NAMES]
 //! ```
 //!
 //! It writes into `DIR`:
 //!
 //! - `mixed-plaza.mp4`, 1600 × 1000 at scale 1, [`LENGTH`] seconds: the
-//!   mixed cast of 42, Wild creatures (`creature.wild` version 3) of probe
-//!   genomes 0 to 20 and small robots of probe genomes 100 to 120,
-//!   alternating, in the plaza; all neutral, creature `i` playing a
-//!   reaction at 0.5 + 0.12 `i` + 4 `k` seconds, the `k`-th after its own
-//!   place in [`REACTIONS`], as the `numbers` example's plazas do.
-//! - `wild-reacting.mp4`, 576 px square at scale 2 (the stage's 288-point
-//!   view of one creature alone), [`LENGTH`] seconds: the Wild creature of
-//!   probe genome [`SOLO_PROBE`] (or `--probe N`) at version 3, neutral,
-//!   playing each reaction of [`REACTIONS`] in turn, the first after
-//!   [`SOLO_FIRST`] seconds and each next [`SOLO_GAP`] seconds later.
+//!   mixed cast of 42 of all four types (11 Wild++ creatures, 11 Pixel
+//!   critters, 10 Wild creatures and 10 small robots; see `shared/cast.rs`)
+//!   in the plaza; all neutral, creature `i` playing a reaction at 0.5 +
+//!   0.12 `i` + 4 `k` seconds, the `k`-th after its own place in
+//!   [`REACTIONS`], as the `numbers` example's plazas do.
+//! - one film of one creature of each type alone, 576 px square at scale 2
+//!   (the stage's 288-point view of one creature alone), [`LENGTH`]
+//!   seconds, neutral, playing each reaction of [`REACTIONS`] in turn, the
+//!   first after [`SOLO_FIRST`] seconds and each next [`SOLO_GAP`] seconds
+//!   later: `wild-plus-reacting.mp4`, the Wild++ creature of probe genome
+//!   [`SOLO_WILD_PLUS`] at version 1; `pixel-critters-reacting.mp4`, the
+//!   Pixel critter of probe genome [`SOLO_PIXEL_CRITTER`] at version 1;
+//!   `wild-reacting.mp4`, the Wild creature of probe genome [`SOLO_WILD`] at
+//!   version 3; and `robot-reacting.mp4`, the small robot of probe genome
+//!   [`SOLO_ROBOT`]. Options pick other probe genomes.
+//!
+//! `--only` films only the named films, given as a comma-separated list of
+//! their names without `.mp4`.
 //!
 //! Beside each video, a TSV of the same name lists when each reaction was
 //! sent, in seconds from the film's start.
@@ -43,20 +51,27 @@ use avatar_3d_stage::{
 use avatar_small_robots::Rgb;
 use avatar_svg::wild::probe_genome;
 
-/// The mixed cast of Wild creatures and small robots.
+/// The mixed cast of all four creature types.
 #[path = "shared/cast.rs"]
 mod cast;
 
 /// How to run it.
-const USAGE: &str = "usage: films DIR [--probe N]";
+const USAGE: &str =
+    "usage: films DIR [--only NAMES] [--probe N] [--wild-plus N] [--pixel-critter N] [--robot N]";
 /// What `--help` prints after the usage: every argument and option, one per
 /// line.
 const OPTIONS: &str = "\
 arguments:
-  DIR         where to write the two films and their reaction timings
+  DIR                where to write the films and their reaction timings
 options:
-  --probe N   the probe genome of the Wild creature filmed alone (default 1)
-  -h, --help  print this help and exit";
+  --only NAMES       film only these, a comma-separated list of mixed-plaza,
+                     wild-plus-reacting, pixel-critters-reacting,
+                     wild-reacting and robot-reacting (default all)
+  --probe N          the probe genome of the Wild creature filmed alone (default 1)
+  --wild-plus N      the probe genome of the Wild++ creature filmed alone (default 0)
+  --pixel-critter N  the probe genome of the Pixel critter filmed alone (default 1)
+  --robot N          the probe genome of the small robot filmed alone (default 100)
+  -h, --help         print this help and exit";
 
 /// Frames a second, of the video and of stage time.
 const FPS: u32 = 30;
@@ -67,9 +82,16 @@ const PLAZA_SIZE: (u32, u32) = (1600, 1000);
 /// The single creature's frame: points square, and device pixels per point.
 const SOLO_POINTS: u32 = 288;
 const SOLO_SCALE: f64 = 2.0;
-/// The Wild creature filmed alone unless `--probe` says otherwise: probe
-/// genome 1, whose welded side arms give it hands to react with.
-const SOLO_PROBE: u64 = 1;
+/// The creatures filmed alone unless an option says otherwise, each a probe
+/// genome's seed. The Wild creature of probe genome 1 has welded side arms
+/// to react with; the Wild++ creature of probe genome 0 a side limb and the
+/// Pixel critter of probe genome 1 an arm, on the side facing the camera,
+/// the first hand each type's priority picks. The small robot of probe
+/// genome 100 is the mixed cast's first robot.
+const SOLO_WILD: u64 = 1;
+const SOLO_WILD_PLUS: u64 = 0;
+const SOLO_PIXEL_CRITTER: u64 = 1;
+const SOLO_ROBOT: u64 = 100;
 /// Seconds of the single creature's film before its first reaction, and
 /// between the starts of its reactions.
 const SOLO_FIRST: f64 = 1.0;
@@ -129,20 +151,15 @@ fn mixed_plaza() -> Film {
     }
 }
 
-/// The film of the Wild creature of probe genome `probe` alone.
-fn wild_reacting(probe: u64) -> Film {
-    let key = format!("w{probe}");
-    let spec = CreatureSpec::wild(
-        key.clone(),
-        probe_genome(probe).to_vec(),
-        cast::WILD_VERSION,
-    );
+/// The film, named `name`, of the creature of `spec` alone.
+fn reacting(name: &'static str, spec: CreatureSpec) -> Film {
+    let key = spec.key.clone();
     let reactions = (0..REACTIONS.len())
         .map(|k| (SOLO_FIRST + SOLO_GAP * k as f64, k))
         .collect();
     let px = (f64::from(SOLO_POINTS) * SOLO_SCALE).round() as u32;
     Film {
-        name: "wild-reacting",
+        name,
         specs: vec![spec],
         view: StageView::Stage { key },
         width: px,
@@ -150,6 +167,39 @@ fn wild_reacting(probe: u64) -> Film {
         scale: SOLO_SCALE,
         reactions: vec![reactions],
     }
+}
+
+/// Every film, in the order they are filmed, with the creatures `args`
+/// names filmed alone.
+fn films(args: &Args) -> Vec<Film> {
+    let probe = |seed: u64| probe_genome(seed).to_vec();
+    vec![
+        mixed_plaza(),
+        reacting(
+            "wild-plus-reacting",
+            CreatureSpec::wild_plus(format!("p{}", args.wild_plus), probe(args.wild_plus), 1),
+        ),
+        reacting(
+            "pixel-critters-reacting",
+            CreatureSpec::pixel_critter(
+                format!("c{}", args.pixel_critter),
+                probe(args.pixel_critter),
+                1,
+            ),
+        ),
+        reacting(
+            "wild-reacting",
+            CreatureSpec::wild(
+                format!("w{}", args.wild),
+                probe(args.wild),
+                cast::WILD_VERSION,
+            ),
+        ),
+        reacting(
+            "robot-reacting",
+            CreatureSpec::small_robot(format!("r{}", args.robot), probe(args.robot)),
+        ),
+    ]
 }
 
 /// An ffmpeg encoding raw RGBA frames of `width` × `height` from its
@@ -281,25 +331,70 @@ fn record(film: &Film, out: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The output folder and the probe genome to film alone.
-fn parse(mut args: impl Iterator<Item = String>) -> Result<(PathBuf, u64), String> {
+/// What the command line asks for.
+struct Args {
+    /// Where to write the films.
+    out: PathBuf,
+    /// The names of the films to film; `None` for every film.
+    only: Option<Vec<String>>,
+    /// The probe genomes of the creatures filmed alone.
+    wild: u64,
+    wild_plus: u64,
+    pixel_critter: u64,
+    robot: u64,
+}
+
+/// The command line's output folder, films and probe genomes.
+fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     let out = args.next().ok_or("no output folder")?;
     // An option where the folder belongs is refused, not made a folder.
     if out.starts_with('-') {
         return Err(format!("unknown argument {out}"));
     }
-    let out = PathBuf::from(out);
-    let mut probe = SOLO_PROBE;
+    let mut parsed = Args {
+        out: PathBuf::from(out),
+        only: None,
+        wild: SOLO_WILD,
+        wild_plus: SOLO_WILD_PLUS,
+        pixel_critter: SOLO_PIXEL_CRITTER,
+        robot: SOLO_ROBOT,
+    };
     while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--probe" => {
-                let n = args.next().ok_or("--probe needs a seed")?;
-                probe = n.parse().map_err(|_| format!("--probe {n}: not a seed"))?;
+        let seed = match arg.as_str() {
+            "--only" => {
+                let names = args.next().ok_or("--only needs film names")?;
+                parsed.only = Some(names.split(',').map(str::to_owned).collect());
+                continue;
             }
+            "--probe" => &mut parsed.wild,
+            "--wild-plus" => &mut parsed.wild_plus,
+            "--pixel-critter" => &mut parsed.pixel_critter,
+            "--robot" => &mut parsed.robot,
             other => return Err(format!("unknown argument {other}")),
-        }
+        };
+        let n = args.next().ok_or(format!("{arg} needs a seed"))?;
+        *seed = n.parse().map_err(|_| format!("{arg} {n}: not a seed"))?;
     }
-    Ok((out, probe))
+    Ok(parsed)
+}
+
+/// The films `args` asks for, in order; an error naming any film asked for
+/// that does not exist.
+fn chosen(args: &Args) -> Result<Vec<Film>, String> {
+    let all = films(args);
+    let Some(only) = &args.only else {
+        return Ok(all);
+    };
+    if let Some(unknown) = only
+        .iter()
+        .find(|n| all.iter().all(|f| f.name != n.as_str()))
+    {
+        return Err(format!("--only {unknown}: no such film"));
+    }
+    Ok(all
+        .into_iter()
+        .filter(|f| only.iter().any(|n| n == f.name))
+        .collect())
 }
 
 fn main() -> ExitCode {
@@ -311,17 +406,19 @@ fn main() -> ExitCode {
         println!("{USAGE}\n\n{OPTIONS}");
         return ExitCode::SUCCESS;
     }
-    let (out, probe) = match parse(std::env::args().skip(1)) {
-        Ok(args) => args,
+    let (args, films) = match parse(std::env::args().skip(1))
+        .and_then(|args| chosen(&args).map(|films| (args, films)))
+    {
+        Ok(chosen) => chosen,
         Err(e) => {
             eprintln!("films: {e}\n{USAGE}");
             return ExitCode::from(2);
         }
     };
-    let result = fs::create_dir_all(&out)
+    let out = &args.out;
+    let result = fs::create_dir_all(out)
         .map_err(|e| format!("{}: {e}", out.display()))
-        .and_then(|()| record(&mixed_plaza(), &out))
-        .and_then(|()| record(&wild_reacting(probe), &out));
+        .and_then(|()| films.iter().try_for_each(|film| record(film, out)));
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
