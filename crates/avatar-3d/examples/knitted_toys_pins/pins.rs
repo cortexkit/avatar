@@ -52,6 +52,20 @@ without textures:\n# the SHA-256 of each model's mesh bytes, of its skeleton, an
 sources, and of its materials with their yarns, then its triangle count and its number of parts. \
 Written only by `cargo run -p cortexkit-avatar-3d --example knitted_toys_pins -- --write`.";
 
+/// The poses pins file, relative to the repository's `vectors/`.
+pub const POSE_PINS: &str = "knitted-toys-3d/poses.tsv";
+
+/// The poses pins file's comment lines.
+pub const POSE_HEADER: &str = "# Poses of the Knitted toys corpus rows at version 1, each \
+built without textures, in every mood and motion script\n# (crates/avatar-3d/examples/shared/scripts.rs) \
+at its pinned times. Written only by \
+`cargo run -p cortexkit-avatar-3d --example knitted_toys_pins -- --write`.";
+
+/// Whether a pinned case's poses are pinned too: a corpus row at version 1.
+pub fn posed(label: &str) -> bool {
+    label.starts_with("corpus/") && label.ends_with("/V1")
+}
+
 /// How many probe genomes, from seed 0, are pinned beside the corpus.
 pub const PROBES: u64 = 64;
 

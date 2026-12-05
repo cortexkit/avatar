@@ -26,6 +26,7 @@ mod faces;
 mod hands;
 mod joins;
 mod moods;
+mod motion;
 mod pins;
 mod same_individual;
 mod silhouette;

@@ -110,6 +110,7 @@ mod textures;
 
 pub use depth::{Depth, FIRST_BYTE as FIRST_DEPTH_BYTE, LAST_BYTE as LAST_DEPTH_BYTE};
 pub use materials::{fill, yarn, BUTTON_GLOSS};
+pub use moods::{FOLLOW_LAG, FOLLOW_SHARE, HOP, ONE_PIECE_NOD, POSE3D};
 pub use parts::{FELT_IN, FELT_OUT, FIN};
 pub use pieces::{FLATTENING, FLAT_MARGIN};
 pub use rig::{HandKind, HANDS, MAX_BONES, PLANT_FLOOR, TRIANGLE_CAP};

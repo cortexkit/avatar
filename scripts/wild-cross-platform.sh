@@ -102,9 +102,12 @@
 #       version 1 and at version 2 with bit 0 of byte 16,002 set, all built
 #       without textures, then for each of those models the digests of its
 #       mesh, of its skeleton, anchors and part sources and of its
-#       materials, its triangle count and its number of parts; the output
-#       must be identical on every platform and equal to the committed
-#       vectors/sprouts-3d/meshes.tsv and models.tsv, in that order.
+#       materials, its triangle count and its number of parts, then the
+#       digests of the corpus rows' poses at version 1 in every mood and
+#       motion script at its pinned times; the output must be identical on
+#       every platform and equal to the committed
+#       vectors/sprouts-3d/meshes.tsv, models.tsv and poses.tsv, in that
+#       order.
 #   scripts/wild-cross-platform.sh knitted-toys-3d
 #       Run the 3D Knitted toys pins example (crates/avatar-3d,
 #       knitted_toys_pins) on the same three platforms. Each prints the
@@ -115,8 +118,10 @@
 #       without textures, then for each of those models the digests of its
 #       mesh, of its skeleton, anchors and part sources and of its
 #       materials with their yarns, its triangle count and its number of
-#       parts; the output must be identical on every platform and equal to
-#       the committed vectors/knitted-toys-3d/meshes.tsv and models.tsv, in
+#       parts, then the digests of the corpus rows' poses at version 1 in
+#       every mood and motion script at its pinned times; the output must be
+#       identical on every platform and equal to the committed
+#       vectors/knitted-toys-3d/meshes.tsv, models.tsv and poses.tsv, in
 #       that order.
 set -euo pipefail
 usage() {
@@ -179,11 +184,9 @@ if [[ $mode == robots-3d || $mode == wild-3d || $mode == wild-plus-3d ||
     # cameras, then rest poses, and each robot's triangle count and texture
     # bytes; for wild_pins, the grid cell size, the mesh digests, the model
     # digests and the pose digests, and each body's and its tubes' triangle
-    # counts; for wild_plus_pins and pixel_critters_pins, the mesh digests,
-    # the model digests and the pose digests, and each model's triangle and
-    # part counts; for sprouts_pins and knitted_toys_pins, the mesh
-    # digests and the model digests, and each model's triangle and part
-    # counts.
+    # counts; for wild_plus_pins, pixel_critters_pins, sprouts_pins and
+    # knitted_toys_pins, the mesh digests, the model digests and the pose
+    # digests, and each model's triangle and part counts.
     if [[ $mode == robots-3d ]]; then
         example=robot_pins
         pins=(vectors/robots-3d/digests.tsv vectors/robots-3d/poses.tsv vectors/robots-3d/cameras.tsv
@@ -205,11 +208,13 @@ if [[ $mode == robots-3d || $mode == wild-3d || $mode == wild-plus-3d ||
         what="3D Pixel critters"
     elif [[ $mode == sprouts-3d ]]; then
         example=sprouts_pins
-        pins=(vectors/sprouts-3d/meshes.tsv vectors/sprouts-3d/models.tsv)
+        pins=(vectors/sprouts-3d/meshes.tsv vectors/sprouts-3d/models.tsv
+            vectors/sprouts-3d/poses.tsv)
         what="3D Sprouts"
     else
         example=knitted_toys_pins
-        pins=(vectors/knitted-toys-3d/meshes.tsv vectors/knitted-toys-3d/models.tsv)
+        pins=(vectors/knitted-toys-3d/meshes.tsv vectors/knitted-toys-3d/models.tsv
+            vectors/knitted-toys-3d/poses.tsv)
         what="3D Knitted toys"
     fi
     host="macos-$(uname -m)"

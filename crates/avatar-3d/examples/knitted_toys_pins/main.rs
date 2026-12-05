@@ -1,5 +1,5 @@
-//! Prints the labelled SHA-256 digests of the Knitted toys' 3D rest meshes
-//! and models.
+//! Prints the labelled SHA-256 digests of the Knitted toys' 3D rest meshes and
+//! models, and of their poses in the motion scripts.
 //!
 //! ```text
 //! cargo run -p cortexkit-avatar-3d --example knitted_toys_pins [-- --write | --check]
@@ -8,12 +8,17 @@
 //! Standard output is the pins files' content without their comments: the
 //! meshes file, one line per part of each pinned model, then the models
 //! file, one line per pinned model (see `pins.rs` for the cases and what
-//! each line holds). Each model's triangle and part counts go to standard
-//! error. `--write` writes the pins to `vectors/knitted-toys-3d/meshes.tsv`
-//! and `models.tsv`, the only way those files are written. `--check` exits
-//! non-zero unless the output equals the committed pins.
+//! each line holds), then the poses file, one line per corpus row at
+//! version 1, mood, motion script and pinned time (see
+//! `../shared/scripts.rs`). Each model's triangle and part counts go to
+//! standard error. `--write` writes the pins to
+//! `vectors/knitted-toys-3d/meshes.tsv`, `models.tsv` and `poses.tsv`, the only
+//! way those files are written. `--check` exits non-zero unless the output
+//! equals the committed pins.
 
 mod pins;
+#[path = "../shared/scripts.rs"]
+mod scripts;
 
 use std::process::ExitCode;
 use std::{env, fs};
@@ -22,10 +27,10 @@ use std::{env, fs};
 const HELP: &str = "\
 usage: knitted_toys_pins [--write | --check]
 
-With no option, prints the pins of the Knitted toys' 3D rest meshes and models.
+With no option, prints the pins of the Knitted toys' 3D rest meshes, models and poses.
 
 options:
-  --write     also write the pins to vectors/knitted-toys-3d/meshes.tsv and models.tsv
+  --write     also write the pins to vectors/knitted-toys-3d/meshes.tsv, models.tsv and poses.tsv
   --check     exit non-zero unless the pins equal the committed files
   -h, --help  print this help and exit
 ";
@@ -59,7 +64,8 @@ fn main() -> ExitCode {
     };
     let mesh_lines = pins::mesh_lines(built());
     let model_lines = pins::model_lines(built());
-    for line in mesh_lines.iter().chain(&model_lines) {
+    let pose_lines = scripts::pose_lines(built().filter(|(label, _)| pins::posed(label)));
+    for line in mesh_lines.iter().chain(&model_lines).chain(&pose_lines) {
         println!("{line}");
     }
     for (label, model) in built() {
@@ -74,6 +80,7 @@ fn main() -> ExitCode {
             for (file, header, lines) in [
                 (pins::MESH_PINS, pins::MESH_HEADER, &mesh_lines),
                 (pins::MODEL_PINS, pins::MODEL_HEADER, &model_lines),
+                (pins::POSE_PINS, pins::POSE_HEADER, &pose_lines),
             ] {
                 let path = pins::vectors().join(file);
                 fs::create_dir_all(path.parent().expect("the pins file has a directory"))
@@ -89,7 +96,8 @@ fn main() -> ExitCode {
         }
         "--check"
             if mesh_lines != pins::committed(pins::MESH_PINS)
-                || model_lines != pins::committed(pins::MODEL_PINS) =>
+                || model_lines != pins::committed(pins::MODEL_PINS)
+                || pose_lines != pins::committed(pins::POSE_PINS) =>
         {
             eprintln!("knitted_toys_pins: the digests differ from the committed pins");
             return ExitCode::FAILURE;

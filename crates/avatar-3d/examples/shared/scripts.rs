@@ -1,6 +1,6 @@
-//! The motion scripts the 3D Wild++ and Pixel critters pose pins run,
-//! shared by their pins examples and tests, as Wild's are
-//! (`examples/wild_pins/poses.rs`).
+//! The motion scripts the 3D Wild++, Pixel critters, Sprouts and Knitted
+//! toys pose pins run, shared by their pins examples and tests, as Wild's
+//! are (`examples/wild_pins/poses.rs`).
 //!
 //! Each script runs in every mood. The scripts are: idle only, to 3 s;
 //! each reaction started at 0, to its end; each status loop started at 0,
