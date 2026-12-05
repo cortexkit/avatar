@@ -15,6 +15,7 @@
 //! holds the steps every type whose body is inflated from a 2D outline
 //! shares, and [`motion`] poses a model.
 
+mod gesture;
 pub mod inflated;
 pub mod mesh;
 pub mod model;

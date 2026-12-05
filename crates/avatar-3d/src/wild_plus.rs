@@ -97,9 +97,13 @@
 //!
 //! # Motion
 //!
-//! The model carries a stand-in motion until Wild++'s own is
-//! authored: rest postures, breathing, glances, blinks, talking and the
-//! planted floor rule over the chains above.
+//! Each mood carries the 2D drawing's posture: the parts with bones turn
+//! at their roots by their mood turns, the trunk scales and rolls about the
+//! ground point by the mood's squash, lift and tilt as the creature's
+//! temper scales them, and the root moves only for hops. The reactions and
+//! status loops are those every gesturing type shares, made with the hands
+//! above, over breathing, glances, blinks, talking and the planted floor
+//! rule (`wild_plus/motion.rs`).
 #![deny(missing_docs)]
 
 mod body;

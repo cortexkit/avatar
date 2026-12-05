@@ -6,7 +6,9 @@
 //! After the layers of a pose are applied, in this order:
 //!
 //! 1. Squash is capped: each of the trunk bone's scale factors is held
-//!    within [`PlantedFloor::squash`] of 1.
+//!    within [`PlantedFloor::squash`] of 1. A creature carried rigidly
+//!    ([`PlantedFloor::rise`]) is then set down by the root on what it
+//!    stands on.
 //! 2. Limb chains are corrected in bone-index order of their root bones,
 //!    each against its own point set ([`Chain::points`]): a chain any of
 //!    whose points lies more than [`FLOOR_GIVE`] below the floor has its
@@ -14,12 +16,18 @@
 //!    tip, by the clearing end of a [`BISECTION_STEPS`]-step bisection over
 //!    0° to [`CHAIN_TURN`]°. If the full turn does not clear, every bone of
 //!    the chain takes its rest local rotation.
-//! 3. The posed skin is checked whole ([`PlantedFloor::whole`]). If any
+//! 3. Each moving part that keeps in contact with its host
+//!    ([`PlantedFloor::contacts`]) comes forward if it is flush with its
+//!    host's front and has turned, and has its turn scaled down until one
+//!    of its contact pairs holds ([`Contact`]).
+//! 4. The posed skin is checked whole ([`PlantedFloor::whole`]). If any
 //!    vertex still lies more than [`FLOOR_GIVE`] below the floor, every
 //!    bone's local transform is blended toward rest, the root's height
 //!    kept, by the clearing end of a [`BISECTION_STEPS`]-step bisection on
 //!    the blend factor. Rest raised by the root's height is floor-safe, so
-//!    the blend always clears.
+//!    the blend always clears. A creature carried rigidly
+//!    ([`PlantedFloor::rise`]) is raised by the root instead, by the depth
+//!    of its lowest vertex.
 //!
 //! Each step reads only the pose at that time, so a correction depends on
 //! nothing an earlier time did and the actor stays free of history.
@@ -34,7 +42,8 @@
 
 use super::actor::{Build, Slot, REST};
 use super::math::{
-    clamp, cross, length, lerp, q_from_axis_angle, q_mul, q_slerp, scale, sub, IDENTITY, M4, V3,
+    clamp, cross, length, lerp, m_apply, q_from_axis_angle, q_mul, q_slerp, scale, sub, Quat,
+    IDENTITY, M4, V3,
 };
 use crate::model::{Bone, Part, Skin};
 
@@ -80,6 +89,21 @@ pub struct PlantedFloor {
     pub chains: Vec<Chain>,
     /// Every vertex of every part, for the whole check.
     pub whole: PointSet,
+    /// Every vertex no chain bone weights, which a creature carried rigidly
+    /// stands on ([`PlantedFloor::rise`]); empty for any other.
+    pub trunk: PointSet,
+    /// The moving parts that keep in contact with their hosts, in
+    /// bone-index order ([`Contact`]); empty for a creature whose parts
+    /// are skinned to their hosts.
+    pub contacts: Vec<Contact>,
+    /// Whether the creature is carried rigidly, such as a Pixel critter: its
+    /// pose is first set down by the root on what it stands on, at the
+    /// height of the root's own lift (a hop's height, else the floor); after
+    /// its chains are turned and its parts kept in contact, a pose that
+    /// still crosses the floor is raised out of it rather than blended
+    /// toward rest. So it rocks on its base and stands on whatever is
+    /// lowest, where a blend would take its turns back.
+    pub rise: bool,
 }
 
 impl PlantedFloor {
@@ -99,9 +123,65 @@ impl PlantedFloor {
             squash,
             chains,
             whole: PointSet::new(parts, bones, |_| true),
+            trunk: PointSet::default(),
+            contacts: Vec::new(),
+            rise: false,
         }
     }
+
+    /// The same rule for a creature carried rigidly: keeping these moving
+    /// parts in contact with their hosts, sorted here by their bones, and
+    /// setting each pose down on its lowest vertex ([`PlantedFloor::rise`]).
+    pub fn rigid(mut self, parts: &[Part], bones: &[Bone], contacts: Vec<Contact>) -> Self {
+        let mut contacts = contacts;
+        contacts.sort_by_key(|c| c.bone);
+        let chained: Vec<usize> = self.chains.iter().flat_map(|c| c.bones.clone()).collect();
+        self.trunk = PointSet::new(parts, bones, |w| {
+            !w.iter().any(|(bone, _)| chained.contains(bone))
+        });
+        self.contacts = contacts;
+        self.rise = true;
+        self
+    }
 }
+
+/// A moving part carried rigidly by its own bone, which keeps in contact
+/// with the part it grows from: at least one of [`Contact::pairs`] keeps
+/// its posed centres within [`Contact::reach`]. A pose that breaks every
+/// pair has the part's turn scaled down, about its joint, until one pair
+/// holds, by the clearing end of a [`BISECTION_STEPS`]-step bisection on
+/// the share of the turn kept; with none of the turn kept the part sits on
+/// its host as at rest, so the rule always holds.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Contact {
+    /// The part's bone, whose turn the rule scales down.
+    pub bone: usize,
+    /// The bone its host rides: the parent of `bone`.
+    pub host: usize,
+    /// Points of the part and of its host at rest, in model space, two at
+    /// a time: the centres of a voxel of the part and of a voxel of its
+    /// host that share a face.
+    pub pairs: Vec<[V3; 2]>,
+    /// How far apart, in model units, a pair's posed points may lie.
+    pub reach: f64,
+    /// How far, in model units, the part comes forward (toward +z in its
+    /// host's frame) once it has turned [`FLUSH_TURN`]° or more, and in
+    /// proportion to the sine of half its turn below that: a part whose
+    /// front is level with its host's then draws over the host where a
+    /// turn in the drawing's plane takes it across. 0 for a part that stays
+    /// in place.
+    pub forward: f64,
+    /// The largest turn, in degrees, the part may take: a larger one is
+    /// scaled down to it before its contact is checked. A part with no
+    /// joint cap opens a wedge at its root as it turns, which this keeps
+    /// small; 180 for a part that may turn any way.
+    pub most: f64,
+}
+
+/// The turn, in degrees, from which a part flush with its host's front
+/// has come fully forward ([`Contact::forward`]).
+pub const FLUSH_TURN: f64 = 12.0;
 
 /// One limb's chain of bones, which the floor rule turns as a whole about
 /// its root bone's joint.
@@ -424,6 +504,9 @@ fn box_low(m: &M4, [lo, hi]: [V3; 2]) -> f64 {
 /// Applies a planted creature's floor rule to a built pose.
 pub(super) fn constrain(floor: &PlantedFloor, b: &mut Build) {
     squash(floor, b);
+    if floor.rise {
+        set_down(floor, b);
+    }
     for chain in &floor.chains {
         #[cfg(test)]
         tests::before_chain(chain, b);
@@ -431,8 +514,144 @@ pub(super) fn constrain(floor: &PlantedFloor, b: &mut Build) {
         #[cfg(test)]
         tests::after_chain(chain, _outcome);
     }
-    settle_whole(floor, b);
+    for contact in &floor.contacts {
+        keep_contact(contact, b);
+    }
+    if floor.rise {
+        raise_out(floor, b);
+    } else {
+        settle_whole(floor, b);
+    }
 }
+
+/// Whether some pair of `contact` keeps its posed points within reach.
+fn touches(contact: &Contact, b: &Build) -> bool {
+    let bones = &b.robot.bones;
+    let carry = |bone: usize, p: V3| m_apply(&b.world[bone], sub(p, bones[bone].joint));
+    let reach = contact.reach * contact.reach;
+    contact.pairs.iter().any(|[part, host]| {
+        let d = sub(carry(contact.bone, *part), carry(contact.host, *host));
+        d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= reach
+    })
+}
+
+/// How far a part of `contact` turned by its local rotation `q` comes
+/// forward; see [`Contact::forward`].
+fn forward_push(contact: &Contact, q: Quat) -> f64 {
+    if contact.forward <= 0.0 {
+        return 0.0;
+    }
+    // The length of a unit quaternion's vector part is the sine of half
+    // its turn.
+    let half = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt();
+    let full = super::math::sin(0.5 * FLUSH_TURN * super::math::DEG);
+    contact.forward * clamp(half / full, 0.0, 1.0)
+}
+
+/// Brings a turned flush part forward and scales a part's turn down until
+/// it keeps in contact with its host; see [`Contact`].
+fn keep_contact(contact: &Contact, b: &mut Build) {
+    let bone = contact.bone;
+    let posed = b.slots[bone];
+    let apply = |b: &mut Build, f: f64| {
+        let q = if f >= 1.0 {
+            posed.q
+        } else {
+            q_slerp(IDENTITY, posed.q, f)
+        };
+        let push = forward_push(contact, q);
+        let slot = Slot {
+            q,
+            t: [posed.t[0] * f, posed.t[1] * f, posed.t[2] * f + push],
+            s: posed.s,
+        };
+        if slot.q != b.slots[bone].q || slot.t != b.slots[bone].t {
+            b.slots[bone] = slot;
+            b.update_from(bone);
+        }
+        touches(contact, b)
+    };
+    // A turn past the part's largest is first scaled down to it.
+    let half = (posed.q[0] * posed.q[0] + posed.q[1] * posed.q[1] + posed.q[2] * posed.q[2]).sqrt();
+    let mut limit = 1.0;
+    if contact.most < 180.0 && half > 0.0 {
+        let angle = 2.0 * avatar_svg::wild::math::atan2(half, posed.q[3].abs()) / super::math::DEG;
+        if angle > contact.most {
+            limit = contact.most / angle;
+        }
+    }
+    if apply(b, limit) {
+        return;
+    }
+    let (mut lo, mut hi) = (0.0, limit);
+    for _ in 0..BISECTION_STEPS {
+        let mid = 0.5 * (lo + hi);
+        if apply(b, mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    apply(b, lo);
+}
+
+/// The lowest posed height of every point of `set`.
+fn lowest_of(set: &PointSet, b: &Build) -> f64 {
+    set.lowest_below(&b.robot.parts, &b.robot.bones, &b.world, f64::INFINITY)
+}
+
+/// Sets a rigidly carried creature down on what it stands on; see
+/// [`PlantedFloor::rise`]. What it stands on is the lowest of its trunk
+/// ([`PlantedFloor::trunk`]) and of each chain, a chain counting as no
+/// lower than it hangs with its bones at rest: a part it stood on that a
+/// pose lifts lets it down onto what is lowest next, while a part a pose
+/// swings down does not lift it, but is turned back up by the chain step
+/// if it crosses the floor. The root moves up or down until that lowest
+/// point lies as high above the floor as the root's own lift before the
+/// rule (a hop's height; 0 on the ground).
+fn set_down(floor: &PlantedFloor, b: &mut Build) {
+    let lift = b.slots[0].t[1];
+    let mut support = lowest_of(&floor.trunk, b);
+    for chain in &floor.chains {
+        let posed = lowest_of(&chain.points, b);
+        let saved: Vec<Slot> = chain.bones.iter().map(|&j| b.slots[j]).collect();
+        for &j in &chain.bones {
+            b.slots[j].q = IDENTITY;
+            b.slots[j].t = [0.0; 3];
+        }
+        b.update_from(chain.bones[0]);
+        let hanging = lowest_of(&chain.points, b);
+        for (&j, slot) in chain.bones.iter().zip(saved) {
+            b.slots[j] = slot;
+        }
+        b.update_from(chain.bones[0]);
+        support = support.min(posed.max(hanging));
+    }
+    let shift = lift - support;
+    if shift.abs() > RISE_ROUNDING {
+        b.slots[0].t[1] += shift;
+        b.update_from(0);
+    }
+}
+
+/// Raises a rigidly carried creature by however far its lowest posed
+/// vertex still lies below the floor once its chains are turned and its
+/// parts kept in contact, beyond rounding.
+fn raise_out(floor: &PlantedFloor, b: &mut Build) {
+    let lowest = floor
+        .whole
+        .lowest_below(&b.robot.parts, &b.robot.bones, &b.world, -RISE_ROUNDING);
+    if lowest < -RISE_ROUNDING {
+        b.slots[0].t[1] -= lowest;
+        b.update_from(0);
+    }
+}
+
+/// How far, in model units, a rigidly carried creature's lowest vertex may
+/// round away from its height before the root moves, as for the small
+/// robots' rule: a chain of bone offsets summing to zero rounds to a few
+/// 1e-17.
+const RISE_ROUNDING: f64 = 1e-12;
 
 /// Holds each of the trunk bone's scale factors within the squash cap.
 fn squash(floor: &PlantedFloor, b: &mut Build) {

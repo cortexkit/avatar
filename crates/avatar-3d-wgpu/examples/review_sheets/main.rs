@@ -16,12 +16,12 @@
 //!                        wild-strips,wild-depth-floor,wild-thickened]
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
 //!     --wild-plus DIR [--only wild-plus-random-a,wild-plus-random-b,wild-plus-moods,
-//!                             wild-plus-shifted]
+//!                             wild-plus-shifted,wild-plus-strips]
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
 //!     --pixel-critters DIR [--only pixel-critters-random-a,pixel-critters-random-b,
 //!                                  pixel-critters-moods,pixel-critters-fixtures,
 //!                                  pixel-critters-caps,pixel-critters-close-up,
-//!                                  pixel-critters-anatomy]
+//!                                  pixel-critters-anatomy,pixel-critters-strips]
 //! ```
 //!
 //! With `--numbers` it draws no sheet and prints the first numbers of the

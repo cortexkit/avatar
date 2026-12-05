@@ -121,14 +121,15 @@ fn line(shape: &Shape, p: usize) -> bool {
         || !(0..23).any(|y| (0..23).any(|x| [0, 1, 24, 25].iter().all(|o| mask[y * 24 + x + o])))
 }
 
-/// Over every case, in every mood's rest posture with the idle off (mood
-/// extras such as tears or Zz are face texture or not drawn in 3D, so
-/// they are no voxels), with sprite-detached parts left out: the voxels
-/// are one piece joined by faces, edges and corners; every piece joined by
-/// faces alone, other than the one holding the lobe the critter stands on
-/// (the grid part with no host), is under four voxels or part of a line;
-/// detached parts are reported; the lowest voxel's bottom, and the lowest
-/// posed vertex, is at y = 0.
+/// Over every case, at rest (in every mood whose posture moves no bone,
+/// the neutral mood among them, with the idle off; mood extras such as
+/// tears or Zz are face texture or not drawn in 3D, so they are no
+/// voxels), with sprite-detached parts left out: the voxels are one piece
+/// joined by faces, edges and corners; every piece joined by faces alone,
+/// other than the one holding the lobe the critter stands on (the grid
+/// part with no host), is under four voxels or part of a line; detached
+/// parts are reported; the lowest voxel's bottom is at y = 0. In every
+/// mood's posture the lowest posed vertex is at y = 0.
 #[test]
 fn a_critter_is_one_piece_apart_from_detached_parts() {
     let faces = [
@@ -158,6 +159,26 @@ fn a_critter_is_one_piece_apart_from_detached_parts() {
         for mood in MOODS {
             let label = format!("{} {mood:?}", case.label);
             let pose = Actor::new(model, mood).without_idle().evaluate(0.0);
+            let skins = skins(model, &pose);
+            let lowest = model
+                .parts
+                .iter()
+                .flat_map(|p| {
+                    let skins = &skins;
+                    (0..p.mesh.positions.len())
+                        .map(move |v| p.skin.pose(v, p.mesh.positions[v], skins)[1])
+                })
+                .fold(f64::INFINITY, f64::min);
+            assert!(
+                lowest.abs() < 1e-12,
+                "{label}: the lowest vertex at {lowest}"
+            );
+            // A mood that carries its parts, scales its trunk or turns its
+            // head moves voxels off the grid; the motion tests check that
+            // its moving parts keep contact with their hosts.
+            if !model.motion.mood(mood).offsets.is_empty() {
+                continue;
+            }
             let voxels = posed_voxels(&label, shape, model, &pose);
             let all = pieces(&voxels, &keep, &all_steps());
             assert_eq!(all.len(), 1, "{label}: {} pieces", all.len());
@@ -177,20 +198,6 @@ fn a_critter_is_one_piece_apart_from_detached_parts() {
                 lowest_row + 1,
                 ext.bottom,
                 "{label}: the lowest voxel's bottom"
-            );
-            let skins = skins(model, &pose);
-            let lowest = model
-                .parts
-                .iter()
-                .flat_map(|p| {
-                    let skins = &skins;
-                    (0..p.mesh.positions.len())
-                        .map(move |v| p.skin.pose(v, p.mesh.positions[v], skins)[1])
-                })
-                .fold(f64::INFINITY, f64::min);
-            assert!(
-                lowest.abs() < 1e-12,
-                "{label}: the lowest vertex at {lowest}"
             );
         }
     }

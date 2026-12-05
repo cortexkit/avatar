@@ -10,9 +10,14 @@
 #[path = "../../examples/wild_plus_pins/pins.rs"]
 mod pinned;
 
+/// The motion scripts the pose pins run, shared with the pins examples.
+#[path = "../../examples/shared/scripts.rs"]
+mod scripts;
+
 mod contact;
 mod depth_bytes;
 mod faces;
+mod motion;
 mod pins;
 mod rig;
 mod same_individual;

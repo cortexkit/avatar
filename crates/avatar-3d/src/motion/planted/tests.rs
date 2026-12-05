@@ -349,6 +349,7 @@ fn hanging_limb(drop: f64) -> Model {
             rays: false,
             thrust: 0.0,
             landed: true,
+            entry: None,
         })
         .collect();
     let motion = Motion {

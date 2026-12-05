@@ -80,9 +80,13 @@
 //!
 //! # Motion
 //!
-//! The model carries a stand-in motion until the Pixel critters' own is
-//! authored: rest postures, breathing, glances, blinks, talking and the
-//! planted floor rule.
+//! Each mood takes the sprite's effective pose: arm, wing, tail and ear
+//! carriages turn those parts' bones, stretch and widen scale the trunk
+//! about the ground point, tilt and look turn the head (on one lobe the
+//! body), and a pose that hops plays a hop on entering the mood. The
+//! reactions and status loops are those every gesturing type shares, made
+//! with the hands above. Every moving part keeps contact with its host,
+//! and the critter stays on the floor (`pixel_critters/motion.rs`).
 #![deny(missing_docs)]
 
 mod bridge;
@@ -368,9 +372,17 @@ pub fn build(genome: &[u8; GENOME_LEN], version: Version) -> Model {
 /// [`crate::model::TEXTURE_PX_MIN`] to [`crate::model::TEXTURE_PX_MAX`].
 pub fn build_with(genome: &[u8; GENOME_LEN], version: Version, options: BuildOptions) -> Model {
     check_texture_px(options.texture_px);
-    let shape = shape(genome, version);
+    let creature = creature(genome, version);
+    let shape = Shape::new(&creature, genome);
     let tog = version == Version::V2 && Scheme::of_genome(genome) == Scheme::Tog;
-    rig::build(&shape, genome, version, tog, options)
+    rig::build(
+        &shape,
+        &creature.genes.temper,
+        genome,
+        version,
+        tog,
+        options,
+    )
 }
 
 /// Rasterizes one mood's face set at `px` pixels a side from the genome

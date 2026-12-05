@@ -123,6 +123,12 @@ pub struct MoodPose {
     pub thrust: f64,
     /// Whether hover gear lands in this mood.
     pub landed: bool,
+    /// A clip played once from each change into this mood, its additive
+    /// tracks over the posture, such as the hop a Pixel critter takes on
+    /// entering a mood whose 2D pose hops. `None` for a mood entered by its
+    /// posture blend alone, as every robot's and Wild creature's is. The
+    /// mood an actor starts in plays none.
+    pub entry: Option<Clip>,
 }
 
 /// One arm's bones and rest joints, for reactions and the floor rule.
