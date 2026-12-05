@@ -35,7 +35,8 @@ use avatar_svg::wild::math;
 use crate::numbers::{median_p95, ms, plaza_actor, PLAZA_FRAMES, STEP};
 use crate::{genome, place_plaza, BACKGROUND, PLAZA_SEED, PLAZA_SIZE};
 
-/// Creatures in each plaza, as the knitted toys' plaza budget counts them.
+/// Creatures in each plaza: a full plaza of knitted toys, which the knit
+/// finish's cost is judged on, has 42.
 const CREATURES: u64 = 42;
 /// Knitted rows over a robot's rest height.
 const ROWS_PER_HEIGHT: f64 = 16.0;

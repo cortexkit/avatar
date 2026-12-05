@@ -104,12 +104,12 @@ impl Finish {
     pub const FELT: Self = Self::from_values("felt", 0.0, 1.0, 0.12, 0.0, 0.35);
 
     /// Embroidery thread, for the stitched faces and seams of a knitted
-    /// toy: a faint, soft highlight (the Knitted toys 3D lead's thread
+    /// toy: a faint, soft highlight (the Knitted toys 3D prototype's thread
     /// highlight, 0.05 at exponent 24), otherwise shaded as soft vinyl.
     pub const THREAD: Self = Self::from_values("thread", 0.05, 24.0, 0.3, 0.0, 0.45);
 
-    /// Yarn, for a knitted part: no highlight, as the lead's knit has
-    /// none, otherwise shaded as soft vinyl. The stitches come from the
+    /// Yarn, for a knitted part: no highlight, as the Knitted toys 3D
+    /// prototype's knit has none, otherwise shaded as soft vinyl. The stitches come from the
     /// part's yarn ([`Material::yarn`]), not the finish.
     pub const YARN: Self = Self::from_values("yarn", 0.0, 1.0, 0.3, 0.0, 0.45);
 }

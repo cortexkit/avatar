@@ -574,28 +574,34 @@ const FRONT: V3 = [0.0, 0.0, 1.0];
 /// From behind, where each round starts.
 const BEHIND: V3 = [-0.25, 0.3, -1.0];
 
-/// How many pixels of two frames of one size differ, and how many of
-/// those are brighter in `b` in some channel.
-fn differences(a: &Image, b: &Image) -> (usize, usize) {
+/// How many pixels of two frames of one size differ, how many of those
+/// are brighter in `b` in some channel, and by how many levels at most.
+fn differences(a: &Image, b: &Image) -> (usize, usize, u8) {
     assert_eq!((a.width, a.height), (b.width, b.height));
     let mut differ = 0;
     let mut brighter = 0;
+    let mut most = 0;
     for (p, q) in a.pixels.chunks(4).zip(b.pixels.chunks(4)) {
         if p != q {
             differ += 1;
-            if q.iter().zip(p).any(|(q, p)| q > p) {
+            let lighter = q.iter().zip(p).map(|(q, p)| q.saturating_sub(*p)).max();
+            if let Some(levels @ 1..) = lighter {
                 brighter += 1;
+                most = most.max(levels);
             }
         }
     }
-    (differ, brighter)
+    (differ, brighter, most)
 }
 
 /// Under a knit detail size of 56, and wherever the rows are under 2.5 px
 /// on screen whatever the detail size, a knitted part is exactly its
 /// plain-yarn render. In the grooves' tier the rows show as grooves
-/// darker than the plain yarn and nothing lighter; from 100 the stitches
-/// show too, lighter and darker.
+/// darker than the plain yarn and nothing lighter, but for rounding: the
+/// shading's floating-point arithmetic may light paint a hair darker a
+/// hair more, which at the edge of an 8-bit level shows one level lighter
+/// (lavapipe does so on a few pixels). From 100 the stitches show too,
+/// lighter and darker.
 #[test]
 #[ignore = "needs a GPU adapter"]
 fn the_knit_is_plain_yarn_below_56_and_on_rows_under_2_5_px() {
@@ -607,17 +613,20 @@ fn the_knit_is_plain_yarn_below_56_and_on_rows_under_2_5_px() {
             let knitted = d.draw(true, from, 60.0, detail);
             assert_eq!(
                 differences(&plain, &knitted),
-                (0, 0),
+                (0, 0, 0),
                 "detail {detail} from {from:?}"
             );
         }
         let grooves = d.draw(true, from, 60.0, 56.0);
-        let (differ, brighter) = differences(&plain, &grooves);
+        let (differ, brighter, most) = differences(&plain, &grooves);
         assert!(differ > 1000, "the grooves show: {differ} pixels");
-        assert_eq!(brighter, 0, "the grooves only darken");
+        assert!(
+            most <= 1 && brighter * 1000 <= differ,
+            "the grooves only darken: {brighter} of {differ} pixels lighter, by up to {most} levels"
+        );
         assert_eq!(grooves.pixels, d.draw(true, from, 60.0, 99.9).pixels);
         let stitches = d.draw(true, from, 60.0, 100.0);
-        let (differ, brighter) = differences(&grooves, &stitches);
+        let (differ, brighter, _) = differences(&grooves, &stitches);
         assert!(differ > 10_000, "the stitches show: {differ} pixels");
         assert!(brighter > 1000, "the lit legs show: {brighter} pixels");
 
@@ -628,7 +637,7 @@ fn the_knit_is_plain_yarn_below_56_and_on_rows_under_2_5_px() {
             let knitted = d.draw(true, from, 5.0, detail);
             assert_eq!(
                 differences(&plain, &knitted),
-                (0, 0),
+                (0, 0, 0),
                 "small rows at detail {detail} from {from:?}"
             );
         }

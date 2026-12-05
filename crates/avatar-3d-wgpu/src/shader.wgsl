@@ -35,7 +35,8 @@
 // A knitted part (its vertices carry knit coordinates) is shaded as any
 // other, but its colour is each row's plain yarn colour from its
 // material's row table, and the rows' grooves and the stitches are drawn
-// over it, as the Knitted toys 3D lead draws them and with its constants:
+// over it, as the Knitted toys 3D prototype draws them and with its
+// constants:
 // a stitch is a V of two round yarn legs 0.54 rows thick from its foot on
 // this row up to the row before, the left leg in the yarn's lit tone, the
 // right in its shaded tone and the gaps between in its gap tone, pulled
@@ -45,7 +46,7 @@
 // plain yarn under 56 px, the rows as grooves from 56, and the stitches
 // too from 100. Where the rows are under 2.5 px on screen the part shows
 // plain yarn whatever the tier; the stitches fade in over 2.5 to 5 px
-// rows and the grooves over 2.5 to 2.8 px. The lead's grooves start at
+// rows and the grooves over 2.5 to 2.8 px. The prototype's grooves start at
 // 1.3 px rows; here they start at 2.5 px as the stitches do, so a part
 // whose rows are too small for stitches is exactly its plain yarn.
 // Each vertex carries its angle round its round in turns, its row and
@@ -338,7 +339,7 @@ fn value_noise(p: vec2<f32>) -> f32 {
 // angle `u`, row place `v` and round perimeter `perimeter`: its height (0
 // for none), which leg (-1 left, +1 right) and the height's gradient in
 // row heights. The Knitted toys
-// 3D lead looks at the legs of the fragment's column and of both its
+// 3D prototype looks at the legs of the fragment's column and of both its
 // neighbours; this looks only where a leg can reach the fragment, which
 // finds the same leg with less work.
 fn stitch_row(
@@ -440,7 +441,7 @@ fn knit_surface(
     pdx: vec3<f32>,
     pdy_down: vec3<f32>,
 ) -> Knit {
-    // The lead's tangent frame takes its rates along a window y that runs
+    // The prototype's tangent frame takes its rates along a window y that runs
     // up; WGSL's runs down.
     let kdy = -kdy_down;
     let pdy = -pdy_down;

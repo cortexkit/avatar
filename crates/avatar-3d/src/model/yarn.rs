@@ -13,7 +13,7 @@
 use avatar_small_robots::Rgb;
 
 /// The 3D's row height over the 2D's yarn weight: rows are 0.78 of the
-/// 2D's, as the Knitted toys 3D lead found the 2D's size too large and
+/// 2D's, as the Knitted toys 3D prototype found the 2D's size too large and
 /// strong against the faces at full size.
 pub const ROW_SCALE: f64 = 0.78;
 
