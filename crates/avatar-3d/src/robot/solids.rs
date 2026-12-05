@@ -138,6 +138,7 @@ pub(super) fn merge(meshes: Vec<Mesh>) -> Mesh {
         triangles: Vec::new(),
         textured_front: Vec::new(),
         pixel_finish: None,
+        knit: None,
     };
     for m in meshes {
         let base = out.positions.len() as u32;

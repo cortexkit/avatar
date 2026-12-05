@@ -6,6 +6,7 @@
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
 //!     --out DIR [--only random,random-509,moods,reactions,views,plaza]
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- --numbers
+//! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- --knit-plaza
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
 //!     --film DIR [--only stage,variety,plaza]
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
@@ -26,7 +27,10 @@
 //!
 //! With `--numbers` it draws no sheet and prints the first numbers of the
 //! stage and the plaza instead: frame times, build and upload times and
-//! memory (see the `numbers` module). With `--film` it draws no sheet and
+//! memory (see the `numbers` module). With `--knit-plaza` it draws no
+//! sheet and prints the GPU frame time of a plaza of 42 robots and of the
+//! same plaza with the robots knitted, the knit finish's cost (see the
+//! `knit_plaza` module). With `--film` it draws no sheet and
 //! films the robots moving instead, to MP4 videos encoded with the
 //! `ffmpeg` found on `PATH` (see the `film` module). With `--desk` it
 //! draws the robots typing at workstations fitted to them in two sheets,
@@ -62,6 +66,7 @@
 
 mod desk;
 mod film;
+mod knit_plaza;
 mod numbers;
 mod pixel_critters;
 #[path = "../shared/robots.rs"]
@@ -93,6 +98,7 @@ const FRAME: u32 = 288;
 const USAGE: &str = "\
 usage: review_sheets --out DIR [--only random,random-509,moods,reactions,views,plaza]
        review_sheets --numbers
+       review_sheets --knit-plaza
        review_sheets --film DIR [--only stage,variety,plaza]
        review_sheets --desk DIR [--only side,three-quarter,film]
        review_sheets --wild DIR [--only wild-random-a,...]
@@ -103,6 +109,7 @@ const OPTIONS: &str = "\
 options:
   --out DIR     draw the small robots' review sheets into DIR
   --numbers     draw no sheet; print the first numbers of the stage and the plaza
+  --knit-plaza  draw no sheet; print the GPU frame time of 42 robots, plain and knitted
   --film DIR    draw no sheet; film the robots moving into DIR as MP4 videos, encoded with the ffmpeg found on PATH
   --desk DIR    draw the robots typing at workstations into DIR: two sheets and a film
   --wild DIR    draw the 3D Wild creatures' sheets into DIR
@@ -146,6 +153,7 @@ impl Built {
                     gpu: &self.gpu,
                     pose,
                     offset: [0.0; 3],
+                    knit_detail_px: 0.0,
                 }],
             })
             .unwrap_or_else(|e| panic!("render seed {} genome {}: {e}", self.seed, self.index))
@@ -356,6 +364,7 @@ fn plaza_sheet(renderer: &Renderer) -> (Sheet, Vec<Row>) {
             gpu: &b.gpu,
             pose,
             offset: *o,
+            knit_detail_px: 0.0,
         })
         .collect();
     let image = renderer
@@ -394,6 +403,7 @@ fn main() -> ExitCode {
     let mut pixel_critters_dir: Option<PathBuf> = None;
     let mut only: Option<Vec<String>> = None;
     let mut numbers = false;
+    let mut knit_numbers = false;
     // Help wins wherever it appears, even where a flag expects its value.
     if std::env::args()
         .skip(1)
@@ -417,14 +427,21 @@ fn main() -> ExitCode {
                     .map(|s| s.split(',').map(str::to_owned).collect())
             }
             "--numbers" => numbers = true,
+            "--knit-plaza" => knit_numbers = true,
             other => {
                 eprintln!("review_sheets: unknown argument {other:?}");
                 return ExitCode::FAILURE;
             }
         }
     }
-    if numbers {
-        let result = Renderer::new().and_then(|renderer| numbers::run(&renderer));
+    if numbers || knit_numbers {
+        let result = Renderer::new().and_then(|renderer| {
+            if knit_numbers {
+                knit_plaza::run(&renderer)
+            } else {
+                numbers::run(&renderer)
+            }
+        });
         return match result {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {

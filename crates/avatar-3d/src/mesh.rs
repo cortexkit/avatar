@@ -23,8 +23,9 @@
 //! each triangle whose outward face normal has z > 0.
 //!
 //! A mesh of flat, axis-aligned quads may also carry the pixel finish's
-//! per-vertex data ([`Mesh::pixel_finish`], [`QuadCorner`]). No solid this
-//! module builds carries it.
+//! per-vertex data ([`Mesh::pixel_finish`], [`QuadCorner`]), and a mesh of
+//! a knitted part the knit finish's ([`Mesh::knit`], [`KnitCoord`]). No
+//! solid this module builds carries either.
 //!
 //! Each solid's documentation states whether it is closed or which boundary
 //! loops it leaves open. No triangle has an area below [`AREA_EPSILON`]: an
@@ -40,6 +41,7 @@
 pub mod check;
 mod extrude;
 mod inflate;
+mod knit;
 mod mirror;
 mod outline;
 mod quad;
@@ -52,6 +54,7 @@ mod tests;
 
 pub use extrude::{extrude, Extrusion};
 pub use inflate::{inflate, DepthScale, Inflation, Solid};
+pub use knit::KnitCoord;
 pub use mirror::mirror_pair;
 pub use outline::Outline;
 pub use quad::{Direction, QuadCorner};
@@ -96,6 +99,10 @@ pub struct Mesh {
     /// quads that a renderer draws with the pixel finish; `None` on every
     /// other mesh.
     pub pixel_finish: Option<Vec<QuadCorner>>,
+    /// The knit finish's data, one entry per vertex, on the mesh of a
+    /// knitted part, whose material then has a yarn
+    /// ([`crate::model::Material::yarn`]); `None` on every other mesh.
+    pub knit: Option<Vec<KnitCoord>>,
 }
 
 impl Mesh {
@@ -105,8 +112,11 @@ impl Mesh {
     /// u32 little-endian. A mesh with the pixel finish's data then gives, for
     /// each vertex, its direction's index in [`Direction::ALL`], its `at`,
     /// its `extent` and its steps as bits ([`QuadCorner::step_bits`]), each a
-    /// u32 little-endian; a mesh without it adds nothing. A non-finite value
-    /// is an error.
+    /// u32 little-endian; a mesh without it adds nothing. A mesh with knit
+    /// coordinates then gives, for each vertex, its angle, row and perimeter
+    /// ([`KnitCoord::values`]) as f64 little-endian with -0.0 written as
+    /// +0.0; a mesh without them adds nothing. A non-finite value is an
+    /// error.
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, MeshError> {
         let mut out = Vec::new();
         for value in self
@@ -141,6 +151,13 @@ impl Mesh {
             ] {
                 out.extend_from_slice(&value.to_le_bytes());
             }
+        }
+        for value in self.knit.iter().flatten().flat_map(KnitCoord::values) {
+            if !value.is_finite() {
+                return Err(MeshError::NonFinite);
+            }
+            let value = if value == 0.0 { 0.0 } else { value };
+            out.extend_from_slice(&value.to_le_bytes());
         }
         Ok(out)
     }
@@ -326,6 +343,7 @@ impl Builder {
             triangles: self.triangles,
             textured_front,
             pixel_finish: None,
+            knit: None,
         })
     }
 }

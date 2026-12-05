@@ -640,6 +640,7 @@ mod tests {
             gpu: &gpu,
             pose: &pose,
             offset: [0.0; 3],
+            knit_detail_px: 0.0,
         }];
         let scene = Scene {
             view: View::from(&robot.camera()).with_aspect(f64::from(width) / f64::from(height)),
@@ -684,6 +685,7 @@ mod tests {
                 gpu: &gpu,
                 pose: &pose,
                 offset: [0.0; 3],
+                knit_detail_px: 0.0,
             }];
             let scene = Scene {
                 view: View::from(&robot.camera()).with_aspect(f64::from(width) / f64::from(height)),
@@ -726,6 +728,7 @@ mod tests {
             gpu: &gpu,
             pose: &pose,
             offset: [0.0; 3],
+            knit_detail_px: 0.0,
         }];
         let scene = Scene {
             view: View::from(&robot.camera()).with_aspect(f64::from(width) / f64::from(height)),
@@ -768,6 +771,7 @@ mod tests {
             gpu: &gpu,
             pose: &pose,
             offset: [0.0; 3],
+            knit_detail_px: 0.0,
         }];
         let scene = Scene {
             view: View::from(&robot.camera()).with_aspect(f64::from(width) / f64::from(height)),
@@ -817,6 +821,7 @@ mod tests {
             gpu: &gpu,
             pose: &pose,
             offset: [0.0; 3],
+            knit_detail_px: 0.0,
         }];
         let scene = Scene {
             view: View::from(&robot.camera()).with_aspect(f64::from(width) / f64::from(height)),

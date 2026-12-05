@@ -6,7 +6,7 @@
 //! can be checked here without a GPU.
 
 use avatar_3d::model::{
-    talk_opening, talk_slot, Emission, Material, Model, TextureContent, STEP_LINE,
+    talk_opening, talk_slot, Columns, Emission, Material, Model, TextureContent, STEP_LINE,
 };
 use avatar_3d::motion::math::{m_apply, m_mul, M4};
 use avatar_3d::motion::Pose;
@@ -203,6 +203,76 @@ pub fn pixel_lanes(material: &Material) -> [f64; PIXEL_LANES] {
     out
 }
 
+/// The entries of four 32-bit words that [`yarn_words`] gives each
+/// material ahead of the yarns' tones and row tables.
+pub const YARN_HEADER: usize = 2;
+
+/// The entries one yarn's tones take in [`yarn_words`]: its linear base,
+/// mid, lit and gap colours and the ratio of its base's dark tone to it.
+pub const YARN_TONES: usize = 5;
+
+/// Every material's yarn as the shader's `yarns` buffer reads it, in
+/// entries of four 32-bit words. First [`YARN_HEADER`] entries per
+/// material, in material order: where its yarns' tones start, where its
+/// row table starts, its row count and its full rounds' column count,
+/// twice the front columns (0 for a flat circle's wedges); then its drift
+/// as f32 bits and three zeros. A material without a yarn has zeros
+/// there. Then each knitted material's yarns, [`YARN_TONES`] entries
+/// each: its base, mid, lit and gap tones as linear colour, and the ratio
+/// of the base's dark tone to it under the material's finish
+/// ([`dark_ratio`]), each as f32 bits with a zero; then its row table,
+/// four rows an entry, each row its yarn's index in the low 16 bits and
+/// its decrease's divisor above. A model without a knitted material gets
+/// a single entry of zeros, which no vertex reads, as the binding needs
+/// one. The yarns do not change with the pose.
+///
+/// # Panics
+///
+/// When a material has more than 65,536 yarns, or more rows or columns
+/// than u32 counts.
+pub fn yarn_words(robot: &Model) -> Vec<[u32; 4]> {
+    if robot.materials.iter().all(|m| m.yarn.is_none()) {
+        return vec![[0; 4]];
+    }
+    let count = |n: usize| u32::try_from(n).expect("a yarn's sizes fit in u32");
+    let mut out = vec![[0; 4]; YARN_HEADER * robot.materials.len()];
+    for (i, material) in robot.materials.iter().enumerate() {
+        let Some(yarn) = &material.yarn else {
+            continue;
+        };
+        assert!(yarn.yarns.len() <= 1 << 16, "at most 65,536 yarns");
+        let tones_at = count(out.len());
+        for tones in &yarn.yarns {
+            let dark = dark_ratio(tones.base, material.finish.dark);
+            for colour in [tones.base, tones.mid, tones.lit, tones.gap]
+                .map(linear)
+                .into_iter()
+                .chain([dark])
+            {
+                let [r, g, b] = colour.map(|v| (v as f32).to_bits());
+                out.push([r, g, b, 0]);
+            }
+        }
+        let rows_at = count(out.len());
+        for four in yarn.rows.chunks(4) {
+            let mut entry = [0; 4];
+            for (word, row) in entry.iter_mut().zip(four) {
+                *word = count(row.yarn) | row.decrease.divisor() << 16;
+            }
+            out.push(entry);
+        }
+        let (columns, drift) = match yarn.columns {
+            Columns::Rounds { front, drift } => {
+                (front.checked_mul(2).expect("the columns fit in u32"), drift)
+            }
+            Columns::Wedges => (0, 0.0),
+        };
+        out[YARN_HEADER * i] = [tones_at, rows_at, count(yarn.rows.len()), columns];
+        out[YARN_HEADER * i + 1] = [(drift as f32).to_bits(), 0, 0, 0];
+    }
+    out
+}
+
 /// An anchor's position in a pose, in model space: a bone's anchor follows
 /// its bone, `M_b · R_b⁻¹ · (joint + offset)`, and `ground` stays at its
 /// offset whatever the root does.
@@ -332,6 +402,104 @@ mod tests {
         assert_eq!(lanes[..3], linear(front));
         assert_eq!(lanes[24..27], linear(outline));
         assert_eq!(lanes[27], STEP_LINE);
+    }
+
+    /// The yarns reach the renderer as documented: a header per material,
+    /// zeros for one without a yarn; each yarn's tones in linear colour
+    /// with the dark tone's ratio under the material's finish; the row
+    /// table four rows an entry; the full round's columns and the drift.
+    /// A model without yarns gets one zero entry.
+    #[test]
+    fn the_yarns_are_uploaded_as_the_shader_reads_them() {
+        use avatar_3d::model::{Columns, Decrease, KnitRow, Yarn, YarnTones};
+
+        let mut robot = build_with(&[3; GENOME_LEN], BuildOptions::untextured());
+        assert_eq!(yarn_words(&robot), [[0; 4]]);
+        let i = robot
+            .materials
+            .iter()
+            .position(|m| m.emission == Emission::None)
+            .expect("a material that does not glow");
+        let rgb = |r, g, b| Rgb { r, g, b };
+        let own = YarnTones {
+            base: robot.materials[i].base,
+            mid: rgb(10, 20, 30),
+            lit: rgb(40, 50, 60),
+            gap: rgb(70, 80, 90),
+            deep: rgb(1, 2, 3),
+        };
+        let stripe = YarnTones {
+            base: rgb(200, 100, 0),
+            ..own
+        };
+        let row = |yarn, decrease| KnitRow { yarn, decrease };
+        let rows = vec![
+            row(0, Decrease::Quartered),
+            row(0, Decrease::Halved),
+            row(1, Decrease::None),
+            row(0, Decrease::None),
+            row(1, Decrease::Halved),
+        ];
+        let columns = Columns::Rounds {
+            front: 9,
+            drift: 0.25,
+        };
+        let yarn = Yarn::new(vec![own, stripe], rows, columns);
+        robot.materials[i] = robot.materials[i].clone().with_yarn(yarn);
+        let words = yarn_words(&robot);
+        let header = YARN_HEADER * robot.materials.len();
+        let tones_at = header;
+        let rows_at = header + 2 * YARN_TONES;
+        assert_eq!(words.len(), rows_at + 2);
+        for (k, entry) in words[..header].iter().enumerate() {
+            if k / YARN_HEADER != i {
+                assert_eq!(*entry, [0; 4], "a material without a yarn");
+            }
+        }
+        assert_eq!(
+            words[YARN_HEADER * i],
+            [tones_at as u32, rows_at as u32, 5, 18]
+        );
+        assert_eq!(words[YARN_HEADER * i + 1], [0.25_f32.to_bits(), 0, 0, 0]);
+        let colour = |entry: [u32; 4]| {
+            assert_eq!(entry[3], 0);
+            [0, 1, 2].map(|k| f64::from(f32::from_bits(entry[k])))
+        };
+        let f32_of = |c: [f64; 3]| c.map(|v| f64::from(v as f32));
+        let dark = robot.materials[i].finish.dark;
+        for (k, tones) in [own, stripe].iter().enumerate() {
+            let at = tones_at + k * YARN_TONES;
+            for (j, c) in [tones.base, tones.mid, tones.lit, tones.gap]
+                .into_iter()
+                .enumerate()
+            {
+                assert_eq!(
+                    colour(words[at + j]),
+                    f32_of(linear(c)),
+                    "yarn {k} tone {j}"
+                );
+            }
+            assert_eq!(colour(words[at + 4]), f32_of(dark_ratio(tones.base, dark)));
+        }
+        // The own yarn's plain colour and dark ratio are the material's
+        // own lanes, bit for bit.
+        let pose = Actor::new(&robot, Mood::Neutral).evaluate(0.0);
+        let lanes = material_lanes(&robot, i, &pose);
+        assert_eq!(
+            colour(words[tones_at]),
+            f32_of([lanes[0], lanes[1], lanes[2]])
+        );
+        assert_eq!(
+            colour(words[tones_at + 4]),
+            f32_of([lanes[4], lanes[5], lanes[6]])
+        );
+        assert_eq!(words[rows_at], [4 << 16, 2 << 16, 1 | 1 << 16, 1 << 16]);
+        assert_eq!(words[rows_at + 1], [1 | 2 << 16, 0, 0, 0]);
+
+        let yarn = Yarn::plain(own, Columns::Wedges);
+        robot.materials[i] = robot.materials[i].clone().with_yarn(yarn);
+        let words = yarn_words(&robot);
+        assert_eq!(words[YARN_HEADER * i][2..], [1, 0]);
     }
 
     #[test]

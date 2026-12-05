@@ -444,6 +444,7 @@ fn assemble(half: nets::Half, axis: Option<f64>) -> Result<(Solid, Vec<Crease>),
             triangles,
             textured_front,
             pixel_finish: None,
+            knit: None,
         },
         rough: crease.iter().map(|c| *c != Crease::None).collect(),
     };

@@ -218,6 +218,9 @@ pub(super) fn leave_out(solid: &mut Solid, apart: &[&Vec<usize>]) {
     if let Some(corners) = &mut mesh.pixel_finish {
         kept(corners, &used);
     }
+    if let Some(knit) = &mut mesh.knit {
+        kept(knit, &used);
+    }
     if solid.rough.len() == used.len() {
         kept(&mut solid.rough, &used);
     }

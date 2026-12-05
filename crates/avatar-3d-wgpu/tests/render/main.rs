@@ -8,6 +8,8 @@ mod faces;
 mod genomes;
 #[cfg(feature = "gpu")]
 mod gpu;
+#[cfg(feature = "gpu")]
+mod knit;
 mod layers;
 #[cfg(feature = "gpu")]
 mod pixel;
