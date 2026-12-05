@@ -23,8 +23,8 @@ use avatar_svg::wild::probe_genome;
 use crate::posing::{apply, apply_vector, held, posed, skins};
 use crate::support::{cases, corpus_cases, models, Case};
 
-/// The least front-view IoU of a flower or a leaf against the 2D organ in a
-/// mood.
+/// The least front-view intersection over union (IoU) of a flower or a
+/// leaf against the 2D organ in a mood.
 const IOU: f64 = 0.85;
 /// How far a petal ring's spread, or a closed ring's width and height, may
 /// stray from the 2D's, as a share.
