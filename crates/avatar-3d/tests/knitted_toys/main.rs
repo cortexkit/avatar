@@ -10,6 +10,7 @@ mod contact;
 mod depth_bytes;
 mod faces;
 mod hands;
+mod layers;
 mod same_individual;
 mod silhouette;
 mod soundness;

@@ -67,13 +67,14 @@ pub const HANDS: [HandKind; 4] = [
 ];
 
 /// How finely a toy is meshed, from the finest: a piece's ring and column
-/// steps, a tube's column step and its spine's stride.
-const DENSITIES: [(f64, f64, f64, usize); 5] = [
-    (4.0, 7.0, 4.5, 1),
-    (5.0, 8.5, 6.0, 1),
-    (6.0, 10.0, 7.5, 2),
-    (7.5, 12.0, 9.5, 2),
-    (9.0, 14.0, 12.0, 3),
+/// steps, a tube's column step, its spine's stride, and a sewn-on layer's
+/// step between rounds and columns.
+const DENSITIES: [(f64, f64, f64, usize, f64); 5] = [
+    (4.0, 7.0, 4.5, 1, 2.5),
+    (5.0, 8.5, 6.0, 1, 3.0),
+    (6.0, 10.0, 7.5, 2, 3.5),
+    (7.5, 12.0, 9.5, 2, 4.0),
+    (9.0, 14.0, 12.0, 3, 4.5),
 ];
 
 /// How a part's vertices follow the bones.
@@ -383,7 +384,7 @@ pub(super) fn build(
 
     let mut level = 0;
     let (built_pieces, built_parts) = loop {
-        let (ring_step, column_step, tube_step, stride) = DENSITIES[level];
+        let (ring_step, column_step, tube_step, stride, layer_step) = DENSITIES[level];
         let fineness = Fineness {
             ring_step,
             column_step,
@@ -459,6 +460,7 @@ pub(super) fn build(
             row_height,
             column_step: tube_step,
             stride,
+            layer_step,
         };
         let mut built: Vec<Option<parts::Built>> = (0..lparts.len()).map(|_| None).collect();
         for &i in &order {

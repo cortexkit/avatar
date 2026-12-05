@@ -34,7 +34,7 @@ use avatar_svg::wild::layout::FaceCanvas;
 use avatar_svg::wild::{math, probe_genome};
 use avatar_svg::Mood;
 
-use crate::support::{cases, models};
+use crate::support::{cases, models, Solid};
 
 /// The texture edge the faces are drawn at here.
 const PX: u32 = 128;
@@ -45,11 +45,6 @@ const DEPTH_PX: usize = 900;
 /// How far behind the nearest surface, in canvas units, a point still
 /// counts as seen: the depth buffer's own error at a surface's edge.
 const SEEN: f64 = 0.35;
-
-/// The most of a talking face's texels that may show twice from a
-/// three-quarter view, at the seam where a stacked head meets its body.
-const SEAM_SHARE: f64 = 0.001;
-
 /// The probe genomes the faces are checked on: the first with stalk eyes,
 /// with eye bumps and with a muzzle, at version 1.
 fn probes() -> [(u64, &'static str); 3] {
@@ -222,15 +217,17 @@ impl View {
 }
 
 /// The depth buffer of `model` seen from `view`: the nearest z over each
-/// pixel of the square holding the toy.
-struct Depth {
+/// pixel of the square holding the toy; with each part's solid, which hides
+/// whatever lies inside it however near its surface.
+struct Depth<'a> {
     z: Vec<f64>,
     lo: [f64; 2],
     step: f64,
+    solids: Vec<Solid<'a>>,
 }
 
-impl Depth {
-    fn of(model: &Model, view: View) -> Self {
+impl<'a> Depth<'a> {
+    fn of(model: &'a Model, view: View) -> Self {
         let points: Vec<Vec<[f64; 3]>> = model
             .parts
             .iter()
@@ -277,7 +274,17 @@ impl Depth {
                 }
             }
         }
-        Self { z, lo, step }
+        let solids = model
+            .parts
+            .iter()
+            .map(|p| Solid::of(&p.mesh, (0..p.mesh.triangles.len()).collect()))
+            .collect();
+        Self {
+            z,
+            lo,
+            step,
+            solids,
+        }
     }
 
     /// The part nearest the viewer over view-space point `p`, if any.
@@ -393,24 +400,37 @@ fn shown(
 ) -> Vec<usize> {
     points
         .iter()
-        .map(|&q| {
-            let mut places: Vec<[f64; 3]> = Vec::new();
-            for &part in parts {
-                if let Some((p, n)) = on_part(model, part, q) {
-                    let v = view.apply(p);
-                    if view.apply(n)[2] > 0.0
-                        && depth.sees(v)
-                        && !places.iter().any(|w| {
-                            (w[0] - v[0]).abs() <= depth.step && (w[1] - v[1]).abs() <= depth.step
-                        })
-                    {
-                        places.push(v);
-                    }
-                }
-            }
-            places.len()
-        })
+        .map(|&q| seen_on(model, parts, q, depth, view).len())
         .collect()
+}
+
+/// The parts of `parts` canvas point `q` is seen on in `view`, as
+/// [`shown`] counts them.
+fn seen_on(model: &Model, parts: &[usize], q: [f64; 2], depth: &Depth, view: View) -> Vec<usize> {
+    let mut places: Vec<([f64; 3], usize)> = Vec::new();
+    for &part in parts {
+        if let Some((p, n)) = on_part(model, part, q) {
+            let v = view.apply(p);
+            // A point inside another part's solid (the face piece's surface
+            // under a snout or a felt patch sewn into it) never shows, though
+            // the depth buffer may not tell it from the surface just over it.
+            let buried = depth
+                .solids
+                .iter()
+                .enumerate()
+                .any(|(k, solid)| k != part && solid.contains(p));
+            if view.apply(n)[2] > 0.0
+                && !buried
+                && depth.sees(v)
+                && !places.iter().any(|(w, _)| {
+                    (w[0] - v[0]).abs() <= depth.step && (w[1] - v[1]).abs() <= depth.step
+                })
+            {
+                places.push((v, part));
+            }
+        }
+    }
+    places.into_iter().map(|(_, part)| part).collect()
 }
 
 /// An owner's ink alone, on the face canvas.
@@ -438,12 +458,12 @@ fn owner_texels(
 /// a stacked toy, the fully open mouth spills below the muzzle and below
 /// the head onto the body; seen from 12 degrees above and 11 to the side,
 /// the head's chin and the muzzle, which stand out, hide part of it (on
-/// that probe 119 and 121 of 3,777 texels: about 80 behind the head, about
-/// 40 behind the muzzle), as they would on a solid toy, and 2 texels at
-/// the seam where the head meets the body show on both. So in those views
-/// a talking texel may be hidden only by the face's own surfaces, never be
-/// carried by nothing or hidden by another part, and show twice for at
-/// most [`SEAM_SHARE`] of the texels; the counts are printed.
+/// that probe 162 and 167 of 3,777 texels), as they would on a solid toy.
+/// So in those views a talking texel may be hidden by the face's own
+/// surfaces, but never be carried by nothing, hidden by another part or
+/// shown twice; the counts are printed. A point inside another part's
+/// solid, such as the face piece's surface under the snout, counts as
+/// hidden however near the surface over it.
 #[test]
 fn every_face_texel_shows_once() {
     let views = [
@@ -539,21 +559,31 @@ fn every_face_texel_shows_once() {
                 );
                 // Seen at an angle, an open mouth spilling past a muzzle or
                 // below a stacked head's chin is partly hidden by them, as
-                // on a solid toy, and a texel at the seam where the head
-                // meets the body may show on both.
+                // on a solid toy.
                 let oblique_talking = name != "front" && texture == "talking";
                 let ok = if oblique_talking {
-                    lost == 0
-                        && hidden_by_other.is_empty()
-                        && twice as f64 <= SEAM_SHARE * points.len() as f64
+                    lost == 0 && hidden_by_other.is_empty() && twice == 0
                 } else {
                     never == 0 && twice == 0
                 };
                 if !ok {
+                    // Where the texels shown twice are, and on what.
+                    let doubled: Vec<String> = points
+                        .iter()
+                        .zip(&counts)
+                        .filter(|(_, c)| **c > 1)
+                        .map(|(q, _)| {
+                            let on: Vec<&str> = seen_on(&model, parts, *q, &depth, view)
+                                .into_iter()
+                                .map(|k| model.parts[k].name.as_str())
+                                .collect();
+                            format!("({:.1}, {:.1}) on {}", q[0], q[1], on.join(" and "))
+                        })
+                        .collect();
                     failures.push(format!(
                         "probe {seed} ({what}) {name} {texture}: of {} texels {lost} carried by \
                          nothing, {hidden_by_face} hidden by the face's surfaces, hidden by others \
-                         {hidden_by_other:?}, {twice} twice",
+                         {hidden_by_other:?}, {twice} twice {doubled:?}",
                         points.len()
                     ));
                 }

@@ -15,6 +15,9 @@
 //! - **Felt** cut to an outline (a patch, a pad, a toe bean) is a thin
 //!   layer lying on what it is sewn to; a beak is a cone rising from the
 //!   face over its outline; a joint button is a thin disc on its arm.
+//!   These layers and the stuffed bumps are meshed finely enough, and laid
+//!   just over the highest of the surface near each vertex, that the
+//!   surface they are sewn on never shows through them.
 //! - **Yarn** shown as itself (an antenna's or a sprout's stalk, a tuft's
 //!   loops) is a thin tube along its strands.
 //!
@@ -162,6 +165,9 @@ pub(super) struct Ctx<'a> {
     pub column_step: f64,
     /// Keep every `stride`-th spine point of a tube.
     pub stride: usize,
+    /// The most canvas units between a sewn-on layer's rounds, and between
+    /// its columns round its rim.
+    pub layer_step: f64,
 }
 
 /// How a knitted part's rows fall, for its yarn.
@@ -351,6 +357,17 @@ fn spine_of(part: &Part) -> Option<Spine> {
 }
 
 impl Ctx<'_> {
+    /// The front of `heights` a sewn-on layer is laid over at canvas point
+    /// (x, y): the highest within half a layer step of it, so the flat
+    /// triangles between the layer's vertices stay over the surface's
+    /// own, which may rise between them.
+    fn lifted(&self, heights: &Heights, x: f64, y: f64) -> Option<f64> {
+        let s = 0.5 * self.layer_step;
+        [(0.0, 0.0), (-s, 0.0), (s, 0.0), (0.0, -s), (0.0, s)]
+            .iter()
+            .filter_map(|(dx, dy)| heights.front(self.toy(x + dx, y + dy)))
+            .reduce(f64::max)
+    }
     /// How far from `centre` the ink of the eye mounted on `part` reaches,
     /// across or up: the radius its ball or bump needs to carry all of it.
     fn eye_reach(&self, part: &Part, centre: (f64, f64)) -> f64 {
@@ -815,8 +832,15 @@ fn flat_loop(
 }
 
 /// A plate lying on a surface: its front `out` above the surface, its back
-/// `inside` below it, over the region `reach` gives about `c`, its front
-/// rising by `rise(f)` at share `f` of the way from its rim to its middle.
+/// `inside` below it, over the region `reach` gives about `c` (in the
+/// directions of `table`'s columns), its front rising by `rise(f)` at
+/// share `f` of the way from its middle to its rim. Its front's inner
+/// rounds lie over `surface_z`, which may stand a little above the surface
+/// (see [`Ctx::lifted`]); its rim and its back lie on and under the
+/// surface itself, `under_z`, so the rim meets the surface. The front's
+/// rounds lie no more than `step` apart, so the front follows the surface
+/// under it closely enough that the surface never shows through between
+/// its vertices; the back, sunk in the surface, is worked in two rounds.
 #[allow(clippy::too_many_arguments)]
 fn layer(
     space: &Space,
@@ -824,22 +848,24 @@ fn layer(
     reach: &[f64],
     table: &[[f64; 2]],
     surface_z: &dyn Fn(f64, f64) -> f64,
+    under_z: &dyn Fn(f64, f64) -> f64,
     out: f64,
     inside: f64,
     rise: &dyn Fn(f64) -> f64,
-    shares: &[f64],
+    step: f64,
     row_step: f64,
 ) -> Vec<Ring> {
     let size = reach.iter().copied().fold(0.0, f64::max);
+    let rounds = ((size / step).ceil() as usize).max(2);
     let mut rings = vec![Ring {
         shape: Shape::Pole(space.at(c.0, c.1, surface_z(c.0, c.1) + out + rise(0.0))),
         row: 0.0,
         perimeter: 0.0,
     }];
-    for &f in shares {
-        let ps = flat_loop(space, c, reach, table, f, &|x, y| {
-            surface_z(x, y) + out + rise(f)
-        });
+    for k in 1..=rounds {
+        let f = k as f64 / rounds as f64;
+        let on: &dyn Fn(f64, f64) -> f64 = if k == rounds { under_z } else { surface_z };
+        let ps = flat_loop(space, c, reach, table, f, &|x, y| on(x, y) + out + rise(f));
         rings.push(Ring {
             shape: Shape::Loop(ps),
             row: f * size / row_step,
@@ -847,8 +873,8 @@ fn layer(
         });
     }
     let rim = size / row_step;
-    for &f in shares.iter().rev() {
-        let ps = flat_loop(space, c, reach, table, f, &|x, y| surface_z(x, y) - inside);
+    for f in [1.0, 0.5] {
+        let ps = flat_loop(space, c, reach, table, f, &|x, y| under_z(x, y) - inside);
         rings.push(Ring {
             shape: Shape::Loop(ps),
             row: rim + (1.0 - f) * size / row_step,
@@ -856,11 +882,18 @@ fn layer(
         });
     }
     rings.push(Ring {
-        shape: Shape::Pole(space.at(c.0, c.1, surface_z(c.0, c.1) - inside)),
+        shape: Shape::Pole(space.at(c.0, c.1, under_z(c.0, c.1) - inside)),
         row: 2.0 * rim,
         perimeter: 0.0,
     });
     rings
+}
+
+/// The columns of a layer reaching `size` from its middle: no more than
+/// `step` apart round its rim, from 8 to 64 of them.
+fn layer_columns(size: f64, step: f64) -> Vec<[f64; 2]> {
+    let around = 2.0 * std::f64::consts::PI * size;
+    columns(4 * ((around / (4.0 * step)).ceil() as usize).clamp(2, 16))
 }
 
 /// A ball about canvas point `c` at depth `zc`, `rx` across, `ry` up and
@@ -1351,9 +1384,30 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
             let Form::Disc { centre, radius } = part.form else {
                 return Err(MeshError::Degenerate);
             };
-            let host_front = host_heights
-                .and_then(|h| h.front(cx.toy(centre.0, centre.1)))
-                .unwrap_or(body.section.zoff);
+            // A flat button standing clear of the surface under all of it,
+            // its back reaching into that surface everywhere.
+            let under: Vec<f64> = (0..=8)
+                .filter_map(|k| {
+                    let (x, y) = if k == 0 {
+                        centre
+                    } else {
+                        let a = std::f64::consts::TAU * f64::from(k) / 8.0;
+                        (
+                            centre.0 + radius * math::cos(a),
+                            centre.1 + radius * math::sin(a),
+                        )
+                    };
+                    host_heights.and_then(|h| h.front(cx.toy(x, y)))
+                })
+                .collect();
+            let top = under.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let low = under.iter().copied().fold(f64::INFINITY, f64::min);
+            let (host_front, depth) = if under.is_empty() {
+                (body.section.zoff, 0.6)
+            } else {
+                (top, 0.6 + (top - low))
+            };
+            let table = layer_columns(radius, cx.layer_step);
             let reach = vec![radius; table.len()];
             let rings = layer(
                 space,
@@ -1361,10 +1415,11 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
                 &reach,
                 &table,
                 &|_, _| host_front,
+                &|_, _| host_front,
                 0.4,
-                0.6,
+                depth,
                 &|_| 0.0,
-                &[0.7, 1.0],
+                cx.layer_step,
                 row,
             );
             finish(
@@ -1520,10 +1575,7 @@ fn bump(
     sink: f64,
     knit: bool,
 ) -> Result<Built, MeshError> {
-    let table = columns(
-        4 * ((2.0 * std::f64::consts::PI * rx.max(ry) / (4.0 * cx.column_step)).round() as usize)
-            .clamp(3, 6),
-    );
+    let table = layer_columns(rx.max(ry), cx.layer_step);
     let reach: Vec<f64> = table
         .iter()
         .map(|&sc| {
@@ -1531,17 +1583,19 @@ fn bump(
             1.0 / ((d.0 / rx) * (d.0 / rx) + (d.1 / ry) * (d.1 / ry)).sqrt()
         })
         .collect();
-    let base = |x: f64, y: f64| heights.front(cx.toy(x, y)).unwrap_or(zoff);
+    let base = |x: f64, y: f64| cx.lifted(heights, x, y).unwrap_or(zoff);
+    let under = |x: f64, y: f64| heights.front(cx.toy(x, y)).unwrap_or(zoff);
     let rings = layer(
         &cx.space,
         c,
         &reach,
         &table,
         &base,
+        &under,
         -BUMP_SINK,
         sink,
         &|f| h * (1.0 - f * f * f * f),
-        &[0.35, 0.65, 0.88, 1.0],
+        cx.layer_step,
         cx.row_height,
     );
     let size = rx.max(ry);
@@ -1559,22 +1613,34 @@ fn bump(
     )
 }
 
+/// The middle of `outline`, its columns for a layer and how far it reaches
+/// along each.
+fn cut(outline: &[(f64, f64)], step: f64) -> ((f64, f64), Vec<[f64; 2]>, Vec<f64>) {
+    let c = centroid(outline);
+    let size = reaches(outline, c, &columns(16))
+        .into_iter()
+        .fold(0.0, f64::max);
+    let table = layer_columns(size, step);
+    let reach = reaches(outline, c, &table);
+    (c, table, reach)
+}
+
 /// A thin felt layer cut to `part`'s outline, lying on `heights`.
 fn felt(cx: &Ctx, part: &Part, heights: Option<&Heights>, zoff: f64) -> Result<Built, MeshError> {
-    let table = columns(16);
-    let c = centroid(&part.outline);
-    let reach = reaches(&part.outline, c, &table);
-    let base = |x: f64, y: f64| heights.and_then(|h| h.front(cx.toy(x, y))).unwrap_or(zoff);
+    let (c, table, reach) = cut(&part.outline, cx.layer_step);
+    let base = |x: f64, y: f64| heights.and_then(|h| cx.lifted(h, x, y)).unwrap_or(zoff);
+    let under = |x: f64, y: f64| heights.and_then(|h| h.front(cx.toy(x, y))).unwrap_or(zoff);
     let rings = layer(
         &cx.space,
         c,
         &reach,
         &table,
         &base,
+        &under,
         FELT_OUT,
         FELT_IN,
         &|_| 0.0,
-        &[0.5, 1.0],
+        cx.layer_step,
         cx.row_height,
     );
     finish(
@@ -1588,22 +1654,22 @@ fn felt(cx: &Ctx, part: &Part, heights: Option<&Heights>, zoff: f64) -> Result<B
 
 /// A beak: a cone rising from the face over its outline.
 fn beak(cx: &Ctx, part: &Part, heights: &Heights, zoff: f64) -> Result<Built, MeshError> {
-    let table = columns(16);
-    let c = centroid(&part.outline);
-    let reach = reaches(&part.outline, c, &table);
+    let (c, table, reach) = cut(&part.outline, cx.layer_step);
     let size = reach.iter().copied().fold(0.0, f64::max);
     let h = cx.depth.snout_out * size;
-    let base = |x: f64, y: f64| heights.front(cx.toy(x, y)).unwrap_or(zoff);
+    let base = |x: f64, y: f64| cx.lifted(heights, x, y).unwrap_or(zoff);
+    let under = |x: f64, y: f64| heights.front(cx.toy(x, y)).unwrap_or(zoff);
     let rings = layer(
         &cx.space,
         c,
         &reach,
         &table,
         &base,
-        0.0,
+        &under,
+        -BUMP_SINK,
         1.0 + 0.3 * size,
         &|f| h * (1.0 - f),
-        &[0.3, 0.65, 1.0],
+        cx.layer_step,
         cx.row_height,
     );
     finish(

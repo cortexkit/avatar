@@ -24,7 +24,10 @@
 //! - `knitted-stacked`: the first probe toy with a head stacked on its
 //!   body from the front, the solo view, the side and the back;
 //! - `knitted-close`: the first corpus toy at [`LARGE`] px from the front
-//!   and the solo view, so the stitches can be judged against the face.
+//!   and the solo view, so the stitches can be judged against the face;
+//! - `knitted-probe-3`: probe 3 at [`LARGE`] px: its 2D drawing, then the
+//!   3D from the front and the solo view, so its felt belly, which lies on
+//!   a strongly curved body, can be checked for the body showing through.
 
 use std::fs;
 use std::path::Path;
@@ -395,6 +398,11 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
         let toy = corpus_toy(&id, genome);
         let cells: Vec<Cell> = [FRONT, SOLO].map(|v| (&toy, v, rest)).to_vec();
         out.push(("knitted-close".into(), sheet(&renderer, &cells, 2, LARGE)));
+    }
+    if wanted("knitted-probe-3") {
+        let toy = Toy::probe(&renderer, 3, Mood::Neutral);
+        let cells: Vec<Cell> = [DRAWING, FRONT, SOLO].map(|v| (&toy, v, rest)).to_vec();
+        out.push(("knitted-probe-3".into(), sheet(&renderer, &cells, 3, LARGE)));
     }
     for (name, (sheet, tsv)) in &out {
         let png = dir.join(format!("{name}.png"));

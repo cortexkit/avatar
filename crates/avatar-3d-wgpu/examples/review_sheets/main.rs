@@ -30,7 +30,7 @@
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
 //!     --knitted-toys DIR [--only knitted-random-a,knitted-random-b,knitted-corpus,
 //!                                knitted-2d,knitted-moods,knitted-faces,
-//!                                knitted-stacked,knitted-close]
+//!                                knitted-stacked,knitted-close,knitted-probe-3]
 //! ```
 //!
 //! With `--numbers` it draws no sheet and prints the first numbers of the
