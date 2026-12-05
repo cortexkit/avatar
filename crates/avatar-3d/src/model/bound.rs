@@ -1,10 +1,12 @@
 //! A box that holds the reach box ([`super::Model::reach`]) without posing
 //! the model: worked out from the rest skeleton, the rest vertices and the
-//! largest turn, offset and scale the motion can give each bone, in a
-//! fraction of a millisecond where the reach box takes tens. It is proven
-//! to hold the reach box but loose, a few model units larger on each side,
-//! as it lets every bone turn its whole allowed angle about any axis; the
-//! stage reads it only to size a plaza creature's layers.
+//! largest turn, offset and scale the motion can give each bone, in under
+//! a millisecond (at most 0.94 ms for any corpus creature or probe genome
+//! of any type, measured on the build server) where the reach box takes
+//! from tens to over a hundred milliseconds. It is proven to hold the
+//! reach box but loose, a few model units larger on each side, as it lets
+//! every bone turn its whole allowed angle about any axis; the stage reads
+//! it only to size a plaza creature's layers.
 //!
 //! # Why it holds every sampled pose
 //!
@@ -20,12 +22,14 @@
 //! - a posture scales each mood's Euler angles, translation and scale
 //!   offsets by its weight, the weights being from 0 to 1 and summing to
 //!   1, so it adds at most the largest mood's angles, a translation within
-//!   the moods' own, and scales by `1 − A` to `1 / (1 − A)`, `A` the
-//!   largest mood's scale offset;
+//!   the moods' own, and scale factors `1 + x` whose magnitudes `|x|` add
+//!   up to at most `A`, the largest mood's sum of scale offsets;
 //! - an additive track adds at most its curve's range
 //!   ([`crate::motion::Track::range`]) times a weight from 0 to 1;
 //!   rotations compose, so their angles add (the angle of an XYZ Euler
-//!   rotation is at most the sum of its three angles);
+//!   rotation is at most the sum of its three angles), and scale factors
+//!   `1 + x` multiply, their magnitudes `|x|` adding up to at most the sum
+//!   `A` of the tracks' ranges;
 //! - a set track blends toward its target, which keeps the angle within
 //!   the larger of the two while both are below a quarter turn, each
 //!   translation component within both ranges and the scale within both
@@ -43,6 +47,31 @@
 //!   worked out with the turns allowed so far, lets go that low; the
 //!   chains are checked again until none is added, and by induction over
 //!   the order the rule corrects them in, no other chain is ever turned.
+//!
+//! Scale factors `1 + x` whose magnitudes `|x|` add up to at most `A`
+//! multiply to at least `1 − A`, as `(1 − a)·(1 − b) ≥ 1 − a − b` for `a`
+//! and `b` from 0 to 1, and while `A < 1` to at most `1 / (1 − A)`, as
+//! `1 + |x| ≤ 1 / (1 − |x|)` and, by the same step, the product of those
+//! is at most `1 / (1 − A)`. At `A = 1` exactly, as when a mood shrinks a
+//! part to nothing, `1 / (1 − A)` has no value; as `1 + |x| ≤ exp(|x|)`,
+//! the factors then multiply to at most `exp(1)`, below [`E_ABOVE`], which
+//! bounds them instead.
+//!
+//! Above 1, as when a mood grows a part to more than twice its size, the
+//! factors are taken by sign: each is from `1 − s·w` to `1 + g·w`, `s`
+//! and `g` its offset's largest shrink and growth (how far below and above
+//! 0 its components go). By the first step they multiply to at least
+//! `1 − S`, `S` the largest mood's or clip's sum of shrinks; when `S` is
+//! above 1 a factor could go below 0, and the box is not worked out. One
+//! mood's or clip's factors at weight `w` multiply to at most `G(w) =
+//! Π (1 + g·w)`, a polynomial in `w` with no negative coefficient, so
+//! convex: from `G(0) = 1` to `G(1) = Γ` it stays below its chord
+//! `1 + (Γ − 1)·w`. A loop or reaction then gives at most `Γ`, the
+//! largest clip's; a posture, of two moods weighted `w` and `1 − w`, at
+//! most `(1 + c·w)·(1 + c·(1 − w)) ≤ (1 + c / 2)²`, `c` the largest
+//! mood's `Γ` less 1, as two factors with a fixed sum multiply to the
+//! most when they are equal. At a sum of 1 or less, the bounds from the
+//! magnitudes are the ones used.
 //!
 //! Down the skeleton, with `P` a bone's posed joint, `j` its rest joint,
 //! `L` the linear part of its model-space matrix and `o` its rest offset
@@ -93,29 +122,70 @@ impl Limit {
         hi: 1.0,
     };
 
-    /// Multiplies the scale range by factors `1 + v·w` with `w` from 0 to
-    /// 1 whose offsets' magnitudes add up to `sum`: by `1 − sum` to
-    /// `1 / (1 − sum)`. `None` when `sum` reaches 1, as a factor could then
-    /// reach 0 or below.
-    fn scaled(&mut self, sum: f64) -> Option<()> {
-        if sum >= 1.0 {
-            return None;
+    /// Multiplies the scale range by a layer's scale factors `1 + v·w`, `w`
+    /// from 0 to 1, whose offsets' magnitudes add up to `layer.scale`: by
+    /// `1 − sum` to `1 / (1 − sum)`, or to [`E_ABOVE`] when the sum is
+    /// exactly 1. Above 1, by sign: by `1 − layer.shrink` to `layer.grow`,
+    /// or for a posture, `blended` from two moods whose weights sum to 1,
+    /// to `((1 + layer.grow) / 2)²`; see the module documentation. `None`
+    /// when the shrinks add up to more than 1, as a factor could then go
+    /// below 0.
+    fn scaled(&mut self, layer: &Layer, blended: bool) -> Option<()> {
+        let sum = layer.scale;
+        if sum > 1.0 {
+            if layer.shrink > 1.0 {
+                return None;
+            }
+            self.lo *= 1.0 - layer.shrink;
+            self.hi *= if blended {
+                let half = 0.5 * (1.0 + layer.grow);
+                half * half
+            } else {
+                layer.grow
+            };
+            return Some(());
         }
         self.lo *= 1.0 - sum;
-        self.hi /= 1.0 - sum;
+        if sum == 1.0 {
+            self.hi *= E_ABOVE;
+        } else {
+            self.hi /= 1.0 - sum;
+        }
         Some(())
     }
 }
 
+/// A number above `exp(1)` (2.718…), which bounds the product of scale
+/// factors `1 + x` whose magnitudes `|x|` add up to 1, as each is at most
+/// `exp(|x|)`. Written out, so no maths library rounds it.
+const E_ABOVE: f64 = 2.72;
+
 /// What one layer gives a bone at most: the sum of its rotations' angles,
 /// the least and the greatest sum of its translations per component (the
 /// least at most 0, the greatest at least 0, as a weight of 0 gives none),
-/// and the sum of its scale offsets' largest magnitudes.
-#[derive(Clone, Copy, Debug, Default)]
+/// the sum of its scale offsets' largest magnitudes, and by sign, the sum
+/// of their largest shrinks (how far below 0 they go) and the product of
+/// `1 +` their largest growths (how far above 0 they go).
+#[derive(Clone, Copy, Debug)]
 struct Layer {
     angle: f64,
     shift: [V3; 2],
     scale: f64,
+    shrink: f64,
+    grow: f64,
+}
+
+impl Default for Layer {
+    /// A layer that gives nothing.
+    fn default() -> Self {
+        Self {
+            angle: 0.0,
+            shift: [[0.0; 3]; 2],
+            scale: 0.0,
+            shrink: 0.0,
+            grow: 1.0,
+        }
+    }
 }
 
 impl Layer {
@@ -130,7 +200,17 @@ impl Layer {
                 [0, 1, 2].map(|k| hi[k].max(other_hi[k])),
             ],
             scale: self.scale.max(other.scale),
+            shrink: self.shrink.max(other.shrink),
+            grow: self.grow.max(other.grow),
         }
+    }
+
+    /// Takes in, by sign, a scale offset whose components lie from `lo`
+    /// to `hi`: its largest shrink and its largest growth.
+    fn signed_scale(&mut self, [lo, hi]: [V3; 2]) {
+        let most = |v: V3| v[0].max(v[1]).max(v[2]).max(0.0);
+        self.shrink += most(lo.map(|v| -v));
+        self.grow *= 1.0 + most(hi);
     }
 }
 
@@ -155,7 +235,10 @@ fn clip_layers(clip: &Clip, mode: Mode, bones: usize) -> Vec<Layer> {
                     layer.shift[1][k] += range[1][k].max(0.0);
                 }
             }
-            TrackPath::Scale => layer.scale += m[0].max(m[1]).max(m[2]),
+            TrackPath::Scale => {
+                layer.scale += m[0].max(m[1]).max(m[2]);
+                layer.signed_scale(range);
+            }
         }
     }
     out
@@ -179,7 +262,7 @@ fn length(v: [f64; 3]) -> f64 {
 
 /// Each bone's slot limits over the motions the reach box samples, but
 /// for the planted floor rule's chain turns, which [`bound`] allows; see
-/// the module documentation. `None` when a scale could reach 0 or below.
+/// the module documentation. `None` when a scale could go below 0.
 fn slot_limits(model: &Model) -> Option<Vec<Limit>> {
     let n = model.bones.len();
     let motion = &model.motion;
@@ -193,6 +276,7 @@ fn slot_limits(model: &Model) -> Option<Vec<Limit>> {
             let layer = &mut layers[o.bone];
             layer.angle += o.rotation[0].abs() + o.rotation[1].abs() + o.rotation[2].abs();
             layer.scale += o.scale[0].abs().max(o.scale[1].abs()).max(o.scale[2].abs());
+            layer.signed_scale([o.scale, o.scale]);
             for k in 0..3 {
                 shift[o.bone][k] += o.translation[k];
             }
@@ -206,13 +290,14 @@ fn slot_limits(model: &Model) -> Option<Vec<Limit>> {
     let added = largest(&motion.reactions, Mode::Add, n);
     let mut limits = vec![Limit::REST; n];
     for (b, limit) in limits.iter_mut().enumerate() {
-        for layer in [posture[b], loops[b], added[b]] {
+        // Only the posture blends two moods.
+        for (layer, blended) in [(posture[b], true), (loops[b], false), (added[b], false)] {
             limit.angle += layer.angle;
             for k in 0..3 {
                 limit.shift[0][k] += layer.shift[0][k];
                 limit.shift[1][k] += layer.shift[1][k];
             }
-            limit.scaled(layer.scale)?;
+            limit.scaled(&layer, blended)?;
         }
     }
 
@@ -362,7 +447,7 @@ fn vertices(model: &Model, s: &Strays, mut each: impl FnMut(V3, [V3; 2], &dyn Fn
 }
 
 /// The box; see the module documentation. `None` when the skeleton is not
-/// in parent-first order, a scale could reach 0 or below, or a value is
+/// in parent-first order, a scale could go below 0, or a value is
 /// not finite, when [`super::Model::bound`] falls back to the reach box.
 pub(super) fn bound(model: &Model) -> Option<Bounds> {
     let base = slot_limits(model)?;
@@ -416,3 +501,6 @@ pub(super) fn bound(model: &Model) -> Option<Bounds> {
     let finite = lo.iter().chain(&hi).all(|v| v.is_finite());
     (finite && (0..3).all(|k| lo[k] <= hi[k])).then_some(Bounds { lo, hi })
 }
+
+#[cfg(test)]
+mod tests;

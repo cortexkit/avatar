@@ -254,12 +254,12 @@ impl Model {
     /// not pose the model: worked out from the rest skeleton and vertices
     /// and the largest turn, offset and scale the motion gives each bone
     /// (see `model/bound.rs` for why it holds every pose the reach box
-    /// samples). It takes a fraction of a millisecond where the reach box
-    /// takes tens. It is proven but loose: it lets each bone turn its whole
+    /// samples). It takes under a millisecond where the reach box takes
+    /// tens. It is proven but loose: it lets each bone turn its whole
     /// allowed angle about any axis, so it is a few model units larger than
     /// the reach box on each side, and is meant only for sizing a plaza
     /// creature's texture layers, never for framing. For motion it cannot
-    /// bound (a scale that could reach zero, or a skeleton out of
+    /// bound (a scale that could go below zero, or a skeleton out of
     /// parent-first order) it is the reach box itself. Worked out on first
     /// use and kept, as [`Self::reach`] is; it never works out the reach box
     /// otherwise.
