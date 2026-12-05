@@ -2,7 +2,7 @@
 //! axes with their widths, grown by the outline's ink, each with its
 //! organs, placed in depth by the 2D's draw order (see [`super`]).
 
-use avatar_sprouts::layout::{DrawOrder, Layout, Root, RootPiece, Shoot, Tube};
+use avatar_sprouts::layout::{DrawOrder, Layout, OrganShape, Root, RootPiece, Shoot, Tube};
 
 use super::depth::Depth;
 use super::hands::HandPlan;
@@ -98,6 +98,24 @@ fn farthest(solids: &[Solid], from: [f64; 2]) -> Option<[f64; 3]> {
         }
     }
     best.map(|b| b.1)
+}
+
+/// Leans `solid` toward the viewer by `rise` at `node`, by less the farther
+/// a vertex lies from it in the plane, and not at all at its farthest.
+fn lean(solid: &mut Solid, node: [f64; 2], rise: f64) {
+    let far = solid
+        .mesh
+        .positions
+        .iter()
+        .map(|p| ((p[0] - node[0]) * (p[0] - node[0]) + (p[1] - node[1]) * (p[1] - node[1])).sqrt())
+        .fold(0.0, f64::max);
+    if far <= 0.0 {
+        return;
+    }
+    for p in &mut solid.mesh.positions {
+        let d = ((p[0] - node[0]) * (p[0] - node[0]) + (p[1] - node[1]) * (p[1] - node[1])).sqrt();
+        p[2] = (p[2] + rise * (1.0 - d / far)) + 0.0;
+    }
 }
 
 /// Builds every shoot into `plan`; returns each shoot's bone requests.
@@ -219,9 +237,19 @@ pub(super) fn shoots(cx: &Ctx, plan: &mut Plan, shoots: &[Shoot]) -> Vec<ShootRe
                 })
                 .collect();
             let tip = farthest(&placed, pt(o.base)).unwrap_or([o.base.0, o.base.1, c]);
+            let leaning = solids.len() > 1
+                && matches!(o.shape, OrganShape::Blade(_) | OrganShape::Fan(_))
+                && c < host_z - 0.5 * host_h;
             for (k, s) in solids.into_iter().enumerate() {
                 let mut solid = s.solid;
                 shift_z(&mut solid, c);
+                // A blade's or a fan's stalk, which it builds first, leans
+                // from the organ's own plane forward into the back half of
+                // its stem at the node, so it stays joined to the stem
+                // however far back the blade's cupped rim sets the organ.
+                if k == 0 && leaning {
+                    lean(&mut solid, pt(o.base), host_z - 0.5 * host_h - c);
+                }
                 let Some(solid) = clip(&solid, cx.ground) else {
                     continue;
                 };

@@ -37,12 +37,16 @@
 //!   keep their rest shape in every mood.
 //! - **Stems, roots and tendrils** are tubes swept along their 2D axes with
 //!   their widths ([`crate::mesh::spine_tube`]); roots stand on the floor.
-//! - **Organs.** Simple blades, leaflets, petals and the sepals and bud of
-//!   a closed flower are thin closed sheets from their 2D outlines, cupped
-//!   across their midribs; needles and a crozier's runs are tubes of the
-//!   2D stroke; flowers are petals round a domed centre and a rose a ball
-//!   of petals; berries are balls on stalks, a drop or a bean a soft solid
-//!   from its outline; thorns are cones.
+//! - **Organs.** Simple blades are thin closed sheets built along their
+//!   midribs, and a fan leaf and a bell out from their middles, so that
+//!   from the front their rims are the 2D outlines themselves; leaflets,
+//!   petals and the sepals and bud of a closed flower are thin closed
+//!   sheets from their 2D lenses; the sheets are cupped across their
+//!   midribs. Needles and a crozier's runs are tubes of the 2D stroke, the
+//!   crozier's tight coil a ball at its tip; flowers are petals round a
+//!   domed centre and a rose a ball of petals; berries are balls on
+//!   stalks, a drop or a bean a soft solid from its outline; thorns are
+//!   cones.
 //! - **Coat.** Each coat site's elements as the layout lists them, on the
 //!   rim of the body: thorns and spines as cones, bracts as thin sheets,
 //!   fuzz as short thin tubes.
@@ -63,11 +67,14 @@
 //! `chest` and `head` above it on the axis, as Wild++'s. Each stem, welded
 //! axis and flower stalk has a chain of bones along it
 //! (`stem.<shoot>.<axis>.<k>`); a curl is rigid to `body`. Each leaf has a
-//! bone at its base (`leaf.<i>`), a second 45% along a leaf that can serve
-//! as a hand, two fold bones on a simple blade, one per half
-//! (`leaf.<i>.fold.L`, `.R`), one bone per leaflet of a compound leaf and
-//! per needle, and a chain of four along a crozier. Each petal has a hinge
-//! bone at its base (`petal.<i>.<k>`), turning about the petal's own
+//! bone at its base (`leaf.<i>`) and a second 45% along a leaf that can
+//! serve as a hand. A simple blade's midrib is cut into two to four spans,
+//! each with a pair of fold bones at its start, one per half
+//! (`leaf.<i>.fold.<span>.L`, `.R`), so the blade bends and folds as the
+//! 2D draws it by mood. A compound leaf has one bone per leaflet and per
+//! needle, a pinnate leaf a chain of three along its rachis
+//! (`leaf.<i>.rachis.<k>`), and a crozier a chain of four. Each petal has a
+//! hinge bone at its base (`petal.<i>.<k>`), turning about the petal's own
 //! tangent. Each fruit cluster and tendril has a bone at its base, and
 //! each coat site one bone carrying all its elements. Roots are skinned
 //! between `root`, which carries the whole support span, and `body`. A

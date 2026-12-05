@@ -11,7 +11,7 @@ use super::solids::grown;
 use super::union::{union, wound};
 use super::INK;
 use crate::inflated::islands;
-use crate::inflated::{inflate_body, BodySpec, Silhouette};
+use crate::inflated::{half_width, inflate_body, thickness, BodySpec, Silhouette};
 use crate::mesh::{check, MeshError, Solid};
 
 /// The grid cell a body is inflated on, in canvas units, as for Wild++;
@@ -131,6 +131,69 @@ pub(super) fn outline(layout: &Layout) -> (Vec<[f64; 2]>, bool) {
     }
 }
 
+/// The depth floor a Sprout's body is inflated with: the least front depth
+/// over half its trunk's widest row above `cut`. That is Wild's floor
+/// ([`crate::wild::DEPTH_FLOOR`]), or more where the outline's convex hull
+/// (the outline and its mirror image across `axis`, its notches filled)
+/// holds a disc at least [`HULL_MARGIN`] times as large as the trunk's
+/// largest: the front then reaches `front` times the hull's disc's radius,
+/// as deep as the body's overall round shape makes it, so a lobed or
+/// notched body is as thick from the side as a round one. The floor's
+/// swell keeps the rim's depth and deepens only the middle. A body whose
+/// hull adds less keeps Wild's floor, and is inflated without the swell's
+/// cost, as before.
+fn depth_floor(outline: &[[f64; 2]], trunk: &[(f64, f64)], axis: f64, cut: f64, front: f64) -> f64 {
+    let mut points: Vec<[f64; 2]> = outline
+        .iter()
+        .flat_map(|p| [*p, [2.0 * axis - p[0], p[1]]])
+        .collect();
+    let hull: Vec<(f64, f64)> = convex_hull(&mut points)
+        .into_iter()
+        .map(|p| (p[0], p[1]))
+        .collect();
+    let half = half_width(trunk, cut);
+    if hull.len() < 3 || half <= 0.0 {
+        return crate::wild::DEPTH_FLOOR;
+    }
+    let disc = thickness(&hull, cut, axis);
+    if disc < HULL_MARGIN * thickness(trunk, cut, axis) {
+        return crate::wild::DEPTH_FLOOR;
+    }
+    crate::wild::DEPTH_FLOOR.max(front * disc / half)
+}
+
+/// How much larger than the trunk's largest inside disc the disc inside the
+/// outline's convex hull must be for the hull to set the body's depth.
+pub const HULL_MARGIN: f64 = 1.1;
+
+/// The convex hull of `points`, counter-clockwise with x right and y up,
+/// by Andrew's monotone chain; `points` is sorted in place.
+fn convex_hull(points: &mut [[f64; 2]]) -> Vec<[f64; 2]> {
+    points.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    let cross = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| {
+        (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    };
+    let mut hull: Vec<[f64; 2]> = Vec::with_capacity(points.len() + 1);
+    for pass in 0..2 {
+        let start = hull.len();
+        let ordered: Box<dyn Iterator<Item = &[f64; 2]>> = if pass == 0 {
+            Box::new(points.iter())
+        } else {
+            Box::new(points.iter().rev())
+        };
+        for &p in ordered {
+            while hull.len() >= start + 2
+                && cross(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0.0
+            {
+                hull.pop();
+            }
+            hull.push(p);
+        }
+        hull.pop();
+    }
+    hull
+}
+
 /// The body of the creature `layout` describes with depth traits `depth`,
 /// standing on canvas height `ground`, its band under the face canvas
 /// `face` flattened.
@@ -154,6 +217,7 @@ pub(super) fn body(
         .into_iter()
         .map(|p| (p[0], p[1]))
         .collect();
+    let floor = depth_floor(&outline, &trunk, layout.axis_x(), ground, depth.front);
     // Cells as large as bring the estimated triangles down to
     // BODY_ESTIMATE, as Wild++'s body is meshed.
     let (mut twice, mut perimeter) = (0.0, 0.0);
@@ -195,7 +259,7 @@ pub(super) fn body(
                     levels: crate::wild::LEVELS,
                     front: depth.front,
                     back: depth.back,
-                    floor: crate::wild::DEPTH_FLOOR,
+                    floor,
                     cut: ground,
                 },
             )?;

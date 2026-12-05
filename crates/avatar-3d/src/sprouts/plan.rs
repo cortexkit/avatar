@@ -29,13 +29,25 @@ pub(super) enum Class {
     Leaf,
     /// The bone 45% along a leaf that serves as a hand.
     LeafHand,
-    /// A simple blade's fold bone.
-    Fold,
+    /// A simple blade's fold bone, one of the pair carrying span `segment`
+    /// of its midrib.
+    Fold {
+        /// The span's place along the midrib, from the base.
+        segment: usize,
+    },
     /// A leaflet's or a needle's bone, which a reduction merges into its
     /// leaf's base bone.
     Leaflet {
         /// The leaf's base bone.
         leaf: usize,
+    },
+    /// Bone `k` along a pinnate leaf's rachis, which a reduction merges
+    /// into the leaf's base bone with its leaflets'.
+    Rachis {
+        /// The leaf's base bone.
+        leaf: usize,
+        /// Its place along the rachis, from the leaf's base.
+        k: usize,
     },
     /// Bone `k` of a crozier's chain of four.
     Crozier {
@@ -97,17 +109,17 @@ pub(super) enum Weights {
     /// Wholly what `Parent` names: a requested bone, `chest`, or the
     /// trunk's skin at the height it gives.
     Follow(Parent),
-    /// A simple blade on fold bones: each vertex on the half of the midrib
-    /// it lies on, `left` (−x of the midrib's direction turned) or `right`;
-    /// on a hand leaf the span before 45% handed over to the leaf's base
-    /// bone.
+    /// A simple blade on pairs of fold bones, one pair to each span of its
+    /// midrib between `splits` (shares of its length): each vertex on the
+    /// half of the midrib it lies on, the left bone of a pair (−x of the
+    /// midrib's direction turned) or the right, and handed over from one
+    /// span's pair to the next between the spans' middles.
     Fold {
-        leaf: usize,
-        left: usize,
-        right: usize,
+        /// Each span's left and right bone.
+        folds: Vec<[usize; 2]>,
+        splits: Vec<f64>,
         midrib: Vec<[f64; 2]>,
         half_width: f64,
-        hand: bool,
     },
 }
 
