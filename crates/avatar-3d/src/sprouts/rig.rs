@@ -17,6 +17,7 @@ use super::coat;
 use super::depth::Depth;
 use super::hands::{self, HandKind, Pick};
 use super::materials::{Look, Materials};
+use super::moods;
 use super::motion::{motion, Rig, RigLimb};
 use super::plan::{Class, Parent, Plan, Weights};
 use super::shoots::{self, arclengths, Ctx};
@@ -68,7 +69,7 @@ pub enum Reduction {
 
 /// What became of a requested bone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Fate {
+pub(super) enum Fate {
     Keep,
     /// Merged into another request.
     Into(usize),
@@ -770,12 +771,29 @@ pub(super) fn build(
     let textures = textures::build(layout, 0, options);
 
     // The floor chains: every stem, welded axis and flower stalk, and every
-    // leaf, crozier and tendril chain, each with its tip.
+    // leaf, crozier and tendril chain, each with its tip. A stem's chain is
+    // checked by everything that hangs on it too (its flowers' petals, its
+    // fruit, its leaves and its branches), so a drooping flower or fruit
+    // the floor would cut lifts its stem.
+    let hangs_on = |bone: usize, chain: &[usize]| {
+        let mut b = bones[bone].parent;
+        while let Some(p) = b {
+            if chain.contains(&p) {
+                return true;
+            }
+            b = bones[p].parent;
+        }
+        false
+    };
     let mut chains: Vec<(Vec<usize>, [f64; 3])> = Vec::new();
     for (si, reqs) in shoot_reqs.iter().enumerate() {
         for (ai, axis_reqs) in reqs.axes.iter().enumerate() {
-            let b = resolve(axis_reqs);
+            let mut b = resolve(axis_reqs);
             if !b.is_empty() {
+                let own = b.clone();
+                b.extend(
+                    (own[0] + 1..bones.len()).filter(|&x| !own.contains(&x) && hangs_on(x, &own)),
+                );
                 chains.push((b, point(reqs.axis_tips[ai])));
             }
         }
@@ -795,6 +813,56 @@ pub(super) fn build(
         }
     }
     let drawn = drawn_build(layout, ground);
+    let coat_list: Vec<usize> = coat_reqs.iter().map(|(r, _)| *r).collect();
+    let mood_input = moods::Input {
+        layout,
+        reqs: &plan.reqs,
+        fate: &fate,
+        bone_of: &bone_of,
+        shoot_reqs: &shoot_reqs,
+        rest_shoots: &rest_shoots,
+        coat_reqs: &coat_list,
+        rest_coat: rest_coat.as_ref(),
+        body: body_bone,
+        axis,
+        ground,
+        leaf_cup: depth.leaf_cup,
+        rims: plan
+            .pieces
+            .iter()
+            .filter_map(|piece| match (&piece.weights, piece.source) {
+                (
+                    Weights::Fold {
+                        midrib, half_width, ..
+                    },
+                    Source::Organ { shoot, organ },
+                ) if *half_width > 0.0 => {
+                    let reach = piece
+                        .solid
+                        .mesh
+                        .positions
+                        .iter()
+                        .map(|p| side_distance(midrib, [p[0], p[1]]).abs())
+                        .fold(0.0, f64::max);
+                    Some(((shoot, organ), (reach / half_width).min(1.0)))
+                }
+                _ => None,
+            })
+            .collect(),
+        hands: shoot_reqs
+            .iter()
+            .enumerate()
+            .flat_map(|(si, r)| {
+                r.organs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, list)| list.iter().any(|&q| plan.reqs[q].class == Class::LeafHand))
+                    .map(move |(oi, _)| (si, oi))
+            })
+            .collect(),
+    };
+    let mood_offsets = moods::offsets(&mood_input);
+    let breeze = moods::breeze(&mood_input);
     let motion = motion(&Rig {
         genome,
         parts: &parts,
@@ -807,6 +875,8 @@ pub(super) fn build(
         head,
         limbs,
         chains,
+        moods: mood_offsets,
+        breeze,
         face: canvas.is_some(),
         talks: canvas.is_some() && layout.talks(),
     });

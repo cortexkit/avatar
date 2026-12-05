@@ -10,12 +10,22 @@
 #[path = "../../examples/sprouts_pins/pins.rs"]
 mod pinned;
 
+/// The motion scripts the pose pins run, shared with the `sprouts_pins`
+/// example.
+#[path = "../../examples/shared/scripts.rs"]
+mod scripts;
+
+/// Posing helpers shared with the Knitted toys tests.
+#[path = "../shared/posing.rs"]
+mod posing;
+
 mod budget;
 mod contact;
 mod depth_bytes;
 mod faces;
 mod hands;
 mod joins;
+mod moods;
 mod pins;
 mod same_individual;
 mod silhouette;

@@ -12,6 +12,7 @@ use avatar_svg::wild::Scheme;
 use avatar_svg::Mood;
 
 use super::depth::Depth;
+use super::moods::{self, MoodPart};
 use super::motion::{motion, Rig, RigLimb};
 use super::parts::{self, Heights, Ink, KnitRows, PieceSeen};
 use super::pieces::{self, Fineness, Flatten, Press, Profile, Section};
@@ -871,6 +872,33 @@ pub(super) fn build(
         SCALE * (pose_box.bottom - pose_box.top).max(1.0),
         SCALE * (pose_box.right - pose_box.left).max(1.0),
     ];
+    let mood_parts: Vec<MoodPart> = lparts
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !own[*i].is_empty())
+        .map(|(i, p)| {
+            let spine = &built_parts[i].spine;
+            MoodPart {
+                kind: p.kind,
+                joint: layout.joints()[p.joint].name,
+                bones: own[i].clone(),
+                from: scaled(spine[0]),
+                to: tip_of(i),
+                side: match p.side {
+                    Side::Left => -1.0,
+                    Side::Right => 1.0,
+                    Side::Centre => 0.0,
+                },
+            }
+        })
+        .collect();
+    let postures = moods::postures(&moods::Input {
+        layout,
+        parts: &mood_parts,
+        body: body_bone,
+        head,
+    });
+    let follow = moods::follow_through(&mood_parts);
     let motion = motion(&Rig {
         genome,
         parts: &model_parts,
@@ -883,6 +911,8 @@ pub(super) fn build(
         head,
         limbs,
         chains,
+        postures,
+        follow,
         talks: layout.talks(),
     });
     let grounded: Vec<usize> = model_parts

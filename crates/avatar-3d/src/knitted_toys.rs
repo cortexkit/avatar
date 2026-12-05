@@ -90,14 +90,17 @@
 //!
 //! # Motion
 //!
-//! The toy keeps its rest posture in every mood; the reactions and status
-//! loops are those every gesturing type shares, made with the hands above,
-//! over breathing, glances, blinks, talking and the planted floor rule
-//! (`knitted_toys/motion.rs`).
+//! Each mood carries the 2D's pose values for it, with `root` and what it
+//! carries on the floor, and entering the happy mood plays a hop
+//! (`knitted_toys/moods.rs`). The reactions and status loops are those
+//! every gesturing type shares, made with the hands above, over breathing,
+//! glances, the soft parts' sway and follow-through, blinks, talking and
+//! the planted floor rule (`knitted_toys/motion.rs`).
 #![deny(missing_docs)]
 
 mod depth;
 mod materials;
+mod moods;
 mod motion;
 mod parts;
 mod pieces;

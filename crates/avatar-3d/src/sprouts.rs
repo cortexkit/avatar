@@ -92,10 +92,13 @@
 //!
 //! # Motion
 //!
-//! The creature keeps its rest posture in every mood; the reactions and
-//! status loops are those every gesturing type shares, made with the hands
-//! above, over breathing, glances, blinks, talking and the planted floor
-//! rule (`sprouts/motion.rs`).
+//! Each mood carries the 2D's posture for it: the body's move on `body`,
+//! `root` and the support spans staying on the floor, and the plant as the
+//! mood grows it, through the bones above (`sprouts/moods.rs`). The
+//! reactions and status loops are those every gesturing type shares, made
+//! with the hands above, over breathing, glances, a breeze through the
+//! stems and leaves, blinks, talking and the planted floor rule
+//! (`sprouts/motion.rs`).
 #![deny(missing_docs)]
 
 mod body;
@@ -103,6 +106,7 @@ mod coat;
 mod depth;
 mod hands;
 mod materials;
+mod moods;
 mod motion;
 mod organs;
 mod plan;

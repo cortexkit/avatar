@@ -1,10 +1,12 @@
 //! A knitted toy's motion: its mood postures, idle, reactions and status
 //! loops, and its floor rule.
 //!
-//! Every mood keeps the rest posture: the 2D's mood poses (the arms', ears',
-//! stalks' and tail's turns, a stacked head's turn and drop, a one-piece
-//! toy's lean, squash and hop) are not mapped onto the bones yet, so the
-//! face set alone changes with the mood.
+//! Each mood carries the 2D's pose values for it (`knitted_toys/moods.rs`):
+//! the arms', ears', stalks' and tail's turns, a stacked head's turn, drop
+//! and nod, the whole toy's lean and squash on `body` (a one-piece toy also
+//! pitching a little), and the happy hop, played on entering the mood.
+//! `root`, which carries what the toy stands on, moves only in a hop and
+//! in the done reaction's jump.
 //!
 //! The reactions and status loops are those every gesturing type shares
 //! ([`crate::gesture`]), with the trunk's turns split evenly between `body`
@@ -15,7 +17,9 @@
 //! antenna or a sprout by the share Wild's ears take
 //! ([`crate::wild::EAR_HAND_SHARE`]).
 //!
-//! The idle breathes and shifts the weight on `body` and glances on `head`.
+//! The idle breathes and shifts the weight on `body`, glances on `head`, and
+//! sways the ears, arms, tail, antennae and sprout, each further bone of a
+//! soft part following the one before it.
 //! The floor rule is the planted one ([`crate::motion::planted`]), with a
 //! chain for every arm, wing, ear, tail, arm tentacle, eye stalk and
 //! antenna: the toy's parts that do not stand on the floor.
@@ -23,12 +27,16 @@
 use avatar_small_robots::layout::Status;
 use avatar_small_robots::MOODS;
 
+use super::moods::{Posture, HOP};
 use super::rig::HandKind;
 use super::GENOME_LEN;
 use crate::gesture::{elevation, Class, Gestures, Limb};
 use crate::model::{Bone, Part};
 use crate::motion::math::{clamp, V3};
-use crate::motion::{Chain, FloorRule, Idle, MoodPose, Motion, MotionParams, PlantedFloor};
+use crate::motion::{
+    Chain, Clip, FloorRule, Idle, IdleExtra, Mode, MoodPose, Motion, MotionParams, PlantedFloor,
+    Track, TrackPath,
+};
 
 /// How far each of the trunk's scale factors may stray from 1 in a pose,
 /// as for Wild ([`crate::wild::SQUASH_CAP`]).
@@ -68,6 +76,10 @@ pub(super) struct Rig<'a> {
     /// The floor chains: each chain's bones from its root, and its tip at
     /// rest in model space.
     pub chains: Vec<(Vec<usize>, V3)>,
+    /// Each mood's posture, in `MOODS` order.
+    pub postures: Vec<Posture>,
+    /// The idle's sway and follow-through on the soft parts.
+    pub follow: Vec<IdleExtra>,
     pub talks: bool,
 }
 
@@ -118,16 +130,17 @@ pub(super) fn motion(rig: &Rig) -> Motion {
     };
     let moods = MOODS
         .iter()
-        .map(|&mood| MoodPose {
+        .zip(&rig.postures)
+        .map(|(&mood, posture)| MoodPose {
             mood,
-            offsets: Vec::new(),
+            offsets: posture.offsets.clone(),
             status: Status::Off,
             leds: [Status::Off; 4],
             lit: false,
             rays: false,
             thrust: 0.0,
             landed: true,
-            entry: None,
+            entry: (posture.hop > 0.0).then(|| hop(rig, posture.hop)),
         })
         .collect();
     let chains = rig
@@ -152,7 +165,7 @@ pub(super) fn motion(rig: &Rig) -> Motion {
             glance_bone: rig.head,
             glance_yaw: 8.0 * gain,
             glance_pitch: 4.0 * gain,
-            extra: Vec::new(),
+            extra: rig.follow.clone(),
         },
         moods,
         reactions: gestures.reactions(),
@@ -164,5 +177,41 @@ pub(super) fn motion(rig: &Rig) -> Motion {
         )),
         face: true,
         talks: rig.talks,
+    }
+}
+
+/// The hop entering a mood that lifts the toy plays: `root` rises `rise`
+/// model units and comes down again ([`HOP`]), and `body` squashes a
+/// little before the jump and on landing, as a stuffed toy does.
+fn hop(rig: &Rig, rise: f64) -> Clip {
+    let up: Vec<(f64, V3)> = HOP
+        .iter()
+        .map(|&(t, k)| (t, [0.0, k * rise, 0.0]))
+        .collect();
+    let squash: Vec<(f64, V3)> = [
+        (0.0, 0.0),
+        (0.06, -0.05),
+        (0.2, 0.04),
+        (0.42, -0.04),
+        (0.5, 0.0),
+    ]
+    .iter()
+    .map(|&(t, y)| (t, [-0.5 * y, y, -0.5 * y]))
+    .collect();
+    Clip {
+        name: "hop",
+        duration: HOP[HOP.len() - 1].0,
+        looping: false,
+        envelope: [0.01, 0.01],
+        tracks: vec![
+            Track::new(rig.root, TrackPath::Translation, Mode::Add, &up),
+            Track::new(rig.body, TrackPath::Scale, Mode::Add, &squash),
+        ],
+        blink: Vec::new(),
+        glow: Vec::new(),
+        wide: Vec::new(),
+        face: None,
+        peak: Some(HOP[2].0),
+        channel: None,
     }
 }

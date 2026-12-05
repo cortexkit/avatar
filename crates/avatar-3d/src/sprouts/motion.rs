@@ -1,10 +1,15 @@
 //! A Sprout's motion: its mood postures, idle, reactions and status loops,
 //! and its floor rule.
 //!
-//! Every mood keeps the rest posture: the 2D's mood postures (the body's
-//! shift, lift, tilt and squash, the shoots' wilt and lift, the blooms'
-//! opening and closing, the coat's bristle) are not mapped onto the bones
-//! yet, so the face set alone changes with the mood.
+//! Each mood carries the 2D's posture for it (`sprouts/moods.rs`): the
+//! body's shift, lift, tilt and squash on `body`, with `root` and the
+//! support spans it carries at rest; the shoots' headings, the blades'
+//! length and width, the leaflets' opening, the needles' spread, the
+//! croziers' coil, the blooms' opening and closing through their petal
+//! hinges, and the coat's bristle. The face set swaps on its own blink as
+//! for every type; the front marks' texture belongs to the face set and
+//! swaps with it. A mood change blends the postures, so the blooms open and
+//! close as the posture blends, independently of the face swap.
 //!
 //! The reactions and status loops are those every gesturing type shares
 //! ([`crate::gesture`]), with the trunk's turns split evenly between
@@ -14,8 +19,9 @@
 //! [`super::HANDS`] picks on its side, turned at its root bone by its share
 //! of the angle: a welded arm or ear by [`super::WELDED_HAND_SHARE`].
 //!
-//! The idle breathes and shifts the weight on `body` and glances on
-//! `head`. The floor rule is the planted one ([`crate::motion::planted`]),
+//! The idle breathes and shifts the weight on `body`, glances on `head`
+//! and sends a breeze through the stems and leaves (`sprouts/moods.rs`).
+//! The floor rule is the planted one ([`crate::motion::planted`]),
 //! with a chain for every stem, welded axis and flower stalk and every
 //! leaf, crozier and tendril.
 
@@ -27,7 +33,9 @@ use super::hands::HandKind;
 use crate::gesture::{elevation, Class, Gestures, Limb};
 use crate::model::{Bone, Part};
 use crate::motion::math::{clamp, V3};
-use crate::motion::{Chain, FloorRule, Idle, MoodPose, Motion, MotionParams, PlantedFloor};
+use crate::motion::{
+    BoneOffset, Chain, FloorRule, Idle, IdleExtra, MoodPose, Motion, MotionParams, PlantedFloor,
+};
 
 /// How far each of the trunk's scale factors may stray from 1 in a pose,
 /// as for Wild ([`crate::wild::SQUASH_CAP`]).
@@ -66,6 +74,10 @@ pub(super) struct Rig<'a> {
     /// The floor chains: each chain's bones from its root, and its tip at
     /// rest in model space.
     pub chains: Vec<(Vec<usize>, V3)>,
+    /// Each mood's bone offsets, in `MOODS` order.
+    pub moods: Vec<Vec<BoneOffset>>,
+    /// The idle's breeze through the stems and leaves.
+    pub breeze: Vec<IdleExtra>,
     pub face: bool,
     pub talks: bool,
 }
@@ -110,9 +122,10 @@ pub(super) fn motion(rig: &Rig) -> Motion {
     };
     let moods = MOODS
         .iter()
-        .map(|&mood| MoodPose {
+        .zip(&rig.moods)
+        .map(|(&mood, offsets)| MoodPose {
             mood,
-            offsets: Vec::new(),
+            offsets: offsets.clone(),
             status: Status::Off,
             leds: [Status::Off; 4],
             lit: false,
@@ -144,7 +157,7 @@ pub(super) fn motion(rig: &Rig) -> Motion {
             glance_bone: rig.head,
             glance_yaw: 8.0 * gain,
             glance_pitch: 4.0 * gain,
-            extra: Vec::new(),
+            extra: rig.breeze.clone(),
         },
         moods,
         reactions: gestures.reactions(),
