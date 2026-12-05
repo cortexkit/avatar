@@ -16,6 +16,7 @@ mod pause;
 mod plaza;
 mod rest;
 mod speaking;
+mod species;
 mod stats;
 mod support;
 mod threads;

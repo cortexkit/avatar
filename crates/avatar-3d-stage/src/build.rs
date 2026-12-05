@@ -80,9 +80,10 @@ pub struct BuildRequest<'a> {
 }
 
 /// One mood's face set to rasterize for a creature already built: on a
-/// robot the head face and each stalk eye, on a Wild creature its face,
-/// each as drawn and blinking; or that mood's talking faces
-/// ([`Builder::talking_faces`]).
+/// robot the head face and each stalk eye, on a Wild creature or a Pixel
+/// critter its face, on a Wild++ creature its face, each stalk eye and its
+/// front surface in that mood, the faces as drawn and blinking; or that
+/// mood's talking faces ([`Builder::talking_faces`]).
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct FaceRequest<'a> {
@@ -105,7 +106,9 @@ pub struct FaceRequest<'a> {
 
 /// Every layer a creature keeps on the GPU, rasterized again at a new edge:
 /// its shaded layers (a robot's marks and chest drawing, a Wild creature's
-/// front marks and the hide on its back) and the face sets of some moods.
+/// front marks and the hide on its back, a Wild++ creature's hide on its
+/// back) and the face sets of some moods, a Wild++ creature's front
+/// surface in each of those moods included.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct LayersRequest<'a> {
@@ -134,9 +137,10 @@ pub struct LayersRequest<'a> {
 /// the key's latest row's, and a face set, talking faces or layers the
 /// ones the creature they land on was built as. The provided methods draw
 /// each type's textures as its own builder in `avatar_3d` does, a small
-/// robot's ([`avatar_3d::robot`]) or a Wild creature's
-/// ([`avatar_3d::wild`]), and nothing for a type or version the stage does
-/// not draw.
+/// robot's ([`avatar_3d::robot`]), a Wild creature's
+/// ([`avatar_3d::wild`]), a Wild++ creature's ([`avatar_3d::wild_plus`])
+/// or a Pixel critter's ([`avatar_3d::pixel_critters`]), and nothing for a
+/// type or version the stage does not draw.
 ///
 /// Every call may block; each runs on a worker thread unless the stage
 /// builds inline. Textures come as `(binding index, pixels)` pairs: the
@@ -147,9 +151,10 @@ pub trait Builder: Send + Sync + 'static {
     /// [`BuildRequest::texture_px`].
     fn build(&self, request: &BuildRequest<'_>) -> Model;
 
-    /// Rasterizes one mood's face set: as [`avatar_3d::robot::face_set_at`]
-    /// or [`avatar_3d::wild::face_set`] does, by the request's type and
-    /// version.
+    /// Rasterizes one mood's face set: as [`avatar_3d::robot::face_set_at`],
+    /// [`avatar_3d::wild::face_set`], [`avatar_3d::wild_plus::face_set`] or
+    /// [`avatar_3d::pixel_critters::face_set`] does, by the request's type
+    /// and version.
     fn face_set(&self, request: &FaceRequest<'_>) -> Vec<(usize, Vec<u8>)> {
         let (genome, mood, px) = (request.genome, request.mood, request.texture_px);
         match kind(request.avatar_type, request.avatar_version) {
@@ -159,16 +164,24 @@ pub trait Builder: Send + Sync + 'static {
             Some(Kind::Wild(generation)) => {
                 avatar_3d::wild::face_set(genome, generation, mood, px).unwrap_or_default()
             }
+            Some(Kind::WildPlus(version)) => {
+                avatar_3d::wild_plus::face_set(genome, version, mood, px).unwrap_or_default()
+            }
+            Some(Kind::PixelCritters(version)) => {
+                avatar_3d::pixel_critters::face_set(genome, version, mood, px)
+            }
             None => Vec::new(),
         }
     }
 
     /// Rasterizes one mood's talking faces: as
-    /// [`avatar_3d::robot::talking_faces_at`] or
-    /// [`avatar_3d::wild::talking_faces`] does, by the request's type and
-    /// version; none for a Wild creature whose face draws no mouth. Each
-    /// comes with its talk index ([`avatar_3d::model::talk_index`]) in place
-    /// of a binding index.
+    /// [`avatar_3d::robot::talking_faces_at`],
+    /// [`avatar_3d::wild::talking_faces`],
+    /// [`avatar_3d::wild_plus::talking_faces`] or
+    /// [`avatar_3d::pixel_critters::talking_faces`] does, by the request's
+    /// type and version; none for a Wild or Wild++ creature whose face
+    /// draws no mouth. Each comes with its talk index
+    /// ([`avatar_3d::model::talk_index`]) in place of a binding index.
     fn talking_faces(&self, request: &FaceRequest<'_>) -> Vec<(usize, Vec<u8>)> {
         let (genome, mood, px) = (request.genome, request.mood, request.texture_px);
         match kind(request.avatar_type, request.avatar_version) {
@@ -178,6 +191,12 @@ pub trait Builder: Send + Sync + 'static {
             Some(Kind::Wild(generation)) => {
                 avatar_3d::wild::talking_faces(genome, generation, mood, px).unwrap_or_default()
             }
+            Some(Kind::WildPlus(version)) => {
+                avatar_3d::wild_plus::talking_faces(genome, version, mood, px).unwrap_or_default()
+            }
+            Some(Kind::PixelCritters(version)) => {
+                avatar_3d::pixel_critters::talking_faces(genome, version, mood, px)
+            }
             None => Vec::new(),
         }
     }
@@ -186,7 +205,9 @@ pub trait Builder: Send + Sync + 'static {
     /// [`LayersRequest::moods`] at a new edge, by building the creature
     /// again with those textures: for a small robot its marks, chest
     /// drawing and those face sets, for a Wild creature its front marks,
-    /// its hide on the back and those face sets.
+    /// its hide on the back and those face sets, for a Wild++ creature its
+    /// hide on the back and those face sets with their front surfaces, and
+    /// for a Pixel critter those face sets.
     fn layers(&self, request: &LayersRequest<'_>) -> Vec<(usize, Vec<u8>)> {
         let options = BuildOptions::default()
             .with_texture_px(request.texture_px)
@@ -200,6 +221,15 @@ pub trait Builder: Send + Sync + 'static {
                     Ok(model) => model,
                     Err(_) => return Vec::new(),
                 }
+            }
+            Some(Kind::WildPlus(version)) => {
+                match avatar_3d::wild_plus::build_with(request.genome, version, options) {
+                    Ok(model) => model,
+                    Err(_) => return Vec::new(),
+                }
+            }
+            Some(Kind::PixelCritters(version)) => {
+                avatar_3d::pixel_critters::build_with(request.genome, version, options)
             }
             None => return Vec::new(),
         };
@@ -254,20 +284,21 @@ pub trait Builder: Send + Sync + 'static {
 }
 
 /// The stage's own builder. It builds each creature by its type and
-/// version, a small robot with [`avatar_3d::robot`] and a Wild creature
-/// with [`avatar_3d::wild`], with the face set of its mood drawn at the
-/// edge asked for. On the same thread it works out what frames read of the
-/// creature's motion, so no render call, command or read ever waits for
-/// it: for a creature built for the plaza the cheap box that holds its
-/// reach ([`Model::bound`]), and for one built while its key is staged
-/// ([`BuildRequest::staged`]) its reach box and stage camera as well. Other
-/// face sets, new edges and a staged creature's framing are made as
-/// [`Builder`]'s provided methods make them.
+/// version, a small robot with [`avatar_3d::robot`], a Wild creature with
+/// [`avatar_3d::wild`], a Wild++ creature with [`avatar_3d::wild_plus`] and
+/// a Pixel critter with [`avatar_3d::pixel_critters`], with the face set of
+/// its mood drawn at the edge asked for. On the same thread it works out
+/// what frames read of the creature's motion, so no render call, command
+/// or read ever waits for it: for a creature built for the plaza the cheap
+/// box that holds its reach ([`Model::bound`]), and for one built while its
+/// key is staged ([`BuildRequest::staged`]) its reach box and stage camera
+/// as well. Other face sets, new edges and a staged creature's framing are
+/// made as [`Builder`]'s provided methods make them.
 ///
 /// The stage never asks it to build a row of a type or version it does
 /// not draw, which its row check skips; asked anyway, or given a genome
-/// whose Wild mesh cannot be built, the build panics, which the stage
-/// contains as a build that made nothing.
+/// whose Wild or Wild++ mesh cannot be built, the build panics, which the
+/// stage contains as a build that made nothing.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CreatureBuilder;
 
@@ -284,6 +315,14 @@ impl Builder for CreatureBuilder {
                 avatar_3d::wild::build_with(request.genome, generation, options).unwrap_or_else(
                     |e| panic!("the Wild creature of {} is not built: {e}", request.key),
                 )
+            }
+            Some(Kind::WildPlus(version)) => {
+                avatar_3d::wild_plus::build_with(request.genome, version, options).unwrap_or_else(
+                    |e| panic!("the Wild++ creature of {} is not built: {e}", request.key),
+                )
+            }
+            Some(Kind::PixelCritters(version)) => {
+                avatar_3d::pixel_critters::build_with(request.genome, version, options)
             }
             None => panic!(
                 "the stage builds no {} version {} creature",

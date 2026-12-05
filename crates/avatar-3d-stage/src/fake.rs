@@ -69,13 +69,17 @@ pub struct FakeItem {
     /// The face bindings it showed: the head face and each stalk eye in the
     /// drawn mood, blinking when the pose's blink is at least 0.5.
     pub faces: Vec<usize>,
+    /// The front surface it showed with those faces: a Wild++ creature's
+    /// [`TextureContent::Surface`] in the drawn mood, which belongs to that
+    /// mood's face set; `None` for a creature without one.
+    pub surface: Option<usize>,
     /// The talking-face slot it showed over the head face, at the opening
     /// nearest its pose's speech level
     /// ([`avatar_3d_wgpu::frame::talking_face`]); `None` at the mood's own
     /// mouth.
     pub talking: Option<usize>,
-    /// Those of [`FakeItem::faces`] and [`FakeItem::talking`] that had no
-    /// resident layer.
+    /// Those of [`FakeItem::faces`], [`FakeItem::surface`] and
+    /// [`FakeItem::talking`] that had no resident layer.
     pub missing: Vec<usize>,
     /// Whether the drawn model's reach box and stage camera had been
     /// worked out when the frame was submitted ([`Model::framed`]).
@@ -152,6 +156,9 @@ struct Log {
     resident: Vec<FakeRobot>,
     /// The layers of each resident robot, by key and generation.
     layers: HashMap<(String, u64), FakeLayers>,
+    /// With [`FakeControl::keep_pixels`], the pixels of each resident
+    /// layer, by key and generation, then binding.
+    pixels: Option<HashMap<(String, u64), HashMap<usize, Vec<u8>>>>,
     layer_changes: Vec<FakeLayerChange>,
     /// The frame targets' size, from the first frame after a release.
     targets: Option<(u32, u32)>,
@@ -192,6 +199,13 @@ impl Log {
 
     fn layer_bytes(&self) -> u64 {
         self.layers.values().map(FakeLayers::bytes).sum()
+    }
+
+    /// Forgets every layer's pixels, when they are kept.
+    fn forget_pixels(&mut self) {
+        if let Some(pixels) = &mut self.pixels {
+            pixels.clear();
+        }
     }
 
     /// Takes the failure set for `step`, if any.
@@ -273,6 +287,16 @@ pub fn face_bindings(robot: &Model, mood: Mood, blinking: bool) -> Vec<usize> {
         })
         .map(|(i, _)| i)
         .collect()
+}
+
+/// The binding of `robot`'s front surface in `mood`, if it has one: a
+/// Wild++ creature's [`TextureContent::Surface`], which a renderer shows
+/// with that mood's faces.
+pub fn surface_binding(robot: &Model, mood: Mood) -> Option<usize> {
+    robot
+        .textures
+        .iter()
+        .position(|t| t.binding.content == TextureContent::Surface { mood })
 }
 
 /// A [`Renderer`] that records instead of drawing.
@@ -367,12 +391,14 @@ impl Renderer for FakeRenderer {
         log.fault(Step::Upload)?;
         let edge = robot.textures.first().map_or(0, |t| t.px);
         let mut resident = Vec::new();
+        let mut kept = HashMap::new();
         // Take the pixels, as a renderer that frees them on upload does.
         for (i, texture) in robot.textures.iter_mut().enumerate() {
             assert_eq!(texture.px, edge, "every texture of a robot shares one edge");
             if let Some(pixels) = texture.pixels.take() {
                 assert_eq!(pixels.len(), layer_len(edge), "binding {i} at {edge} px");
                 resident.push(i);
+                kept.insert(i, pixels);
             }
         }
         let gpu = FakeRobot {
@@ -383,6 +409,9 @@ impl Renderer for FakeRenderer {
         log.resident.push(gpu.clone());
         log.layers
             .insert((key.to_owned(), generation), FakeLayers { edge, resident });
+        if let Some(pixels) = &mut log.pixels {
+            pixels.insert((key.to_owned(), generation), kept);
+        }
         Ok(gpu)
     }
 
@@ -422,6 +451,11 @@ impl Renderer for FakeRenderer {
             layers: layers.clone(),
             fresh: change.fresh.iter().map(|(i, _)| *i).collect(),
         });
+        if let Some(pixels) = &mut log.pixels {
+            let kept = pixels.entry(id.clone()).or_default();
+            kept.retain(|i, _| layers.resident.contains(i));
+            kept.extend(change.fresh);
+        }
         // The layers are packed anew, and the old ones wait for the frames
         // that may still read them.
         log.retired_bytes += before.bytes();
@@ -432,8 +466,12 @@ impl Renderer for FakeRenderer {
     fn retire(&mut self, robot: FakeRobot) {
         let mut log = self.shared.log();
         log.resident.retain(|r| *r != robot);
-        if let Some(layers) = log.layers.remove(&(robot.key.clone(), robot.generation)) {
+        let id = (robot.key.clone(), robot.generation);
+        if let Some(layers) = log.layers.remove(&id) {
             log.retired_bytes += layers.bytes();
+        }
+        if let Some(pixels) = &mut log.pixels {
+            pixels.remove(&id);
         }
         log.retired.push(robot);
     }
@@ -451,10 +489,12 @@ impl Renderer for FakeRenderer {
                     .cloned()
                     .expect("a drawn robot is resident");
                 let faces = face_bindings(item.robot, item.pose.face, item.pose.blink >= SHUT);
+                let surface = surface_binding(item.robot, item.pose.face);
                 let talking = avatar_3d_wgpu::frame::talking_face(item.robot, item.pose);
                 let missing = faces
                     .iter()
                     .copied()
+                    .chain(surface)
                     .chain(talking)
                     .filter(|i| !layers.resident.contains(i))
                     .collect();
@@ -466,6 +506,7 @@ impl Renderer for FakeRenderer {
                     offset: item.offset,
                     edge: layers.edge,
                     faces,
+                    surface,
                     talking,
                     missing,
                     framed: item.robot.framed(),
@@ -512,6 +553,7 @@ impl Renderer for FakeRenderer {
         let mut log = self.shared.log();
         log.resident.clear();
         log.layers.clear();
+        log.forget_pixels();
         log.targets = None;
         log.retired_bytes = 0;
         log.releases += 1;
@@ -522,6 +564,7 @@ impl Renderer for FakeRenderer {
         log.fault(Step::Recover)?;
         log.resident.clear();
         log.layers.clear();
+        log.forget_pixels();
         log.targets = None;
         log.retired_bytes = 0;
         log.gpu_pending = None;
@@ -571,6 +614,27 @@ impl FakeControl {
             .log()
             .layers
             .get(&(key.to_owned(), generation))
+            .cloned()
+    }
+
+    /// Keeps, from now on, the pixels of every layer uploaded or given
+    /// pixels, while it stays resident, for [`FakeControl::pixels`]. Off by
+    /// default, as most tests give the stage stand-in pixels and look only
+    /// at which layers are resident.
+    pub fn keep_pixels(&self) {
+        self.shared.log().pixels.get_or_insert_with(HashMap::new);
+    }
+
+    /// The pixels the robot of `key` and `generation` holds for binding or
+    /// talking-face slot `slot` ([`avatar_3d::model::texture_slots`]), if
+    /// it is resident and they were kept ([`FakeControl::keep_pixels`]).
+    pub fn pixels(&self, key: &str, generation: u64, slot: usize) -> Option<Vec<u8>> {
+        self.shared
+            .log()
+            .pixels
+            .as_ref()?
+            .get(&(key.to_owned(), generation))?
+            .get(&slot)
             .cloned()
     }
 
