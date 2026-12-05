@@ -279,7 +279,8 @@ impl std::error::Error for StageError {}
 /// rasterized from the genome on a worker when first needed and uploaded
 /// at the start of a frame; none stays on the CPU after upload. A Wild++
 /// creature's front surface is resident, released and drawn again at a new
-/// edge with the rest of its mood's set, and shows the drawn mood's.
+/// edge with the rest of its mood's set, and the surface shown is always
+/// the drawn mood's.
 ///
 /// - **Drawn mood.** Each robot has a drawn mood: the mood whose set its
 ///   head and stalk eyes show, and whose status lights, LEDs, bulb and

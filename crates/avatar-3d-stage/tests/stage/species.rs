@@ -628,7 +628,8 @@ fn a_pixel_critter_row_is_served_by_its_own_builder_and_keeps_its_face_on_its_ce
 #[test]
 fn a_stale_job_never_fills_a_row_recast_as_another_type_or_version() {
     // Each recast keeps the key and changes the version, then the type,
-    // then the version again; probe/2's TOG colours make each pair differ.
+    // then the version again; probe genome 2's TOG colours make each pair
+    // differ.
     let rows = [
         Row::new(WILD_PLUS, 1, TOG),
         Row::new(WILD_PLUS, 2, TOG),
@@ -812,7 +813,8 @@ fn the_edge_target_of_each_new_type_follows_its_own_projected_canvas() {
     }
 }
 
-/// The plaza the budgets name: 11 Wild++ creatures and 11 Pixel critters,
+/// The 42-creature plaza the stage's layer-memory and frame-time budgets
+/// are measured on: 11 Wild++ creatures and 11 Pixel critters,
 /// at versions 1 and 2 in turn, 10 Wild creatures and 10 small robots,
 /// interleaved.
 fn four_type_cast() -> Vec<CreatureSpec> {
