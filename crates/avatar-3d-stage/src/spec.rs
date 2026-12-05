@@ -4,11 +4,13 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use avatar_3d::pixel_critters::Version as PixelVersion;
 use avatar_3d::robot::Version as RobotVersion;
 use avatar_small_robots::GENOME_LEN;
 use avatar_svg::wild::Generation;
+use avatar_wild_plus::Version as WildPlusVersion;
 
-/// The small robots, one of the two creature types the stage draws in 3D.
+/// The small robots, one of the four creature types the stage draws in 3D.
 /// A stored row names its type with this string, the same one
 /// `cortexkit-avatar` uses to draw the robot in 2D.
 pub const SMALL_ROBOTS: &str = "creature.small-robots";
@@ -25,8 +27,8 @@ pub const SMALL_ROBOTS_VERSION: u32 = 1;
 /// later version that changes only colours joins by an entry here.
 const ROBOT_VERSIONS: [(u32, RobotVersion); 2] = [(1, RobotVersion::V1), (2, RobotVersion::V2)];
 
-/// The Wild creatures, the other creature type the stage draws in 3D: the
-/// shipped 2D type of that name, which `cortexkit-avatar` draws in 2D.
+/// The Wild creatures, a creature type the stage draws in 3D: the shipped
+/// 2D type of that name, which `cortexkit-avatar` draws in 2D.
 pub const WILD: &str = "creature.wild";
 
 /// The versions of [`WILD`] the stage draws in 3D, each with the 2D
@@ -37,8 +39,31 @@ pub const WILD: &str = "creature.wild";
 /// are refused as unknown versions, and the host keeps their 2D picture.
 const WILD_GENERATIONS: [(u32, Generation); 2] = [(3, Generation::V3), (4, Generation::V4)];
 
-// Both types store genomes of one length, so one genome type holds either.
+/// The Wild++ creatures, a creature type the stage draws in 3D: the shipped
+/// 2D type of that name, which `cortexkit-avatar` draws in 2D.
+pub const WILD_PLUS: &str = "creature.wild-plus";
+
+/// The versions of [`WILD_PLUS`] the stage draws in 3D, each with the 2D
+/// version whose layout the 3D creature is built from: version 1, and
+/// version 2, the same creature in the colours bit 0 of byte 16,002 picks.
+/// This is the one list of them.
+const WILD_PLUS_VERSIONS: [(u32, WildPlusVersion); 2] =
+    [(1, WildPlusVersion::V1), (2, WildPlusVersion::V2)];
+
+/// The Pixel critters, a creature type the stage draws in 3D: the shipped
+/// 2D type of that name, which `cortexkit-avatar` draws in 2D.
+pub const PIXEL_CRITTERS: &str = "creature.pixel-critters";
+
+/// The versions of [`PIXEL_CRITTERS`] the stage draws in 3D, each with the
+/// version whose grid the 3D critter is built from: version 1, and version
+/// 2, the same critter in the colours bit 0 of byte 16,002 picks. This is
+/// the one list of them.
+const PIXEL_CRITTERS_VERSIONS: [(u32, PixelVersion); 2] =
+    [(1, PixelVersion::V1), (2, PixelVersion::V2)];
+
+// Every type stores genomes of one length, so one genome type holds any.
 const _: () = assert!(avatar_svg::wild::GENOME_LEN == GENOME_LEN);
+const _: () = assert!(avatar_pixel_critters::GENOME_LEN == GENOME_LEN);
 
 /// A creature type and version the stage draws, as its builder needs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,20 +73,28 @@ pub(crate) enum Kind {
     SmallRobot(RobotVersion),
     /// [`WILD`] at a version the stage draws, drawn at this generation.
     Wild(Generation),
+    /// [`WILD_PLUS`] at a version the stage draws, built from the layout
+    /// of this version.
+    WildPlus(WildPlusVersion),
+    /// [`PIXEL_CRITTERS`] at a version the stage draws, built from the grid
+    /// of this version.
+    PixelCritters(PixelVersion),
 }
 
 /// What a row of `avatar_type` at `avatar_version` is drawn as; `None` for
 /// a type or version the stage does not draw.
 pub(crate) fn kind(avatar_type: &str, avatar_version: u32) -> Option<Kind> {
+    fn find<V: Copy>(versions: &[(u32, V)], avatar_version: u32) -> Option<V> {
+        versions
+            .iter()
+            .find(|(version, _)| *version == avatar_version)
+            .map(|(_, v)| *v)
+    }
     match avatar_type {
-        SMALL_ROBOTS => ROBOT_VERSIONS
-            .iter()
-            .find(|(version, _)| *version == avatar_version)
-            .map(|(_, robot)| Kind::SmallRobot(*robot)),
-        WILD => WILD_GENERATIONS
-            .iter()
-            .find(|(version, _)| *version == avatar_version)
-            .map(|(_, generation)| Kind::Wild(*generation)),
+        SMALL_ROBOTS => find(&ROBOT_VERSIONS, avatar_version).map(Kind::SmallRobot),
+        WILD => find(&WILD_GENERATIONS, avatar_version).map(Kind::Wild),
+        WILD_PLUS => find(&WILD_PLUS_VERSIONS, avatar_version).map(Kind::WildPlus),
+        PIXEL_CRITTERS => find(&PIXEL_CRITTERS_VERSIONS, avatar_version).map(Kind::PixelCritters),
         _ => None,
     }
 }
@@ -72,8 +105,8 @@ pub struct CreatureSpec {
     /// The caller's name for the creature, such as an agent's id. Commands
     /// and events name creatures by it.
     pub key: String,
-    /// The stored genome: [`GENOME_LEN`] (16,384) bytes for both
-    /// [`SMALL_ROBOTS`] and [`WILD`].
+    /// The stored genome: [`GENOME_LEN`] (16,384) bytes for every type the
+    /// stage draws.
     pub genome: Vec<u8>,
     /// The stored creature type.
     pub avatar_type: String,
@@ -101,18 +134,47 @@ impl CreatureSpec {
             avatar_version,
         }
     }
+
+    /// A Wild++ creature stored at `avatar_version`.
+    pub fn wild_plus(
+        key: impl Into<String>,
+        genome: impl Into<Vec<u8>>,
+        avatar_version: u32,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            genome: genome.into(),
+            avatar_type: WILD_PLUS.to_owned(),
+            avatar_version,
+        }
+    }
+
+    /// A Pixel critter stored at `avatar_version`.
+    pub fn pixel_critter(
+        key: impl Into<String>,
+        genome: impl Into<Vec<u8>>,
+        avatar_version: u32,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            genome: genome.into(),
+            avatar_type: PIXEL_CRITTERS.to_owned(),
+            avatar_version,
+        }
+    }
 }
 
 /// Why a row of [`crate::Stage::set_creatures`] was skipped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SkipReason {
-    /// The type is neither [`SMALL_ROBOTS`] nor [`WILD`]. Checked first, so
-    /// a row of an unknown type is reported as this whatever its version
-    /// and genome.
+    /// The type is none of [`SMALL_ROBOTS`], [`WILD`], [`WILD_PLUS`] and
+    /// [`PIXEL_CRITTERS`]. Checked first, so a row of an unknown type is
+    /// reported as this whatever its version and genome.
     UnknownType,
     /// The type is known but the stage does not draw this version of it:
-    /// any but versions 1 and 2 of the small robots, and any but versions 3
-    /// and 4 of the Wild creatures.
+    /// any but versions 1 and 2 of the small robots, any but versions 3
+    /// and 4 of the Wild creatures, and any but versions 1 and 2 of the
+    /// Wild++ creatures and of the Pixel critters.
     UnknownVersion,
     /// The genome is not [`GENOME_LEN`] (16,384) bytes long.
     GenomeLength,
@@ -125,8 +187,8 @@ pub enum SkipReason {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Accepted {
     pub key: String,
-    /// One of the types the stage draws, [`SMALL_ROBOTS`] or [`WILD`], as
-    /// the stage's own name for it.
+    /// One of the types the stage draws, [`SMALL_ROBOTS`], [`WILD`],
+    /// [`WILD_PLUS`] or [`PIXEL_CRITTERS`], as the stage's own name for it.
     pub avatar_type: &'static str,
     pub avatar_version: u32,
     pub genome: Arc<[u8; GENOME_LEN]>,
@@ -155,9 +217,12 @@ pub(crate) fn refusal(spec: &CreatureSpec) -> Option<SkipReason> {
     }
 }
 
-/// The stage's own name for a type it draws: [`SMALL_ROBOTS`] or [`WILD`].
+/// The stage's own name for a type it draws: [`SMALL_ROBOTS`], [`WILD`],
+/// [`WILD_PLUS`] or [`PIXEL_CRITTERS`].
 fn own_name(avatar_type: &str) -> Option<&'static str> {
-    [SMALL_ROBOTS, WILD].into_iter().find(|t| *t == avatar_type)
+    [SMALL_ROBOTS, WILD, WILD_PLUS, PIXEL_CRITTERS]
+        .into_iter()
+        .find(|t| *t == avatar_type)
 }
 
 /// Checks a batch in order. The new cast is the first valid row of each
@@ -209,7 +274,73 @@ mod tests {
     fn the_accepted_type_and_version_are_the_dispatch_ones() {
         assert_eq!(SMALL_ROBOTS, avatar::SMALL_ROBOTS);
         assert_eq!(WILD, avatar::WILD);
+        assert_eq!(WILD_PLUS, avatar::WILD_PLUS);
+        assert_eq!(PIXEL_CRITTERS, avatar::PIXEL_CRITTERS);
         assert_eq!(GENOME_LEN, 16_384);
+    }
+
+    #[test]
+    fn wild_plus_and_pixel_critter_rows_are_checked_for_type_then_version_then_length() {
+        for (avatar_type, at) in [
+            (
+                WILD_PLUS,
+                (
+                    Kind::WildPlus(WildPlusVersion::V1),
+                    Kind::WildPlus(WildPlusVersion::V2),
+                ),
+            ),
+            (
+                PIXEL_CRITTERS,
+                (
+                    Kind::PixelCritters(PixelVersion::V1),
+                    Kind::PixelCritters(PixelVersion::V2),
+                ),
+            ),
+        ] {
+            let mut row = CreatureSpec {
+                key: "a".into(),
+                genome: vec![1; GENOME_LEN - 1],
+                avatar_type: "creature.wild-plus-plus".into(),
+                avatar_version: 0,
+            };
+            assert_eq!(refusal(&row), Some(SkipReason::UnknownType));
+            row.avatar_type = avatar_type.into();
+            for version in [0, 3, 4] {
+                row.avatar_version = version;
+                assert_eq!(
+                    refusal(&row),
+                    Some(SkipReason::UnknownVersion),
+                    "{avatar_type} {version}"
+                );
+            }
+            for version in [1, 2] {
+                row.avatar_version = version;
+                assert_eq!(refusal(&row), Some(SkipReason::GenomeLength));
+            }
+            row.genome.push(1);
+            for version in [1, 2] {
+                row.avatar_version = version;
+                assert_eq!(refusal(&row), None, "{avatar_type} {version}");
+            }
+            row.genome.push(1);
+            assert_eq!(refusal(&row), Some(SkipReason::GenomeLength));
+            assert_eq!(kind(avatar_type, 1), Some(at.0));
+            assert_eq!(kind(avatar_type, 2), Some(at.1));
+            assert_eq!(kind(avatar_type, 3), None);
+        }
+        let built = |row: CreatureSpec| {
+            let cast = check(&[row]);
+            assert!(cast.skipped.is_empty());
+            (cast.rows[0].avatar_type, cast.rows[0].avatar_version)
+        };
+        assert_eq!(
+            built(CreatureSpec::wild_plus("a", vec![0; GENOME_LEN], 2)),
+            (WILD_PLUS, 2)
+        );
+        assert_eq!(
+            built(CreatureSpec::pixel_critter("a", vec![0; GENOME_LEN], 1)),
+            (PIXEL_CRITTERS, 1)
+        );
     }
 
     #[test]

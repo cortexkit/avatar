@@ -52,10 +52,11 @@ pub enum EdgeCanvas {
     /// The face's canvas: the largest canvas of the face bindings (the
     /// faces and stalk eyes), or of every binding for a creature without a
     /// face. The plaza sizes by it: its face is drawn as finely as the
-    /// screen shows it, and its marks, hide and chest, whose canvases may
-    /// be larger, with the face's pixel count over their own canvas. That
-    /// keeps the plaza's many creatures small, where a Wild creature's
-    /// whole-canvas marks would otherwise set every layer's edge.
+    /// screen shows it, and its marks, hide, chest and front surface, whose
+    /// canvases may be larger, with the face's pixel count over their own
+    /// canvas. That keeps the plaza's many creatures small, where a Wild
+    /// creature's whole-canvas marks would otherwise set every layer's
+    /// edge.
     Face,
     /// The largest canvas of every binding. The single-creature stage
     /// sizes by it, so every layer of the one creature it holds, marks and
@@ -76,11 +77,14 @@ pub enum EdgeCanvas {
 /// It is the smallest power of two from 64 to 512 at least as large as
 /// that canvas, projected: its edge in the part's projection units, times
 /// the model units per projection unit ([`UNIT`] for a small robot,
-/// [`avatar_3d::wild::SCALE`] for a Wild creature, whose canvases are its
-/// 2D drawing's) times the view's device pixels per model unit at the
-/// depth of the nearest corner of `bounds` placed at `offset`. Every layer
-/// of the robot shares that edge. A box reaching behind the camera needs
-/// the largest edge.
+/// [`avatar_3d::wild::SCALE`] for a Wild creature and
+/// [`avatar_3d::wild_plus::SCALE`] for a Wild++ creature, whose canvases
+/// are their 2D drawings', and [`avatar_3d::pixel_critters::VOXEL`] for a
+/// Pixel critter, whose face canvas is
+/// [`avatar_3d::pixel_critters::CANVAS_CELLS`] sprite cells across) times
+/// the view's device pixels per model unit at the depth of the nearest
+/// corner of `bounds` placed at `offset`. Every layer of the robot shares
+/// that edge. A box reaching behind the camera needs the largest edge.
 pub fn edge_target(
     robot: &Model,
     canvas: EdgeCanvas,
@@ -129,7 +133,7 @@ fn canvas_extent(model: &Model, canvas: EdgeCanvas) -> u32 {
         model
             .textures
             .iter()
-            .filter(|t| !face_only || mood_of(t.binding.content).is_some())
+            .filter(|t| !face_only || t.binding.content.is_face())
             .map(|t| t.binding.extent)
             .max()
     };
@@ -141,10 +145,17 @@ fn canvas_extent(model: &Model, canvas: EdgeCanvas) -> u32 {
 }
 
 /// Model units per projection unit of a model's parts: [`UNIT`] on a small
-/// robot, [`avatar_3d::wild::SCALE`] on a Wild creature.
+/// robot, [`avatar_3d::wild::SCALE`] on a Wild creature,
+/// [`avatar_3d::wild_plus::SCALE`] on a Wild++ creature and
+/// [`avatar_3d::pixel_critters::VOXEL`], one sprite cell, on a Pixel
+/// critter.
 fn projection_unit(model: &Model) -> f64 {
     if model.wild.is_some() {
         avatar_3d::wild::SCALE
+    } else if model.wild_plus.is_some() {
+        avatar_3d::wild_plus::SCALE
+    } else if model.pixel_critters.is_some() {
+        avatar_3d::pixel_critters::VOXEL
     } else {
         UNIT
     }
@@ -166,12 +177,12 @@ fn edge_for(projected: f64) -> u32 {
     edge
 }
 
-/// The mood of a face or stalk-eye texture; `None` for marks and chests.
+/// The mood whose face set a texture belongs to: a face, a stalk eye or a
+/// Wild++ creature's front surface ([`TextureContent::Surface`]), which is
+/// resident, released and drawn again at a new edge with its mood's faces;
+/// `None` for marks, chests and hides, which every mood shares.
 fn mood_of(content: TextureContent) -> Option<Mood> {
-    match content {
-        TextureContent::Face { mood, .. } | TextureContent::StalkEye { mood, .. } => Some(mood),
-        _ => None,
-    }
+    content.mood()
 }
 
 /// The moods of a set of seven flags in `MOODS` order.
@@ -186,7 +197,8 @@ fn moods_of(set: &Moods) -> impl Iterator<Item = Mood> + '_ {
 }
 
 /// Every binding resident when the face sets of `moods` are: the marks,
-/// the chest and those sets', in binding order.
+/// the chest, the hide and those sets', a Wild++ creature's front surfaces
+/// in those moods included, in binding order.
 fn resident_bindings(robot: &Model, moods: &Moods) -> Vec<usize> {
     robot
         .textures
@@ -284,6 +296,11 @@ pub(crate) struct Faces {
     talk_used: f64,
     /// Talking faces asked of a worker and not landed yet, with their edge.
     talk_in_flight: Option<(Mood, u32)>,
+    /// The edge at which talking faces last came back empty, as they do for
+    /// a face that draws no mouth, in any mood: no more are asked for until
+    /// the layers move to another edge. This robot is one build, so a new
+    /// build of its key starts without it.
+    talk_empty_at: Option<u32>,
     /// Talking faces landed at the current edge, installed at the next
     /// frame's start. They are ordered by [`avatar_3d::talk_index`]: one per
     /// mouth opening, each with the eyes open and blinking.
@@ -318,6 +335,7 @@ impl Faces {
             talk: None,
             talk_used: t,
             talk_in_flight: None,
+            talk_empty_at: None,
             talk_landed: None,
             cancel: Arc::new(AtomicBool::new(false)),
         }
@@ -358,11 +376,18 @@ impl Faces {
     }
 
     /// Takes talking faces a worker rasterized: kept when they are the
-    /// ones last asked for at the current edge.
+    /// ones last asked for at the current edge. Empty ones, which a face
+    /// that draws no mouth gets, are remembered instead, so no more are
+    /// asked for at this edge.
     pub fn land_talk(&mut self, mood: Mood, edge: u32, pixels: Pixels) {
         if self.talk_in_flight == Some((mood, edge)) {
             self.talk_in_flight = None;
-            if edge == self.edge && !pixels.is_empty() {
+            if edge != self.edge {
+                return;
+            }
+            if pixels.is_empty() {
+                self.talk_empty_at = Some(edge);
+            } else {
                 self.talk_landed = Some((mood, pixels));
             }
         }
@@ -510,6 +535,9 @@ impl Faces {
             self.edge = kept.edge;
             self.landed.clear();
             self.talk_landed = None;
+            // A builder that drew no talking faces at the old edge is asked
+            // once more at the new one.
+            self.talk_empty_at = None;
         }
     }
 
@@ -599,16 +627,18 @@ impl Faces {
 
     /// Marks `needed` as used at `t`, and returns the work to ask for: each
     /// needed set not resident or on its way; the talking faces of
-    /// `talking`, the mood drawn while the robot talks, unless resident or
-    /// on their way; and, while the wanted edge differs from the edge, the
-    /// move to it, one at a time, with each set it must keep.
+    /// `talking`, the mood drawn while the robot talks, unless resident, on
+    /// their way, or come back empty at this edge before; and, while the
+    /// wanted edge differs from the edge, the move to it, one at a time,
+    /// with each set it must keep.
     pub fn asks(&mut self, needed: &[Mood], talking: Option<Mood>, t: f64) -> Vec<Ask> {
         let mut asks = Vec::new();
         if let Some(mood) = talking {
             self.talk_used = t;
             let coming = self.talk_landed.as_ref().is_some_and(|(m, _)| *m == mood)
                 || self.talk_in_flight == Some((mood, self.edge));
-            if self.talk != Some(mood) && !coming {
+            let empty = self.talk_empty_at == Some(self.edge);
+            if self.talk != Some(mood) && !coming && !empty {
                 self.talk_in_flight = Some((mood, self.edge));
                 asks.push(Ask::Talk {
                     mood,

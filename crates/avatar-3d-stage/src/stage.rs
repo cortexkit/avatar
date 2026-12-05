@@ -246,8 +246,9 @@ impl std::error::Error for StageError {}
 /// [`avatar_3d::model::camera::frame_box`] from [`Stage::orbit`]'s yaw
 /// and pitch on the frame's aspect, at [`Stage::zoom`]'s zoom. Until the
 /// host first orbits, each creature is seen from its own type's yaw: a
-/// robot from [`avatar_3d::model::camera::AZIMUTH`], where on a square
-/// frame at the default pitch and zoom the camera is the robot's own
+/// robot, a Wild++ creature or a Pixel critter from
+/// [`avatar_3d::model::camera::AZIMUTH`], where on a square frame at the
+/// default pitch and zoom a robot's camera is the robot's own
 /// ([`avatar_3d::model::Model::camera`]), and a Wild creature from
 /// [`crate::WILD_AZIMUTH`]. At every allowed orbit and zoom the whole box
 /// stays within [`avatar_3d::model::camera::FILL`] of the frame.
@@ -273,9 +274,13 @@ impl std::error::Error for StageError {}
 /// # Faces
 ///
 /// A robot is built with the face set (the head face and each stalk eye,
-/// open and blinking) of the key's latest mood. Each other set is
+/// open and blinking, and on a Wild++ creature its front surface in that
+/// mood) of the key's latest mood. Each other set is
 /// rasterized from the genome on a worker when first needed and uploaded
-/// at the start of a frame; none stays on the CPU after upload.
+/// at the start of a frame; none stays on the CPU after upload. A Wild++
+/// creature's front surface is resident, released and drawn again at a new
+/// edge with the rest of its mood's set, and the surface shown is always
+/// the drawn mood's.
 ///
 /// - **Drawn mood.** Each robot has a drawn mood: the mood whose set its
 ///   head and stalk eyes show, and whose status lights, LEDs, bulb and
@@ -587,8 +592,9 @@ impl<R: Renderer> Stage<R> {
     /// for every creature shown alone from then on; the pitch is clamped to
     /// [`crate::MIN_PITCH`]..[`crate::MAX_PITCH`]. Until the first call
     /// each creature is seen from its own type's yaw,
-    /// [`avatar_3d::model::camera::AZIMUTH`] for a robot and
-    /// [`crate::WILD_AZIMUTH`] for a Wild creature, and from
+    /// [`avatar_3d::model::camera::AZIMUTH`] for a robot, a Wild++ creature
+    /// or a Pixel critter and [`crate::WILD_AZIMUTH`] for a Wild creature,
+    /// and from
     /// [`avatar_3d::model::camera::ELEVATION`]. The plaza is always seen
     /// straight ahead. A non-finite angle is refused and changes nothing.
     pub fn orbit(&self, yaw_deg: f64, pitch_deg: f64) -> Result<(), InvalidArgument> {

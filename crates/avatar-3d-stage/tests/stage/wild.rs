@@ -58,7 +58,7 @@ fn posed_vertices(model: &Model, pose: &Pose) -> Vec<[f64; 3]> {
 }
 
 /// The skip events among `events`, as key and reason.
-fn skips(events: &[Event]) -> Vec<(String, SkipReason)> {
+pub fn skips(events: &[Event]) -> Vec<(String, SkipReason)> {
     events
         .iter()
         .filter_map(|e| match e {
@@ -144,7 +144,7 @@ fn the_first_valid_row_of_a_key_wins_whatever_its_type() {
 }
 
 /// Speaks at `level` for `frames` frames, a level each frame.
-fn speak(h: &mut Harness, key: &str, level: f32, frames: usize) {
+pub fn speak(h: &mut Harness, key: &str, level: f32, frames: usize) {
     for _ in 0..frames {
         h.stage.set_speaking(key, level);
         h.frame().expect("the frame draws");
@@ -158,7 +158,7 @@ fn texture_calls_since(h: &Harness, since: usize) -> Vec<TextureCall> {
 
 /// Makes the frame much larger, so the creatures drawn need a larger edge,
 /// and renders until `key`'s layers have moved to it.
-fn grow_edge(h: &mut Harness, key: &str) {
+pub fn grow_edge(h: &mut Harness, key: &str) {
     let edge = h.item(key).edge;
     h.stage.resize(1600, 1000, 1.0).unwrap();
     h.until(&format!("{key} drawn at a larger edge"), |h| {

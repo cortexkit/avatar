@@ -34,6 +34,12 @@ avatar-small-robots = { version = "0.3.0", path = "../avatar-small-robots", pack
 # creatures store. Default features only: the experimental colour schemes
 # change Wild colours and are never enabled for the stage.
 avatar-svg = { version = "0.3.0", path = "../avatar-svg", package = "cortexkit-avatar-svg" }
+# The Wild++ versions a row's version names. avatar-3d builds from it
+# already, so it adds nothing to the build.
+avatar-wild-plus = { version = "0.3.1", path = "../avatar-wild-plus", package = "cortexkit-avatar-wild-plus" }
+# The genome length Pixel critters store, checked against the others'. As
+# avatar-wild-plus, avatar-3d builds from it already.
+avatar-pixel-critters = { version = "0.3.0", path = "../avatar-pixel-critters", package = "cortexkit-avatar-pixel-critters" }
 # The published frame data that reads load without a lock.
 arc-swap = "1.7"
 # The lock-free command queue and the bounded event queue.

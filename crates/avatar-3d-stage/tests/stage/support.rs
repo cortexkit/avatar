@@ -10,9 +10,9 @@ use avatar_3d::motion::{ActorState, Pose};
 use avatar_3d::robot::{build_at, build_with, Version};
 use avatar_3d_stage::fake::{FakeControl, FakeFrame, FakeItem, FakeRenderer};
 use avatar_3d_stage::{
-    BuildMode, BuildRequest, Builder, CreatureSpec, Event, FaceRequest, Footprint, JobInfo,
-    LayersRequest, LayoutRequest, Plaza, RenderStatus, Stage, StageOptions, Target, Work,
-    SMALL_ROBOTS, SMALL_ROBOTS_VERSION, WILD,
+    BuildMode, BuildRequest, Builder, CreatureBuilder, CreatureSpec, Event, FaceRequest, Footprint,
+    JobInfo, LayersRequest, LayoutRequest, Plaza, RenderStatus, Stage, StageOptions, Target, Work,
+    PIXEL_CRITTERS, SMALL_ROBOTS, SMALL_ROBOTS_VERSION, WILD, WILD_PLUS,
 };
 use avatar_small_robots::{Mood, GENOME_LEN};
 use avatar_svg::wild::Generation;
@@ -59,7 +59,8 @@ pub fn robot(genome: &[u8]) -> Model {
 
 /// The untextured creature a genome builds as `avatar_type` at
 /// `avatar_version`, built once per type, version and genome: a small
-/// robot at version 1 or 2, or a Wild creature at version 3 or 4.
+/// robot at version 1 or 2, a Wild creature at version 3 or 4, or a Wild++
+/// creature or a Pixel critter at version 1 or 2.
 pub fn model(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Model {
     (*cached(avatar_type, avatar_version, genome)).clone()
 }
@@ -96,6 +97,23 @@ pub fn fresh(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Model {
             avatar_3d::wild::build_with(genome, generation, untextured)
                 .expect("the Wild creature builds")
         }
+        (WILD_PLUS, 1 | 2) => {
+            let version = if avatar_version == 1 {
+                avatar_wild_plus::Version::V1
+            } else {
+                avatar_wild_plus::Version::V2
+            };
+            avatar_3d::wild_plus::build_with(genome, version, untextured)
+                .expect("the Wild++ creature builds")
+        }
+        (PIXEL_CRITTERS, 1 | 2) => {
+            let version = if avatar_version == 1 {
+                avatar_3d::pixel_critters::Version::V1
+            } else {
+                avatar_3d::pixel_critters::Version::V2
+            };
+            avatar_3d::pixel_critters::build_with(genome, version, untextured)
+        }
         other => panic!("the tests build no {other:?} creature"),
     }
 }
@@ -113,17 +131,16 @@ pub fn warm_reach_of(avatar_type: &str, avatar_version: u32, genome: &[u8]) {
     let _ = cached(avatar_type, avatar_version, genome).reach();
 }
 
-/// The mood of a face or stalk-eye binding; `None` for marks and chests.
+/// The mood whose face set a binding belongs to, as the stage keeps it: a
+/// face's, a stalk eye's or a Wild++ front surface's; `None` for marks,
+/// chests and hides.
 pub fn binding_mood(content: TextureContent) -> Option<Mood> {
-    match content {
-        TextureContent::Face { mood, .. } | TextureContent::StalkEye { mood, .. } => Some(mood),
-        _ => None,
-    }
+    content.mood()
 }
 
 /// Stand-in pixels, `px` × `px` RGBA8 of zeros, for each binding of
-/// `robot` that is a mark, a chest, or a head face or stalk eye of one of
-/// `moods`.
+/// `robot` that is a mark, a chest, a hide, or a head face, stalk eye or
+/// front surface of one of `moods`.
 pub fn stand_in_pixels(robot: &Model, moods: MoodSet, px: u32) -> Vec<(usize, Vec<u8>)> {
     robot
         .textures
@@ -291,7 +308,23 @@ struct BuilderState {
     blocked_frames: usize,
     /// Each build's request: its key, generation and whether it was staged.
     staged: Vec<(String, u64, bool)>,
+    /// Whether builds, face sets, talking faces and layers are made by the
+    /// stage's own builder, [`CreatureBuilder`], instead of with stand-in
+    /// pixels ([`TestBuilder::use_creature_builder`]).
+    real: bool,
+    /// What each texture call made while `real`, by its index among the
+    /// texture calls.
+    results: HashMap<usize, Arc<Pixels>>,
+    /// Whether every later build has its talking cleared and makes no
+    /// talking faces ([`TestBuilder::clear_talking`]).
+    talk_cleared: bool,
+    /// Whether every later talking-face job comes back empty
+    /// ([`TestBuilder::empty_talking`]).
+    talk_empty: bool,
 }
+
+/// Pixels of some bindings or talking faces, each with its index.
+pub type Pixels = Vec<(usize, Vec<u8>)>;
 
 impl BuilderState {
     /// The jobs still held.
@@ -381,6 +414,11 @@ impl Builder for TestBuilder {
             self.wait_while(state, Hold::Build(key));
         }
         let (avatar_type, avatar_version) = (request.avatar_type, request.avatar_version);
+        if self.lock().real {
+            let mut model = CreatureBuilder.build(request);
+            model.motion.talks &= !self.lock().talk_cleared;
+            return model;
+        }
         if self.lock().framed_only_staged {
             // As the stage's own builder does: a model of its own, framed
             // only when its key is staged.
@@ -445,7 +483,10 @@ impl Builder for TestBuilder {
             (request.avatar_type, request.avatar_version),
             work,
             request.texture_px,
-            || {
+            |real| {
+                if real {
+                    return CreatureBuilder.face_set(request);
+                }
                 let robot = model(request.avatar_type, request.avatar_version, request.genome);
                 stand_in_pixels(&robot, MoodSet::NONE.with(request.mood), request.texture_px)
                     .into_iter()
@@ -463,7 +504,10 @@ impl Builder for TestBuilder {
             (request.avatar_type, request.avatar_version),
             work,
             request.texture_px,
-            || {
+            |real| {
+                if real {
+                    return CreatureBuilder.layers(request);
+                }
                 let robot = model(request.avatar_type, request.avatar_version, request.genome);
                 stand_in_pixels(&robot, request.moods, request.texture_px)
             },
@@ -473,13 +517,23 @@ impl Builder for TestBuilder {
     fn talking_faces(&self, request: &FaceRequest<'_>) -> Vec<(usize, Vec<u8>)> {
         let work = TextureWork::Talk(request.mood);
         let px = request.texture_px as usize;
+        let empty = {
+            let state = self.lock();
+            state.talk_cleared || state.talk_empty
+        };
         self.texture_work(
             request.key,
             request.generation,
             (request.avatar_type, request.avatar_version),
             work,
             request.texture_px,
-            || {
+            |real| {
+                if empty {
+                    return Vec::new();
+                }
+                if real {
+                    return CreatureBuilder.talking_faces(request);
+                }
                 let robot = model(request.avatar_type, request.avatar_version, request.genome);
                 // As the stage's own builder, none for a face without a
                 // mouth.
@@ -745,7 +799,8 @@ impl TestBuilder {
     }
 
     /// Logs a texture call, waits while texture work is held, then makes
-    /// its pixels.
+    /// its pixels with `make`, told whether to make them with the stage's
+    /// own builder; those it keeps, for [`TestBuilder::texture_results`].
     fn texture_work(
         &self,
         key: &str,
@@ -753,10 +808,11 @@ impl TestBuilder {
         kind: (&str, u32),
         work: TextureWork,
         px: u32,
-        make: impl FnOnce() -> Vec<(usize, Vec<u8>)>,
-    ) -> Vec<(usize, Vec<u8>)> {
-        {
+        make: impl FnOnce(bool) -> Pixels,
+    ) -> Pixels {
+        let (index, real) = {
             let mut state = self.lock();
+            let index = state.texture_calls.len();
             state.texture_calls.push(TextureCall {
                 key: key.to_owned(),
                 generation,
@@ -766,9 +822,51 @@ impl TestBuilder {
                 finished: false,
             });
             self.changed.notify_all();
+            let real = state.real;
             self.wait_while(state, Hold::Textures);
+            (index, real)
+        };
+        let pixels = make(real);
+        if real {
+            self.lock().results.insert(index, Arc::new(pixels.clone()));
         }
-        make()
+        pixels
+    }
+
+    /// Makes every later build, face set, talking face and layer with the
+    /// stage's own builder, [`CreatureBuilder`], and keeps what each
+    /// texture call made, so a test checks the pixels the stage was given
+    /// against each type's own builder.
+    pub fn use_creature_builder(&self) {
+        self.lock().real = true;
+    }
+
+    /// Builds every later creature made with the stage's own builder
+    /// ([`TestBuilder::use_creature_builder`]) as one whose face draws no
+    /// mouth: its model says it does not talk, and its talking faces come
+    /// back empty.
+    pub fn clear_talking(&self) {
+        self.lock().talk_cleared = true;
+    }
+
+    /// Makes every later talking-face job come back empty, as for a face
+    /// that draws no mouth, whatever the creature's model says.
+    pub fn empty_talking(&self) {
+        self.lock().talk_empty = true;
+    }
+
+    /// Every texture call made with the stage's own builder
+    /// ([`TestBuilder::use_creature_builder`]) that has made its pixels,
+    /// with those pixels, in the order the calls were made.
+    pub fn texture_results(&self) -> Vec<(TextureCall, Arc<Pixels>)> {
+        let state = self.lock();
+        let mut out: Vec<_> = state
+            .results
+            .iter()
+            .map(|(i, pixels)| (*i, state.texture_calls[*i].clone(), Arc::clone(pixels)))
+            .collect();
+        out.sort_by_key(|(i, _, _)| *i);
+        out.into_iter().map(|(_, call, p)| (call, p)).collect()
     }
 
     /// Every call so far.
