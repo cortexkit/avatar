@@ -271,8 +271,10 @@ fn a_toy_leaving_its_tier_draws_its_faces_at_the_new_size_and_never_shows_the_ol
             "{start} to {end}"
         );
 
-        // A face set and talking faces asked for at the old size wait.
+        // A face set and talking faces asked for at the old size wait, and
+        // so does any move to new layers.
         s.h.builder.hold_textures();
+        s.h.builder.hold_layers();
         s.h.stage.set_state("k", Mood::Happy, None);
         s.h.stage.set_speaking("k", 0.9);
         let waiting = |work: TextureWork, detail: u32| {
@@ -302,13 +304,49 @@ fn a_toy_leaving_its_tier_draws_its_faces_at_the_new_size_and_never_shows_the_ol
             "{start} to {end}: {fresh:?}"
         );
 
-        // Everything lands. Until the new faces are drawn the toy shows only
-        // what it held before, its neutral face at the old size, and no
-        // talking face; then its happy face and talking faces at the new
-        // size. No face, blinking face or talking face asked for at the old
-        // size ever shows.
+        // The old size's face set and talking faces land first, while the
+        // new layers still wait: they are dropped, and the toy keeps showing
+        // only what it held before, its neutral face at the old size with
+        // no talking face, and changes no layer.
         let changes = s.h.fake.layer_changes().len();
         s.h.builder.release_textures();
+        for i in 0..30 {
+            s.h.stage
+                .set_speaking("k", if i % 20 < 10 { 0.9 } else { 0.5 });
+            s.h.frame().unwrap();
+            let item = s.h.item("k");
+            check_shown(&s.h, "k", &s.row, &s.model);
+            assert_eq!(
+                (item.detail, item.pose.face, item.talking),
+                (old, Mood::Neutral, None),
+                "{start} to {end}: frame {i} while the new layers wait"
+            );
+        }
+        let stale: Vec<_> =
+            s.h.builder
+                .texture_calls()
+                .into_iter()
+                .filter(|c| c.generation == generation && c.detail == old && c.finished)
+                .map(|c| c.work)
+                .collect();
+        assert!(
+            stale.contains(&TextureWork::Faces(Mood::Happy)),
+            "{stale:?}"
+        );
+        assert!(
+            stale.contains(&TextureWork::Talk(Mood::Neutral)),
+            "{stale:?}"
+        );
+        assert_eq!(
+            s.h.fake.layer_changes().len(),
+            changes,
+            "{start} to {end}: no layer changed while the new layers wait"
+        );
+
+        // The new layers land: from then on the toy's faces are drawn at the
+        // new size, its happy face and talking faces too. No face, blinking
+        // face or talking face asked for at the old size ever shows.
+        s.h.builder.release_layers();
         let mut moved = false;
         for i in 0..UNTIL_FRAMES {
             s.h.stage
@@ -336,25 +374,9 @@ fn a_toy_leaving_its_tier_draws_its_faces_at_the_new_size_and_never_shows_the_ol
             item.detail == new && item.pose.face == Mood::Happy && item.talking.is_some(),
             "{start} to {end}: {item:?}"
         );
-        // The old size's jobs were made, and came back...
-        s.h.builder.settle();
-        let stale: Vec<_> =
-            s.h.builder
-                .texture_results()
-                .into_iter()
-                .filter(|(c, _)| c.generation == generation && c.detail == old)
-                .map(|(c, _)| c.work)
-                .collect();
-        assert!(
-            stale.contains(&TextureWork::Faces(Mood::Happy)),
-            "{stale:?}"
-        );
-        assert!(
-            stale.contains(&TextureWork::Talk(Mood::Neutral)),
-            "{stale:?}"
-        );
-        // ...but no layer was changed at the old size since: the first change
-        // is the move to the new size, which draws every layer again.
+        // No layer was changed at the old size since the old size's jobs
+        // landed: the first change is the move to the new size, which draws
+        // every layer again.
         let since = &s.h.fake.layer_changes()[changes..];
         assert!(
             since.iter().all(|c| c.layers.detail == new),

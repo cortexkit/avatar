@@ -288,6 +288,9 @@ enum Hold {
     Layouts,
     /// The hold on framing jobs.
     Frames,
+    /// The hold on layers jobs alone, the moves to a new edge or knit
+    /// detail size, behind the hold on every texture job.
+    Layers,
 }
 
 /// A builder whose builds of a key, and whose texture work, can be held,
@@ -309,6 +312,10 @@ struct BuilderState {
     calls: Vec<BuildCall>,
     textures_held: bool,
     texture_calls: Vec<TextureCall>,
+    /// Whether layers jobs are held ([`TestBuilder::hold_layers`]), and
+    /// how many wait behind that hold.
+    layers_held: bool,
+    blocked_layers: usize,
     layouts_held: bool,
     layout_calls: Vec<LayoutCall>,
     /// Places by key that replace the layout's own, when set.
@@ -381,7 +388,12 @@ impl BuilderState {
         } else {
             0
         };
-        builds + textures + layouts + frames
+        let layers = if self.layers_held {
+            self.blocked_layers
+        } else {
+            0
+        };
+        builds + textures + layouts + frames + layers
     }
 
     /// Marks the call that made `job` finished: its result is in the
@@ -667,6 +679,7 @@ impl TestBuilder {
             Hold::Textures => s.textures_held,
             Hold::Layouts => s.layouts_held,
             Hold::Frames => s.frames_held,
+            Hold::Layers => s.layers_held,
         };
         if !held(&state) {
             return;
@@ -676,6 +689,7 @@ impl TestBuilder {
             Hold::Textures => state.blocked_textures += 1,
             Hold::Layouts => state.blocked_layouts += 1,
             Hold::Frames => state.blocked_frames += 1,
+            Hold::Layers => state.blocked_layers += 1,
         }
         self.changed.notify_all();
         while held(&state) {
@@ -694,6 +708,7 @@ impl TestBuilder {
             Hold::Textures => state.blocked_textures -= 1,
             Hold::Layouts => state.blocked_layouts -= 1,
             Hold::Frames => state.blocked_frames -= 1,
+            Hold::Layers => state.blocked_layers -= 1,
         }
     }
 
@@ -735,6 +750,7 @@ impl TestBuilder {
         state.textures_held = false;
         state.layouts_held = false;
         state.frames_held = false;
+        state.layers_held = false;
         drop(state);
         self.changed.notify_all();
     }
@@ -817,6 +833,18 @@ impl TestBuilder {
         self.changed.notify_all();
     }
 
+    /// Holds every layers job, a move to a new edge or knit detail size,
+    /// until [`TestBuilder::release_layers`], whether or not every texture
+    /// job is held too: face sets and talking faces then land without it.
+    pub fn hold_layers(&self) {
+        self.lock().layers_held = true;
+    }
+
+    pub fn release_layers(&self) {
+        self.lock().layers_held = false;
+        self.changed.notify_all();
+    }
+
     /// Every texture call so far.
     pub fn texture_calls(&self) -> Vec<TextureCall> {
         self.lock().texture_calls.clone()
@@ -865,6 +893,9 @@ impl TestBuilder {
             self.changed.notify_all();
             let real = state.real;
             self.wait_while(state, Hold::Textures);
+            if matches!(work, TextureWork::Layers(_)) {
+                self.wait_while(self.lock(), Hold::Layers);
+            }
             (index, real)
         };
         let pixels = make(real);
