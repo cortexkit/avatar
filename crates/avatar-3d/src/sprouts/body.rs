@@ -135,10 +135,13 @@ pub(super) fn outline(layout: &Layout) -> (Vec<[f64; 2]>, bool) {
 /// over half its trunk's widest row above `cut`. That is Wild's floor
 /// ([`crate::wild::DEPTH_FLOOR`]), or more where the outline's convex hull
 /// (the outline and its mirror image across `axis`, its notches filled)
-/// holds a larger disc than the trunk: the front then reaches `front` times
-/// that disc's radius, as deep as the body's overall round shape makes it,
-/// so a lobed or notched body is as thick from the side as a round one.
-/// The floor's swell keeps the rim's depth and deepens only the middle.
+/// holds a disc at least [`HULL_MARGIN`] times as large as the trunk's
+/// largest: the front then reaches `front` times the hull's disc's radius,
+/// as deep as the body's overall round shape makes it, so a lobed or
+/// notched body is as thick from the side as a round one. The floor's
+/// swell keeps the rim's depth and deepens only the middle. A body whose
+/// hull adds less keeps Wild's floor, and is inflated without the swell's
+/// cost, as before.
 fn depth_floor(outline: &[[f64; 2]], trunk: &[(f64, f64)], axis: f64, cut: f64, front: f64) -> f64 {
     let mut points: Vec<[f64; 2]> = outline
         .iter()
@@ -152,9 +155,16 @@ fn depth_floor(outline: &[[f64; 2]], trunk: &[(f64, f64)], axis: f64, cut: f64, 
     if hull.len() < 3 || half <= 0.0 {
         return crate::wild::DEPTH_FLOOR;
     }
-    let round = front * thickness(&hull, cut, axis);
-    crate::wild::DEPTH_FLOOR.max(round / half)
+    let disc = thickness(&hull, cut, axis);
+    if disc < HULL_MARGIN * thickness(trunk, cut, axis) {
+        return crate::wild::DEPTH_FLOOR;
+    }
+    crate::wild::DEPTH_FLOOR.max(front * disc / half)
 }
+
+/// How much larger than the trunk's largest inside disc the disc inside the
+/// outline's convex hull must be for the hull to set the body's depth.
+pub const HULL_MARGIN: f64 = 1.1;
 
 /// The convex hull of `points`, counter-clockwise with x right and y up,
 /// by Andrew's monotone chain; `points` is sorted in place.
