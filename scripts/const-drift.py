@@ -51,8 +51,9 @@ def main():
     # Files beside the wild generator that the lab does not mirror, so their
     # constants have no lab counterpart to match: what only the 3D creature
     # uses (its layout, the face bounds it is built from, and the talking
-    # mouth), which the 2D drawing never shows.
-    not_mirrored = {"layout.rs", "bounds.rs", "talking.rs"}
+    # mouth), which the 2D drawing never shows, and the dark identity and
+    # background colours (oklab.rs), which apps draw beside a creature.
+    not_mirrored = {"layout.rs", "bounds.rs", "talking.rs", "oklab.rs"}
     sources = [p for p in sources if os.path.basename(p) not in not_mirrored]
     if not sources:
         print("const-drift: no Rust sources found", file=sys.stderr)

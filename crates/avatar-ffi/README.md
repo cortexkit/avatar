@@ -4,8 +4,10 @@
 versioned `render_tree_for` dispatch and canonical `serialize_tree_json`,
 around `render_image`, which draws the same tree as a finished RGBA image,
 around `identity_colour`, the colour that identifies a stored avatar,
-around `background_colour`, the colour an app draws behind it, and around
-`types`, the list of creature types a person can pick. It
+around `background_colour`, the colour an app draws behind it, around
+`identity_colour_dark` and `background_colour_dark`, their versions for a
+dark page, and around `types`, the list of creature types a person can pick.
+It
 does not implement generation or select a default creature for unsupported
 requests.
 
@@ -119,6 +121,29 @@ It throws the errors `identityColourViaCore` throws for the same row, and
 `unsupportedType` for `creature.classic` at every version, which an app
 takes as no background.
 
+On a dark page the light background glares and a dark creature's identity
+colour all but vanishes, so an app on a dark page asks for the dark versions
+of both. `avatar_identity_colour_dark` and `avatar_background_colour_dark`
+take the arguments of the light calls and check them in the same order, with
+the same statuses; `creature.classic` has a dark identity colour and no dark
+background. AvatarKit takes an `appearance` that defaults to `.light`:
+
+```swift
+let bubble = try identityColourViaCore(
+    genomeBytes: genomeBytes, type: "creature.wild", version: 4, appearance: .dark)
+let page = try backgroundColourViaCore(
+    genomeBytes: genomeBytes, type: "creature.wild", version: 4, appearance: .dark)
+```
+
+Both are made from the light colours in OKLCH. The dark identity colour
+keeps the hue, with lightness held to 0.72 to 0.82 and chroma to at most
+0.13. The dark background is a deep tint, at lightness 0.27 and chroma
+0.045, in the light background's hue; a dark creature, whose identity
+colour's lightness is below 0.56, gets a lighter card in its own hue instead.
+`vectors/dark-colours/pairs.json` lists the light and dark colours for the
+rows of `vectors/background-colour/pairs.json` and the classic corpus
+genomes.
+
 An app that lets a person pick a creature type for a new avatar reads the
 list from the core, so every app offers the same names in the same order and
 writes the same version:
@@ -146,8 +171,8 @@ status numbers. No caller memory is retained. Each successful tree or image
 call returns an independent allocation, freed **once** by
 `avatar_string_free` (trees) or `avatar_image_free` with the returned length
 (images) rather than a foreign allocator; the identity and background colour
-calls write three bytes the caller owns and allocate nothing, and the type
-list hands out static data. There is no mutable
+calls, light and dark, write three bytes the caller owns and allocate
+nothing, and the type list hands out static data. There is no mutable
 global state or thread affinity.
 
 ## Verification
@@ -156,14 +181,18 @@ global state or thread affinity.
 runs the Swift suite on macOS. The crate's own tests check the identity and
 background colour calls against every row of
 `vectors/background-colour/pairs.json`, with its overrides applied, and the
-background call's refusals. `EmbeddedCoreTests` compares every committed
+background call's refusals, and the four colour calls against every row of
+`vectors/dark-colours/pairs.json`, with the dark calls' refusals matching
+the light calls'. `EmbeddedCoreTests` compares every committed
 classic and wild tree against the embedded core using complete
 `RenderTree` equality, exercises error mapping, and makes concurrent calls.
 `EmbeddedCoreImageTests` compares the core's image for every cell of the
 golden image matrix in `vectors/image/` with its PNG, byte for byte, and
 `AvatarImagePublicAPITests` calls the image API without `@testable`, as an app
 does. `EmbeddedCoreIdentityColourTests` checks the identity colour against
-every pair in `vectors/identity-colour/pairs.json` and its error mapping.
+every pair in `vectors/identity-colour/pairs.json` and its error mapping,
+and `EmbeddedCoreDarkColourTests` checks rows of
+`vectors/dark-colours/pairs.json` in both appearances.
 `EmbeddedCoreTypeCatalogueTests` checks that `avatarTypes()` returns the
 list `avatar::types` returns, and that each listed version draws while
 others are refused.

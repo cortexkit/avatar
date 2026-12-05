@@ -25,7 +25,7 @@ const README_FILE: &str = "README.md";
 const MINT_COMMAND: &str = "UPDATE_BACKGROUND_COLOUR_GOLDEN=1 cargo test -p avatar-vectors tests::background_colour::mint_background_colours -- --exact --nocapture --ignored";
 
 /// The length of the genome every type `avatar::types` lists reads.
-const GENOME_LEN: usize = 16_384;
+pub(super) const GENOME_LEN: usize = 16_384;
 /// The genome byte whose value modulo 5 picks the turn of a matching
 /// background.
 const TURN_BYTE: usize = 16_000;
@@ -38,7 +38,7 @@ const CHOICE_BYTE: usize = 16_001;
 /// the matching background, each of its five turns, and most of the values
 /// are 128 or above, so that a binding that read the bytes as signed would
 /// pick a different background.
-const CONSTRUCTED_BYTES: [(u8, u8); 7] = [
+pub(super) const CONSTRUCTED_BYTES: [(u8, u8); 7] = [
     // 255 modulo 3 is 0: the identity colour's own hue.
     (200, 255),
     // 130 modulo 3 is 1: the opposite hue.
@@ -149,9 +149,9 @@ struct Row {
 /// A byte written into a row's genome before either call reads it.
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Override {
-    offset: usize,
-    value: u8,
+pub(super) struct Override {
+    pub(super) offset: usize,
+    pub(super) value: u8,
 }
 
 /// `pairs.json` as a reader parses it.
@@ -202,12 +202,12 @@ impl Row {
     }
 }
 
-fn channels(colour: Rgb) -> [u8; 3] {
+pub(super) fn channels(colour: Rgb) -> [u8; 3] {
     [colour.r, colour.g, colour.b]
 }
 
 /// A copy of `genome` with each override written into it.
-fn with_overrides(genome: &[u8], overrides: &[Override]) -> Vec<u8> {
+pub(super) fn with_overrides(genome: &[u8], overrides: &[Override]) -> Vec<u8> {
     let mut genome = genome.to_vec();
     for byte in overrides {
         genome[byte.offset] = byte.value;
@@ -217,7 +217,7 @@ fn with_overrides(genome: &[u8], overrides: &[Override]) -> Vec<u8> {
 
 /// The wild reference genomes, the version 1 rows of `corpus.tsv` in their
 /// order, each followed by its derived genome.
-fn genomes() -> Vec<String> {
+pub(super) fn genomes() -> Vec<String> {
     frozen_vectors()
         .into_iter()
         .filter(|row| row.version == 1)
@@ -230,7 +230,7 @@ fn genomes() -> Vec<String> {
 
 /// Every type and version `avatar::types` lists, in its order. Each reads a
 /// 16,384-byte genome.
-fn catalogue_rows() -> Vec<(&'static str, u32)> {
+pub(super) fn catalogue_rows() -> Vec<(&'static str, u32)> {
     types()
         .iter()
         .flat_map(|info| info.versions.iter().map(|&version| (info.wire, version)))
@@ -238,7 +238,7 @@ fn catalogue_rows() -> Vec<(&'static str, u32)> {
 }
 
 /// The overrides of a constructed row.
-fn constructed_overrides(turn: u8, choice: u8) -> Vec<Override> {
+pub(super) fn constructed_overrides(turn: u8, choice: u8) -> Vec<Override> {
     vec![
         Override {
             offset: TURN_BYTE,
@@ -319,7 +319,7 @@ fn assert_minted(name: &str, expected: &[u8]) {
 
 /// The genome a committed file holds, read as a binding reads it: from the
 /// row's `genome_hex` path.
-fn read_genome_hex(relative_path: &str) -> Vec<u8> {
+pub(super) fn read_genome_hex(relative_path: &str) -> Vec<u8> {
     let path = corpus_root().join(relative_path);
     let hex = fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));

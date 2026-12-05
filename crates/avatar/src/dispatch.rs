@@ -408,6 +408,101 @@ pub fn background_colour(
     avatar_type: &str,
     version: u32,
 ) -> Result<Rgb, DispatchError> {
+    background_of(genome_bytes, avatar_type, version, Route::background_colour)
+}
+
+/// The identity colour for a dark page: the row's [`identity_colour`] made
+/// to read on a dark page, for tinting what belongs to the avatar there.
+/// [`avatar_svg::wild::palette::dark_identity`] documents the rule; this
+/// call passes it the identity colour. In OKLCH it keeps the identity
+/// colour's hue, holds its lightness to 0.72 to 0.82 and its chroma to at
+/// most 0.13, so a dark body is lifted to a lighter shade of its colour and
+/// a vivid one loses its neon edge.
+///
+/// The row is checked exactly as [`identity_colour`] checks it: type, then
+/// version, then the genome length that type requires, with the same
+/// errors. Classic is accepted at version 2, as [`identity_colour`] accepts
+/// it. The result is therefore the same whichever type the row names within
+/// one scheme generation, as [`identity_colour`]'s is.
+///
+/// Like the other calls, this is a pure function of its arguments.
+///
+/// ```
+/// use avatar::{identity_colour_dark, DispatchError, CLASSIC, KNITTED_TOYS, WILD};
+///
+/// let genome = vec![7_u8; 16_384];
+/// let colour = identity_colour_dark(&genome, WILD, 2).expect("wild version 2 is known");
+///
+/// // The colour comes from the genome alone, whichever type draws it.
+/// assert_eq!(identity_colour_dark(&genome, KNITTED_TOYS, 1), Ok(colour));
+/// // Classic has a dark identity colour too.
+/// assert!(identity_colour_dark(&[0; 1_024], CLASSIC, 2).is_ok());
+/// assert_eq!(
+///     identity_colour_dark(&genome[..1_024], WILD, 2),
+///     Err(DispatchError::GenomeLength { expected: 16_384, actual: 1_024 })
+/// );
+/// ```
+pub fn identity_colour_dark(
+    genome_bytes: &[u8],
+    avatar_type: &str,
+    version: u32,
+) -> Result<Rgb, DispatchError> {
+    let identity = route(genome_bytes, avatar_type, version)?.identity_colour();
+    Ok(wild::palette::dark_identity(identity))
+}
+
+/// The background colour for a dark page, from the row's [`identity_colour`]
+/// and genome bytes 16,000 and 16,001.
+/// [`avatar_svg::wild::palette::dark_background`] documents the rule; this
+/// call passes it the identity colour and those two bytes. In OKLCH it is a
+/// deep tint, at lightness 0.27 and chroma 0.045, in the hue of the light
+/// [`background_colour`]. A dark creature, whose identity colour's
+/// lightness is below 0.56, would vanish on that tint, so it gets a lighter
+/// card in its own hue instead, and the two bytes do not change it.
+///
+/// The row is checked exactly as [`background_colour`] checks it, with the
+/// same errors: only the types [`types`] lists have a background, and
+/// [`CLASSIC`] is refused as [`DispatchError::UnsupportedType`] at every
+/// version and genome length, although [`identity_colour_dark`] accepts it
+/// at version 2.
+///
+/// Like the other calls, this is a pure function of its arguments.
+///
+/// ```
+/// use avatar::{background_colour, background_colour_dark, DispatchError, CLASSIC, WILD};
+///
+/// let genome = vec![7_u8; 16_384];
+/// let light = background_colour(&genome, WILD, 3).expect("wild version 3 is known");
+/// let dark = background_colour_dark(&genome, WILD, 3).expect("wild version 3 is known");
+/// // The background for a dark page is darker in every channel.
+/// assert!(dark.r < light.r && dark.g < light.g && dark.b < light.b);
+///
+/// assert_eq!(
+///     background_colour_dark(&[0; 1_024], CLASSIC, 2),
+///     Err(DispatchError::UnsupportedType { requested: CLASSIC.to_owned() })
+/// );
+/// ```
+pub fn background_colour_dark(
+    genome_bytes: &[u8],
+    avatar_type: &str,
+    version: u32,
+) -> Result<Rgb, DispatchError> {
+    background_of(
+        genome_bytes,
+        avatar_type,
+        version,
+        Route::background_colour_dark,
+    )
+}
+
+/// The checks [`background_colour`] and [`background_colour_dark`] share,
+/// then `colour` of the accepted row.
+fn background_of<'a>(
+    genome_bytes: &'a [u8],
+    avatar_type: &str,
+    version: u32,
+    colour: fn(Route<'a>) -> Option<Rgb>,
+) -> Result<Rgb, DispatchError> {
     let unsupported = || DispatchError::UnsupportedType {
         requested: avatar_type.to_owned(),
     };
@@ -418,9 +513,7 @@ pub fn background_colour(
     if !TYPES.iter().any(|info| info.wire == avatar_type) {
         return Err(unsupported());
     }
-    route(genome_bytes, avatar_type, version)?
-        .background_colour()
-        .ok_or_else(unsupported)
+    colour(route(genome_bytes, avatar_type, version)?).ok_or_else(unsupported)
 }
 
 /// A stored row whose type, version and genome length have been accepted,
@@ -614,6 +707,29 @@ impl Route<'_> {
     /// The accepted row's background colour, as [`background_colour`]
     /// documents, or `None` for classic, which has none.
     fn background_colour(self) -> Option<Rgb> {
+        let (b16000, b16001) = self.background_bytes()?;
+        Some(wild::palette::background(
+            self.identity_colour(),
+            b16000,
+            b16001,
+        ))
+    }
+
+    /// The accepted row's background colour for a dark page, as
+    /// [`background_colour_dark`] documents, or `None` for classic, which
+    /// has no background.
+    fn background_colour_dark(self) -> Option<Rgb> {
+        let (b16000, b16001) = self.background_bytes()?;
+        Some(wild::palette::dark_background(
+            self.identity_colour(),
+            b16000,
+            b16001,
+        ))
+    }
+
+    /// Genome bytes 16,000 and 16,001, which pick the background's hue, or
+    /// `None` for classic, which has no background.
+    fn background_bytes(&self) -> Option<(u8, u8)> {
         let bytes = match self {
             Self::ClassicV2(_) => return None,
             Self::Wild(bytes, _)
@@ -630,12 +746,7 @@ impl Route<'_> {
             | Self::DrawnHeadsV1(bytes)
             | Self::DrawnHeadsV2(bytes) => bytes,
         };
-        let (b16000, b16001) = (bytes[16_000], bytes[16_001]);
-        Some(wild::palette::background(
-            self.identity_colour(),
-            b16000,
-            b16001,
-        ))
+        Some((bytes[16_000], bytes[16_001]))
     }
 }
 

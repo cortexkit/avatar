@@ -1,7 +1,7 @@
 //! Allocation-owning C boundary for the canonical Rust render-tree pipeline,
 //! the finished images drawn from it, the colour that identifies an avatar,
-//! the colour an app draws behind it, and the list of creature types a
-//! person can pick.
+//! the colour an app draws behind it, the dark versions of both, and the
+//! list of creature types a person can pick.
 
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -9,8 +9,9 @@ use std::ptr;
 use std::sync::OnceLock;
 
 use avatar::{
-    background_colour, identity_colour, render_image, render_tree_for_bytes, serialize_tree_json,
-    types, Alpha, DispatchError, GroundShadow, ImageOptions, Mood, Rgb,
+    background_colour, background_colour_dark, identity_colour, identity_colour_dark, render_image,
+    render_tree_for_bytes, serialize_tree_json, types, Alpha, DispatchError, GroundShadow,
+    ImageOptions, Mood, Rgb,
 };
 
 const OK: i32 = 0;
@@ -327,6 +328,71 @@ pub unsafe extern "C" fn avatar_background_colour(
         version,
         [out_r, out_g, out_b],
         background_colour,
+    )
+}
+
+/// Writes the identity colour for a dark page, computed from a stored
+/// avatar's genome as `avatar::identity_colour_dark` computes it, to
+/// `out_r`, `out_g` and `out_b`. Nothing is allocated, so there is nothing
+/// to free.
+///
+/// Arguments, checks and statuses are those of `avatar_identity_colour`: a
+/// null argument returns `INVALID_ARGUMENT`, then type, version and genome
+/// length are checked in that order. `creature.classic` is accepted at
+/// version 2, as the light call accepts it.
+///
+/// # Safety
+/// As for `avatar_identity_colour`.
+#[no_mangle]
+pub unsafe extern "C" fn avatar_identity_colour_dark(
+    genome_ptr: *const u8,
+    genome_len: usize,
+    type_cstr: *const c_char,
+    version: u32,
+    out_r: *mut u8,
+    out_g: *mut u8,
+    out_b: *mut u8,
+) -> i32 {
+    colour_call(
+        genome_ptr,
+        genome_len,
+        type_cstr,
+        version,
+        [out_r, out_g, out_b],
+        identity_colour_dark,
+    )
+}
+
+/// Writes the background colour for a dark page, computed from a stored
+/// avatar's genome as `avatar::background_colour_dark` computes it, to
+/// `out_r`, `out_g` and `out_b`. Nothing is allocated, so there is nothing
+/// to free.
+///
+/// Arguments, checks and statuses are those of `avatar_background_colour`:
+/// a null argument returns `INVALID_ARGUMENT`, then type, version and
+/// genome length are checked in that order, and `creature.classic`, which
+/// has no background, returns `UNKNOWN_TYPE` at every version and genome
+/// length.
+///
+/// # Safety
+/// As for `avatar_identity_colour`.
+#[no_mangle]
+pub unsafe extern "C" fn avatar_background_colour_dark(
+    genome_ptr: *const u8,
+    genome_len: usize,
+    type_cstr: *const c_char,
+    version: u32,
+    out_r: *mut u8,
+    out_g: *mut u8,
+    out_b: *mut u8,
+) -> i32 {
+    colour_call(
+        genome_ptr,
+        genome_len,
+        type_cstr,
+        version,
+        [out_r, out_g, out_b],
+        background_colour_dark,
     )
 }
 
@@ -1302,19 +1368,6 @@ mod tests {
             .count();
         assert_eq!(rows.len(), row_lines);
 
-        let channels = |value: &Json| -> [u8; 3] {
-            let Json::Array(channels) = value else {
-                panic!("a colour that is not an array: {value:?}")
-            };
-            let channels: Vec<u8> = channels
-                .iter()
-                .map(|channel| match channel {
-                    Json::Number(channel) => u8::try_from(*channel).expect("a channel is 0 to 255"),
-                    other => panic!("a channel that is not a number: {other:?}"),
-                })
-                .collect();
-            channels.try_into().expect("a colour has three channels")
-        };
         rows.iter()
             .map(|row| {
                 let Json::Object(fields) = row else {
@@ -1327,37 +1380,62 @@ mod tests {
                 else {
                     panic!("a row whose values are not of the documented kinds: {row:?}")
                 };
-                let mut genome = read_genome(&vectors_root().join(genome_hex));
-                let mut overridden = false;
-                for entry in overrides {
-                    let Json::Object(entry) = entry else {
-                        panic!("an override that is not an object: {entry:?}")
-                    };
-                    let [(offset_key, Json::Number(offset)), (value_key, Json::Number(value))] =
-                        &entry[..]
-                    else {
-                        panic!("an override that is not offset then value: {entry:?}")
-                    };
-                    assert_eq!([offset_key.as_str(), value_key.as_str()], ["offset", "value"]);
-                    let byte = usize::try_from(*offset)
-                        .ok()
-                        .and_then(|offset| genome.get_mut(offset))
-                        .unwrap_or_else(|| panic!("{id}: offset {offset} is past the genome"));
-                    let value = u8::try_from(*value).expect("an override value is a byte");
-                    overridden |= *byte != value;
-                    *byte = value;
-                }
+                let (genome, overridden) = row_genome(id, genome_hex, overrides);
                 BackgroundPair {
                     id: id.clone(),
                     genome,
                     overridden,
                     avatar_type: avatar_type.clone(),
                     version: u32::try_from(*version).expect("a version fits in a u32"),
-                    identity_rgb: channels(identity_rgb),
-                    background_rgb: channels(background_rgb),
+                    identity_rgb: json_channels(identity_rgb),
+                    background_rgb: json_channels(background_rgb),
                 }
             })
             .collect()
+    }
+
+    /// A colour of a pairs file, `[r, g, b]`.
+    fn json_channels(value: &Json) -> [u8; 3] {
+        let Json::Array(channels) = value else {
+            panic!("a colour that is not an array: {value:?}")
+        };
+        let channels: Vec<u8> = channels
+            .iter()
+            .map(|channel| match channel {
+                Json::Number(channel) => u8::try_from(*channel).expect("a channel is 0 to 255"),
+                other => panic!("a channel that is not a number: {other:?}"),
+            })
+            .collect();
+        channels.try_into().expect("a colour has three channels")
+    }
+
+    /// The genome of the pairs-file row `id`: read from `genome_hex`, with
+    /// each of `overrides` written into it, and whether an override changed
+    /// a byte.
+    fn row_genome(id: &str, genome_hex: &str, overrides: &[Json]) -> (Vec<u8>, bool) {
+        let mut genome = read_genome(&vectors_root().join(genome_hex));
+        let mut overridden = false;
+        for entry in overrides {
+            let Json::Object(entry) = entry else {
+                panic!("an override that is not an object: {entry:?}")
+            };
+            let [(offset_key, Json::Number(offset)), (value_key, Json::Number(value))] = &entry[..]
+            else {
+                panic!("an override that is not offset then value: {entry:?}")
+            };
+            assert_eq!(
+                [offset_key.as_str(), value_key.as_str()],
+                ["offset", "value"]
+            );
+            let byte = usize::try_from(*offset)
+                .ok()
+                .and_then(|offset| genome.get_mut(offset))
+                .unwrap_or_else(|| panic!("{id}: offset {offset} is past the genome"));
+            let value = u8::try_from(*value).expect("an override value is a byte");
+            overridden |= *byte != value;
+            *byte = value;
+        }
+        (genome, overridden)
     }
 
     #[test]
@@ -1532,6 +1610,280 @@ mod tests {
         };
         assert_eq!(status, PANIC);
         assert_eq!(rgb, [0; 3]);
+    }
+
+    /// The signature every colour call shares.
+    type ColourCall = unsafe extern "C" fn(
+        *const u8,
+        usize,
+        *const c_char,
+        u32,
+        *mut u8,
+        *mut u8,
+        *mut u8,
+    ) -> i32;
+
+    /// Calls `call` with every output set to `UNSET_CHANNEL`, and returns
+    /// the status and the three outputs.
+    fn colour_raw(
+        call: ColourCall,
+        bytes: &[u8],
+        avatar_type: &CStr,
+        version: u32,
+    ) -> (i32, [u8; 3]) {
+        let mut rgb = [UNSET_CHANNEL; 3];
+        let [r, g, b] = &mut rgb;
+        let status = unsafe {
+            call(
+                bytes.as_ptr(),
+                bytes.len(),
+                avatar_type.as_ptr(),
+                version,
+                r,
+                g,
+                b,
+            )
+        };
+        (status, rgb)
+    }
+
+    /// One row of `vectors/dark-colours/pairs.json`, with its genome read
+    /// from `genome_hex` and its `overrides` already written into it.
+    struct DarkPair {
+        /// The row's `genome`: the corpus id of the genome.
+        id: String,
+        genome: Vec<u8>,
+        /// Whether an override changed a byte of the committed genome.
+        overridden: bool,
+        avatar_type: String,
+        version: u32,
+        identity_rgb: [u8; 3],
+        identity_dark_rgb: [u8; 3],
+        /// The light and dark backgrounds, or `None` for a classic row:
+        /// classic has no background.
+        backgrounds: Option<([u8; 3], [u8; 3])>,
+    }
+
+    /// The rows of `vectors/dark-colours/pairs.json`, in file order. The
+    /// file's README documents its keys.
+    fn dark_pairs() -> Vec<DarkPair> {
+        const FIELDS: [&str; 9] = [
+            "genome",
+            "genome_hex",
+            "overrides",
+            "type",
+            "version",
+            "identity_rgb",
+            "identity_dark_rgb",
+            "background_rgb",
+            "background_dark_rgb",
+        ];
+        // A classic row has no background keys.
+        const CLASSIC_FIELDS: usize = 7;
+        let text = std::fs::read_to_string(vectors_root().join("dark-colours/pairs.json"))
+            .expect("vectors/dark-colours/pairs.json is readable");
+        let Json::Object(top) = parse_json(&text) else {
+            panic!("pairs.json holds an object")
+        };
+        let [(key, Json::Array(rows))] = &top[..] else {
+            panic!("pairs.json holds one array and nothing else")
+        };
+        assert_eq!(key, "pairs");
+        // As in the background pairs, each row is on a line of its own.
+        let row_lines = text
+            .lines()
+            .filter(|line| line.trim_start().starts_with("{\"genome\""))
+            .count();
+        assert_eq!(rows.len(), row_lines);
+
+        rows.iter()
+            .map(|row| {
+                let Json::Object(fields) = row else {
+                    panic!("a row that is not an object: {row:?}")
+                };
+                let keys: Vec<&str> = fields.iter().map(|(key, _)| key.as_str()).collect();
+                let [(_, Json::String(id)), (_, Json::String(genome_hex)), (_, Json::Array(overrides)), (_, Json::String(avatar_type)), (_, Json::Number(version)), (_, identity_rgb), (_, identity_dark_rgb), backgrounds @ ..] =
+                    &fields[..]
+                else {
+                    panic!("a row whose values are not of the documented kinds: {row:?}")
+                };
+                let backgrounds = if avatar_type == avatar::CLASSIC {
+                    assert_eq!(keys, FIELDS[..CLASSIC_FIELDS], "{row:?}");
+                    None
+                } else {
+                    assert_eq!(keys, FIELDS, "{row:?}");
+                    let [(_, background), (_, background_dark)] = backgrounds else {
+                        panic!("a row without both backgrounds: {row:?}")
+                    };
+                    Some((json_channels(background), json_channels(background_dark)))
+                };
+                let (genome, overridden) = row_genome(id, genome_hex, overrides);
+                DarkPair {
+                    id: id.clone(),
+                    genome,
+                    overridden,
+                    avatar_type: avatar_type.clone(),
+                    version: u32::try_from(*version).expect("a version fits in a u32"),
+                    identity_rgb: json_channels(identity_rgb),
+                    identity_dark_rgb: json_channels(identity_dark_rgb),
+                    backgrounds,
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn colour_calls_agree_with_every_dark_pair_with_its_overrides_applied() {
+        let pairs = dark_pairs();
+        let mut rows_seen = std::collections::BTreeSet::new();
+        let mut dark_backgrounds = std::collections::BTreeSet::new();
+        let mut dark_identities = std::collections::BTreeSet::new();
+        let mut overridden = 0;
+        for pair in &pairs {
+            let label = format!(
+                "{} as {} version {}",
+                pair.id, pair.avatar_type, pair.version
+            );
+            let avatar_type = CString::new(pair.avatar_type.as_str()).unwrap();
+            let (genome, version) = (&pair.genome, pair.version);
+            assert_eq!(
+                colour_raw(avatar_identity_colour, genome, &avatar_type, version),
+                (OK, pair.identity_rgb),
+                "identity of {label}"
+            );
+            assert_eq!(
+                colour_raw(avatar_identity_colour_dark, genome, &avatar_type, version),
+                (OK, pair.identity_dark_rgb),
+                "dark identity of {label}"
+            );
+            let backgrounds = (
+                colour_raw(avatar_background_colour, genome, &avatar_type, version),
+                colour_raw(avatar_background_colour_dark, genome, &avatar_type, version),
+            );
+            match pair.backgrounds {
+                Some((light, dark)) => {
+                    assert_eq!(backgrounds, ((OK, light), (OK, dark)), "{label}");
+                    dark_backgrounds.insert(dark);
+                }
+                None => assert_eq!(
+                    backgrounds,
+                    ((UNKNOWN_TYPE, [0; 3]), (UNKNOWN_TYPE, [0; 3])),
+                    "{label}"
+                ),
+            }
+            rows_seen.insert((pair.avatar_type.clone(), pair.version));
+            dark_identities.insert(pair.identity_dark_rgb);
+            overridden += usize::from(pair.overridden);
+        }
+        // The pairs cover every type and version the catalogue lists, and
+        // classic at version 2.
+        let mut expected: std::collections::BTreeSet<_> = types()
+            .iter()
+            .flat_map(|info| {
+                info.versions
+                    .iter()
+                    .map(|&version| (info.wire.to_owned(), version))
+            })
+            .collect();
+        expected.insert((avatar::CLASSIC.to_owned(), 2));
+        assert_eq!(rows_seen, expected);
+        // Rows whose overrides change the genome are what show that the
+        // overrides were applied, and calls that wrote one fixed colour
+        // could not match every row.
+        assert!(overridden > 0);
+        assert!(dark_backgrounds.len() > 1);
+        assert!(dark_identities.len() > 1);
+        println!(
+            "the C colour calls matched {} dark pairs, {overridden} with overrides that change the genome",
+            pairs.len()
+        );
+    }
+
+    #[test]
+    fn each_dark_colour_call_refuses_what_its_light_call_refuses_and_clears_the_outputs() {
+        let wild = CString::new(avatar::WILD).unwrap();
+        let classic = CString::new(avatar::CLASSIC).unwrap();
+        let calls: [(ColourCall, ColourCall); 2] = [
+            (avatar_identity_colour, avatar_identity_colour_dark),
+            (avatar_background_colour, avatar_background_colour_dark),
+        ];
+        let mut refused = 0;
+        for (light, dark) in calls {
+            for avatar_type in [
+                wild.as_c_str(),
+                classic.as_c_str(),
+                c"creature.newer",
+                c"creature.\xffwild",
+            ] {
+                for version in [0, 1, 2, 4, 999] {
+                    for len in [0, 1_023, 1_024, 16_383, 16_384] {
+                        let genome = vec![0x5a; len];
+                        let label = format!("{avatar_type:?} version {version}, {len} bytes");
+                        let (status, rgb) = colour_raw(dark, &genome, avatar_type, version);
+                        assert_eq!(
+                            status,
+                            colour_raw(light, &genome, avatar_type, version).0,
+                            "{label}"
+                        );
+                        if status != OK {
+                            assert_eq!(rgb, [0; 3], "{label}");
+                            refused += 1;
+                        }
+                    }
+                }
+            }
+
+            // A null input or output is refused, and every output given is
+            // cleared.
+            let genome = [0x5a; 16_384];
+            unsafe {
+                for (genome_ptr, type_cstr) in
+                    [(ptr::null(), wild.as_ptr()), (genome.as_ptr(), ptr::null())]
+                {
+                    let (mut r, mut g, mut b) = (UNSET_CHANNEL, UNSET_CHANNEL, UNSET_CHANNEL);
+                    let status = dark(
+                        genome_ptr,
+                        genome.len(),
+                        type_cstr,
+                        4,
+                        &mut r,
+                        &mut g,
+                        &mut b,
+                    );
+                    assert_eq!(status, INVALID_ARGUMENT);
+                    assert_eq!([r, g, b], [0; 3]);
+                }
+                for missing in 0..3 {
+                    let (mut r, mut g, mut b) = (UNSET_CHANNEL, UNSET_CHANNEL, UNSET_CHANNEL);
+                    let mut outputs: [*mut u8; 3] = [&mut r, &mut g, &mut b];
+                    outputs[missing] = ptr::null_mut();
+                    let status = dark(
+                        genome.as_ptr(),
+                        genome.len(),
+                        wild.as_ptr(),
+                        4,
+                        outputs[0],
+                        outputs[1],
+                        outputs[2],
+                    );
+                    assert_eq!(status, INVALID_ARGUMENT, "output {missing} missing");
+                    let mut expected = [0; 3];
+                    expected[missing] = UNSET_CHANNEL;
+                    assert_eq!([r, g, b], expected, "output {missing} missing");
+                }
+            }
+        }
+        assert!(refused > 0);
+        // Classic has a dark identity colour and no dark background.
+        let classic_genome = [0x5a; 1_024];
+        assert_eq!(
+            colour_raw(avatar_identity_colour_dark, &classic_genome, &classic, 2).0,
+            OK
+        );
+        assert_eq!(
+            colour_raw(avatar_background_colour_dark, &classic_genome, &classic, 2),
+            (UNKNOWN_TYPE, [0; 3])
+        );
     }
     /// Calls `avatar_type_info` with `out` set to values no written entry
     /// holds, and returns the status and what the call left in `out`.

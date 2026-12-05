@@ -131,6 +131,15 @@ func renderImageViaCoreBytes(
         pixels: Array(UnsafeBufferPointer(start: pixels, count: length)))
 }
 
+/// The colour an app's page shows behind an avatar, which picks the version
+/// of the avatar's colours to use: the light colours, made for light pages,
+/// or their dark versions. On a dark page the light background glares and a
+/// dark creature's identity colour all but vanishes.
+public enum Appearance: Sendable {
+    case light
+    case dark
+}
+
 /// The colour that identifies a stored avatar, computed by the bundled Rust
 /// core from its genome without drawing it, for tinting what belongs to the
 /// avatar.
@@ -140,10 +149,15 @@ func renderImageViaCoreBytes(
 /// checks the type, version and byte count as `renderTreeViaCore` does, and
 /// refuses a row with the same errors. Each call owns its inputs and result;
 /// no shared state or main thread is used.
+/// With `appearance` `.dark` it returns the colour's version for a dark
+/// page: in OKLCH the same hue, with lightness held to 0.72 to 0.82 and
+/// chroma to at most 0.13. The row is checked and refused exactly as for
+/// `.light`, classic included.
 public func identityColourViaCore(
     genomeBytes: [UInt8],
     type: String,
-    version: UInt32
+    version: UInt32,
+    appearance: Appearance = .light
 ) throws -> Rgb {
     // C strings cannot represent embedded NULs. Reject rather than silently
     // truncating a stored type into a supported value.
@@ -153,8 +167,14 @@ public func identityColourViaCore(
     var b: UInt8 = 0
     let status = genomeBytes.withUnsafeBufferPointer { bytes in
         type.withCString { typeCString in
-            avatar_identity_colour(
-                bytes.baseAddress, bytes.count, typeCString, version, &r, &g, &b)
+            switch appearance {
+            case .light:
+                avatar_identity_colour(
+                    bytes.baseAddress, bytes.count, typeCString, version, &r, &g, &b)
+            case .dark:
+                avatar_identity_colour_dark(
+                    bytes.baseAddress, bytes.count, typeCString, version, &r, &g, &b)
+            }
         }
     }
     try checkCoreStatus(status)
@@ -172,10 +192,16 @@ public func identityColourViaCore(
 /// type the core checks the type, version and byte count as
 /// `identityColourViaCore` does, and refuses a row with the same errors. Each
 /// call owns its inputs and result; no shared state or main thread is used.
+/// With `appearance` `.dark` it returns the background's version for a dark
+/// page: in OKLCH a deep tint, at lightness 0.27 and chroma 0.045, in the
+/// light background's hue, or, for a dark creature whose identity colour's
+/// lightness is below 0.56, a lighter card in its own hue. The row is checked
+/// and refused exactly as for `.light`, classic included.
 public func backgroundColourViaCore(
     genomeBytes: [UInt8],
     type: String,
-    version: UInt32
+    version: UInt32,
+    appearance: Appearance = .light
 ) throws -> Rgb {
     // C strings cannot represent embedded NULs. Reject rather than silently
     // truncating a stored type into a supported value.
@@ -185,8 +211,14 @@ public func backgroundColourViaCore(
     var b: UInt8 = 0
     let status = genomeBytes.withUnsafeBufferPointer { bytes in
         type.withCString { typeCString in
-            avatar_background_colour(
-                bytes.baseAddress, bytes.count, typeCString, version, &r, &g, &b)
+            switch appearance {
+            case .light:
+                avatar_background_colour(
+                    bytes.baseAddress, bytes.count, typeCString, version, &r, &g, &b)
+            case .dark:
+                avatar_background_colour_dark(
+                    bytes.baseAddress, bytes.count, typeCString, version, &r, &g, &b)
+            }
         }
     }
     try checkCoreStatus(status)

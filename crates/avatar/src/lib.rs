@@ -9,7 +9,9 @@
 //! the tree into SVG and [`serialize_tree_json`] into its canonical JSON.
 //! [`identity_colour`] returns the colour that identifies the row's
 //! creature, computed from its genome without drawing it, and
-//! [`background_colour`] the colour to draw behind it. [`types`] lists
+//! [`background_colour`] the colour to draw behind it; for a dark page,
+//! [`identity_colour_dark`] and [`background_colour_dark`] give their dark
+//! versions. [`types`] lists
 //! the creature types a person can pick for a new avatar, with their names
 //! and the version to write.
 //!
@@ -19,8 +21,8 @@
 //! [`DRAWN_HEADS`] 1 and 2. Wild and the six newer types read the same
 //! 16,384-byte genome, so the type alone selects the look.
 //!
-//! Dispatch, [`render_image`], [`identity_colour`], [`background_colour`]
-//! and [`types`] are implemented here. Every other item is
+//! Dispatch, [`render_image`], the four colour calls and [`types`] are
+//! implemented here. Every other item is
 //! re-exported unchanged from the crate that implements it, so a value from
 //! here is the same type the lower-level crates use.
 //!
@@ -68,7 +70,8 @@ pub use avatar_svg::{
 };
 pub use avatar_svg::{Bam16, Mood, RenderError, Rgb, Q32};
 pub use dispatch::{
-    background_colour, identity_colour, render_image, render_tree_for, render_tree_for_bytes,
-    render_tree_for_bytes_at, types, DispatchError, TypeInfo, CLASSIC, DRAWN_HEADS, KNITTED_TOYS,
-    PIXEL_CRITTERS, SMALL_ROBOTS, SPROUTS, WILD, WILD_PLUS,
+    background_colour, background_colour_dark, identity_colour, identity_colour_dark, render_image,
+    render_tree_for, render_tree_for_bytes, render_tree_for_bytes_at, types, DispatchError,
+    TypeInfo, CLASSIC, DRAWN_HEADS, KNITTED_TOYS, PIXEL_CRITTERS, SMALL_ROBOTS, SPROUTS, WILD,
+    WILD_PLUS,
 };

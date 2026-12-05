@@ -163,6 +163,11 @@ pub fn background(identity: crate::Rgb, b16000: u8, b16001: u8) -> crate::Rgb {
     super::render::css_rgb(&hsl(hue, 65.0, 92.0))
 }
 
+// The identity and background colours for a dark page, made from the light
+// ones in OKLCH. They live beside the OKLab arithmetic they are worked in;
+// each one's documentation states its rule.
+pub use super::oklab::{dark_background, dark_identity};
+
 /// recipe index x base hue -> colors.
 pub fn resolve(recipe: usize, h: f64) -> Colors {
     match recipe {
