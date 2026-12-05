@@ -85,10 +85,10 @@ fn ink_boxes(layout: &Layout) -> Vec<String> {
 
 /// With the bit set, version 2 builds the same meshes and skeleton as with
 /// it clear, in other colours, but where the 2D's structure differs between
-/// the colour schemes: where the TOG colours change the face's ink boxes
-/// (a line drawn in another thread), the face canvas, the flattening under
-/// the face and the parts kept clear of its ink follow them. The genomes
-/// where that happens, and what differs, are printed.
+/// the colour schemes: where the TOG colours change the 2D's outlines or the
+/// face's ink boxes, the face canvas, the flattening under the face and the
+/// parts kept clear of its ink follow them. The genomes where that happens,
+/// and what differs, are printed.
 #[test]
 fn version_2_with_the_bit_set_keeps_the_shape() {
     let mut failures = Vec::new();

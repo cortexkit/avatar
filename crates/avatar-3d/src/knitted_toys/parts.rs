@@ -25,7 +25,7 @@
 //! that piece's front; and where the face's ink lies over it, it stays
 //! behind the face piece's front, so nothing but the face's own surfaces
 //! covers the face. A long arm that would reach below the floor runs
-//! forward along it instead, as the prototype's does, and whatever else
+//! forward along it instead, as the 3D prototype's does, and whatever else
 //! reaches below the floor is pressed onto it.
 
 use avatar_knitted_toys::layout::{
@@ -225,7 +225,7 @@ enum Floor {
     /// Whatever reaches below the floor is pressed onto it.
     Press,
     /// A stretch reaching below the floor runs forward along it, as the
-    /// prototype rests a long arm.
+    /// 3D prototype rests a long arm.
     Run,
     /// It stands on the floor: pressed onto it, and, when its lowest point
     /// ends a little above it ([`SETTLE`]), lowered onto it.
@@ -701,7 +701,7 @@ impl Ctx<'_> {
 }
 
 /// Runs a spine that reaches below the floor forward along it, from the
-/// first point whose ring would dip below, as the prototype rests a long
+/// first point whose ring would dip below, as the 3D prototype rests a long
 /// arm.
 fn run_on_floor(points: &mut [[f64; 3]], ws: &[f64], ds: &[f64]) {
     let n = points.len();
@@ -1616,7 +1616,7 @@ fn beak(cx: &Ctx, part: &Part, heights: &Heights, zoff: f64) -> Result<Built, Me
 }
 
 /// A foot: a stub reaching forward from under the body over the 2D
-/// ellipse, its sole to the viewer, as the prototype's.
+/// ellipse, its sole to the viewer, as the 3D prototype's.
 fn foot(
     cx: &Ctx,
     body: &PieceSeen,

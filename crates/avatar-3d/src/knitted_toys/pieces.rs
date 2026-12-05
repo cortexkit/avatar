@@ -15,7 +15,7 @@
 //! under the head's face ink, so the drawing lies on it with little
 //! stretch; and a stacked toy's body is pressed in under its head, wherever
 //! it would show in front of or behind the head within the head's
-//! outline, with a soft collar outside it, as the prototype's is.
+//! outline, with a soft collar outside it, as the 3D prototype's is.
 
 use avatar_knitted_toys::layout::Piece;
 
@@ -54,7 +54,7 @@ pub(super) struct Profile {
 
 impl Profile {
     /// The profile of `piece`, its crown and base on the axis, its base
-    /// lowered by `drop` as the prototype lowers a seated toy's.
+    /// lowered by `drop` as the 3D prototype lowers a seated toy's.
     pub fn new(piece: &Piece, drop: f64) -> Self {
         let mut points: Vec<(f64, f64)> = piece
             .profile
