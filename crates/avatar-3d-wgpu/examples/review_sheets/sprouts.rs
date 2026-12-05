@@ -19,16 +19,37 @@
 //! - `sprouts-rosette`, `sprouts-taproot` and `sprouts-pod`: the first
 //!   probe creature with that body, from the front, the solo view, the
 //!   side and the back: the rosette's lobes and the curls at a taproot's
-//!   and a pod's tips.
+//!   and a pod's tips;
+//! - `sprouts-rosette-moods`: the first probe creature with a rosette in
+//!   the seven moods, one row each: its 2D drawing in that mood, then the
+//!   3D from the front and the solo view, so the lobes the 2D lengthens,
+//!   narrows and droops by mood can be set against the 3D's, which keep
+//!   their rest shape.
+//!
+//! The close-ups are drawn at [`LARGE`] px, the creatures at version 1:
+//!
+//! - `sprouts-close-probe-3`: probe 3 from the front and the side, to
+//!   judge how deep a round body looks;
+//! - `sprouts-close-probe-44`: probe 44, whose welded arm lies along the
+//!   body so a leaf serves as that hand, from the front and the solo view;
+//! - `sprouts-close-worst`: the constructed worst-case genome built within
+//!   the bone cap its budget test forces, so it is reduced as a creature
+//!   over the cap is, in its bristling mood with every coat site's bone
+//!   scaled by the mood's bristle, then in its bud mood with every petal
+//!   hinge closed, as the budget test poses it, each from the front, the
+//!   solo view, the side and the back, so the coat's and the flowers'
+//!   contact with their hosts can be seen.
 
 use std::fs;
 use std::path::Path;
 
 use avatar_3d::model::{BuildOptions, Model, MoodSet};
+use avatar_3d::motion::math::{compose, m_mul, q_from_axis_angle, IDENTITY, M4};
 use avatar_3d::motion::{Actor, Pose};
 use avatar_3d::sprouts;
 use avatar_3d_wgpu::view::View;
-use avatar_3d_wgpu::{Background, GpuRobot, Item, Renderer, Scene};
+use avatar_3d_wgpu::{Background, GpuRobot, Image, Item, Renderer, Scene};
+use avatar_raster::{rasterize_tree, ImageOptions};
 use avatar_small_robots::{mood_name, Mood, MOODS};
 use avatar_sprouts::layout::{Layout, Version};
 use avatar_sprouts::GENOME_LEN;
@@ -37,8 +58,16 @@ use avatar_svg::wild::probe_genome;
 use crate::robots::BACKGROUND;
 use crate::sheet::Sheet;
 
+/// The constructed worst-case genome and the poses its budget test checks
+/// it in, shared with the 3D Sprouts tests.
+#[path = "../../../avatar-3d/tests/sprouts/worst.rs"]
+mod worst;
+
 /// The edge of a frame.
 const SMALL: u32 = 288;
+
+/// The edge of a close-up frame.
+const LARGE: u32 = 576;
 
 /// The views: name, azimuth and elevation in degrees, as Wild's sheets
 /// take them. The solo view is the stage's own for a creature alone.
@@ -46,6 +75,10 @@ const SOLO: (&str, f64, f64) = ("solo", 28.0, 12.0);
 const FRONT: (&str, f64, f64) = ("front", 0.0, 4.0);
 const SIDE: (&str, f64, f64) = ("side", 90.0, 8.0);
 const BACK: (&str, f64, f64) = ("back", 180.0, 12.0);
+
+/// Not a view: a cell showing the creature's 2D drawing in its mood, on
+/// the whole 2D canvas.
+const DRAWING: (&str, f64, f64) = ("2d", 0.0, 0.0);
 
 /// The byte whose bit 0 picks the colours version 2 draws in.
 const SCHEME_BYTE: usize = 16_002;
@@ -58,6 +91,9 @@ struct Creature {
     mood: Mood,
     model: Model,
     gpu: GpuRobot,
+    /// Bone matrices that replace the rest pose's, for a creature posed by
+    /// hand; `None` for the rest pose.
+    bones: Option<Vec<M4>>,
 }
 
 impl Creature {
@@ -71,8 +107,36 @@ impl Creature {
         mood: Mood,
     ) -> Self {
         let options = BuildOptions::default().with_moods(MoodSet::NONE.with(mood));
-        let mut model = sprouts::build_with(&genome, version, options)
+        let model = sprouts::build_with(&genome, version, options)
             .unwrap_or_else(|e| panic!("build {label}: {e}"));
+        Self::upload(renderer, label, genome, version, mood, model)
+    }
+
+    /// As [`Self::new`], but built within `bones` bones, reduced as a
+    /// creature over the bone cap is.
+    fn within(
+        renderer: &Renderer,
+        label: String,
+        genome: Box<[u8; GENOME_LEN]>,
+        version: Version,
+        mood: Mood,
+        bones: usize,
+    ) -> Self {
+        let options = BuildOptions::default().with_moods(MoodSet::NONE.with(mood));
+        let model = sprouts::build_within(&genome, version, options, bones)
+            .unwrap_or_else(|e| panic!("build {label}: {e}"));
+        Self::upload(renderer, label, genome, version, mood, model)
+    }
+
+    /// Keeps only `mood`'s front surface of `model` and uploads it.
+    fn upload(
+        renderer: &Renderer,
+        label: String,
+        genome: Box<[u8; GENOME_LEN]>,
+        version: Version,
+        mood: Mood,
+        mut model: Model,
+    ) -> Self {
         model.textures.retain(|t| {
             let content = t.binding.content;
             content.is_face() || content.mood().is_none_or(|m| m == mood)
@@ -85,13 +149,19 @@ impl Creature {
             mood,
             model,
             gpu,
+            bones: None,
         }
     }
 
     /// Probe genome `seed` at version 2.
     fn probe(renderer: &Renderer, seed: u64, mood: Mood) -> Self {
+        Self::probe_at(renderer, seed, Version::V2, mood)
+    }
+
+    /// Probe genome `seed` at `version`.
+    fn probe_at(renderer: &Renderer, seed: u64, version: Version, mood: Mood) -> Self {
         let genome = Box::new(probe_genome(seed));
-        Self::new(renderer, format!("probe/{seed}"), genome, Version::V2, mood)
+        Self::new(renderer, format!("probe/{seed}"), genome, version, mood)
     }
 
     /// The colour scheme its genome picks at its version.
@@ -103,7 +173,8 @@ impl Creature {
         }
     }
 
-    /// The pose at rest in its mood, eyes open, mouth as the mood draws it.
+    /// The pose at rest in its mood, eyes open, mouth as the mood draws it,
+    /// with the bones posed by hand where it has them.
     fn pose(&self) -> Pose {
         let mut pose = Actor::new(&self.model, self.mood)
             .without_idle()
@@ -111,16 +182,24 @@ impl Creature {
         pose.face = self.mood;
         pose.blink = 0.0;
         pose.speech = 0.0;
+        if let Some(bones) = &self.bones {
+            pose.bones.clone_from(bones);
+        }
         pose
     }
 
-    fn render(&self, renderer: &Renderer, view: (&str, f64, f64)) -> avatar_3d_wgpu::Image {
+    /// A frame `edge` px square from `view`, or its 2D drawing for
+    /// [`DRAWING`].
+    fn image(&self, renderer: &Renderer, view: (&str, f64, f64), edge: u32) -> Image {
+        if view.0 == DRAWING.0 {
+            return self.drawing(edge);
+        }
         let stage = View::from(&self.model.camera());
         renderer
             .render(&Scene {
                 view: stage.orbit(view.1, view.2),
-                width: SMALL,
-                height: SMALL,
+                width: edge,
+                height: edge,
                 background: Background::Opaque(BACKGROUND),
                 shadows: true,
                 items: &[Item {
@@ -133,22 +212,75 @@ impl Creature {
             })
             .unwrap_or_else(|e| panic!("render {}: {e}", self.label))
     }
+
+    /// Its 2D drawing in its mood at its version, `edge` px square, over
+    /// the sheets' background.
+    fn drawing(&self, edge: u32) -> Image {
+        let tree = match self.version {
+            Version::V1 => avatar_sprouts::render_tree(&self.genome, self.mood),
+            Version::V2 => avatar_sprouts::render_tree_v2(&self.genome, self.mood),
+        };
+        let raster = rasterize_tree(&tree, edge, &ImageOptions::default())
+            .unwrap_or_else(|e| panic!("draw {} in 2D: {e:?}", self.label));
+        // The raster is premultiplied: each channel plus the background's
+        // share left by the pixel's coverage.
+        let back = [BACKGROUND.r, BACKGROUND.g, BACKGROUND.b];
+        let mut pixels = Vec::with_capacity(raster.pixels.len());
+        for px in raster.pixels.as_chunks::<4>().0 {
+            let uncovered = 255 - u32::from(px[3]);
+            for (c, b) in px[..3].iter().zip(back) {
+                let over = u32::from(*c) + (u32::from(b) * uncovered + 127) / 255;
+                pixels.push(over.min(255) as u8);
+            }
+            pixels.push(255);
+        }
+        Image {
+            width: edge,
+            height: edge,
+            pixels,
+        }
+    }
 }
 
-/// Draws `cells`, each a creature and a view, in rows of `columns`,
-/// labelled by index, with its TSV.
+/// The bone matrices of `model` at rest but for `turns`: each a bone, the
+/// unit model-space axis it turns about, the angle in radians and a
+/// uniform scale about its joint. A turned bone's parents must be at rest,
+/// so that its axis is the same in its parent's frame as in model space.
+fn posed_bones(model: &Model, turns: &[(usize, [f64; 3], f64, f64)]) -> Vec<M4> {
+    let mut world: Vec<M4> = Vec::with_capacity(model.bones.len());
+    for (j, bone) in model.bones.iter().enumerate() {
+        let parent = bone.parent.map_or([0.0; 3], |p| model.bones[p].joint);
+        let offset = [0, 1, 2].map(|k| bone.joint[k] - parent[k]);
+        let (q, s) = turns
+            .iter()
+            .find(|t| t.0 == j)
+            .map_or((IDENTITY, 1.0), |&(_, axis, angle, scale)| {
+                (q_from_axis_angle(axis, angle), scale)
+            });
+        let local = compose(offset, q, [s; 3]);
+        world.push(match bone.parent {
+            Some(p) => m_mul(&world[p], &local),
+            None => local,
+        });
+    }
+    world
+}
+
+/// Draws `cells`, each a creature and a view, in rows of `columns`, each
+/// `edge` px square, labelled by index, with its TSV.
 fn sheet(
     renderer: &Renderer,
     cells: &[(&Creature, (&'static str, f64, f64))],
     columns: u32,
+    edge: u32,
 ) -> (Sheet, String) {
     let rows = (cells.len() as u32).div_ceil(columns);
-    let mut sheet = Sheet::grid(columns, rows, SMALL, SMALL);
+    let mut sheet = Sheet::grid(columns, rows, edge, edge);
     let mut tsv = String::from("cell\tcreature\tversion\tscheme\tmood\tview\n");
     for (i, (creature, view)) in cells.iter().enumerate() {
-        let image = creature.render(renderer, *view);
+        let image = creature.image(renderer, *view, edge);
         let (column, row) = (i as u32 % columns, i as u32 / columns);
-        let (x, y) = Sheet::cell_origin(column, row, SMALL, SMALL);
+        let (x, y) = Sheet::cell_origin(column, row, edge, edge);
         sheet.blit(&image, x, y);
         sheet.label(&format!("{i:02}"), i64::from(x) + 2, i64::from(y) + 2, 2);
         tsv.push_str(&format!(
@@ -218,7 +350,7 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
                 .iter()
                 .flat_map(|c| [SOLO, SIDE, BACK].map(|v| (c, v)))
                 .collect();
-            out.push((name.into(), sheet(&renderer, &cells, 3)));
+            out.push((name.into(), sheet(&renderer, &cells, 3, SMALL)));
         }
     }
     if wanted("sprouts-corpus") {
@@ -235,7 +367,7 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
             })
             .collect();
         let cells: Vec<_> = creatures.iter().map(|c| (c, SOLO)).collect();
-        out.push(("sprouts-corpus".into(), sheet(&renderer, &cells, 4)));
+        out.push(("sprouts-corpus".into(), sheet(&renderer, &cells, 4, SMALL)));
     }
     let coated = first_probe(|l| l.coat(avatar_svg::Mood::Neutral).is_some());
     if wanted("sprouts-moods") {
@@ -244,7 +376,7 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
             .map(|&m| Creature::probe(&renderer, coated, m))
             .collect();
         let cells: Vec<_> = creatures.iter().map(|c| (c, SOLO)).collect();
-        out.push(("sprouts-moods".into(), sheet(&renderer, &cells, 7)));
+        out.push(("sprouts-moods".into(), sheet(&renderer, &cells, 7, SMALL)));
     }
     let mut bodies = vec![("sprouts-coat", coated)];
     for kind in ["rosette", "taproot", "pod"] {
@@ -261,8 +393,72 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
         if wanted(name) {
             let creature = Creature::probe(&renderer, seed, Mood::Neutral);
             let cells: Vec<_> = [FRONT, SOLO, SIDE, BACK].map(|v| (&creature, v)).to_vec();
-            out.push((name.into(), sheet(&renderer, &cells, 4)));
+            out.push((name.into(), sheet(&renderer, &cells, 4, SMALL)));
         }
+    }
+    if wanted("sprouts-rosette-moods") {
+        let rosette = first_probe(|l| l.body().kind == "rosette");
+        let creatures: Vec<Creature> = MOODS
+            .iter()
+            .map(|&m| Creature::probe(&renderer, rosette, m))
+            .collect();
+        let cells: Vec<_> = creatures
+            .iter()
+            .flat_map(|c| [DRAWING, FRONT, SOLO].map(|v| (c, v)))
+            .collect();
+        out.push((
+            "sprouts-rosette-moods".into(),
+            sheet(&renderer, &cells, 3, SMALL),
+        ));
+    }
+    for (name, seed, views) in [
+        ("sprouts-close-probe-3", 3, [FRONT, SIDE]),
+        ("sprouts-close-probe-44", 44, [FRONT, SOLO]),
+    ] {
+        if wanted(name) {
+            let creature = Creature::probe_at(&renderer, seed, Version::V1, Mood::Neutral);
+            let cells: Vec<_> = views.map(|v| (&creature, v)).to_vec();
+            out.push((name.into(), sheet(&renderer, &cells, 2, LARGE)));
+        }
+    }
+    if wanted("sprouts-close-worst") {
+        let genome = worst::worst();
+        let layout = Layout::from_genome(&genome, Version::V1);
+        let worst_at = |pose: &str, mood: Mood| {
+            Creature::within(
+                &renderer,
+                format!("worst/cap-{}/{pose}", worst::FORCED_CAP),
+                genome.clone(),
+                Version::V1,
+                mood,
+                worst::FORCED_CAP,
+            )
+        };
+        let bristling = worst::mood_by(&layout, |l, m| l.pose(m).bristle, false);
+        let mut bristled = worst_at("bristling", bristling);
+        let scale = worst::bristle(&layout, bristling);
+        let turns: Vec<_> = sprouts::extension(&bristled.model)
+            .coat
+            .iter()
+            .filter_map(|site| site.bone)
+            .map(|bone| (bone, [0.0, 0.0, 1.0], 0.0, scale))
+            .collect();
+        bristled.bones = Some(posed_bones(&bristled.model, &turns));
+        let bud = worst::mood_by(&layout, |l, m| l.pose(m).bloom, true);
+        let mut budded = worst_at("bud", bud);
+        let turns: Vec<_> = worst::closing(&budded.model, &layout)
+            .into_iter()
+            .map(|(bone, axis, angle)| (bone, axis, angle, 1.0))
+            .collect();
+        budded.bones = Some(posed_bones(&budded.model, &turns));
+        let cells: Vec<_> = [&bristled, &budded]
+            .into_iter()
+            .flat_map(|c| [FRONT, SOLO, SIDE, BACK].map(|v| (c, v)))
+            .collect();
+        out.push((
+            "sprouts-close-worst".into(),
+            sheet(&renderer, &cells, 4, LARGE),
+        ));
     }
     for (name, (sheet, tsv)) in &out {
         let png = dir.join(format!("{name}.png"));
