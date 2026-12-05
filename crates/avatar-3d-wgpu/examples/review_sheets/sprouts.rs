@@ -33,7 +33,16 @@
 //!   the 2D's;
 //! - `sprouts-strips-probe-<seed>`: probes [`STRIP_SEEDS`] at version 1 in
 //!   motion (see `strips.rs`): a welded arm, a leaf and no hand at all
-//!   serving as the camera-side hand.
+//!   serving as the camera-side hand;
+//! - `sprouts-organ-shapes`: the corpus genomes [`ORGAN_GENOMES`] at
+//!   version 1, one row each, in the moods [`ORGAN_MOODS`]: for each mood
+//!   its 2D drawing, then the 3D from the front, so the leaves' and
+//!   flowers' outlines, bends and folds can be set against the 2D's, at
+//!   [`LARGE`] px;
+//! - `sprouts-round-sides`: probe [`ROUND_FIRST`] and then the first
+//!   probe creatures at version 2 whose body outline is about as wide as
+//!   it is tall ([`ROUND_ASPECT`]), [`ROUND`] in all, two to a row, each
+//!   from the front and the side, to judge how deep a round body looks.
 //!
 //! The close-ups are drawn at [`LARGE`] px, the creatures at version 1:
 //!
@@ -99,6 +108,24 @@ const LATE_PAIR: u64 = 35;
 /// The probe genomes the motion strips show, at version 1, by the hand on
 /// the camera side: a welded arm, a leaf, and none (the body gesture).
 const STRIP_SEEDS: [(&str, u64); 3] = [("arm", 0), ("leaf", 39), ("none", 2)];
+
+/// The corpus genomes whose leaves and flowers the organ-shapes sheet sets
+/// against the 2D's, and the moods it shows them in.
+const ORGAN_GENOMES: [&str; 3] = ["wild-port-0007", "wild-port-0000", "wild-port-0001"];
+const ORGAN_MOODS: [Mood; 3] = [Mood::Neutral, Mood::Sad, Mood::Sleepy];
+
+/// How many round bodies the round-sides sheet shows, the first of them
+/// probe [`ROUND_FIRST`].
+const ROUND: usize = 8;
+
+/// The probe genome the round-sides sheet shows first: a lettuce-like
+/// rosette, round from the front, whose lobes leave its largest inside
+/// disc small for its width.
+const ROUND_FIRST: u64 = 1;
+
+/// The least and greatest width over height of a body outline the
+/// round-sides sheet counts as round.
+const ROUND_ASPECT: (f64, f64) = (0.85, 1.18);
 
 /// A Sprout built with one mood's textures and uploaded.
 struct Creature {
@@ -512,6 +539,68 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
         out.push((
             "sprouts-close-worst".into(),
             sheet(&renderer, &cells, 4, LARGE),
+        ));
+    }
+    if wanted("sprouts-organ-shapes") {
+        let genomes = corpus();
+        let mut creatures: Vec<Creature> = Vec::new();
+        for id in ORGAN_GENOMES {
+            let (_, genome) = genomes
+                .iter()
+                .find(|(g, _)| g == id)
+                .ok_or_else(|| format!("{id} is a corpus genome"))?;
+            for mood in ORGAN_MOODS {
+                creatures.push(Creature::new(
+                    &renderer,
+                    format!("corpus/{id}"),
+                    genome.clone(),
+                    Version::V1,
+                    mood,
+                ));
+            }
+        }
+        let cells: Vec<_> = creatures
+            .iter()
+            .flat_map(|c| [DRAWING, FRONT].map(|v| (c, v)))
+            .collect();
+        out.push((
+            "sprouts-organ-shapes".into(),
+            sheet(&renderer, &cells, 2 * ORGAN_MOODS.len() as u32, LARGE),
+        ));
+    }
+    if wanted("sprouts-round-sides") {
+        let round = |l: &Layout| {
+            let ps = l.body().outline.polygon(4);
+            let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+            for p in &ps {
+                lo = [lo[0].min(p.0), lo[1].min(p.1)];
+                hi = [hi[0].max(p.0), hi[1].max(p.1)];
+            }
+            let aspect = (hi[0] - lo[0]) / (hi[1] - lo[1]).max(1e-9);
+            (ROUND_ASPECT.0..=ROUND_ASPECT.1).contains(&aspect)
+        };
+        // Probe 1, a lettuce-like rosette, then the first round bodies.
+        let seeds: Vec<u64> = std::iter::once(ROUND_FIRST)
+            .chain(
+                (0..)
+                    .filter(|s| {
+                        *s != ROUND_FIRST
+                            && round(&Layout::from_genome(&probe_genome(*s), Version::V2))
+                    })
+                    .take(ROUND - 1),
+            )
+            .collect();
+        let creatures: Vec<Creature> = seeds
+            .into_iter()
+            .map(|s| Creature::probe(&renderer, s, Mood::Neutral))
+            .collect();
+        let cells: Vec<_> = creatures
+            .iter()
+            .flat_map(|c| [FRONT, SIDE].map(|v| (c, v)))
+            .collect();
+        out.push((
+            "sprouts-round-sides".into(),
+            sheet(&renderer, &cells, 4, SMALL),
         ));
     }
     for (name, (sheet, tsv)) in &out {
