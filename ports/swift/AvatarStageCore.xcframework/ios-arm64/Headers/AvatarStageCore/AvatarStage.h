@@ -35,9 +35,10 @@ extern "C" {
  *   up to about 100 ms, so call it on the render thread before starting
  *   the display link, never on the main thread.
  * - Commands (set_creatures, set_state, play, settle, set_view, orbit,
- *   zoom, resize, set_max_fps, tap, pause, resume) and reads (anchors,
- *   events, frame_stats, memory_report) may be called from any thread at
- *   any time, also while a render call runs on another thread. They never
+ *   zoom, set_picture, resize, set_max_fps, tap, pause, resume) and reads
+ *   (anchors, events, frame_stats, memory_report, picture_margins) may be
+ *   called from any thread at any time, also while a render call runs on
+ *   another thread. They never
  *   wait on a frame, the GPU, a creature being built or a lock a frame
  *   holds; each is meant to return in well under 1 ms.
  * - Render calls (avatar_stage_render, avatar_stage_render_image) run on
@@ -378,6 +379,28 @@ typedef struct AvatarMemoryReport {
     uint64_t cpu_worker_pixels_peak_bytes;
 } AvatarMemoryReport;
 
+/* Where the host shows a creature's 2D picture inside the stage view, for
+ * avatar_stage_set_picture: the square's top-left corner and its edge, in
+ * view points (origin top-left, y down), the units of avatar_stage_tap and
+ * avatar_stage_anchors. */
+typedef struct AvatarPictureSquare {
+    double x;    /* the square's left edge, from the view's left edge */
+    double y;    /* the square's top edge, down from the view's top */
+    double edge; /* the square's edge; above 0 */
+} AvatarPictureSquare;
+
+/* How far a creature's reach extends beyond its picture's square when it
+ * is fitted to it (avatar_stage_picture_margins): on each side, as a share
+ * of the square's edge, 0 or more. A view that holds the square grown by
+ * them, edge * (1 + left + right) wide and edge * (1 + top + bottom)
+ * high, keeps the creature in view through everything it does. */
+typedef struct AvatarPictureMargins {
+    double top;
+    double left;
+    double right;
+    double bottom;
+} AvatarPictureMargins;
+
 /* The layouts above, on the 64-bit targets the library ships for. The Rust
  * side asserts the same sizes, so a change to either side fails to build. */
 #if UINTPTR_MAX == UINT64_MAX
@@ -401,6 +424,12 @@ AVATAR_STAGE_LAYOUT(offsetof(AvatarFrameStats, acquire_max_us) == 152,
 AVATAR_STAGE_LAYOUT(sizeof(AvatarMemoryReport) == 128, "AvatarMemoryReport is 128 bytes");
 AVATAR_STAGE_LAYOUT(offsetof(AvatarMemoryReport, cpu_worker_pixels_peak_bytes) == 120,
                     "AvatarMemoryReport.cpu_worker_pixels_peak_bytes at 120");
+AVATAR_STAGE_LAYOUT(sizeof(AvatarPictureSquare) == 24, "AvatarPictureSquare is 24 bytes");
+AVATAR_STAGE_LAYOUT(offsetof(AvatarPictureSquare, edge) == 16,
+                    "AvatarPictureSquare.edge at 16");
+AVATAR_STAGE_LAYOUT(sizeof(AvatarPictureMargins) == 32, "AvatarPictureMargins is 32 bytes");
+AVATAR_STAGE_LAYOUT(offsetof(AvatarPictureMargins, bottom) == 24,
+                    "AvatarPictureMargins.bottom at 24");
 #undef AVATAR_STAGE_LAYOUT
 #endif
 
@@ -579,17 +608,74 @@ int32_t avatar_stage_set_view(AvatarStageHandle *stage, uint32_t view,
  * own type's yaw, 11 for a small robot, a Wild++ creature, a Pixel
  * critter, a Sprout or a Knitted toy and 28 for a Wild creature, at pitch
  * 12. The
- * plaza is always seen straight ahead. Returns INVALID_ARGUMENT, changing
+ * plaza is always seen straight ahead. While a picture square is set
+ * (avatar_stage_set_picture) the camera does not move: the fit holds only
+ * at the drawing's own view, so the orbit is kept and takes effect once the
+ * square is cleared. Returns INVALID_ARGUMENT, changing
  * nothing, for a NULL stage or an angle that is not finite. */
 int32_t avatar_stage_orbit(AvatarStageHandle *stage, double yaw_deg,
                            double pitch_deg);
 
 /* Sets the stage camera's distance from the creature shown alone, as a
  * multiple of the distance that frames its whole reach, clamped to 1..4;
- * 1 is the default. Absolute, and for the stage view only. Returns
+ * 1 is the default. Absolute, and for the stage view only. While a picture
+ * square is set (avatar_stage_set_picture) the camera does not move: the
+ * zoom is kept and takes effect once the square is cleared. Returns
  * INVALID_ARGUMENT, changing nothing, for a NULL stage or a zoom that is
  * not finite. */
 int32_t avatar_stage_zoom(AvatarStageHandle *stage, double zoom);
+
+/* Fits the creature shown alone (AVATAR_VIEW_STAGE) to its own 2D picture,
+ * which the host shows in *square of the view, or with NULL frames it as
+ * before, through the orbit and zoom, exactly as a stage never given a
+ * square. The picture is the square avatar_render_image draws for the
+ * creature's row in the neutral mood, taken as drawn at the square's edge
+ * in device pixels, rounded. With a square, the camera stands on the ray
+ * from the middle of the creature's rest pose at its own type's yaw (11
+ * degrees, 28 for a Wild creature) and pitch 12, looking back along it, at
+ * the stage's field of view, at the distance where the neutral rest pose
+ * (its vertices, no shadow) takes the height of the drawing's ink box
+ * (everything the neutral drawing paints but its ground shadow) mapped
+ * into the square; a lens shift then moves the image so the rest pose takes
+ * the box's bottom and horizontal centre. So the creature looks the same
+ * wherever the square sits; its width follows the 3D view, a few percent
+ * off the drawing's. While the square is set, avatar_stage_orbit and
+ * avatar_stage_zoom do not move the camera; they are kept for when it is
+ * cleared. Anchors and taps follow the fitted camera; the plaza is
+ * unaffected. A creature that cannot be fitted in the view, such as in a
+ * view much shorter than the square, is framed as without a square. The
+ * square holds for every creature shown alone from the next drawn frame
+ * on. Returns INVALID_ARGUMENT, changing nothing, for a NULL stage, or a
+ * square with a value that is not finite or an edge of 0 or less. */
+int32_t avatar_stage_set_picture(AvatarStageHandle *stage,
+                                 const AvatarPictureSquare *square);
+
+/* How far the creature of key reaches beyond its picture's square when it
+ * is fitted to it (see AvatarPictureMargins), for sizing the stage view
+ * round the picture. Never waits. When they are known, *out_margins
+ * receives them and *out_ready 1; until then *out_margins is all 0 and
+ * *out_ready 0, and the first call for a key asks a worker to work them
+ * out, as showing the creature alone does, from the next drawn frame. The
+ * result arrives in a later render call, so a host waiting for it keeps
+ * drawing frames even while every creature is settled. They take about as
+ * long as the creature's stage camera.
+ *
+ * They hold every pose the creature's reach samples (every reaction, loop
+ * and mood blend, its reach box's corners standing in for its vertices)
+ * and its ground shadow, in every view that holds the square grown by
+ * them, wherever the square sits in it and however wide it is: the fitted
+ * camera places the square by its lens shift, which leaves the creature's
+ * image unchanged. Only the view's height against the square's edge
+ * changes the perspective, a little, so they are the most each side needs
+ * from the grown square's height to four times it and in the far limit.
+ * A key not in the cast, and every key while the stage is paused, has
+ * none; a key dropped from the cast forgets the request. Returns
+ * INVALID_ARGUMENT for a NULL stage, out_margins or out_ready, or a NULL
+ * or non-UTF-8 key. */
+int32_t avatar_stage_picture_margins(AvatarStageHandle *stage,
+                                     const char *key,
+                                     AvatarPictureMargins *out_margins,
+                                     uint8_t *out_ready);
 
 /* Sets the frame's size in device pixels and the device pixels per point.
  * Call it whenever the host's layout changes, from any thread; the next
