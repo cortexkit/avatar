@@ -12,7 +12,8 @@ use avatar_3d::motion::math::{cos, sin};
 pub struct View {
     /// Where the camera is.
     pub eye: [f64; 3],
-    /// The point it looks at, which lands in the frame's centre.
+    /// The point it looks at, which lands in the frame's centre moved by
+    /// the lens shift.
     pub target: [f64; 3],
     /// The up direction.
     pub up: [f64; 3],
@@ -20,6 +21,15 @@ pub struct View {
     pub fov_y_degrees: f64,
     /// Width over height of the frame.
     pub aspect: f64,
+    /// The lens shift: where the target lands, as an offset from the
+    /// frame's centre in normalised device units (−1 to 1 across the
+    /// frame, +y up). It moves the whole image across the frame without
+    /// moving or turning the eye, as a shift lens does, so a creature can
+    /// be shown off the frame's centre and still be seen from straight
+    /// along the camera's direction. [0, 0] is a camera without one, whose
+    /// matrices and projections are exactly those of a view with no shift
+    /// at all.
+    pub shift: [f64; 2],
 }
 
 impl From<&Camera> for View {
@@ -31,6 +41,7 @@ impl From<&Camera> for View {
             up: c.up,
             fov_y_degrees: c.fov_y_degrees,
             aspect: c.aspect,
+            shift: c.shift,
         }
     }
 }
@@ -83,12 +94,19 @@ impl View {
     }
 
     /// The projection matrix: view space to clip space, with depth 0 at
-    /// `near` and 1 at `far`.
+    /// `near` and 1 at `far`, and the lens shift moving x and y.
     pub fn projection_matrix(&self, near: f64, far: f64) -> [f64; 16] {
         let k = 1.0 / tan_degrees(0.5 * self.fov_y_degrees);
         let mut m = [0.0; 16];
         m[0] = k / self.aspect;
         m[5] = k;
+        // A point at view depth −z is divided by z, so adding −shift · z
+        // to its clip x and y adds the shift to its device x and y. With
+        // no shift the entries stay +0, bit for bit as before.
+        if self.shift != [0.0; 2] {
+            m[8] = -self.shift[0];
+            m[9] = -self.shift[1];
+        }
         m[10] = far / (near - far);
         m[11] = -1.0;
         m[14] = near * far / (near - far);
@@ -112,6 +130,7 @@ impl View {
             basis: self.basis(),
             tan_half_fov: tan_degrees(0.5 * self.fov_y_degrees),
             aspect: self.aspect,
+            shift: self.shift,
         }
     }
 
@@ -154,6 +173,7 @@ pub struct Projector {
     /// The tangent of half the vertical field of view.
     tan_half_fov: f64,
     aspect: f64,
+    shift: [f64; 2],
 }
 
 impl Projector {
@@ -166,11 +186,14 @@ impl Projector {
             return None;
         }
         let k = self.tan_half_fov;
-        Some([
-            dot(v, r) / (depth * k * self.aspect),
-            dot(v, u) / (depth * k),
-            depth,
-        ])
+        let (x, y) = (dot(v, r) / (depth * k * self.aspect), dot(v, u) / (depth * k));
+        // Added only when set, so a view with no shift projects exactly
+        // as before, the sign of a zero included.
+        if self.shift == [0.0; 2] {
+            Some([x, y, depth])
+        } else {
+            Some([x + self.shift[0], y + self.shift[1], depth])
+        }
     }
 }
 
@@ -196,6 +219,7 @@ pub fn framing(
         up: [0.0, 1.0, 0.0],
         fov_y_degrees,
         aspect,
+        shift: [0.0; 2],
     };
     // Walk in from a distance where the box surely fits, then back off by
     // the overshoot until it does.

@@ -1,9 +1,14 @@
 //! The stage camera: how a creature shown alone
-//! ([`crate::StageView::Stage`]) is framed, from the host's orbit and zoom.
+//! ([`crate::StageView::Stage`]) is framed, from the host's orbit and zoom,
+//! or fitted to its 2D picture ([`crate::Stage::set_picture`]).
 
 use avatar_3d::model::camera::{frame_box, AZIMUTH, ELEVATION};
+use avatar_3d::model::fit::{Margins, PictureFit, Square};
 use avatar_3d::model::Model;
+use avatar_3d::motion::Actor;
+use avatar_3d_wgpu::frame::{rest_bounds, shadow};
 use avatar_3d_wgpu::view::View;
+use avatar_small_robots::Mood;
 
 /// The yaw in degrees a Wild creature shown alone is seen from until the
 /// host orbits the camera: further round than a robot's
@@ -91,4 +96,91 @@ impl Orbit {
             reach.lo, reach.hi, yaw, self.pitch, aspect, self.zoom,
         ))
     }
+}
+
+/// Where the host shows a creature's 2D picture in the stage's view: the
+/// square's top-left corner and its edge, in view points (origin
+/// top-left, y down), the units of [`crate::Stage::resize`]'s frame over
+/// its scale, [`crate::Stage::tap`] and [`crate::Stage::anchors`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PictureSquare {
+    /// The square's left edge, in view points from the view's left edge.
+    pub x: f64,
+    /// The square's top edge, in view points down from the view's top.
+    pub y: f64,
+    /// The square's edge in view points.
+    pub edge: f64,
+}
+
+impl PictureSquare {
+    /// Whether every value is finite and the edge above 0.
+    pub(crate) fn valid(&self) -> bool {
+        self.x.is_finite() && self.y.is_finite() && self.edge.is_finite() && self.edge > 0.0
+    }
+}
+
+/// How far a creature's reach extends beyond its picture's square when it
+/// is fitted to it, above, left, right and below, each as a share of the
+/// square's edge (0 or more): [`crate::Stage::picture_margins`].
+pub type PictureMargins = Margins;
+
+/// A creature shown alone fitted to its own 2D picture, as the stage fits
+/// it: [`PictureFit`] seen from its own type's yaw ([`own_yaw`]) and
+/// [`ELEVATION`], its reach the corners of its reach box
+/// ([`Model::reach`]) and of the box its ground shadow may cover. That box
+/// is the shadow's rest disc ([`shadow`], under the neutral rest pose)
+/// grown across and in depth by as much as the reach box reaches past the
+/// rest vertices' box ([`rest_bounds`]) on that side, which holds the disc
+/// wherever the creature's motion carries it. Works out the model's
+/// picture and reach box if they are not yet, so it belongs on a worker.
+/// `None` for a model with no picture ([`Model::picture`]).
+pub fn picture_fit(model: &Model) -> Option<PictureFit> {
+    let pose = Actor::new(model, Mood::Neutral).without_idle().evaluate(0.0);
+    let disc = shadow(model, &pose);
+    let [lo, hi] = rest_bounds(model);
+    let reach = model.reach();
+    let span = |k: usize, radius: f64| {
+        [
+            disc.centre[k] - radius + (reach.lo[k] - lo[k]).min(0.0),
+            disc.centre[k] + radius + (reach.hi[k] - hi[k]).max(0.0),
+        ]
+    };
+    let (x, z) = (span(0, disc.radii[0]), span(2, disc.radii[1]));
+    let corners = [
+        [x[0], 0.0, z[0]],
+        [x[1], 0.0, z[0]],
+        [x[0], 0.0, z[1]],
+        [x[1], 0.0, z[1]],
+    ];
+    PictureFit::new(model, own_yaw(model), ELEVATION, &corners)
+}
+
+/// The stage camera of a creature fitted to its picture shown in `square`
+/// of a frame `width_px` by `height_px` device pixels at `scale` device
+/// pixels per point: the camera [`PictureFit::fit`] places, with the
+/// picture taken as drawn at the square's edge in device pixels, rounded
+/// to the nearest whole pixel (which places a Pixel critter's cells as
+/// the rasterizer does). `None` when the creature cannot be fitted there,
+/// such as in a frame with no area or a square much larger than the
+/// frame.
+pub fn picture_view(
+    fit: &PictureFit,
+    width_px: u32,
+    height_px: u32,
+    scale: f64,
+    square: PictureSquare,
+) -> Option<View> {
+    let in_px = Square {
+        x: square.x * scale,
+        y: square.y * scale,
+        edge: square.edge * scale,
+    };
+    let picture_px = (in_px.edge.round() >= 1.0).then(|| in_px.edge.round().min(f64::from(u32::MAX)) as u32);
+    let fitted = fit.fit(
+        f64::from(width_px),
+        f64::from(height_px),
+        in_px,
+        picture_px,
+    )?;
+    Some(View::from(&fitted.camera()))
 }

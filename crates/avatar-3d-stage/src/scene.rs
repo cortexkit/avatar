@@ -15,8 +15,8 @@ use avatar_3d_wgpu::view::View;
 use avatar_small_robots::{Mood, GENOME_LEN};
 use crossbeam_queue::SegQueue;
 
-use crate::build::{Builds, Job, Output, Work};
-use crate::camera::Orbit;
+use crate::build::{Builds, Fitting, Job, Output, Work};
+use crate::camera::{picture_view, Orbit, PictureMargins, PictureSquare};
 use crate::clock::{Clock, Tick};
 use crate::events::{CommandKind, Event, EventQueue};
 use crate::faces::{
@@ -84,6 +84,10 @@ pub(crate) enum SceneCommand {
     },
     /// A finite zoom.
     Zoom(f64),
+    /// The square the host shows the picture in, in view points, or none.
+    SetPicture(Option<PictureSquare>),
+    /// The host asked for this key's picture margins and has none yet.
+    WantMargins(String),
 }
 
 /// What the latest successful frame published, which reads load without a
@@ -107,6 +111,11 @@ pub(crate) struct Shared {
     pub paused: AtomicBool,
     /// What the stage holds in memory, for [`crate::Stage::memory_report`].
     pub memory: Arc<Memory>,
+    /// Each key's picture margins, for
+    /// [`crate::Stage::picture_margins`]: those of the creature drawn for
+    /// the key, or else the one waiting to take over, once a worker has
+    /// fitted it to its picture.
+    pub margins: ArcSwap<HashMap<String, PictureMargins>>,
 }
 
 impl Shared {
@@ -117,6 +126,7 @@ impl Shared {
             snapshot: ArcSwap::from_pointee(Snapshot::default()),
             paused: AtomicBool::new(false),
             memory: Arc::default(),
+            margins: ArcSwap::from_pointee(HashMap::new()),
         }
     }
 }
@@ -221,9 +231,13 @@ struct Body<G> {
     shape: Arc<HitShape>,
     gpu: G,
     faces: Faces,
-    /// Whether its reach box and stage camera are worked out, so it can be
-    /// shown alone: built so, or framed by a job since that landed.
+    /// Whether its reach box and stage camera are worked out, and its fit
+    /// to its picture, so it can be shown alone: built so, or framed by a
+    /// job since that landed.
     framed: bool,
+    /// Its fit to its picture, once framed; `None` for a creature with no
+    /// picture.
+    fitting: Fitting,
     /// Whether a job framing it has been asked for.
     framing_asked: bool,
 }
@@ -349,6 +363,13 @@ pub(crate) struct Core<R: Renderer> {
     drawn_view: StageView,
     /// The stage camera's orbit and zoom, kept across views.
     orbit: Orbit,
+    /// The square the host shows the staged creature's picture in, in view
+    /// points; while it is set the stage camera is fitted to the picture
+    /// and the orbit and zoom wait.
+    picture: Option<PictureSquare>,
+    /// The keys of the cast whose picture margins the host asked for:
+    /// each is built with its fit, or framed, as a staged key is.
+    margins_wanted: HashSet<String>,
     /// The plaza's layouts.
     layouts: Layouts,
     /// The largest edge the robots of the latest plaza frame were aimed
@@ -408,6 +429,8 @@ impl<R: Renderer> Core<R> {
             view: StageView::Plaza,
             drawn_view: StageView::Plaza,
             orbit: Orbit::default(),
+            picture: None,
+            margins_wanted: HashSet::new(),
             layouts: Layouts::default(),
             plaza_edge: None,
             plaza_detail: None,
@@ -496,6 +519,7 @@ impl<R: Renderer> Core<R> {
         self.lay_out(t);
         self.take_over(t);
         self.choose_view();
+        self.publish_margins(shared);
         self.serve_held(t);
         for creature in self.creatures.values_mut() {
             if let Some(shown) = &mut creature.shown {
@@ -686,6 +710,7 @@ impl<R: Renderer> Core<R> {
         self.screen = Arc::default();
         self.sample_memory();
         self.publish(shared);
+        self.publish_margins(shared);
     }
 
     /// Drops every robot and cancels every build, so each creature is built
@@ -736,6 +761,12 @@ impl<R: Renderer> Core<R> {
                 SceneCommand::Speak { key, level } => self.speak(&key, level, t),
                 SceneCommand::Orbit { yaw, pitch } => self.orbit.turn(yaw, pitch),
                 SceneCommand::Zoom(zoom) => self.orbit.zoom(zoom),
+                SceneCommand::SetPicture(square) => self.picture = square,
+                SceneCommand::WantMargins(key) => {
+                    if self.creatures.contains_key(&key) {
+                        self.margins_wanted.insert(key);
+                    }
+                }
             }
         }
     }
@@ -908,6 +939,9 @@ impl<R: Renderer> Core<R> {
             }
             self.order.push(key);
         }
+        // Margins asked for a key no longer listed are forgotten.
+        let creatures = &self.creatures;
+        self.margins_wanted.retain(|key| creatures.contains_key(key));
     }
 
     /// Asks for a build of every key that needs one, in cast order, in the
@@ -927,7 +961,8 @@ impl<R: Renderer> Core<R> {
             let cancel = Arc::new(AtomicBool::new(false));
             creature.wanted = Some(generation);
             creature.cancel = Some(Arc::clone(&cancel));
-            let staged = matches!(&self.view, StageView::Stage { key: k } if k == key);
+            let staged = matches!(&self.view, StageView::Stage { key: k } if k == key)
+                || self.margins_wanted.contains(key);
             self.builds.request(Job {
                 key: key.clone(),
                 generation,
@@ -950,19 +985,45 @@ impl<R: Renderer> Core<R> {
         }
     }
 
-    /// Asks a worker to work out the reach box and stage camera of the
-    /// staged key's robots, shown or waiting to take over, that were built
-    /// for the plaza without them.
+    /// Asks a worker to work out the reach box, stage camera and fit to its
+    /// picture of the staged key's robots, and of each robot of a key whose
+    /// margins the host asked for, shown or waiting to take over, that were
+    /// built for the plaza without them.
     fn request_framing(&mut self) {
-        let StageView::Stage { key } = &self.view else {
-            return;
+        let staged = match &self.view {
+            StageView::Stage { key } => Some(key),
+            StageView::Plaza => None,
         };
-        let Some(creature) = self.creatures.get_mut(key) else {
-            return;
-        };
-        let shown = creature.shown.as_mut().map(|s| &mut s.body);
-        for body in shown.into_iter().chain(creature.landed.as_mut()) {
-            body.frame(&self.builds, key);
+        for key in staged.into_iter().chain(&self.margins_wanted) {
+            let Some(creature) = self.creatures.get_mut(key) else {
+                continue;
+            };
+            let shown = creature.shown.as_mut().map(|s| &mut s.body);
+            for body in shown.into_iter().chain(creature.landed.as_mut()) {
+                body.frame(&self.builds, key);
+            }
+        }
+    }
+
+    /// Publishes each key's picture margins, if they changed: those of the
+    /// robot built for the key's latest spec, shown or waiting to take
+    /// over, once a worker has fitted it.
+    fn publish_margins(&self, shared: &Shared) {
+        let margins: HashMap<String, PictureMargins> = self
+            .creatures
+            .iter()
+            .filter_map(|(key, creature)| {
+                let latest = creature.wanted?;
+                let shown = creature.shown.as_ref().map(|s| &s.body);
+                let body = shown
+                    .into_iter()
+                    .chain(creature.landed.as_ref())
+                    .find(|b| b.generation == latest && b.framed)?;
+                Some((key.clone(), body.fitting.as_ref()?.margins?))
+            })
+            .collect();
+        if **shared.margins.load() != margins {
+            shared.margins.store(Arc::new(margins));
         }
     }
 
@@ -978,8 +1039,8 @@ impl<R: Renderer> Core<R> {
                 edge: built.texture_px,
                 detail: built.knit_detail_px,
             };
-            let mut robot = match built.output {
-                Output::Model(robot) => *robot,
+            let (mut robot, fitting) = match built.output {
+                Output::Model(robot, fitting) => (*robot, fitting),
                 Output::Faces { mood, pixels } => {
                     if let Some(body) = creature.body(built.generation) {
                         body.faces.land_faces(mood, raster, pixels);
@@ -998,9 +1059,10 @@ impl<R: Renderer> Core<R> {
                     }
                     continue;
                 }
-                Output::Framed => {
+                Output::Framed(fitting) => {
                     if let Some(body) = creature.body(built.generation) {
                         body.framed = true;
+                        body.fitting = fitting;
                     }
                     continue;
                 }
@@ -1018,7 +1080,9 @@ impl<R: Renderer> Core<R> {
                 .upload(&built.key, built.generation, &mut robot)
             {
                 Ok(gpu) => {
-                    let framed = robot.framed();
+                    // Shown alone only with its fit worked out too, which a
+                    // staged build carries.
+                    let framed = robot.framed() && fitting.is_some();
                     let landed = Body {
                         generation: built.generation,
                         shape: HitShape::of(&robot),
@@ -1029,6 +1093,7 @@ impl<R: Renderer> Core<R> {
                         gpu,
                         faces,
                         framed,
+                        fitting: fitting.flatten(),
                         framing_asked: false,
                     };
                     if let Some(old) = creature.landed.replace(landed) {
@@ -1328,10 +1393,18 @@ impl<R: Renderer> Core<R> {
             StageView::Plaza => self.layouts.view(aspect),
             StageView::Stage { key } => {
                 let shown = self.creatures.get(key)?.shown.as_ref()?;
-                shown
-                    .body
-                    .framed
-                    .then(|| self.orbit.view(&shown.body.robot, aspect))
+                if !shown.body.framed {
+                    return None;
+                }
+                let robot = &shown.body.robot;
+                // Fitted to the picture while the host shows one; a creature
+                // that cannot be fitted there is framed as before.
+                let fitted = self.picture.zip(shown.body.fitting.as_deref()).and_then(
+                    |(square, fit)| {
+                        picture_view(fit, self.width_px, self.height_px, self.scale, square)
+                    },
+                );
+                Some(fitted.unwrap_or_else(|| self.orbit.view(robot, aspect)))
             }
         }
     }

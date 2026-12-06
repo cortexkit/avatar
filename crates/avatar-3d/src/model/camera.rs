@@ -55,6 +55,13 @@ pub struct Camera {
     pub aspect: f64,
     /// The frame's height in pixels.
     pub height_px: u32,
+    /// The lens shift: where the point the camera looks at lands, as an
+    /// offset from the frame's centre in normalised device units (−1 to 1
+    /// across the frame, +y up). It moves the whole image across the frame
+    /// without moving the eye or turning it, as a shift lens does. [0, 0]
+    /// for every camera but one fitted to a picture
+    /// ([`super::fit::Fitted::camera`]).
+    pub shift: [f64; 2],
 }
 
 impl Camera {
@@ -67,11 +74,12 @@ impl Camera {
         let v = sub(p, self.eye);
         let depth = dot(v, f);
         let k = tan(0.5 * self.fov_y_degrees);
-        [
-            dot(v, r) / (depth * k * self.aspect),
-            dot(v, u) / (depth * k),
-            depth,
-        ]
+        let (x, y) = (dot(v, r) / (depth * k * self.aspect), dot(v, u) / (depth * k));
+        if self.shift == [0.0; 2] {
+            [x, y, depth]
+        } else {
+            [x + self.shift[0], y + self.shift[1], depth]
+        }
     }
 }
 
@@ -538,6 +546,7 @@ pub fn frame_box(
         fov_y_degrees: FOV_Y,
         aspect,
         height_px: FRAME_PX,
+        shift: [0.0; 2],
     };
     // Every step that does not fit multiplies the distance by more than
     // 1.01, or at least doubles it, so the loop ends: the box fits once

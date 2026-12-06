@@ -6,10 +6,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
+use avatar_3d::model::fit::PictureFit;
 use avatar_3d::model::{BuildOptions, Model, MoodSet};
 use avatar_3d_wgpu::plaza::{Footprint, Plaza};
 use avatar_small_robots::{Mood, GENOME_LEN};
 
+use crate::camera::picture_fit;
 use crate::layout::{rest_footprint, LaidOut, LayoutJob, LayoutRequest};
 use crate::memory::Memory;
 use crate::spec::{kind, Kind};
@@ -76,10 +78,13 @@ pub struct BuildRequest<'a> {
     /// whose drawings do not depend on it.
     pub knit_detail_px: u32,
     /// Whether the key was shown alone on the stage
-    /// ([`crate::StageView::Stage`]) when the build was asked for, so the
-    /// build works out the creature's reach box and stage camera
-    /// ([`Model::camera`]) too. A creature built for the plaza is framed
-    /// only once the host stages it, by [`Builder::frame`].
+    /// ([`crate::StageView::Stage`]), or its picture's margins were asked
+    /// for ([`crate::Stage::picture_margins`]), when the build was asked
+    /// for, so the build works out the creature's reach box and stage
+    /// camera ([`Model::camera`]) too; the stage then works out its fit to
+    /// its picture on the same worker. A creature built for the plaza is
+    /// framed only once the host stages it or asks for its margins, by
+    /// [`Builder::frame`].
     pub staged: bool,
 }
 
@@ -434,8 +439,9 @@ pub enum Work {
     /// `knit_detail_px` of 0.
     Layout,
     /// The reach box and stage camera of a creature built before, now
-    /// shown alone: [`Builder::frame`]. Its [`JobInfo`] has a `texture_px`
-    /// and `knit_detail_px` of 0.
+    /// shown alone or asked for its picture's margins: [`Builder::frame`],
+    /// then its fit to its picture ([`crate::picture_fit`]). Its
+    /// [`JobInfo`] has a `texture_px` and `knit_detail_px` of 0.
     Frame,
 }
 
@@ -496,8 +502,10 @@ impl Job {
 
 /// What a finished job made.
 pub(crate) enum Output {
-    /// Boxed, as a model is much larger than a set of pixel buffers.
-    Model(Box<Model>),
+    /// Boxed, as a model is much larger than a set of pixel buffers. For a
+    /// build of a staged key, its fit to its picture too, worked out on
+    /// the worker.
+    Model(Box<Model>, Option<Fitting>),
     Faces {
         mood: Mood,
         pixels: Vec<(usize, Vec<u8>)>,
@@ -510,9 +518,14 @@ pub(crate) enum Output {
         mood: Mood,
         pixels: Vec<(usize, Vec<u8>)>,
     },
-    /// The creature's reach box and stage camera are worked out.
-    Framed,
+    /// The creature's reach box and stage camera are worked out, and its
+    /// fit to its picture.
+    Framed(Fitting),
 }
+
+/// A creature's fit to its 2D picture as a worker works it out
+/// ([`crate::picture_fit`]): `None` for a creature with no picture.
+pub(crate) type Fitting = Option<Arc<PictureFit>>;
 
 /// A finished job.
 pub(crate) struct Built {
@@ -530,7 +543,7 @@ impl Built {
     fn pixel_bytes(&self) -> u64 {
         let sum = |pixels: &[(usize, Vec<u8>)]| pixels.iter().map(|(_, p)| p.len() as u64).sum();
         match &self.output {
-            Output::Model(robot) => robot
+            Output::Model(robot, _) => robot
                 .textures
                 .iter()
                 .filter_map(|t| t.pixels.as_ref())
@@ -539,7 +552,7 @@ impl Built {
             Output::Faces { pixels, .. }
             | Output::Layers { pixels }
             | Output::Talk { pixels, .. } => sum(pixels),
-            Output::Framed => 0,
+            Output::Framed(_) => 0,
         }
     }
 }
@@ -752,17 +765,24 @@ fn run(builder: &dyn Builder, job: &Job) -> Option<Built> {
     let (avatar_type, avatar_version) = (job.avatar_type, job.avatar_version);
     let knit_detail_px = job.knit_detail_px;
     let output = panic::catch_unwind(AssertUnwindSafe(|| match job.task {
-        Work::Build { mood } => Some(Output::Model(Box::new(builder.build(&BuildRequest {
-            key,
-            generation,
-            avatar_type,
-            avatar_version,
-            genome,
-            mood,
-            texture_px: px,
-            knit_detail_px,
-            staged: job.staged,
-        })))),
+        Work::Build { mood } => {
+            let model = builder.build(&BuildRequest {
+                key,
+                generation,
+                avatar_type,
+                avatar_version,
+                genome,
+                mood,
+                texture_px: px,
+                knit_detail_px,
+                staged: job.staged,
+            });
+            // A staged creature is shown alone as soon as it lands, so its
+            // fit to its picture is worked out here, never on the frame
+            // thread.
+            let fitting = job.staged.then(|| picture_fit(&model).map(Arc::new));
+            Some(Output::Model(Box::new(model), fitting))
+        }
         Work::Faces { mood } => Some(Output::Faces {
             mood,
             pixels: builder.face_set(&FaceRequest {
@@ -805,7 +825,7 @@ fn run(builder: &dyn Builder, job: &Job) -> Option<Built> {
         Work::Layout => None,
         Work::Frame => job.model.as_deref().map(|model| {
             builder.frame(model);
-            Output::Framed
+            Output::Framed(picture_fit(model).map(Arc::new))
         }),
     }))
     .ok()??;

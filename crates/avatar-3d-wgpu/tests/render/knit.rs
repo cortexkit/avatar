@@ -497,6 +497,7 @@ fn view(target: V3, from: V3, size: [u32; 2], per_unit: f64) -> View {
         up: [0.0, 1.0, 0.0],
         fov_y_degrees: 1.0,
         aspect: f64::from(size[0]) / f64::from(size[1]),
+        shift: [0.0, 0.0],
     }
 }
 

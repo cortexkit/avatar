@@ -26,9 +26,10 @@
 //!   ([`Stage::set_creatures`], [`Stage::set_state`], [`Stage::play`],
 //!   [`Stage::settle`], [`Stage::settle_instantly`], [`Stage::set_speaking`],
 //!   [`Stage::set_view`], [`Stage::orbit`], [`Stage::zoom`],
-//!   [`Stage::resize`], [`Stage::set_max_fps`], [`Stage::tap`],
-//!   [`Stage::pause`], [`Stage::resume`]) and reads ([`Stage::anchors`],
-//!   [`Stage::events`], [`Stage::frame_stats`]) may come from any thread
+//!   [`Stage::set_picture`], [`Stage::resize`], [`Stage::set_max_fps`],
+//!   [`Stage::tap`], [`Stage::pause`], [`Stage::resume`]) and reads
+//!   ([`Stage::anchors`], [`Stage::events`], [`Stage::frame_stats`],
+//!   [`Stage::picture_margins`]) may come from any thread
 //!   at any time, also while a render call runs on another. They never
 //!   wait on a frame, a GPU fence, a build, a layout or a lock held across
 //!   GPU work: commands go into a lock-free queue, reads load what a frame
@@ -153,7 +154,10 @@ pub use build::{
     BuildMode, BuildRequest, Builder, CreatureBuilder, FaceRequest, JobInfo, LayersRequest,
     StageOptions, Work,
 };
-pub use camera::{MAX_PITCH, MAX_ZOOM, MIN_PITCH, MIN_ZOOM, WILD_AZIMUTH};
+pub use camera::{
+    picture_fit, picture_view, PictureMargins, PictureSquare, MAX_PITCH, MAX_ZOOM, MIN_PITCH,
+    MIN_ZOOM, WILD_AZIMUTH,
+};
 pub use clock::{DUE_SLACK, MAX_STEP, UNCAPPED_PERIOD};
 pub use events::{CommandKind, Event, EVENT_CAPACITY};
 pub use faces::{

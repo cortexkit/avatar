@@ -32,6 +32,7 @@ fn a_camera_on_the_z_axis_gives_the_hand_matrices_and_pixels() {
         up: [0.0, 1.0, 0.0],
         fov_y_degrees: 90.0,
         aspect: 2.0,
+        shift: [0.0, 0.0],
     };
     assert_all_close(
         &view.view_matrix(),

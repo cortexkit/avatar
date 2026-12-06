@@ -3,25 +3,26 @@
 //! a square of the frame, and how far beyond that square everything it
 //! does reaches.
 //!
-//! The camera looks along a fixed yaw and pitch ([`Bearing`]) through the
-//! stage's field of view ([`FOV_Y`]); only where it stands changes. It is
-//! placed so the rest pose's projected silhouette has the height, the
-//! bottom and the horizontal centre of the drawing's ink box mapped into
-//! the square ([`fit`]); its width follows the view. Every quantity a fit
-//! or a projection needs is an extreme of a linear or linear-fractional
-//! function of a point's coordinates along the camera's right, up and
-//! forward directions, so a set of points is kept as the corners of two
-//! convex hulls, of (right, forward) and of (up, forward) ([`Silhouette`]),
-//! and each extreme is exact.
+//! The camera stands on a fixed ray, at a yaw and pitch ([`Bearing`]),
+//! looking back along it at the middle of the creature's rest pose,
+//! through the stage's field of view ([`FOV_Y`]); only its distance
+//! changes. Its distance gives the rest pose's projected silhouette the
+//! height of the drawing's ink box mapped into the square, and a lens
+//! shift ([`Camera::shift`]) then moves the whole image so the silhouette
+//! takes the box's bottom and horizontal centre ([`fit`]); its width
+//! follows the view. Because the eye never leaves the ray, the creature
+//! looks the same wherever the square sits in the frame, as its 2D
+//! picture does, and only the square's size against the frame's height
+//! changes the perspective.
 //!
-//! The camera's height and bottom come in closed form. With the eye at
-//! `(ex, ey, −d)` in those coordinates, a point `(x, y, z)` lands at
-//! `(x − ex) / (z + d)` across and `(y − ey) / (z + d)` up, times the
-//! focal length; asking the highest and lowest point to land at `T` and
-//! `B` gives `d = (max(y − T z) − min(y − B z)) / (T − B)` and
-//! `ey = min(y − B z) − B d`. The horizontal centre is a monotone,
-//! piecewise-linear function of `ex`, solved by Newton's steps kept within
-//! a bracket.
+//! Every quantity a fit or a projection needs is an extreme of a
+//! linear-fractional function of a point's coordinates along the camera's
+//! right, up and forward directions, so a set of points is kept as the
+//! corners of two convex hulls, of (right, forward) and of (up, forward)
+//! ([`Silhouette`]), and each extreme is exact. The distance is the root of
+//! the silhouette's height, which falls as the eye backs off, found by
+//! Newton's steps kept within a bracket; the shift then comes in closed
+//! form.
 
 use std::f64::consts::PI;
 
@@ -32,13 +33,12 @@ use super::camera::{posed, Camera, FOV_Y};
 use super::{Model, Picture};
 use crate::motion::Actor;
 
-/// The view sizes [`margins`] holds the reach within: from the grown
-/// square itself to this many times its width and its height.
+/// The view heights [`margins`] holds the reach within: from the grown
+/// square's height to this many times it, besides the far limit.
 pub const LARGEST_VIEW: f64 = 4.0;
 
-/// The widths and heights, as multiples of the grown square's, that
-/// [`margins`] fits the creature in. Each is fitted with the square at
-/// each corner, at the middle of each edge and at the centre.
+/// The view heights, as multiples of the grown square's height, that
+/// [`margins`] fits the creature in.
 pub const VIEW_SIZES: [f64; 7] = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0, LARGEST_VIEW];
 
 /// How far in front of the eye, as a share of the eye's distance from
@@ -187,21 +187,18 @@ impl Silhouette {
     pub fn is_empty(&self) -> bool {
         self.across.is_empty()
     }
-
-    /// The least forward coordinate of its points.
-    fn nearest(&self) -> f64 {
-        self.upward.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min)
-    }
 }
 
-/// A camera fitted to a picture's square, looking along a [`Bearing`],
-/// for a frame `width` by `height`.
+/// A camera fitted to a picture's square, on a [`Bearing`]'s ray, for a
+/// frame `width` by `height`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fitted {
     bearing: Bearing,
-    /// The eye's coordinates along the bearing's right and up, and its
-    /// distance behind the origin along the bearing's forward.
-    eye: [f64; 3],
+    /// The eye's distance behind the bearing's origin, along its forward.
+    distance: f64,
+    /// The lens shift: where the origin lands, off the frame's centre, in
+    /// normalised device units (−1 to 1 across the frame, +y up).
+    shift: [f64; 2],
     width: f64,
     height: f64,
     /// The focal length in frame units: half the frame's height over the
@@ -210,22 +207,19 @@ pub struct Fitted {
 }
 
 impl Fitted {
-    /// The camera, as [`camera::frame_box`](super::camera::frame_box)
-    /// gives one: looking at the point straight ahead of the eye at its
-    /// distance from the origin's plane, with +y up, [`FOV_Y`], the
-    /// frame's aspect, and the frame's height rounded to a whole number as
-    /// its height in pixels.
+    /// The camera: at its distance from the bearing's origin along the
+    /// bearing's ray, looking at the origin, with +y up, [`FOV_Y`], the
+    /// frame's aspect, the lens shift, and the frame's height rounded to a
+    /// whole number as its height in pixels.
     pub fn camera(&self) -> Camera {
-        let [ex, ey, d] = self.eye;
-        let eye = self.bearing.model([ex, ey, -d]);
-        let target = self.bearing.model([ex, ey, 0.0]);
         Camera {
-            eye,
-            target,
+            eye: self.bearing.model([0.0, 0.0, -self.distance]),
+            target: self.bearing.origin,
             up: [0.0, 1.0, 0.0],
             fov_y_degrees: FOV_Y,
             aspect: self.width / self.height,
             height_px: self.height.round().clamp(0.0, f64::from(u32::MAX)) as u32,
+            shift: self.shift,
         }
     }
 
@@ -233,22 +227,25 @@ impl Fitted {
     /// top, right and bottom in frame units, y down. `None` when a point
     /// lies within the near clip distance of the eye or behind it.
     pub fn extent(&self, silhouette: &Silhouette) -> Option<[f64; 4]> {
-        let [ex, ey, d] = self.eye;
-        let near = NEAR * d;
+        let d = self.distance;
+        let [x0, y0] = [
+            0.5 * self.width * (1.0 + self.shift[0]),
+            0.5 * self.height * (1.0 - self.shift[1]),
+        ];
         let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
         for &[x, z] in &silhouette.across {
-            if z + d < near {
+            if z + d < NEAR * d {
                 return None;
             }
-            let px = 0.5 * self.width + self.focal * (x - ex) / (z + d);
+            let px = x0 + self.focal * x / (z + d);
             lo[0] = lo[0].min(px);
             hi[0] = hi[0].max(px);
         }
         for &[y, z] in &silhouette.upward {
-            if z + d < near {
+            if z + d < NEAR * d {
                 return None;
             }
-            let py = 0.5 * self.height - self.focal * (y - ey) / (z + d);
+            let py = y0 - self.focal * y / (z + d);
             lo[1] = lo[1].min(py);
             hi[1] = hi[1].max(py);
         }
@@ -256,16 +253,18 @@ impl Fitted {
     }
 }
 
-/// The camera looking along `bearing` that shows `rest`, a creature's
-/// rest silhouette, in a frame `width` by `height` with the height, the
-/// bottom and the horizontal centre of `ink`, its picture's ink box as
-/// shares of the square ([`Picture::ink_in_square`]: left, top, right,
-/// bottom), mapped into `square`. The field of view is [`FOV_Y`]; the
-/// camera keeps the bearing's directions and moves only where it stands.
+/// The camera on `bearing`'s ray that shows `rest`, a creature's rest
+/// silhouette, in a frame `width` by `height` with the height, the bottom
+/// and the horizontal centre of `ink`, its picture's ink box as shares of
+/// the square ([`Picture::ink_in_square`]: left, top, right, bottom),
+/// mapped into `square`. The field of view is [`FOV_Y`]; the eye stays on
+/// the ray and looks at the bearing's origin, its distance sets the
+/// height, and its lens shift places the image.
 ///
 /// `None` when no camera can: the frame, the square or the ink box has no
-/// height, `rest` has no points or no height across the bearing's up, or
-/// the fitted eye would stand within the near clip distance of a point.
+/// height, `rest` has no points or does not straddle the origin up and
+/// down, or the silhouette could only take that height with the eye
+/// within the near clip distance of a point.
 pub fn fit(
     rest: &Silhouette,
     bearing: &Bearing,
@@ -286,108 +285,124 @@ pub fn fit(
         return None;
     }
     let focal = 0.5 * height / tan(0.5 * FOV_Y);
-    let top = (0.5 * height - (square.y + ink[1] * square.edge)) / focal;
-    let bottom = (0.5 * height - (square.y + ink[3] * square.edge)) / focal;
-    let reach_top = rest
+    let distance = solve_distance(&rest.upward, (ink[3] - ink[1]) * square.edge / focal)?;
+    // Where the lowest point and the middle across land with no shift,
+    // relative to the frame's centre, in frame units.
+    let lowest = rest
         .upward
         .iter()
-        .map(|&[y, z]| y - top * z)
-        .fold(f64::NEG_INFINITY, f64::max);
-    let reach_bottom = rest
-        .upward
-        .iter()
-        .map(|&[y, z]| y - bottom * z)
+        .map(|&[y, z]| y / (z + distance))
         .fold(f64::INFINITY, f64::min);
-    let d = (reach_top - reach_bottom) / (top - bottom);
-    let ey = reach_bottom - bottom * d;
-    if !(d.is_finite() && d > 0.0 && rest.nearest() + d >= NEAR * d) {
-        return None;
-    }
-    let centre = (square.x + 0.5 * (ink[0] + ink[2]) * square.edge - 0.5 * width) / focal;
-    let ex = solve_across(&rest.across, d, centre)?;
+    let (left, right) = rest
+        .across
+        .iter()
+        .map(|&[x, z]| x / (z + distance))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+            (lo.min(v), hi.max(v))
+        });
+    let bottom = square.y + ink[3] * square.edge;
+    let centre = square.x + 0.5 * (ink[0] + ink[2]) * square.edge;
+    let shift = [
+        (centre - 0.5 * width - focal * 0.5 * (left + right)) / (0.5 * width),
+        (0.5 * height - focal * lowest - bottom) / (0.5 * height),
+    ];
     Some(Fitted {
         bearing: *bearing,
-        eye: [ex, ey, d],
+        distance,
+        shift,
         width,
         height,
         focal,
     })
 }
 
-/// The eye's coordinate across, `ex`, at which the middle of the leftmost
-/// and rightmost of `points`' projections, `(x − ex) / (z + d)`, is
-/// `centre`. That middle falls as `ex` grows, in straight pieces between
-/// the values where another point becomes the leftmost or rightmost, so
-/// each Newton step solves the piece it starts on exactly; steps that
-/// would leave the bracket round the answer halve it instead.
-fn solve_across(points: &[[f64; 2]], d: f64, centre: f64) -> Option<f64> {
-    // The middle and its slope at `ex`.
-    let at = |ex: f64| {
-        let (mut lo, mut hi) = ((f64::INFINITY, 0.0), (f64::NEG_INFINITY, 0.0));
-        for &[x, z] in points {
-            let w = 1.0 / (z + d);
-            let v = (x - ex) * w;
-            if v < lo.0 {
-                lo = (v, w);
-            }
-            if v > hi.0 {
-                hi = (v, w);
-            }
-        }
-        (0.5 * (lo.0 + hi.0), -0.5 * (lo.1 + hi.1))
-    };
-    let reach = points
+/// The eye's distance `d` behind the origin at which the highest and the
+/// lowest of `points`' projections, `y / (z + d)` for each point's
+/// (up, forward) coordinates `(y, z)`, lie `height` apart. With the
+/// origin between the highest and lowest point, that spread falls as the
+/// eye backs off, so the distance is its one root: Newton's steps solve it,
+/// kept within a bracket that halves when a step would leave it. `None`
+/// when the points do not straddle the origin, or the spread is still
+/// short of `height` with the eye at the near clip distance.
+fn solve_distance(points: &[[f64; 2]], height: f64) -> Option<f64> {
+    let ys = points
         .iter()
-        .map(|p| p[0].abs().max(p[1].abs()))
-        .fold(0.0, f64::max);
-    let span = reach + centre.abs() * 4.0 * (d + reach) + 1.0;
-    // The middle falls at least as fast as 1 / (z + d) at the farthest
-    // point, so these bracket the answer.
-    let (mut lo, mut hi) = (-span * 4.0, span * 4.0);
-    if !(at(lo).0 >= centre && at(hi).0 <= centre) {
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+            (lo.min(p[0]), hi.max(p[0]))
+        });
+    if !(ys.0 < 0.0 && ys.1 > 0.0 && height > 0.0) {
         return None;
     }
-    let mut ex = 0.0;
+    // The spread and its slope at `d`.
+    let at = |d: f64| {
+        let (mut lo, mut hi) = ((f64::INFINITY, 0.0), (f64::NEG_INFINITY, 0.0));
+        for &[y, z] in points {
+            let v = y / (z + d);
+            if v < lo.0 {
+                lo = (v, -y / ((z + d) * (z + d)));
+            }
+            if v > hi.0 {
+                hi = (v, -y / ((z + d) * (z + d)));
+            }
+        }
+        (hi.0 - lo.0, hi.1 - lo.1)
+    };
+    let nearest = points.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+    // The nearest the eye may come: every point at least the near clip
+    // distance in front of it.
+    let mut lo = (-nearest / (1.0 - NEAR)).max(0.0) * (1.0 + 1e-9) + f64::MIN_POSITIVE;
+    if at(lo).0 < height {
+        return None;
+    }
+    let mut hi = lo.max(1.0);
+    while at(hi).0 > height {
+        hi *= 2.0;
+        if !hi.is_finite() {
+            return None;
+        }
+    }
+    let mut d = 0.5 * (lo + hi);
     for _ in 0..200 {
-        let (v, slope) = at(ex);
-        if v == centre {
-            return Some(ex);
+        let (spread, slope) = at(d);
+        if spread == height {
+            return Some(d);
         }
-        if v > centre {
-            lo = ex;
+        if spread > height {
+            lo = d;
         } else {
-            hi = ex;
+            hi = d;
         }
-        let step = ex + (centre - v) / slope;
+        let step = d + (height - spread) / slope;
         let next = if step > lo && step < hi {
             step
         } else {
             0.5 * (lo + hi)
         };
-        if next == ex || hi - lo <= f64::EPSILON * hi.abs().max(lo.abs()) {
-            return Some(next);
+        if next == d {
+            return Some(d);
         }
-        ex = next;
+        d = next;
     }
-    Some(ex)
+    Some(d)
 }
 
 /// How far `reach`, the points everything a creature does reaches,
 /// extends beyond its picture's square when its rest silhouette `rest` is
 /// fitted along `bearing` to `ink`, the ink box as shares of the square:
-/// the most on each side over every view [`margins`] promises, so that a
-/// host that makes its view hold the square grown by these margins keeps
-/// every point of `reach` in view.
+/// the most on each side over every view the margins promise, so that a
+/// host whose view holds the square grown by these margins keeps every
+/// point of `reach` in view.
 ///
-/// The views are those whose width and height are each from 1 to
-/// [`LARGEST_VIEW`] times the grown square's, sampled at [`VIEW_SIZES`],
-/// with the square at each corner, the middle of each edge and the centre
-/// of the view, and the far limit, where the eye stands so far off that
-/// the projection is parallel. A larger view moves the eye back, which
-/// changes the perspective a little; a square off the view's centre moves
-/// the eye sideways or up and down, so nearer and farther points shift
-/// apart. Because the views depend on the margins, the margins are grown
-/// until they hold for the views of their own grown square.
+/// A fitted camera stands on the bearing's ray and places the square by
+/// its lens shift, so the creature's image is the same wherever the square
+/// sits and however wide the view is; only the eye's distance changes it,
+/// which the view's height against the square's edge sets, and a taller
+/// view moves the eye back and flattens the perspective a little. The
+/// margins are the most each side needs over views from the grown square's
+/// height to [`LARGEST_VIEW`] times it, sampled at [`VIEW_SIZES`], and the
+/// far limit, where the eye stands so far off that the projection is
+/// parallel. Because the views depend on the margins, the margins are
+/// grown until they hold for the views of their own grown square.
 ///
 /// `None` when the creature cannot be fitted in one of those views
 /// ([`fit`]).
@@ -404,25 +419,20 @@ pub fn margins(
     for _ in 0..64 {
         let grown = [1.0 + held.left + held.right, 1.0 + held.top + held.bottom];
         let mut needed = far;
-        for kw in VIEW_SIZES {
-            for kh in VIEW_SIZES {
-                let (width, height) = (kw * grown[0], kh * grown[1]);
-                let xs = [0.0, 0.5, 1.0].map(|k| held.left + k * (width - grown[0]));
-                let ys = [0.0, 0.5, 1.0].map(|k| held.top + k * (height - grown[1]));
-                for x in xs {
-                    for y in ys {
-                        let square = Square { x, y, edge: 1.0 };
-                        let fitted = fit(rest, bearing, ink, width, height, square)?;
-                        let [l, t, r, b] = fitted.extent(reach)?;
-                        needed = needed.max(Margins {
-                            top: y - t,
-                            left: x - l,
-                            right: r - (x + 1.0),
-                            bottom: b - (y + 1.0),
-                        });
-                    }
-                }
-            }
+        for k in VIEW_SIZES {
+            let square = Square {
+                x: held.left,
+                y: held.top,
+                edge: 1.0,
+            };
+            let fitted = fit(rest, bearing, ink, grown[0], k * grown[1], square)?;
+            let [l, t, r, b] = fitted.extent(reach)?;
+            needed = needed.max(Margins {
+                top: square.y - t,
+                left: square.x - l,
+                right: r - (square.x + 1.0),
+                bottom: b - (square.y + 1.0),
+            });
         }
         if needed.within(&held) {
             return Some(held);
@@ -689,7 +699,7 @@ mod tests {
         let reach_points: Vec<[f64; 3]> = (0..8)
             .map(|i| {
                 [
-                    if i & 1 == 0 { -1.8 } else { 1.4 },
+                    if i & 1 == 0 { -2.6 } else { 2.4 },
                     if i & 2 == 0 { 0.0 } else { 3.6 },
                     if i & 4 == 0 { -0.9 } else { 1.2 },
                 ]

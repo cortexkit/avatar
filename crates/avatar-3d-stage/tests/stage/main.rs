@@ -15,6 +15,7 @@ mod knit_tiers;
 mod memory;
 mod outcomes;
 mod pause;
+mod picture;
 mod plants_toys;
 mod plaza;
 mod rest;

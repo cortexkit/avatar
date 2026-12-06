@@ -587,6 +587,7 @@ impl Renderer for WgpuRenderer {
                     up: [0.0, 1.0, 0.0],
                     fov_y_degrees: 30.0,
                     aspect,
+                    shift: [0.0, 0.0],
                 },
                 &[][..],
             ),

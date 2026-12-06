@@ -10,6 +10,7 @@ use avatar_3d::motion::{Reaction, Rest, StatusLoop};
 use avatar_small_robots::Mood;
 
 use crate::build::{Builder, Builds, CreatureBuilder, StageOptions};
+use crate::camera::{PictureMargins, PictureSquare};
 use crate::events::Event;
 use crate::memory::MemoryReport;
 use crate::renderer::{Image, RenderError, Renderer, Target};
@@ -617,7 +618,11 @@ impl<R: Renderer> Stage<R> {
     /// [`crate::WILD_AZIMUTH`] for a Wild creature,
     /// and from
     /// [`avatar_3d::model::camera::ELEVATION`]. The plaza is always seen
-    /// straight ahead. A non-finite angle is refused and changes nothing.
+    /// straight ahead. While a picture square is set
+    /// ([`Stage::set_picture`]) the camera does not move: the fit holds only
+    /// at the drawing's own view, so the orbit is kept and takes effect once
+    /// the square is cleared. A non-finite angle is refused and changes
+    /// nothing.
     pub fn orbit(&self, yaw_deg: f64, pitch_deg: f64) -> Result<(), InvalidArgument> {
         if !yaw_deg.is_finite() || !pitch_deg.is_finite() {
             return Err(InvalidArgument);
@@ -632,14 +637,92 @@ impl<R: Renderer> Stage<R> {
     /// Sets the stage camera's distance from a creature shown alone, as a
     /// multiple of the distance that frames it, clamped to
     /// [`crate::MIN_ZOOM`]..[`crate::MAX_ZOOM`]; 1 is the default.
-    /// Absolute, and for the stage view only. A non-finite zoom is refused
-    /// and changes nothing.
+    /// Absolute, and for the stage view only. While a picture square is set
+    /// ([`Stage::set_picture`]) the camera does not move: the zoom is kept
+    /// and takes effect once the square is cleared. A non-finite zoom is
+    /// refused and changes nothing.
     pub fn zoom(&self, zoom: f64) -> Result<(), InvalidArgument> {
         if !zoom.is_finite() {
             return Err(InvalidArgument);
         }
         self.scene(SceneCommand::Zoom(zoom));
         Ok(())
+    }
+
+    /// Fits the creature shown alone ([`StageView::Stage`]) to its own 2D
+    /// picture, which the host shows in `square` of the view, or with
+    /// `None` frames it as before, through the orbit and zoom, exactly as a
+    /// stage that was never given a square does.
+    ///
+    /// The square is in view points, as [`Stage::tap`] and
+    /// [`Stage::anchors`] take them: the x and y of its top-left corner and
+    /// its edge. The picture is the square `avatar::render_image` draws for
+    /// the creature's row in the neutral mood, taken as drawn at the
+    /// square's edge in device pixels, rounded. With a square, the camera
+    /// stands on the ray from the middle of the creature's rest pose at its
+    /// own type's yaw ([`crate::WILD_AZIMUTH`] for a Wild creature,
+    /// [`avatar_3d::model::camera::AZIMUTH`] for the other types) and
+    /// [`avatar_3d::model::camera::ELEVATION`], looking back along it,
+    /// keeps the field of view, and stands at the distance where the
+    /// creature's neutral rest pose, its vertices with no shadow, takes the
+    /// height of its drawing's ink box (everything the neutral drawing
+    /// paints but its ground shadow) mapped into the square; a lens shift
+    /// ([`crate::View::shift`]) then moves the image so the rest pose takes
+    /// the box's bottom and horizontal centre ([`crate::picture_view`]). So
+    /// the creature looks the same wherever the square sits in the view.
+    /// Its width follows the 3D view, a few percent off the drawing's, as
+    /// the camera looks from the side and above. While the square is set,
+    /// [`Stage::orbit`] and [`Stage::zoom`] do not move the camera; they
+    /// are kept for when it is cleared. Anchors and taps follow the fitted
+    /// camera, its shift included; the plaza is unaffected. A creature that
+    /// cannot be fitted in the view, such as in a view much shorter than
+    /// the square, is framed as without a square.
+    ///
+    /// The square holds for every creature shown alone from the next drawn
+    /// frame on, until it is changed or cleared. A square with a value
+    /// that is not finite, or an edge of 0 or less, is refused and changes
+    /// nothing.
+    pub fn set_picture(&self, square: Option<PictureSquare>) -> Result<(), InvalidArgument> {
+        if square.is_some_and(|s| !s.valid()) {
+            return Err(InvalidArgument);
+        }
+        self.scene(SceneCommand::SetPicture(square));
+        Ok(())
+    }
+
+    /// How far the creature of `key` reaches beyond its picture's square
+    /// when it is fitted to it ([`Stage::set_picture`]): above, left, right
+    /// and below, each a share of the square's edge, 0 or more
+    /// ([`crate::picture_fit`]). A host sizes the stage's view to hold the
+    /// square grown by them.
+    ///
+    /// They hold every pose the creature's reach box samples
+    /// ([`avatar_3d::model::Model::reach`]), the reach box's corners
+    /// standing in for its vertices, and its ground shadow, in every view
+    /// that holds the square grown by them, wherever the square sits and
+    /// however wide the view is: the fitted camera places the square by its
+    /// lens shift, so neither changes the creature's image. Only the view's
+    /// height against the square's edge does, a little, as a taller view
+    /// moves the camera back, so the margins are the most each side needs
+    /// over views from the grown square's height to
+    /// [`avatar_3d::model::fit::LARGEST_VIEW`] times it and in the far
+    /// limit ([`avatar_3d::model::fit::margins`]).
+    ///
+    /// Never waits. It returns `None` until the creature built for the
+    /// key's latest row is fitted, which takes about as long as working out
+    /// its stage camera; the first call for a key asks a worker to do that
+    /// work, as showing the creature alone does, from the next drawn frame.
+    /// The result arrives in a later render call, so a host waiting for it
+    /// keeps drawing frames even while every creature is settled. Asking
+    /// again before then asks nothing more. A key not in the cast, and
+    /// every key while the stage is paused, gets `None`; a key that is
+    /// dropped from the cast forgets the request.
+    pub fn picture_margins(&self, key: &str) -> Option<PictureMargins> {
+        if let Some(margins) = self.shared.margins.load().get(key) {
+            return Some(*margins);
+        }
+        self.scene(SceneCommand::WantMargins(key.to_owned()));
+        None
     }
 
     /// Sets the frame's size in device pixels and the device pixels per
