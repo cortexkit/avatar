@@ -66,9 +66,10 @@
 //!   needs them instead, so a script driving the stage with a virtual
 //!   clock gets the same frames every run. Face sets and new texture edges
 //!   are rasterized the same way, on the workers or inline. A creature's
-//!   reach box (the space it moves through, which the stage camera frames)
-//!   and stage camera are worked out on the thread that builds it, never
-//!   in a command or a read. [`Stage::events`] reports each creature ready.
+//!   reach box (the space it moves through, which the stage camera frames),
+//!   stage camera and fit to its 2D picture are worked out on the thread
+//!   that builds it, never in a command or a read. [`Stage::events`]
+//!   reports each creature ready.
 //! - **Faces.** A face changes only to a face set already on the GPU, and
 //!   only under a blink, so no frame shows a missing face, two faces, or
 //!   lights from another mood than the face. [`Stage`] documents the rules:

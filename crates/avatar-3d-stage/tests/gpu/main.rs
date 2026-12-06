@@ -4,6 +4,7 @@
 //! a software adapter such as lavapipe on Linux counts as one.
 
 mod alpha;
+mod fitted;
 mod frames;
 mod knitted_toys_frames;
 mod latency;

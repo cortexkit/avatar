@@ -255,9 +255,17 @@ impl std::error::Error for StageError {}
 /// [`crate::WILD_AZIMUTH`]. At every allowed orbit and zoom the whole box
 /// stays within [`avatar_3d::model::camera::FILL`] of the frame.
 ///
+/// While the host shows the creature's 2D picture in a square of the view
+/// ([`Stage::set_picture`]), the stage camera is instead fitted to that
+/// picture ([`crate::picture_view`]), with a lens shift placing the square,
+/// and the orbit and zoom wait until the square is cleared.
+/// [`Stage::picture_margins`] tells the host how large to make the view
+/// round the square.
+///
 /// The box and camera take tens of milliseconds to work out, which only a
-/// creature shown alone needs, so a creature is built with them only when
-/// its key is staged as the build is asked for
+/// creature shown alone needs, so a creature is built with them, and with
+/// its fit to its picture, only when its key is staged, or its margins were
+/// asked for, as the build is asked for
 /// ([`crate::BuildRequest::staged`]). Staging a creature already built
 /// without them has a worker work them out ([`crate::Builder::frame`]);
 /// until that job lands the frames keep drawing the view drawn before, the

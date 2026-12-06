@@ -304,9 +304,11 @@ pub trait Builder: Send + Sync + 'static {
 
     /// Works out the reach box and stage camera of `model`, a creature
     /// built before without them ([`BuildRequest::staged`]), which the
-    /// host has just shown alone on the stage: [`Model::camera`]. They are
-    /// kept in the model, which the frame thread shares, so a frame never
-    /// works them out itself.
+    /// host has just shown alone on the stage, or whose picture margins it
+    /// asked for: [`Model::camera`]. They are kept in the model, which the
+    /// frame thread shares, so a frame never works them out itself. The
+    /// stage then works out the creature's fit to its picture on the same
+    /// worker.
     fn frame(&self, model: &Model) {
         let _ = model.camera();
     }
