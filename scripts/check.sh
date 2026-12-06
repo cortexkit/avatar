@@ -246,9 +246,13 @@ ts_stages() {
 # command starts, and ck's --timeout bounds the command, not that wait: one
 # push sat queued for 30 minutes with no output until something else ended
 # it. The server can also refuse a job (exit 200) after it has queued, so a
-# limit per attempt would let twelve retries hold a push for hours. The job
-# itself takes under a minute.
-GATE_JOB_LIMIT=${GATE_JOB_LIMIT:-600}
+# limit per attempt would let twelve retries hold a push for hours. On a warm
+# build server the job takes about a minute, but a change to a crate low in the
+# graph (avatar-svg, avatar) rebuilds everything above it three times over
+# (clippy, clippy release and the tests), about 8 minutes on 4 vCPUs. Three
+# pushes in a row hit an earlier 600 s limit that way, so the limit leaves room
+# for that rebuild plus some queueing.
+GATE_JOB_LIMIT=${GATE_JOB_LIMIT:-1200}
 
 bounded() {
   # bounded SECONDS COMMAND...: runs COMMAND, ending it after SECONDS.
