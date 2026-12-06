@@ -191,6 +191,9 @@ static void call_every_function(void) {
     AvatarEvent *events = NULL;
     AvatarFrameStats stats;
     AvatarMemoryReport report;
+    AvatarPictureSquare square = {0.0, 0.0, 1.0};
+    AvatarPictureMargins margins;
+    uint8_t ready = 0;
     char *key = NULL;
     uint8_t *pixels = NULL;
     size_t count = 0, len = 0;
@@ -208,6 +211,8 @@ static void call_every_function(void) {
     avatar_stage_set_view(stage, AVATAR_VIEW_PLAZA, NULL);
     avatar_stage_orbit(stage, 0.0, 0.0);
     avatar_stage_zoom(stage, 1.0);
+    avatar_stage_set_picture(stage, &square);
+    avatar_stage_picture_margins(stage, "key", &margins, &ready);
     avatar_stage_resize(stage, 1, 1, 1.0);
     avatar_stage_set_max_fps(stage, 0);
     avatar_stage_pause(stage);
