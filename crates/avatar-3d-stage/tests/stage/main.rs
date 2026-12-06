@@ -9,6 +9,7 @@ mod clock;
 mod edges;
 mod events;
 mod faces;
+mod fitted;
 mod framing;
 mod held;
 mod knit_tiers;

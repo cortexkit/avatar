@@ -41,9 +41,10 @@ a module map at the top of `Headers/`, so the nesting lets the app link both.
   up to about 100 ms: on the phone, call it on the render thread before
   starting the display link, never on the main thread.
 - **Commands** (`set_creatures`, `set_state`, `play`, `settle`,
-  `set_speaking`, `set_view`, `orbit`, `zoom`, `resize`, `set_max_fps`,
-  `tap`, `pause`, `resume`) and
-  **reads** (`anchors`, `events`, `frame_stats`, `memory_report`) may be
+  `set_speaking`, `set_view`, `orbit`, `zoom`, `set_picture`, `resize`,
+  `set_max_fps`, `tap`, `pause`, `resume`) and
+  **reads** (`anchors`, `events`, `frame_stats`, `memory_report`,
+  `picture_margins`) may be
   called from any thread at any time, also while a render call runs on
   another thread. They never wait on a frame, the GPU, a creature being
   built or a lock a frame holds, and are meant to return in well under 1 ms.
@@ -174,6 +175,31 @@ the status.
   already drawn there has a worker work it out, and until it has, a few
   frames later, the frames, anchors and taps stay on the view drawn
   before.
+- **Fitting to the 2D picture.** A host that first shows a creature's 2D
+  picture (`avatar_render_image`) and then swaps in the stage in the same
+  place makes the stage view larger than the picture, sized from the
+  creature's margins, and passes where the picture's square sits in it.
+  `avatar_stage_picture_margins` gives, for a key, how far the creature
+  reaches beyond the square on each side (`AvatarPictureMargins`, each a
+  share of the square's edge, 0 or more). It never waits: it reports
+  nothing until a worker has fitted the creature, and the first call for a
+  key asks for that work, which a later render call takes, so the host
+  keeps drawing until the margins arrive. They hold every pose the
+  creature's reach samples and its ground shadow in every view that holds
+  the square grown by them, wherever the square sits and however wide the
+  view is, for view heights up to four times the grown square's and beyond.
+  `avatar_stage_set_picture` with an `AvatarPictureSquare` (the square's
+  top-left corner and edge in view points) then fits the creature shown
+  alone to its picture: from its own type's yaw and pitch 12, its neutral
+  rest pose takes the height, the bottom and the horizontal centre of the
+  picture's ink (everything the drawing paints but its ground shadow) in
+  the square, the camera keeping its field of view and placing the square
+  by a lens shift, so the creature looks the same wherever the square
+  sits. Its width follows the 3D view, a few percent off the drawing's.
+  While a square is set, `avatar_stage_orbit` and `avatar_stage_zoom` do not
+  move the camera; they are kept for when it is cleared with NULL, which
+  frames the creature exactly as a stage never given a square. Anchors and
+  taps follow the fitted camera; the plaza is unaffected.
 - Events (`AvatarEvent`) are ready, skipped, command dropped, settled or
   overflow, each with the `target_time` of the frame it belongs to. A
   settled event carries its rest in `rest`, a field that sits where the

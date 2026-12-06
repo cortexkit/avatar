@@ -57,6 +57,20 @@ fn every_call_refuses_a_null_stage() {
         );
         assert_eq!(avatar_stage_orbit(stage, 0.0, 0.0), INVALID_ARGUMENT);
         assert_eq!(avatar_stage_zoom(stage, 1.0), INVALID_ARGUMENT);
+        assert_eq!(
+            avatar_stage_set_picture(stage, ptr::null()),
+            INVALID_ARGUMENT
+        );
+        let mut margins = AvatarPictureMargins {
+            top: 1.0,
+            ..Default::default()
+        };
+        let mut ready = 7;
+        assert_eq!(
+            avatar_stage_picture_margins(stage, key.as_ptr(), &mut margins, &mut ready),
+            INVALID_ARGUMENT
+        );
+        assert_eq!((margins, ready), (AvatarPictureMargins::default(), 0));
         assert_eq!(avatar_stage_resize(stage, 10, 10, 1.0), INVALID_ARGUMENT);
         assert_eq!(avatar_stage_set_max_fps(stage, 30), INVALID_ARGUMENT);
         assert_eq!(avatar_stage_pause(stage), INVALID_ARGUMENT);
@@ -601,6 +615,89 @@ fn set_view_orbit_and_zoom_check_their_arguments_and_frame_the_creature() {
     assert_eq!(unsafe { avatar_stage_zoom(f.stage, 2.0) }, OK);
     assert_eq!(f.render_at(f.t), OK);
     assert_ne!(f.anchors(), side);
+}
+
+#[test]
+fn a_picture_square_fits_the_creature_and_its_margins_arrive() {
+    let mut f = Fixture::new(Target::Image);
+    assert_eq!(f.set_creatures(&[Row::robot("a", 3)]), OK);
+    f.until_ready(&["a"]);
+    let a = c("a");
+    let margins = |f: &Fixture, key: *const c_char| {
+        let mut margins = AvatarPictureMargins::default();
+        let mut ready = 0;
+        let status =
+            unsafe { avatar_stage_picture_margins(f.stage, key, &mut margins, &mut ready) };
+        (status, margins, ready)
+    };
+
+    // Refused arguments change nothing and fill nothing.
+    for square in [
+        AvatarPictureSquare {
+            x: f64::NAN,
+            y: 0.0,
+            edge: 10.0,
+        },
+        AvatarPictureSquare {
+            x: 0.0,
+            y: 0.0,
+            edge: 0.0,
+        },
+    ] {
+        assert_eq!(
+            unsafe { avatar_stage_set_picture(f.stage, &square) },
+            INVALID_ARGUMENT
+        );
+    }
+    let mut ready = 0;
+    let none: *mut AvatarPictureMargins = ptr::null_mut();
+    assert_eq!(
+        unsafe { avatar_stage_picture_margins(f.stage, a.as_ptr(), none, &mut ready) },
+        INVALID_ARGUMENT
+    );
+    assert_eq!(margins(&f, ptr::null()).0, INVALID_ARGUMENT);
+    assert_eq!(margins(&f, not_utf8()).0, INVALID_ARGUMENT);
+
+    // The first read asks for the work and reports none yet; a drawn frame
+    // later the margins are there.
+    assert_eq!(
+        margins(&f, a.as_ptr()),
+        (OK, AvatarPictureMargins::default(), 0)
+    );
+    assert_eq!(f.frame(), OK);
+    let (status, known, ready) = margins(&f, a.as_ptr());
+    assert_eq!((status, ready), (OK, 1));
+    assert!(known.top > 0.0, "{known:?}");
+    assert!(known.left >= 0.0 && known.right >= 0.0 && known.bottom >= 0.0);
+    assert_eq!(margins(&f, c("nobody").as_ptr()).2, 0);
+
+    // A square fits the creature shown alone: its anchors move with the
+    // square, and NULL brings back the camera framed without one.
+    assert_eq!(
+        unsafe { avatar_stage_set_view(f.stage, VIEW_STAGE, a.as_ptr()) },
+        OK
+    );
+    assert_eq!(f.render_at(f.t), OK);
+    let framed = f.anchors();
+    let square = AvatarPictureSquare {
+        x: 20.0,
+        y: 10.0,
+        edge: 40.0,
+    };
+    assert_eq!(unsafe { avatar_stage_set_picture(f.stage, &square) }, OK);
+    assert_eq!(f.render_at(f.t), OK);
+    let fitted = f.anchors();
+    assert_ne!(fitted, framed);
+    let moved = AvatarPictureSquare { x: 26.0, ..square };
+    assert_eq!(unsafe { avatar_stage_set_picture(f.stage, &moved) }, OK);
+    assert_eq!(f.render_at(f.t), OK);
+    for (there, here) in f.anchors().iter().zip(&fitted) {
+        assert!(((there.x - here.x) - 6.0).abs() < 1e-3, "{there:?} {here:?}");
+        assert!((there.y - here.y).abs() < 1e-3, "{there:?} {here:?}");
+    }
+    assert_eq!(unsafe { avatar_stage_set_picture(f.stage, ptr::null()) }, OK);
+    assert_eq!(f.render_at(f.t), OK);
+    assert_eq!(f.anchors(), framed);
 }
 
 #[test]

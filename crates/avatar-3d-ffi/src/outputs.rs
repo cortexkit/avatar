@@ -7,7 +7,7 @@ use std::ptr;
 use avatar_3d::motion::Rest;
 use avatar_3d_stage::ANCHOR_NAMES;
 use avatar_3d_stage::{
-    CommandKind, Event, FrameStats, MemoryReport, ScreenAnchor, Series, SkipReason,
+    CommandKind, Event, FrameStats, MemoryReport, PictureMargins, ScreenAnchor, Series, SkipReason,
 };
 
 use crate::quietly;
@@ -144,6 +144,43 @@ pub struct AvatarMemoryReport {
     pub cpu_worker_pixels_peak_bytes: u64,
 }
 
+/// Where the host shows a creature's 2D picture in the stage view, as
+/// `avatar_stage_set_picture` takes it: view points from the view's
+/// top-left corner.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AvatarPictureSquare {
+    /// The square's left edge, in view points from the view's left edge.
+    pub x: f64,
+    /// The square's top edge, in view points down from the view's top.
+    pub y: f64,
+    /// The square's edge in view points.
+    pub edge: f64,
+}
+
+/// How far a creature reaches beyond its picture's square when fitted to
+/// it, as `avatar_stage_picture_margins` fills it: each side a share of the
+/// square's edge, 0 or more.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AvatarPictureMargins {
+    pub top: f64,
+    pub left: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+impl From<PictureMargins> for AvatarPictureMargins {
+    fn from(m: PictureMargins) -> Self {
+        Self {
+            top: m.top,
+            left: m.left,
+            right: m.right,
+            bottom: m.bottom,
+        }
+    }
+}
+
 // The sizes and offsets `include/AvatarStage.h` asserts for the same
 // structs, so a layout changed on one side only fails to build.
 #[cfg(target_pointer_width = "64")]
@@ -160,6 +197,10 @@ const _: () = {
     assert!(offset_of!(AvatarFrameStats, acquire_max_us) == 152);
     assert!(size_of::<AvatarMemoryReport>() == 128);
     assert!(offset_of!(AvatarMemoryReport, cpu_worker_pixels_peak_bytes) == 120);
+    assert!(size_of::<AvatarPictureSquare>() == 24);
+    assert!(offset_of!(AvatarPictureSquare, edge) == 16);
+    assert!(size_of::<AvatarPictureMargins>() == 32);
+    assert!(offset_of!(AvatarPictureMargins, bottom) == 24);
 };
 
 /// The stage's anchor names as static C strings, in [`ANCHOR_NAMES`]'

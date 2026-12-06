@@ -138,6 +138,14 @@ fn the_header_declares_exactly_the_exported_functions() {
         ("avatar_stage_set_view", avatar_stage_set_view as *const ()),
         ("avatar_stage_orbit", avatar_stage_orbit as *const ()),
         ("avatar_stage_zoom", avatar_stage_zoom as *const ()),
+        (
+            "avatar_stage_set_picture",
+            avatar_stage_set_picture as *const (),
+        ),
+        (
+            "avatar_stage_picture_margins",
+            avatar_stage_picture_margins as *const (),
+        ),
         ("avatar_stage_resize", avatar_stage_resize as *const ()),
         (
             "avatar_stage_set_max_fps",

@@ -41,8 +41,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use avatar_3d::motion::{Reaction, Rest, StatusLoop};
 use avatar_3d_stage::{
-    CreatureSpec, Event, FrameStats, Image, InvalidArgument, MemoryReport, RenderStatus, Renderer,
-    ScreenAnchor, Stage, StageView,
+    CreatureSpec, Event, FrameStats, Image, InvalidArgument, MemoryReport, PictureMargins,
+    PictureSquare, RenderStatus, Renderer, ScreenAnchor, Stage, StageView,
 };
 use avatar_small_robots::Mood;
 
@@ -126,6 +126,8 @@ pub(crate) trait Host: Send + Sync {
     fn set_view(&self, view: StageView);
     fn orbit(&self, yaw_deg: f64, pitch_deg: f64) -> Result<(), InvalidArgument>;
     fn zoom(&self, zoom: f64) -> Result<(), InvalidArgument>;
+    fn set_picture(&self, square: Option<PictureSquare>) -> Result<(), InvalidArgument>;
+    fn picture_margins(&self, key: &str) -> Option<PictureMargins>;
     fn resize(&self, width_px: u32, height_px: u32, scale: f64) -> Result<(), InvalidArgument>;
     fn set_max_fps(&self, fps: u32);
     fn pause(&self);
@@ -174,6 +176,14 @@ impl<R: Renderer> Host for Stage<R> {
 
     fn zoom(&self, zoom: f64) -> Result<(), InvalidArgument> {
         Stage::zoom(self, zoom)
+    }
+
+    fn set_picture(&self, square: Option<PictureSquare>) -> Result<(), InvalidArgument> {
+        Stage::set_picture(self, square)
+    }
+
+    fn picture_margins(&self, key: &str) -> Option<PictureMargins> {
+        Stage::picture_margins(self, key)
     }
 
     fn resize(&self, width_px: u32, height_px: u32, scale: f64) -> Result<(), InvalidArgument> {

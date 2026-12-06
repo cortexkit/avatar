@@ -11,8 +11,8 @@ use std::ptr;
 
 use avatar_3d::motion::{Reaction, Rest, StatusLoop};
 use avatar_3d_stage::{
-    CreatureSpec, Event, FrameStats, Image, InvalidArgument, MemoryReport, RenderStatus,
-    ScreenAnchor, StageView,
+    CreatureSpec, Event, FrameStats, Image, InvalidArgument, MemoryReport, PictureMargins,
+    PictureSquare, RenderStatus, ScreenAnchor, StageView,
 };
 use avatar_small_robots::Mood;
 
@@ -51,6 +51,12 @@ impl Host for Panicking {
     }
     fn zoom(&self, _: f64) -> Result<(), InvalidArgument> {
         panic!("zoom probe");
+    }
+    fn set_picture(&self, _: Option<PictureSquare>) -> Result<(), InvalidArgument> {
+        panic!("set_picture probe");
+    }
+    fn picture_margins(&self, _: &str) -> Option<PictureMargins> {
+        panic!("picture_margins probe");
     }
     fn resize(&self, _: u32, _: u32, _: f64) -> Result<(), InvalidArgument> {
         panic!("resize probe");
@@ -117,6 +123,22 @@ fn a_panic_in_any_call_returns_the_panic_status_with_outputs_cleared() {
         assert_eq!(avatar_stage_set_view(stage, VIEW_PLAZA, ptr::null()), PANIC);
         assert_eq!(avatar_stage_orbit(stage, 0.0, 0.0), PANIC);
         assert_eq!(avatar_stage_zoom(stage, 1.0), PANIC);
+        let square = AvatarPictureSquare {
+            x: 0.0,
+            y: 0.0,
+            edge: 1.0,
+        };
+        assert_eq!(avatar_stage_set_picture(stage, &square), PANIC);
+        let mut margins = AvatarPictureMargins {
+            top: 1.0,
+            ..Default::default()
+        };
+        let mut ready = 1;
+        assert_eq!(
+            avatar_stage_picture_margins(stage, k, &mut margins, &mut ready),
+            PANIC
+        );
+        assert_eq!((margins, ready), (AvatarPictureMargins::default(), 0));
         assert_eq!(avatar_stage_resize(stage, 1, 1, 1.0), PANIC);
         assert_eq!(avatar_stage_set_max_fps(stage, 30), PANIC);
         assert_eq!(avatar_stage_pause(stage), PANIC);

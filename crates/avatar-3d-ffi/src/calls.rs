@@ -3,11 +3,11 @@
 use std::ffi::{c_char, CStr};
 use std::ptr;
 
-use avatar_3d_stage::{CreatureSpec, StageView};
+use avatar_3d_stage::{CreatureSpec, PictureSquare, StageView};
 
 use crate::outputs::{
     anchor_array, event_array, pixel_array, AvatarAnchor, AvatarCreatureSpec, AvatarEvent,
-    AvatarFrameStats, AvatarMemoryReport,
+    AvatarFrameStats, AvatarMemoryReport, AvatarPictureMargins, AvatarPictureSquare,
 };
 use crate::values::{self, utf8, VIEW_PLAZA, VIEW_STAGE};
 use crate::{boundary, host, render_status, AvatarStageHandle, INVALID_ARGUMENT, OK, UNKNOWN_MOOD};
@@ -279,6 +279,75 @@ pub unsafe extern "C" fn avatar_stage_zoom(stage: *mut AvatarStageHandle, zoom: 
             Ok(()) => OK,
             Err(_) => INVALID_ARGUMENT,
         }
+    })
+}
+
+/// Fits the creature shown alone to its 2D picture, or stops; see
+/// `avatar_stage_set_picture` in the header.
+///
+/// # Safety
+/// `stage` must be NULL or a live handle; `square` NULL or readable.
+#[no_mangle]
+pub unsafe extern "C" fn avatar_stage_set_picture(
+    stage: *mut AvatarStageHandle,
+    square: *const AvatarPictureSquare,
+) -> i32 {
+    boundary("avatar_stage_set_picture", || {
+        // SAFETY: NULL or a live handle, by the contract.
+        let Some(stage) = (unsafe { host(stage) }) else {
+            return INVALID_ARGUMENT;
+        };
+        // SAFETY: NULL or readable, by the contract; copied at once.
+        let square = unsafe { square.as_ref() }.map(|s| PictureSquare {
+            x: s.x,
+            y: s.y,
+            edge: s.edge,
+        });
+        match stage.set_picture(square) {
+            Ok(()) => OK,
+            Err(_) => INVALID_ARGUMENT,
+        }
+    })
+}
+
+/// A creature's picture margins, once known; see
+/// `avatar_stage_picture_margins` in the header.
+///
+/// # Safety
+/// `stage` must be NULL or a live handle; `key` NULL or a NUL-terminated
+/// string; each output NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn avatar_stage_picture_margins(
+    stage: *mut AvatarStageHandle,
+    key: *const c_char,
+    out_margins: *mut AvatarPictureMargins,
+    out_ready: *mut u8,
+) -> i32 {
+    boundary("avatar_stage_picture_margins", || {
+        if out_margins.is_null() || out_ready.is_null() {
+            return INVALID_ARGUMENT;
+        }
+        // SAFETY: writable pointers, by the contract.
+        unsafe {
+            *out_margins = AvatarPictureMargins::default();
+            *out_ready = 0;
+        }
+        // SAFETY: NULL or a live handle, by the contract.
+        let Some(stage) = (unsafe { host(stage) }) else {
+            return INVALID_ARGUMENT;
+        };
+        // SAFETY: NULL or a NUL-terminated string, by the contract.
+        let Some(key) = (unsafe { utf8(key) }) else {
+            return INVALID_ARGUMENT;
+        };
+        if let Some(margins) = stage.picture_margins(key) {
+            // SAFETY: as above.
+            unsafe {
+                *out_margins = margins.into();
+                *out_ready = 1;
+            }
+        }
+        OK
     })
 }
 
