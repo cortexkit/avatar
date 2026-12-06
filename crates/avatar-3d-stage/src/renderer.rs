@@ -6,6 +6,7 @@
 //! time, so a renderer needs no locks of its own for the stage's sake.
 //! [`crate::fake::FakeRenderer`] implements it without a GPU for tests.
 
+use std::ffi::c_void;
 use std::fmt;
 use std::time::Duration;
 
@@ -34,6 +35,12 @@ pub enum Failure {
     /// reconfigured it, or it gave no texture this time (a timeout, or a
     /// hidden window). The next frame may draw.
     SurfaceLost,
+    /// The drawable a Core Animation layer gave is not one the renderer
+    /// can draw on: its device or pixel format is not the one
+    /// [`Renderer::layer_settings`] gives, because the host has not set
+    /// them on the layer yet, or the renderer has made a new device since.
+    /// Nothing was drawn.
+    LayerSettings,
     /// The GPU device is lost. The stage calls [`Renderer::recover`] on its
     /// next render call that gets that far.
     DeviceLost,
@@ -64,6 +71,57 @@ impl fmt::Display for RenderError {
 }
 
 impl std::error::Error for RenderError {}
+
+/// The properties a host sets on the `CAMetalLayer` a stage draws on, on
+/// the main thread, before the stage's first render call and again
+/// whenever a render call returns [`crate::RenderStatus::LayerSettings`];
+/// [`crate::Stage::layer_settings`] gives them. Each field is named after
+/// the layer property it is for. The host leaves every other property at
+/// its default, except the drawable size (its bounds times its contents
+/// scale) and the contents scale, which it sets on each layout.
+///
+/// The stage itself never sets a property of the layer, on any thread:
+/// setting one off the main thread opens an implicit Core Animation
+/// transaction on that thread, and when the thread's run loop commits it,
+/// Core Animation lays out and displays the window's layer tree there, so
+/// a view's drawing runs off the main thread. The stage only takes the
+/// layer's drawables and presents them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayerSettings {
+    /// `device`: the `id<MTLDevice>` the stage draws with. The stage holds
+    /// it; the host hands it to the layer, which retains it, and never
+    /// releases it itself. It stays valid while the stage lives and keeps
+    /// that device; after a lost device the stage may draw with another
+    /// (see [`crate::RenderStatus::LayerSettings`]).
+    pub device: *mut c_void,
+    /// `pixelFormat`: the raw value of an `MTLPixelFormat`,
+    /// `MTLPixelFormatBGRA8Unorm_sRGB`, so the stage's linear-light shading
+    /// is encoded to sRGB on write.
+    pub pixel_format: u64,
+    /// `opaque`: true over an opaque background; false over a transparent
+    /// one, whose premultiplied pixels Core Animation composites over what
+    /// lies behind the layer.
+    pub opaque: bool,
+    /// `framebufferOnly`: true, as the stage only renders into the
+    /// drawables.
+    pub framebuffer_only: bool,
+    /// `maximumDrawableCount`: 3.
+    pub maximum_drawable_count: u64,
+    /// `allowsNextDrawableTimeout`: false, so a render call waits for a
+    /// drawable to come back rather than giving up after a second.
+    pub allows_next_drawable_timeout: bool,
+    /// `colorspace`: a `CGColorSpaceRef`, or null for nil, the layer's
+    /// default, under which Core Animation reads the drawables' bytes as
+    /// sRGB. The stage holds any colour space it gives.
+    pub colorspace: *mut c_void,
+}
+
+// SAFETY: the pointers are addresses of objects the stage holds, handed to
+// the host to set on its layer; nothing reads or writes through them by way
+// of this value, so it may move between and be shared by threads.
+unsafe impl Send for LayerSettings {}
+// SAFETY: as above.
+unsafe impl Sync for LayerSettings {}
 
 /// A frame read back from the GPU.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -250,6 +308,15 @@ pub trait Renderer: Send + 'static {
     /// every robot uploaded before without retiring it, and uploads them
     /// again as they are rebuilt.
     fn recover(&mut self) -> Result<(), Failure>;
+
+    /// What the host sets on the Core Animation layer this renderer draws
+    /// on, for its current device; `None`, the default, for a renderer that
+    /// draws on no layer. The stage publishes it for
+    /// [`crate::Stage::layer_settings`] when it is made and after each
+    /// [`Renderer::recover`].
+    fn layer_settings(&self) -> Option<LayerSettings> {
+        None
+    }
 
     /// What the renderer holds on the GPU now, in bytes.
     fn memory(&self) -> GpuMemory;

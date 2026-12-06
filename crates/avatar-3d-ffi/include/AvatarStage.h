@@ -36,10 +36,10 @@ extern "C" {
  *   the display link, never on the main thread.
  * - Commands (set_creatures, set_state, play, settle, set_view, orbit,
  *   zoom, resize, set_max_fps, tap, pause, resume) and reads (anchors,
- *   events, frame_stats, memory_report) may be called from any thread at
- *   any time, also while a render call runs on another thread. They never
- *   wait on a frame, the GPU, a creature being built or a lock a frame
- *   holds; each is meant to return in well under 1 ms.
+ *   events, frame_stats, memory_report, layer_settings) may be called from
+ *   any thread at any time, also while a render call runs on another
+ *   thread. They never wait on a frame, the GPU, a creature being built or
+ *   a lock a frame holds; each is meant to return in well under 1 ms.
  * - Render calls (avatar_stage_render, avatar_stage_render_image) run on
  *   one thread at a time, the host's render thread, driven by its display
  *   link (on the phone, a CADisplayLink on a dedicated thread's run loop,
@@ -73,16 +73,35 @@ extern "C" {
  *
  * THE LAYER
  *
- * The stage configures the CAMetalLayer itself: pixel format
- * bgra8Unorm_srgb, sRGB colour space, and the drawable size of the latest
- * resize, set by the next render call on the render thread, so no frame
- * is drawn at another size. The host never sets the layer's pixelFormat,
- * colorspace or drawableSize; it calls avatar_stage_resize whenever its
- * layout changes, from any thread. Shading runs in linear light and is
- * encoded to sRGB on write. Over AVATAR_BACKGROUND_TRANSPARENT every frame
- * clears to (0, 0, 0, 0) and stores premultiplied colour, and the layer is
- * not opaque, so the host's own background shows through and the ground
- * shadow blends over it. Over AVATAR_BACKGROUND_OPAQUE the layer is opaque.
+ * The stage never sets a property of the CAMetalLayer, on any thread.
+ * Setting a layer property off the main thread opens an implicit Core
+ * Animation transaction on that thread; when the thread's run loop
+ * commits it, Core Animation lays out and displays the window's layer
+ * tree there, and a view's drawing then runs off the main thread. So the
+ * host sets the layer's properties on the main thread, and the stage only
+ * takes drawables (nextDrawable) and presents them, on the render thread:
+ *
+ * - Before the first render call, and again whenever a render call
+ *   returns AVATAR_STAGE_STATUS_LAYER_SETTINGS, the host reads
+ *   avatar_stage_layer_settings and sets each of its values on the layer
+ *   on the main thread: device, pixelFormat (bgra8Unorm_srgb), opaque,
+ *   framebufferOnly, maximumDrawableCount, allowsNextDrawableTimeout and
+ *   colorspace. Every other property keeps its default, and
+ *   presentsWithTransaction stays NO.
+ * - On each layout the host sets drawableSize (the bounds times the
+ *   scale) and contentsScale on the main thread, and calls
+ *   avatar_stage_resize with the same size and scale, from any thread, for
+ *   the camera, anchors and taps. Each frame is drawn at its drawable's
+ *   own size, so a resize on its way never draws at a mismatched size.
+ *
+ * Until the host has set them, render calls return SURFACE_LOST (the
+ * layer gives no drawable without a device and a drawable size) or
+ * LAYER_SETTINGS. Shading runs in linear light and is encoded to sRGB on
+ * write. Over AVATAR_BACKGROUND_TRANSPARENT every frame clears to
+ * (0, 0, 0, 0) and stores premultiplied colour, and the layer is not
+ * opaque, so the host's own background shows through and the ground
+ * shadow blends over it. Over AVATAR_BACKGROUND_OPAQUE the layer is
+ * opaque.
  *
  * PAUSE
  *
@@ -175,8 +194,8 @@ extern "C" {
 /* No frame is due: the size is 0, or the call came too soon for the fps
  * cap. Nothing was drawn or advanced, and no frame counts as dropped. */
 #define AVATAR_STAGE_STATUS_NOT_DUE 9
-/* The layer's surface was lost or out of date and has been set up again,
- * or gave no drawable this time. Call again at the next frame. */
+/* The layer gave no drawable this time: a timeout, or a layer with no
+ * device or drawable size set yet. Call again at the next frame. */
 #define AVATAR_STAGE_STATUS_SURFACE_LOST 10
 /* Another render call is running. Nothing changed. */
 #define AVATAR_STAGE_STATUS_BUSY 11
@@ -184,9 +203,17 @@ extern "C" {
  * rebuilds every creature in its latest mood and status loop; queued
  * commands are kept. */
 #define AVATAR_STAGE_STATUS_DEVICE_LOST 12
-/* avatar_stage_render on an offscreen stage, or avatar_stage_render_image
- * on a layer's stage. Nothing changed. */
+/* avatar_stage_render on an offscreen stage, avatar_stage_render_image
+ * on a layer's stage, or avatar_stage_layer_settings on an offscreen
+ * stage. Nothing changed. */
 #define AVATAR_STAGE_STATUS_WRONG_TARGET 13
+/* The layer's drawable does not match avatar_stage_layer_settings: its
+ * device or pixel format is another, because the host has not set the
+ * settings on the layer yet, or because the stage made a new GPU device
+ * after a lost one. Nothing was drawn or advanced. Read
+ * avatar_stage_layer_settings again, set its values on the layer on the
+ * main thread (see THE LAYER), and call again at the next frame. */
+#define AVATAR_STAGE_STATUS_LAYER_SETTINGS 14
 
 /* What a stage view shows (avatar_stage_set_view). */
 #define AVATAR_VIEW_STAGE 0u /* one creature alone, through the stage camera */
@@ -378,6 +405,35 @@ typedef struct AvatarMemoryReport {
     uint64_t cpu_worker_pixels_peak_bytes;
 } AvatarMemoryReport;
 
+/* What avatar_stage_layer_settings reports: the values the host sets on a
+ * layer stage's CAMetalLayer on the main thread (see THE LAYER), each
+ * named after its property. */
+typedef struct AvatarLayerSettings {
+    /* layer.device: the stage's id<MTLDevice>, such as
+     * (__bridge id<MTLDevice>)device or Unmanaged.fromOpaque(device)
+     * .takeUnretainedValue(). The stage holds it, so the host never
+     * releases it; the layer retains it when set. It stays valid while the
+     * stage lives and draws with that device. */
+    void *device;
+    /* layer.colorspace: a CGColorSpaceRef the stage holds, or NULL to set
+     * nil, the layer's default, which reads the drawables as sRGB. NULL
+     * for the bgra8Unorm_srgb format. */
+    void *colorspace;
+    /* layer.pixelFormat: an MTLPixelFormat raw value,
+     * MTLPixelFormatBGRA8Unorm_sRGB (81). */
+    uint64_t pixel_format;
+    /* layer.maximumDrawableCount: 3. */
+    uint64_t maximum_drawable_count;
+    /* layer.opaque: 1 over an opaque background, 0 over a transparent
+     * one. */
+    uint8_t opaque;
+    /* layer.framebufferOnly: 1. */
+    uint8_t framebuffer_only;
+    /* layer.allowsNextDrawableTimeout: 0, so a render call waits for a
+     * drawable rather than giving up after a second. */
+    uint8_t allows_next_drawable_timeout;
+} AvatarLayerSettings;
+
 /* The layouts above, on the 64-bit targets the library ships for. The Rust
  * side asserts the same sizes, so a change to either side fails to build. */
 #if UINTPTR_MAX == UINT64_MAX
@@ -401,23 +457,33 @@ AVATAR_STAGE_LAYOUT(offsetof(AvatarFrameStats, acquire_max_us) == 152,
 AVATAR_STAGE_LAYOUT(sizeof(AvatarMemoryReport) == 128, "AvatarMemoryReport is 128 bytes");
 AVATAR_STAGE_LAYOUT(offsetof(AvatarMemoryReport, cpu_worker_pixels_peak_bytes) == 120,
                     "AvatarMemoryReport.cpu_worker_pixels_peak_bytes at 120");
+AVATAR_STAGE_LAYOUT(sizeof(AvatarLayerSettings) == 40, "AvatarLayerSettings is 40 bytes");
+AVATAR_STAGE_LAYOUT(offsetof(AvatarLayerSettings, pixel_format) == 16,
+                    "AvatarLayerSettings.pixel_format at 16");
+AVATAR_STAGE_LAYOUT(offsetof(AvatarLayerSettings, opaque) == 32,
+                    "AvatarLayerSettings.opaque at 32");
+AVATAR_STAGE_LAYOUT(offsetof(AvatarLayerSettings, allows_next_drawable_timeout) == 34,
+                    "AvatarLayerSettings.allows_next_drawable_timeout at 34");
 #undef AVATAR_STAGE_LAYOUT
 #endif
 
 /* Makes a stage drawing on a CAMetalLayer, which is retained until
- * avatar_stage_destroy and configured by the stage (see THE LAYER).
- * Available on Apple platforms only. layer is the CAMetalLayer as a
- * pointer, such as (__bridge void *)layer or Unmanaged.passUnretained(layer)
- * .toOpaque(). width_px and height_px are the drawable's size in device
- * pixels (0 draws nothing until resized) and scale its device pixels per
- * point. background is AVATAR_BACKGROUND_OPAQUE, drawn in the sRGB colour
- * red, green, blue, or AVATAR_BACKGROUND_TRANSPARENT, which ignores them.
- * On success *out_stage receives the stage. Returns INVALID_ARGUMENT for a
- * NULL layer or out_stage, another background value, or a scale that is
- * not finite and above 0; RENDER_ERROR when no GPU device can be made, the
- * device refuses the pipelines, or the layer cannot be drawn on, and
- * avatar_stage_last_error then names the step. See THREADS: make it on the
- * render thread, not the main thread. */
+ * avatar_stage_destroy. The stage never sets a property of the layer: the
+ * host sets them on the main thread from avatar_stage_layer_settings (see
+ * THE LAYER). Available on Apple platforms only. layer is the
+ * CAMetalLayer as a pointer, such as (__bridge void *)layer or
+ * Unmanaged.passUnretained(layer).toOpaque(). width_px and height_px are
+ * the drawable's size in device pixels (0 draws nothing until resized)
+ * and scale its device pixels per point. background is
+ * AVATAR_BACKGROUND_OPAQUE, drawn in the sRGB colour red, green, blue, or
+ * AVATAR_BACKGROUND_TRANSPARENT, which ignores them. On success
+ * *out_stage receives the stage. Returns INVALID_ARGUMENT for a NULL
+ * layer or out_stage, another background value, or a scale that is not
+ * finite and above 0; RENDER_ERROR when no GPU device can be made, the
+ * device refuses the pipelines, or the layer cannot be drawn on (it is
+ * not a CAMetalLayer, or the device is not a Metal one), and
+ * avatar_stage_last_error then names the step. See THREADS: make it on
+ * the render thread, not the main thread. */
 #if defined(__APPLE__)
 int32_t avatar_stage_create_metal(void *layer, uint32_t width_px,
                                   uint32_t height_px, double scale,
@@ -591,10 +657,12 @@ int32_t avatar_stage_orbit(AvatarStageHandle *stage, double yaw_deg,
  * not finite. */
 int32_t avatar_stage_zoom(AvatarStageHandle *stage, double zoom);
 
-/* Sets the frame's size in device pixels and the device pixels per point.
- * Call it whenever the host's layout changes, from any thread; the next
- * render call sets the layer's drawable size (or the image size), so no
- * frame is drawn at another size. A size of 0 draws nothing
+/* Sets the frame's size in device pixels and the device pixels per point,
+ * for the camera, anchors and taps. Call it whenever the host's layout
+ * changes, from any thread; it never waits. A layer's stage sets nothing
+ * on the layer: the host sets its drawableSize to the same size itself,
+ * on the main thread (see THE LAYER). An offscreen stage reads its next
+ * image back at this size. A size of 0 draws nothing
  * (AVATAR_STAGE_STATUS_NOT_DUE) until resized. Returns INVALID_ARGUMENT,
  * changing nothing, for a NULL stage or a scale that is not finite and
  * above 0. */
@@ -674,11 +742,22 @@ int32_t avatar_stage_frame_stats(AvatarStageHandle *stage,
 int32_t avatar_stage_memory_report(AvatarStageHandle *stage,
                                    AvatarMemoryReport *out_report);
 
+/* Fills *out_settings with the values the host sets on a layer stage's
+ * CAMetalLayer, on the main thread: before the first render call, and
+ * again whenever a render call returns LAYER_SETTINGS, as after a lost
+ * device, when the stage draws with a new device (see THE LAYER). A read:
+ * it never waits, so the host can call it on the main thread just before
+ * setting the values. Returns WRONG_TARGET on an offscreen stage, and
+ * INVALID_ARGUMENT for a NULL stage or out_settings; on any status but OK
+ * *out_settings is zeroed. */
+int32_t avatar_stage_layer_settings(AvatarStageHandle *stage,
+                                    AvatarLayerSettings *out_settings);
+
 /* Draws a frame at target_time and presents it on the layer. Statuses:
- * OK (presented), PAUSED, NOT_DUE, SURFACE_LOST, DEVICE_LOST and
- * RENDER_ERROR as defined above; BUSY when another render call runs;
- * WRONG_TARGET on an offscreen stage; INVALID_ARGUMENT for a NULL stage or
- * a target_time that is not finite. BUSY, WRONG_TARGET and
+ * OK (presented), PAUSED, NOT_DUE, SURFACE_LOST, LAYER_SETTINGS,
+ * DEVICE_LOST and RENDER_ERROR as defined above; BUSY when another render
+ * call runs; WRONG_TARGET on an offscreen stage; INVALID_ARGUMENT for a
+ * NULL stage or a target_time that is not finite. BUSY, WRONG_TARGET and
  * INVALID_ARGUMENT change nothing and take no command. Once a frame has
  * started, its commands and time stand even if presenting it fails, so a
  * retry at the same target_time advances nothing. See THREADS: one render

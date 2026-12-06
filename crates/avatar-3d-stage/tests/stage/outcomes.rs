@@ -2,13 +2,15 @@
 //! size, resizes, invalid arguments, a busy or wrong-target call, and a
 //! lost device.
 
+use std::ffi::c_void;
+use std::ptr;
 use std::thread;
 
 use avatar_3d::motion::Reaction;
 use avatar_3d_stage::fake::{FakeRenderer, Step};
 use avatar_3d_stage::{
-    BuildMode, CommandKind, Event, Failure, InvalidArgument, RenderStatus, Stage, StageError,
-    StageOptions, Target,
+    BuildMode, CommandKind, Event, Failure, InvalidArgument, LayerSettings, RenderStatus, Stage,
+    StageError, StageOptions, Target,
 };
 use avatar_small_robots::Mood;
 
@@ -305,4 +307,55 @@ fn a_failed_recovery_reports_the_device_lost_again() {
     assert_eq!(h.frame(), Err(RenderStatus::DeviceLost));
     h.frame().unwrap();
     assert_eq!(h.fake.recoveries(), 1);
+}
+
+/// Layer settings with a stand-in device address.
+fn layer_settings(device: usize) -> LayerSettings {
+    LayerSettings {
+        device: device as *mut c_void,
+        pixel_format: 81,
+        opaque: false,
+        framebuffer_only: true,
+        maximum_drawable_count: 3,
+        allows_next_drawable_timeout: false,
+        colorspace: ptr::null_mut(),
+    }
+}
+
+/// A stage reads its renderer's layer settings when it is made and again
+/// after each new device, never in between; a stage on no layer has none.
+/// A drawable that does not match them fails its frame with
+/// `LayerSettings` before the frame commits, so no command is taken.
+#[test]
+fn layer_settings_are_read_when_made_and_after_a_new_device() {
+    let h = harness(Target::Surface, BuildMode::Inline);
+    assert_eq!(h.stage.layer_settings(), None);
+
+    let (renderer, fake) = FakeRenderer::new(Target::Surface, true);
+    fake.set_layer_settings(Some(layer_settings(1)));
+    let stage = Stage::new(renderer, WIDTH, HEIGHT, 1.0, StageOptions::default()).unwrap();
+    assert_eq!(stage.layer_settings(), Some(layer_settings(1)));
+    stage.render_to_surface(1.0).unwrap();
+
+    stage.play("zz", Reaction::Poke);
+    fake.fail(Step::Begin, Failure::LayerSettings);
+    assert_eq!(
+        stage.render_to_surface(1.1),
+        Err(RenderStatus::LayerSettings)
+    );
+    assert_eq!(fake.frame_count(), 1, "nothing was drawn");
+    assert_eq!(stage.events(), Vec::new(), "no command was taken");
+
+    fake.set_layer_settings(Some(layer_settings(2)));
+    stage.render_to_surface(1.2).unwrap();
+    assert_eq!(
+        stage.layer_settings(),
+        Some(layer_settings(1)),
+        "the same device keeps its settings"
+    );
+    fake.fail(Step::Begin, Failure::DeviceLost);
+    assert_eq!(stage.render_to_surface(1.3), Err(RenderStatus::DeviceLost));
+    stage.render_to_surface(1.4).unwrap();
+    assert_eq!(fake.recoveries(), 1);
+    assert_eq!(stage.layer_settings(), Some(layer_settings(2)));
 }

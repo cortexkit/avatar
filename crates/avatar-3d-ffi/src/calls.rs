@@ -7,10 +7,13 @@ use avatar_3d_stage::{CreatureSpec, StageView};
 
 use crate::outputs::{
     anchor_array, event_array, pixel_array, AvatarAnchor, AvatarCreatureSpec, AvatarEvent,
-    AvatarFrameStats, AvatarMemoryReport,
+    AvatarFrameStats, AvatarLayerSettings, AvatarMemoryReport,
 };
 use crate::values::{self, utf8, VIEW_PLAZA, VIEW_STAGE};
-use crate::{boundary, host, render_status, AvatarStageHandle, INVALID_ARGUMENT, OK, UNKNOWN_MOOD};
+use crate::{
+    boundary, errors, host, render_status, AvatarStageHandle, INVALID_ARGUMENT, OK, UNKNOWN_MOOD,
+    WRONG_TARGET,
+};
 
 /// Copies one row of `avatar_stage_set_creatures`; `None` when it is
 /// malformed: a NULL key or type, a NULL genome with a nonzero length, or
@@ -502,6 +505,37 @@ pub unsafe extern "C" fn avatar_stage_memory_report(
         let report = AvatarMemoryReport::from(&stage.memory_report());
         // SAFETY: as above.
         unsafe { out_report.write(report) };
+        OK
+    })
+}
+
+/// Fills the properties the host sets on a layer stage's `CAMetalLayer`;
+/// see `avatar_stage_layer_settings` in the header.
+///
+/// # Safety
+/// `stage` must be NULL or a live handle; `out_settings` NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn avatar_stage_layer_settings(
+    stage: *mut AvatarStageHandle,
+    out_settings: *mut AvatarLayerSettings,
+) -> i32 {
+    boundary("avatar_stage_layer_settings", || {
+        if out_settings.is_null() {
+            return INVALID_ARGUMENT;
+        }
+        // SAFETY: a writable struct, by the contract; `write` reads nothing
+        // the caller left there.
+        unsafe { out_settings.write(AvatarLayerSettings::default()) };
+        // SAFETY: NULL or a live handle, by the contract.
+        let Some(stage) = (unsafe { host(stage) }) else {
+            return INVALID_ARGUMENT;
+        };
+        let Some(settings) = stage.layer_settings() else {
+            errors::reason("the stage draws on no layer");
+            return WRONG_TARGET;
+        };
+        // SAFETY: as above.
+        unsafe { out_settings.write(AvatarLayerSettings::from(&settings)) };
         OK
     })
 }

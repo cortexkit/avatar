@@ -102,10 +102,12 @@ fn each_refusal_and_failure_has_its_status_and_clears_the_image() {
         WRONG_TARGET
     );
 
-    // The surface or device failing as the frame begins, and the renderer
-    // failing as it draws.
+    // The surface or device failing as the frame begins, a layer whose
+    // drawable does not match its settings, and the renderer failing as it
+    // draws.
     for (step, failure, status) in [
         (Step::Begin, Failure::SurfaceLost, SURFACE_LOST),
+        (Step::Begin, Failure::LayerSettings, LAYER_SETTINGS),
         (Step::Begin, Failure::DeviceLost, DEVICE_LOST),
         (
             Step::Submit,

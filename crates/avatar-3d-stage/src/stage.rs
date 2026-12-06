@@ -12,7 +12,7 @@ use avatar_small_robots::Mood;
 use crate::build::{Builder, Builds, CreatureBuilder, StageOptions};
 use crate::events::Event;
 use crate::memory::MemoryReport;
-use crate::renderer::{Image, RenderError, Renderer, Target};
+use crate::renderer::{Image, LayerSettings, RenderError, Renderer, Target};
 use crate::scene::{Command, Core, Lifecycle, SceneCommand, Shared};
 use crate::screen::ScreenAnchor;
 use crate::spec::{self, CreatureSpec};
@@ -49,9 +49,18 @@ pub enum RenderStatus {
     /// taken.
     InvalidArgument,
     /// The surface was lost or out of date and has been reconfigured, or
-    /// gave no texture to draw on this time (a timeout, or a hidden
-    /// window). If the frame had committed, its commands and time stand.
+    /// gave no texture to draw on this time (a timeout, a hidden window, or
+    /// a layer with no device or drawable size set yet). If the frame had
+    /// committed, its commands and time stand.
     SurfaceLost,
+    /// The drawable the stage's `CAMetalLayer` gave does not match
+    /// [`Stage::layer_settings`]: its device or pixel format is another,
+    /// because the host has not set the settings on the layer yet, or the
+    /// stage made a new device after a lost one. Nothing was drawn or
+    /// committed. The host reads [`Stage::layer_settings`] again, sets them
+    /// on the layer on the main thread, and renders again at its next
+    /// frame.
+    LayerSettings,
     /// The GPU device was lost. If the frame had committed, its commands
     /// and time stand. The next call that is not `Busy`, `Paused` or
     /// `NotDue` makes a new device and rebuilds every creature from its
@@ -73,6 +82,9 @@ impl fmt::Display for RenderStatus {
             Self::Busy => f.write_str("another render call is running"),
             Self::InvalidArgument => f.write_str("the target time is not finite"),
             Self::SurfaceLost => f.write_str("the surface was lost"),
+            Self::LayerSettings => {
+                f.write_str("the layer's drawable does not match the stage's layer settings")
+            }
             Self::DeviceLost => f.write_str("the GPU device was lost"),
             Self::WrongTarget => f.write_str("the stage renders to the other target"),
             Self::Render(e) => write!(f, "rendering failed: {e}"),
@@ -139,11 +151,11 @@ impl std::error::Error for StageError {}
 /// [`Stage::orbit`], [`Stage::zoom`], [`Stage::resize`],
 /// [`Stage::set_max_fps`], [`Stage::tap`], [`Stage::pause`],
 /// [`Stage::resume`]) and reads ([`Stage::anchors`], [`Stage::events`],
-/// [`Stage::frame_stats`]) may come from any thread at any time, also
-/// while a render call runs on another. They return at once: a command
-/// goes into a lock-free queue, a read loads data a frame published, and
-/// none of them waits on a frame, the GPU, a build, a layout or a lock a
-/// frame, build or layout thread holds.
+/// [`Stage::frame_stats`], [`Stage::layer_settings`]) may come from any
+/// thread at any time, also while a render call runs on another. They
+/// return at once: a command goes into a lock-free queue, a read loads data
+/// a frame published, and none of them waits on a frame, the GPU, a build,
+/// a layout or a lock a frame, build or layout thread holds.
 ///
 /// Render calls ([`Stage::render_to_surface`], [`Stage::render_to_image`],
 /// and `Stage::render_to_texture` with the `gpu` feature)
@@ -185,8 +197,10 @@ impl std::error::Error for StageError {}
 ///    the previous frame when capped: [`RenderStatus::NotDue`], with
 ///    nothing drawn or advanced.
 /// 4. After a lost device, a new device; every creature is rebuilt.
-/// 5. The frame begins: a surface frame acquires its drawable. A failure
-///    here commits nothing.
+/// 5. The frame begins: a surface frame acquires its drawable, and a
+///    layer's drawable that does not match [`Stage::layer_settings`]
+///    returns [`RenderStatus::LayerSettings`]. A failure here commits
+///    nothing.
 /// 6. The commit point: the queued scene commands, stage time, actor
 ///    states and clock reference change together and are never replayed,
 ///    even if the rest of the frame fails, so retrying the same
@@ -466,6 +480,7 @@ impl<R: Renderer> Stage<R> {
         }
         let target = renderer.target();
         let shared = Shared::new();
+        shared.layer.store(renderer.layer_settings().map(Arc::new));
         let builds = Builds::new(options, builder, Arc::clone(&shared.memory));
         let memory = Arc::clone(&shared.memory);
         Ok(Self {
@@ -648,7 +663,10 @@ impl<R: Renderer> Stage<R> {
     /// draws nothing until resized. A scale that is not finite and above 0
     /// is refused and changes nothing. A stage drawing into a host's
     /// texture takes, from its next render call, only a texture of this
-    /// size.
+    /// size. A stage on a `CAMetalLayer` sets nothing on the layer: the
+    /// host sets its drawable size itself, on the main thread, and the
+    /// stage takes the size for its camera, anchors and taps from here and
+    /// draws each frame at its drawable's own size.
     pub fn resize(&self, width_px: u32, height_px: u32, scale: f64) -> Result<(), InvalidArgument> {
         if !valid_scale(scale) {
             return Err(InvalidArgument);
@@ -762,6 +780,18 @@ impl<R: Renderer> Stage<R> {
     /// The statistics the latest presented or read-back frame published.
     pub fn frame_stats(&self) -> FrameStats {
         self.shared.snapshot.load().stats
+    }
+
+    /// The properties the host sets on the `CAMetalLayer` of a stage made
+    /// on one (`Stage::with_layer`, on Apple platforms with the `gpu`
+    /// feature), on the main thread: before the first render call, and
+    /// again whenever a render call returns [`RenderStatus::LayerSettings`],
+    /// as after a lost device, when the stage draws with a new device.
+    /// `None` for a stage of any other target. Like the other reads, it
+    /// never waits, so the host can read it on the main thread just before
+    /// setting it.
+    pub fn layer_settings(&self) -> Option<LayerSettings> {
+        self.shared.layer.load().as_deref().copied()
     }
 
     /// What the stage holds in memory now, and the most it has held since

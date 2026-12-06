@@ -52,6 +52,7 @@ fn the_header_defines_the_values_the_rust_side_uses() {
         ("AVATAR_STAGE_STATUS_BUSY", BUSY),
         ("AVATAR_STAGE_STATUS_DEVICE_LOST", DEVICE_LOST),
         ("AVATAR_STAGE_STATUS_WRONG_TARGET", WRONG_TARGET),
+        ("AVATAR_STAGE_STATUS_LAYER_SETTINGS", LAYER_SETTINGS),
     ]
     .into_iter()
     .map(|(name, value)| (name.to_owned(), i64::from(value)))
@@ -172,6 +173,10 @@ fn the_header_declares_exactly_the_exported_functions() {
             "avatar_stage_memory_report",
             avatar_stage_memory_report as *const (),
         ),
+        (
+            "avatar_stage_layer_settings",
+            avatar_stage_layer_settings as *const (),
+        ),
         ("avatar_stage_render", avatar_stage_render as *const ()),
         (
             "avatar_stage_render_image",
@@ -286,6 +291,7 @@ fn every_render_status_has_its_own_code() {
         (RenderStatus::Busy, BUSY),
         (RenderStatus::InvalidArgument, INVALID_ARGUMENT),
         (RenderStatus::SurfaceLost, SURFACE_LOST),
+        (RenderStatus::LayerSettings, LAYER_SETTINGS),
         (RenderStatus::DeviceLost, DEVICE_LOST),
         (RenderStatus::WrongTarget, WRONG_TARGET),
         (

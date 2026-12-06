@@ -94,53 +94,17 @@ pub use metal::*;
 #[cfg(target_vendor = "apple")]
 mod metal {
     use std::ffi::c_void;
-    use std::ptr;
+    use std::ptr::{self, NonNull};
 
-    use avatar_3d_stage::wgpu::SurfaceTargetUnsafe;
     use avatar_3d_stage::Stage;
 
     use super::{create_status, hand_out};
     use crate::values;
     use crate::{boundary, errors, AvatarStageHandle};
 
-    #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
-        fn CFRetain(object: *const c_void) -> *const c_void;
-        fn CFRelease(object: *const c_void);
-    }
-
-    /// A `CAMetalLayer` the stage keeps retained, so the layer outlives the
-    /// surface made on it whatever the host does with its own reference.
-    /// `CFRetain` and `CFRelease` retain and release any Objective-C object.
-    pub(crate) struct RetainedLayer(*mut c_void);
-
-    // SAFETY: the pointer is only retained and released, which Core
-    // Foundation allows from any thread.
-    unsafe impl Send for RetainedLayer {}
-    // SAFETY: as above; nothing reads through it.
-    unsafe impl Sync for RetainedLayer {}
-
-    impl RetainedLayer {
-        /// Retains `layer`.
-        ///
-        /// # Safety
-        /// `layer` must be a live Objective-C object.
-        unsafe fn retain(layer: *mut c_void) -> Self {
-            // SAFETY: a live object, by the caller's contract.
-            unsafe { CFRetain(layer) };
-            Self(layer)
-        }
-    }
-
-    impl Drop for RetainedLayer {
-        fn drop(&mut self) {
-            // SAFETY: retained once in `retain`, released once here.
-            unsafe { CFRelease(self.0) };
-        }
-    }
-
     /// Makes a stage drawing on a `CAMetalLayer`; see
-    /// `avatar_stage_create_metal` in the header.
+    /// `avatar_stage_create_metal` in the header. The stage retains the
+    /// layer until it is dropped and never sets a property of it.
     ///
     /// # Safety
     /// `layer` must be NULL or a live `CAMetalLayer`; `out_stage` NULL or
@@ -164,33 +128,20 @@ mod metal {
             }
             // SAFETY: writable, by the contract.
             unsafe { *out_stage = ptr::null_mut() };
-            if layer.is_null() {
+            let Some(layer) = NonNull::new(layer) else {
                 return errors::invalid("layer is NULL");
-            }
+            };
             let Some(background) = values::background(background, red, green, blue) else {
                 return errors::invalid(format_args!(
                     "background {background} is not an AVATAR_BACKGROUND_ value"
                 ));
             };
-            // Retained before the surface is made on it; released again
-            // here if no stage is made.
-            // SAFETY: a live CAMetalLayer, by the contract.
-            let retained = unsafe { RetainedLayer::retain(layer) };
-            // SAFETY: the layer is live, and stays so while the stage
-            // holds it retained, which is until the stage is dropped.
-            let made = unsafe {
-                Stage::with_surface_unsafe(
-                    SurfaceTargetUnsafe::CoreAnimationLayer(layer),
-                    width_px,
-                    height_px,
-                    scale,
-                    background,
-                )
-            };
+            // SAFETY: a live CAMetalLayer, by the contract; the stage
+            // retains it for as long as it draws on it.
+            let made = unsafe { Stage::with_layer(layer, width_px, height_px, scale, background) };
             match made {
                 Ok(stage) => {
-                    let mut handle = AvatarStageHandle::new(Box::new(stage));
-                    handle._layer = Some(retained);
+                    let handle = AvatarStageHandle::new(Box::new(stage));
                     // SAFETY: writable, checked above.
                     unsafe { hand_out(out_stage, handle) }
                 }

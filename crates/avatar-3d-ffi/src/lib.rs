@@ -41,8 +41,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use avatar_3d::motion::{Reaction, Rest, StatusLoop};
 use avatar_3d_stage::{
-    CreatureSpec, Event, FrameStats, Image, InvalidArgument, MemoryReport, RenderStatus, Renderer,
-    ScreenAnchor, Stage, StageView,
+    CreatureSpec, Event, FrameStats, Image, InvalidArgument, LayerSettings, MemoryReport,
+    RenderStatus, Renderer, ScreenAnchor, Stage, StageView,
 };
 use avatar_small_robots::Mood;
 
@@ -71,6 +71,7 @@ pub(crate) const SURFACE_LOST: i32 = 10;
 pub(crate) const BUSY: i32 = 11;
 pub(crate) const DEVICE_LOST: i32 = 12;
 pub(crate) const WRONG_TARGET: i32 = 13;
+pub(crate) const LAYER_SETTINGS: i32 = 14;
 
 /// Runs the exported call named `call`, turning a panic into [`PANIC`].
 /// It clears the thread's last error as the call starts and, when the call
@@ -106,6 +107,7 @@ pub(crate) fn render_status(status: &RenderStatus) -> i32 {
         RenderStatus::Busy => BUSY,
         RenderStatus::InvalidArgument => INVALID_ARGUMENT,
         RenderStatus::SurfaceLost => SURFACE_LOST,
+        RenderStatus::LayerSettings => LAYER_SETTINGS,
         RenderStatus::DeviceLost => DEVICE_LOST,
         RenderStatus::WrongTarget => WRONG_TARGET,
         RenderStatus::Render(_) => RENDER_ERROR,
@@ -135,6 +137,7 @@ pub(crate) trait Host: Send + Sync {
     fn events(&self) -> Vec<Event>;
     fn frame_stats(&self) -> FrameStats;
     fn memory_report(&self) -> MemoryReport;
+    fn layer_settings(&self) -> Option<LayerSettings>;
     fn render_to_surface(&self, target_time: f64) -> Result<(), RenderStatus>;
     fn render_to_image(&self, target_time: f64) -> Result<Image, RenderStatus>;
 }
@@ -212,6 +215,10 @@ impl<R: Renderer> Host for Stage<R> {
         Stage::memory_report(self)
     }
 
+    fn layer_settings(&self) -> Option<LayerSettings> {
+        Stage::layer_settings(self)
+    }
+
     fn render_to_surface(&self, target_time: f64) -> Result<(), RenderStatus> {
         Stage::render_to_surface(self, target_time)
     }
@@ -222,23 +229,16 @@ impl<R: Renderer> Host for Stage<R> {
 }
 
 /// A stage as C holds it: `AvatarStageHandle *` in the header, made by a
-/// create call and ended by `avatar_stage_destroy`.
+/// create call and ended by `avatar_stage_destroy`. A stage made on a
+/// layer holds the layer retained itself.
 pub struct AvatarStageHandle {
-    // Fields drop in order: the stage, with the surface it made on the
-    // layer, goes before the layer is released.
     host: Box<dyn Host>,
-    #[cfg(target_vendor = "apple")]
-    _layer: Option<create::RetainedLayer>,
 }
 
 impl AvatarStageHandle {
-    /// A handle on `host`, holding no layer.
+    /// A handle on `host`.
     pub(crate) fn new(host: Box<dyn Host>) -> Self {
-        Self {
-            host,
-            #[cfg(target_vendor = "apple")]
-            _layer: None,
-        }
+        Self { host }
     }
 }
 

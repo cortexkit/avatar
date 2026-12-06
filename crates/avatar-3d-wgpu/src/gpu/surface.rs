@@ -7,8 +7,10 @@
 //! texture takes, and a frame shown there is not read back. A surface that
 //! composites premultiplied alpha gets premultiplied sRGB, `encode(c)·a`,
 //! the bytes a premultiplied read-back returns, written through a view
-//! without the sRGB encoding. A host's texture gets the same bytes through
-//! its own view ([`Renderer::render_into`]).
+//! without the sRGB encoding. A Core Animation layer that the host
+//! configures itself ([`Renderer::set_up_layer`]) gets the same on each
+//! drawable, drawn as a surface's texture is. A host's texture gets the
+//! same bytes through its own view ([`Renderer::render_into`]).
 
 use super::{Alpha, Purpose, RenderError, Renderer, Scene, IMAGE_FORMAT};
 use crate::BLIT_SHADER;
@@ -100,6 +102,63 @@ fn alpha_mode(
 fn composites_premultiplied(mode: wgpu::CompositeAlphaMode, backend: wgpu::Backend) -> bool {
     use wgpu::CompositeAlphaMode as M;
     mode == M::PreMultiplied || (mode == M::PostMultiplied && backend == wgpu::Backend::Metal)
+}
+
+/// The configuration [`Renderer::configure`] gives a surface of `backend`
+/// in `format`, composited with `alpha_mode`, at `width` × `height` (each
+/// at least 1), and whether each pixel is to be stored as premultiplied
+/// sRGB through a view without the sRGB encoding, which an sRGB surface
+/// then lists among its view formats.
+fn surface_configuration(
+    format: wgpu::TextureFormat,
+    alpha_mode: wgpu::CompositeAlphaMode,
+    backend: wgpu::Backend,
+    width: u32,
+    height: u32,
+) -> (wgpu::SurfaceConfiguration, bool) {
+    let premultiplied = composites_premultiplied(alpha_mode, backend) && stores_encoded(format);
+    // The view the premultiplied sRGB bytes are written through, which an
+    // sRGB surface must list as one it may be viewed as.
+    let view_formats = if premultiplied && format.is_srgb() {
+        vec![format.remove_srgb_suffix()]
+    } else {
+        Vec::new()
+    };
+    let config = wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        format,
+        color_space: wgpu::SurfaceColorSpace::Auto,
+        width: width.max(1),
+        height: height.max(1),
+        desired_maximum_frame_latency: 2,
+        present_mode: wgpu::PresentMode::AutoVsync,
+        alpha_mode,
+        view_formats,
+    };
+    (config, premultiplied)
+}
+
+/// The format of a Core Animation layer's drawables that
+/// [`Renderer::set_up_layer`] sets up: the first sRGB format a Metal
+/// surface lists (wgpu-hal 30, `metal/adapter.rs`, `surface_capabilities`:
+/// `Bgra8Unorm`, `Bgra8UnormSrgb`, then wider formats), which is the one
+/// [`Renderer::configure`] picks on a Metal surface.
+const LAYER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
+
+/// The composite alpha modes a Metal surface lists (wgpu-hal 30,
+/// `surface_capabilities`).
+const METAL_ALPHA_MODES: [wgpu::CompositeAlphaMode; 2] = [
+    wgpu::CompositeAlphaMode::Opaque,
+    wgpu::CompositeAlphaMode::PostMultiplied,
+];
+
+/// The configuration [`Renderer::configure`] gives a Metal surface made on
+/// a Core Animation layer when asked for `alpha_mode`, at a size of 1 × 1,
+/// and whether its pixels are stored as premultiplied sRGB.
+fn layer_configuration(alpha_mode: wgpu::CompositeAlphaMode) -> (wgpu::SurfaceConfiguration, bool) {
+    let metal = wgpu::Backend::Metal;
+    let alpha_mode = self::alpha_mode(&METAL_ALPHA_MODES, alpha_mode, metal);
+    surface_configuration(LAYER_FORMAT, alpha_mode, metal, 1, 1)
 }
 
 impl Blit {
@@ -321,31 +380,43 @@ impl Renderer {
                 ))
             })?;
         let alpha_mode = self::alpha_mode(&caps.alpha_modes, alpha_mode, self.info.backend);
-        let premultiplied =
-            composites_premultiplied(alpha_mode, self.info.backend) && stores_encoded(format);
-        // The view the premultiplied sRGB bytes are written through, which
-        // an sRGB surface must list as one it may be viewed as.
-        let view_formats = if premultiplied && format.is_srgb() {
-            vec![format.remove_srgb_suffix()]
-        } else {
-            Vec::new()
-        };
-        surface.configure(
-            &self.device,
-            &wgpu::SurfaceConfiguration {
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                format,
-                color_space: wgpu::SurfaceColorSpace::Auto,
-                width: width.max(1),
-                height: height.max(1),
-                desired_maximum_frame_latency: 2,
-                present_mode: wgpu::PresentMode::AutoVsync,
-                alpha_mode,
-                view_formats,
-            },
-        );
+        let (config, premultiplied) =
+            surface_configuration(format, alpha_mode, self.info.backend, width, height);
+        surface.configure(&self.device, &config);
         self.remember_surface(format, premultiplied);
         Ok(SurfaceSetup { format, alpha_mode })
+    }
+
+    /// Sets the renderer up to draw onto the drawables of a `CAMetalLayer`
+    /// that the host configures itself, with no wgpu surface, and returns
+    /// the configuration [`Renderer::configure`] would give a Metal surface
+    /// made on that layer for `alpha_mode`, for the host to apply: format
+    /// `Bgra8UnormSrgb`, the first sRGB format a Metal surface lists; the
+    /// alpha mode a Metal surface gets for `alpha_mode` (`PostMultiplied`
+    /// for premultiplied alpha, see `alpha_mode`); render-attachment usage
+    /// only; colour space `Auto`, which is sRGB for that format; a frame
+    /// latency of 2; and, under premultiplied alpha, the format without the
+    /// sRGB encoding among the view formats, which each drawable's texture
+    /// lists when it is wrapped for wgpu. Its width and height are 1: the
+    /// host sets the layer's drawable size.
+    ///
+    /// A frame drawn onto such a drawable's texture with
+    /// [`Renderer::draw_onto_surface_texture`] stores the bytes
+    /// [`Renderer::present`] stores on that Metal surface. Fails with
+    /// [`RenderError::Surface`] on any backend but Metal.
+    pub fn set_up_layer(
+        &self,
+        alpha_mode: wgpu::CompositeAlphaMode,
+    ) -> Result<wgpu::SurfaceConfiguration, RenderError> {
+        if self.info.backend != wgpu::Backend::Metal {
+            return Err(RenderError::Surface(format!(
+                "a Core Animation layer is drawn on with Metal, not {}",
+                self.info.backend
+            )));
+        }
+        let (config, premultiplied) = layer_configuration(alpha_mode);
+        self.remember_surface(config.format, premultiplied);
+        Ok(config)
     }
 
     /// Records whether surfaces of `format` composite premultiplied sRGB
@@ -374,9 +445,23 @@ impl Renderer {
     ///
     /// As [`Renderer::render`].
     pub fn present(&self, scene: &Scene<'_>, frame: wgpu::SurfaceTexture) {
-        let premultiplied = self.premultiplied_surface(frame.texture.format());
-        self.draw_onto(scene, &frame.texture, premultiplied);
+        self.draw_onto_surface_texture(scene, &frame.texture);
         self.queue.present(frame);
+    }
+
+    /// Draws a scene onto `texture` exactly as [`Renderer::present`] draws
+    /// onto a surface texture of its format, and submits it, without
+    /// presenting: for a layer's drawable that the host presents itself
+    /// ([`Renderer::set_up_layer`]). The texture must allow rendering to it
+    /// and, where the setup lists one, be viewable in the format without
+    /// the sRGB encoding.
+    ///
+    /// # Panics
+    ///
+    /// As [`Renderer::render`].
+    pub fn draw_onto_surface_texture(&self, scene: &Scene<'_>, texture: &wgpu::Texture) {
+        let premultiplied = self.premultiplied_surface(texture.format());
+        self.draw_onto(scene, texture, premultiplied);
     }
 
     /// Whether [`Renderer::configure`] last set up surfaces of `format` to
@@ -924,5 +1009,44 @@ mod tests {
             ),
             M::PreMultiplied
         );
+    }
+
+    /// A layer the host configures is set up as [`Renderer::configure`]
+    /// sets up a Metal surface: the first sRGB format a Metal surface lists,
+    /// `PostMultiplied` for premultiplied alpha (opaque for opaque), render
+    /// attachment usage only, an `Auto` colour space, a frame latency of 2,
+    /// and under premultiplied alpha the format without the sRGB encoding
+    /// among its view formats, the view its pixels are written through.
+    #[test]
+    fn a_layer_is_set_up_as_configure_sets_up_a_metal_surface() {
+        use wgpu::CompositeAlphaMode as M;
+        use wgpu::TextureFormat as F;
+        // A Metal surface's formats, in the order wgpu-hal 30 lists them.
+        let metal_formats = [F::Bgra8Unorm, F::Bgra8UnormSrgb, F::Rgba16Float];
+        let first_srgb = metal_formats.into_iter().find(|f| f.is_srgb());
+        for (wanted, mode, premultiplied, view_formats) in [
+            (
+                M::PreMultiplied,
+                M::PostMultiplied,
+                true,
+                vec![F::Bgra8Unorm],
+            ),
+            (M::Opaque, M::Opaque, false, vec![]),
+        ] {
+            let (config, stored) = layer_configuration(wanted);
+            assert_eq!(Some(config.format), first_srgb);
+            assert_eq!(config.alpha_mode, mode, "{wanted:?}");
+            assert_eq!(stored, premultiplied, "{wanted:?}");
+            assert_eq!(config.view_formats, view_formats, "{wanted:?}");
+            assert_eq!(config.usage, wgpu::TextureUsages::RENDER_ATTACHMENT);
+            assert_eq!(config.color_space, wgpu::SurfaceColorSpace::Auto);
+            assert_eq!(config.desired_maximum_frame_latency, 2);
+            assert_eq!(config.present_mode, wgpu::PresentMode::AutoVsync);
+            // What `configure` itself gives that Metal surface.
+            let mode = alpha_mode(&METAL_ALPHA_MODES, wanted, wgpu::Backend::Metal);
+            let (surface, surface_stored) =
+                surface_configuration(config.format, mode, wgpu::Backend::Metal, 1, 1);
+            assert_eq!((config, stored), (surface, surface_stored));
+        }
     }
 }
