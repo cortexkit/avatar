@@ -37,9 +37,10 @@ import QuartzCore
 ///   the render thread before starting the display link, never on the main
 ///   thread.
 /// - Commands (`setCreatures`, `setState`, `play`, `settle`, `setSpeaking`,
-///   `setView`, `orbit`, `zoom`, `resize`, `setMaxFps`, `tap`, `pause`,
-///   `resume`) and
-///   reads (`anchors`, `events`, `frameStats`, `memoryReport`) may be
+///   `setView`, `orbit`, `zoom`, `setPicture`, `resize`, `setMaxFps`, `tap`,
+///   `pause`, `resume`) and
+///   reads (`anchors`, `events`, `frameStats`, `memoryReport`,
+///   `pictureMargins`) may be
 ///   called from any thread at any time, also while a render call runs on
 ///   another thread. They never wait on a frame, the GPU, a robot being
 ///   built or a lock a frame holds; each is meant to return in well under
@@ -315,8 +316,11 @@ public final class Stage: @unchecked Sendable {
     /// Wild++ creature, a Pixel critter, a Sprout or a Knitted toy and 28
     /// for a Wild creature, at
     /// pitch 12. The plaza is always seen
-    /// straight ahead. Throws
-    /// `invalidArgument`, changing nothing, for an angle that is not finite.
+    /// straight ahead. While a picture square is set (`setPicture(_:)`) the
+    /// camera does not move: the fit holds only at the drawing's own view,
+    /// so the orbit is kept and takes effect once the square is cleared.
+    /// Throws `invalidArgument`, changing nothing, for an angle that is not
+    /// finite.
     public func orbit(yawDeg: Double, pitchDeg: Double) throws {
         try checkStageStatus(avatar_stage_orbit(handle, yawDeg, pitchDeg))
     }
@@ -324,10 +328,77 @@ public final class Stage: @unchecked Sendable {
     /// Sets the stage camera's distance from the creature shown alone, as a
     /// multiple of the distance that frames its whole reach, clamped to
     /// 1...4; 1 is the default. Absolute, and for the stage view only.
+    /// While a picture square is set (`setPicture(_:)`) the camera does not
+    /// move: the zoom is kept and takes effect once the square is cleared.
     /// Throws `invalidArgument`, changing nothing, for a zoom that is not
     /// finite.
     public func zoom(_ zoom: Double) throws {
         try checkStageStatus(avatar_stage_zoom(handle, zoom))
+    }
+
+    /// Fits the creature shown alone (`StageView.stage`) to its own 2D
+    /// picture, which the host shows in `square` of the view, or with `nil`
+    /// frames it as before, through the orbit and zoom, exactly as a stage
+    /// never given a square.
+    ///
+    /// The picture is the square `renderImageViaCore` draws for the
+    /// creature's row in the neutral mood, taken as drawn at the square's
+    /// edge in device pixels, rounded. With a square, the camera stands on
+    /// the ray from the middle of the creature's rest pose at its own type's
+    /// yaw (11 degrees, 28 for a Wild creature) and pitch 12, looking back
+    /// along it, at the stage's field of view, at the distance where the
+    /// neutral rest pose (its vertices, no shadow) takes the height of the
+    /// drawing's ink box (everything the neutral drawing paints but its
+    /// ground shadow) mapped into the square; a lens shift then moves the
+    /// image so the rest pose takes the box's bottom and horizontal centre.
+    /// So the creature looks the same wherever the square sits; its width
+    /// follows the 3D view, a few percent off the drawing's. While the
+    /// square is set, `orbit(yawDeg:pitchDeg:)` and `zoom(_:)` do not move
+    /// the camera; they are kept for when it is cleared. Anchors and taps
+    /// follow the fitted camera; the plaza is unaffected. A creature that
+    /// cannot be fitted in the view, such as in a view much shorter than
+    /// the square, is framed as without a square. The square holds for
+    /// every creature shown alone from the next drawn frame on. Throws
+    /// `invalidArgument`, changing nothing, for a square with a value that
+    /// is not finite or an edge of 0 or less.
+    public func setPicture(_ square: StagePictureSquare?) throws {
+        guard let square = square else {
+            try checkStageStatus(avatar_stage_set_picture(handle, nil))
+            return
+        }
+        var cSquare = AvatarPictureSquare(x: square.x, y: square.y, edge: square.edge)
+        try checkStageStatus(avatar_stage_set_picture(handle, &cSquare))
+    }
+
+    /// How far the creature of `key` reaches beyond its picture's square
+    /// when it is fitted to it (`setPicture(_:)`), for sizing the stage
+    /// view round the picture; `nil` until they are known.
+    ///
+    /// Never waits. The first call for a key asks a worker to work them
+    /// out, as showing the creature alone does, from the next drawn frame;
+    /// the result arrives in a later render call, so a host waiting for it
+    /// keeps drawing frames even while every creature is settled. They
+    /// take about as long as the creature's stage camera.
+    ///
+    /// They hold every pose the creature's reach samples (every reaction,
+    /// loop and mood blend, its reach box's corners standing in for its
+    /// vertices) and its ground shadow, in every view that holds the square
+    /// grown by them, wherever the square sits in it and however wide it
+    /// is: the fitted camera places the square by its lens shift, which
+    /// leaves the creature's image unchanged. Only the view's height against
+    /// the square's edge changes the perspective, a little, so they are the
+    /// most each side needs from the grown square's height to four times it
+    /// and in the far limit. A key not in the cast, and every key while the
+    /// stage is paused, has none; a key dropped from the cast forgets the
+    /// request. Throws `invalidArgument` for a key holding a NUL byte.
+    public func pictureMargins(key: String) throws -> StagePictureMargins? {
+        try refuseNul(key)
+        var margins = AvatarPictureMargins()
+        var ready: UInt8 = 0
+        try checkStageStatus(avatar_stage_picture_margins(handle, key, &margins, &ready))
+        guard ready != 0 else { return nil }
+        return StagePictureMargins(
+            top: margins.top, left: margins.left, right: margins.right, bottom: margins.bottom)
     }
 
     /// Sets the frame's size in device pixels and the device pixels per

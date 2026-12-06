@@ -153,6 +153,45 @@ public struct StageAnchor: Equatable, Sendable {
     public let visible: Bool
 }
 
+/// Where the host shows a creature's 2D picture inside the stage view, for
+/// `Stage.setPicture(_:)`: the square's top-left corner and its edge, in
+/// view points (origin top-left, y down), the units of `Stage.tap(x:y:)`
+/// and `Stage.anchors()`.
+public struct StagePictureSquare: Equatable, Sendable {
+    /// The square's left edge, in view points from the view's left edge.
+    public var x: Double
+    /// The square's top edge, in view points down from the view's top.
+    public var y: Double
+    /// The square's edge in view points; above 0.
+    public var edge: Double
+
+    /// The square with its top-left corner at (`x`, `y`) and `edge` points
+    /// on a side.
+    public init(x: Double, y: Double, edge: Double) {
+        self.x = x
+        self.y = y
+        self.edge = edge
+    }
+}
+
+/// How far a creature's reach extends beyond its picture's square when it
+/// is fitted to it (`Stage.pictureMargins(key:)`): on each side, as a
+/// share of the square's edge, 0 or more. A view that holds the square
+/// grown by them, `edge * (1 + left + right)` wide and
+/// `edge * (1 + top + bottom)` high, keeps the creature in view through
+/// everything it does, wherever the square sits in it and however wide it
+/// is.
+public struct StagePictureMargins: Equatable, Sendable {
+    /// Above the square.
+    public let top: Double
+    /// Left of the square.
+    public let left: Double
+    /// Right of the square.
+    public let right: Double
+    /// Below the square.
+    public let bottom: Double
+}
+
 /// Why a `setCreatures` row was skipped. Rows are checked for their type,
 /// then version, then genome length, as AvatarKit checks a stored avatar.
 public enum SkipReason: Equatable, Sendable {
