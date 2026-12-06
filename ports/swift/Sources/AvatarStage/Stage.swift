@@ -4,6 +4,9 @@ import AvatarStageCore
 #if canImport(QuartzCore)
 import QuartzCore
 #endif
+#if canImport(Metal)
+import Metal
+#endif
 
 /// The 3D stage: a scene of creatures keyed by the host's strings (an
 /// agent's id, say), their motion and a clock, drawn with the GPU onto a
@@ -39,7 +42,8 @@ import QuartzCore
 /// - Commands (`setCreatures`, `setState`, `play`, `settle`, `setSpeaking`,
 ///   `setView`, `orbit`, `zoom`, `resize`, `setMaxFps`, `tap`, `pause`,
 ///   `resume`) and
-///   reads (`anchors`, `events`, `frameStats`, `memoryReport`) may be
+///   reads (`anchors`, `events`, `frameStats`, `memoryReport`,
+///   `layerSettings`) may be
 ///   called from any thread at any time, also while a render call runs on
 ///   another thread. They never wait on a frame, the GPU, a robot being
 ///   built or a lock a frame holds; each is meant to return in well under
@@ -80,16 +84,33 @@ import QuartzCore
 ///
 /// ## The layer
 ///
-/// The stage configures the `CAMetalLayer` itself: pixel format
-/// `bgra8Unorm_srgb`, sRGB colour space, and the drawable size of the
-/// latest `resize`, set by the next render call on the render thread, so no
-/// frame is drawn at another size. The host never sets the layer's
-/// `pixelFormat`, `colorspace` or `drawableSize`; it calls `resize` whenever
-/// its layout changes, from any thread. Shading runs in linear light and is
-/// encoded to sRGB on write. Over `.transparent` every frame clears to
-/// (0, 0, 0, 0) and stores premultiplied colour, and the layer is not
-/// opaque, so the host's own background shows through and the ground shadow
-/// blends over it. Over `.opaque` the layer is opaque.
+/// The stage never sets a property of the `CAMetalLayer`, on any thread.
+/// Setting a layer property off the main thread opens an implicit Core
+/// Animation transaction on that thread; when the thread's run loop
+/// commits it, Core Animation lays out and displays the window's layers
+/// there, and a view's `draw(_:)` runs off the main thread. So the app sets
+/// the layer's properties on the main thread, and the stage only takes
+/// drawables and presents them, on the render thread:
+///
+/// - Before the first `render`, and again whenever `render` throws
+///   `StageError.layerSettings`, the app reads `layerSettings()` and
+///   applies it to the layer on the main thread
+///   (`StageLayerSettings.apply(to:)`): the stage's device, pixel format
+///   `bgra8Unorm_srgb`, opacity, `framebufferOnly`, three drawables, no
+///   drawable timeout and a nil colour space.
+/// - On each layout the app sets the layer's `drawableSize` (its bounds
+///   times the scale) and `contentsScale` on the main thread, and calls
+///   `resize` with the same size and scale, from any thread, for the
+///   camera, anchors and taps. Each frame is drawn at its drawable's own
+///   size, so a resize on its way never draws at a mismatched size.
+///
+/// Until the app has set them, `render` throws `surfaceLost` (the layer
+/// gives no drawable without a device and a drawable size) or
+/// `layerSettings`. Shading runs in linear light and is encoded to sRGB on
+/// write. Over `.transparent` every frame clears to (0, 0, 0, 0) and stores
+/// premultiplied colour, and the layer is not opaque, so the host's own
+/// background shows through and the ground shadow blends over it. Over
+/// `.opaque` the layer is opaque.
 ///
 /// ## Pause
 ///
@@ -110,7 +131,8 @@ public final class Stage: @unchecked Sendable {
 
     #if canImport(QuartzCore)
     /// Makes a stage drawing on `metalLayer`, which the stage retains until
-    /// it ends and configures itself (see The layer). `widthPx` and
+    /// it ends and never sets a property of: the app sets them on the main
+    /// thread from `layerSettings()` (see The layer). `widthPx` and
     /// `heightPx` are the drawable's size in device pixels (0 draws nothing
     /// until resized), and `scale` its device pixels per point. Throws
     /// `invalidArgument` for a scale that is not finite and above 0, and
@@ -331,12 +353,13 @@ public final class Stage: @unchecked Sendable {
     }
 
     /// Sets the frame's size in device pixels and the device pixels per
-    /// point. Call it whenever the host's layout changes, from any thread;
-    /// the next render call sets the layer's drawable size (or the image
-    /// size), so no frame is drawn at another size. A size of 0 draws
-    /// nothing (`StageError.notDue`) until resized. Throws
-    /// `invalidArgument`, changing nothing, for a scale that is not finite
-    /// and above 0.
+    /// point, for the camera, anchors and taps. Call it whenever the host's
+    /// layout changes, from any thread; it never waits. A layer's stage sets
+    /// nothing on the layer: the app sets its `drawableSize` to the same
+    /// size itself, on the main thread (see The layer). An offscreen stage
+    /// reads its next image back at this size. A size of 0 draws nothing
+    /// (`StageError.notDue`) until resized. Throws `invalidArgument`,
+    /// changing nothing, for a scale that is not finite and above 0.
     public func resize(widthPx: UInt32, heightPx: UInt32, scale: Double) throws {
         try checkStageStatus(avatar_stage_resize(handle, widthPx, heightPx, scale))
     }
@@ -458,15 +481,46 @@ public final class Stage: @unchecked Sendable {
                 peakBytes: report.cpu_worker_pixels_peak_bytes))
     }
 
+    #if canImport(QuartzCore) && canImport(Metal)
+    /// The values the app sets on this stage's `CAMetalLayer` on the main
+    /// thread (see The layer and `StageLayerSettings`): before the first
+    /// `render`, and again whenever `render` throws
+    /// `StageError.layerSettings`, as after a lost device, when the stage
+    /// draws with a new device. A read: it never waits, so the app can call
+    /// it on the main thread just before applying it. Throws `wrongTarget`
+    /// on an offscreen stage.
+    public func layerSettings() throws -> StageLayerSettings {
+        var settings = AvatarLayerSettings()
+        try checkStageStatus(avatar_stage_layer_settings(handle, &settings))
+        // The device and the colour space are objects the stage holds, so
+        // they are taken without a retain of their own to balance.
+        guard let devicePointer = settings.device,
+            let device = Unmanaged<AnyObject>.fromOpaque(devicePointer)
+                .takeUnretainedValue() as? any MTLDevice,
+            let pixelFormat = MTLPixelFormat(rawValue: UInt(settings.pixel_format)),
+            let maximumDrawableCount = Int(exactly: settings.maximum_drawable_count)
+        else { throw StageError.invalidResponse }
+        let colorspace = settings.colorspace.map {
+            Unmanaged<CGColorSpace>.fromOpaque($0).takeUnretainedValue()
+        }
+        return StageLayerSettings(
+            device: device, pixelFormat: pixelFormat, isOpaque: settings.opaque != 0,
+            framebufferOnly: settings.framebuffer_only != 0,
+            maximumDrawableCount: maximumDrawableCount,
+            allowsNextDrawableTimeout: settings.allows_next_drawable_timeout != 0,
+            colorspace: colorspace)
+    }
+    #endif
+
     /// Draws a frame at `targetTime` and presents it on the layer. Throws
-    /// `paused`, `notDue`, `surfaceLost`, `deviceLost` or `renderFailed` as
-    /// `StageError` describes them; `busy` when another render call runs;
-    /// `wrongTarget` on an offscreen stage; `invalidArgument` for a target
-    /// time that is not finite. `busy`, `wrongTarget` and `invalidArgument`
-    /// change nothing and take no command. Once a frame has started, its
-    /// commands and time stand even if presenting it fails, so a retry at
-    /// the same target time advances nothing. One render thread, not the
-    /// main thread (see Threads).
+    /// `paused`, `notDue`, `surfaceLost`, `layerSettings`, `deviceLost` or
+    /// `renderFailed` as `StageError` describes them; `busy` when another
+    /// render call runs; `wrongTarget` on an offscreen stage;
+    /// `invalidArgument` for a target time that is not finite. `busy`,
+    /// `wrongTarget` and `invalidArgument` change nothing and take no
+    /// command. Once a frame has started, its commands and time stand even
+    /// if presenting it fails, so a retry at the same target time advances
+    /// nothing. One render thread, not the main thread (see Threads).
     public func render(targetTime: Double) throws {
         try checkStageStatus(avatar_stage_render(handle, targetTime))
     }
@@ -568,6 +622,7 @@ private func checkStageStatus(_ status: Int32) throws {
     case Int32(AVATAR_STAGE_STATUS_BUSY): throw StageError.busy
     case Int32(AVATAR_STAGE_STATUS_DEVICE_LOST): throw StageError.deviceLost
     case Int32(AVATAR_STAGE_STATUS_WRONG_TARGET): throw StageError.wrongTarget
+    case Int32(AVATAR_STAGE_STATUS_LAYER_SETTINGS): throw StageError.layerSettings
     default: throw StageError.unknownStatus(status)
     }
 }

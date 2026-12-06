@@ -249,6 +249,100 @@ mod metal {
         unsafe { send(receiver, sel_registerName(selector.as_ptr())) }
     }
 
+    /// A `CGSize`, as `setDrawableSize:` takes it.
+    #[repr(C)]
+    struct CGSize {
+        width: f64,
+        height: f64,
+    }
+
+    /// Sets `layer` up from `stage`'s layer settings, as a host does on its
+    /// main thread, with a drawable of 64 x 64 pixels; returns the settings.
+    unsafe fn apply_layer_settings(
+        layer: *mut c_void,
+        stage: *mut AvatarStageHandle,
+    ) -> AvatarLayerSettings {
+        let mut s = AvatarLayerSettings::default();
+        assert_eq!(unsafe { avatar_stage_layer_settings(stage, &mut s) }, OK);
+        type SetPointer = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
+        type SetInteger = unsafe extern "C" fn(*mut c_void, *mut c_void, usize);
+        type SetFlag = unsafe extern "C" fn(*mut c_void, *mut c_void, bool);
+        type SetSize = unsafe extern "C" fn(*mut c_void, *mut c_void, CGSize);
+        let send = objc_msgSend as unsafe extern "C" fn();
+        // SAFETY: each setter is sent with the argument type it takes.
+        unsafe {
+            let set_pointer: SetPointer = std::mem::transmute(send);
+            let set_integer: SetInteger = std::mem::transmute(send);
+            let set_flag: SetFlag = std::mem::transmute(send);
+            let set_size: SetSize = std::mem::transmute(send);
+            let sel = |name: &std::ffi::CStr| sel_registerName(name.as_ptr());
+            set_pointer(layer, sel(c"setDevice:"), s.device);
+            set_integer(layer, sel(c"setPixelFormat:"), s.pixel_format as usize);
+            set_flag(layer, sel(c"setOpaque:"), s.opaque != 0);
+            set_flag(layer, sel(c"setFramebufferOnly:"), s.framebuffer_only != 0);
+            set_integer(
+                layer,
+                sel(c"setMaximumDrawableCount:"),
+                s.maximum_drawable_count as usize,
+            );
+            set_flag(
+                layer,
+                sel(c"setAllowsNextDrawableTimeout:"),
+                s.allows_next_drawable_timeout != 0,
+            );
+            set_pointer(layer, sel(c"setColorspace:"), s.colorspace);
+            set_size(
+                layer,
+                sel(c"setDrawableSize:"),
+                CGSize {
+                    width: 64.0,
+                    height: 64.0,
+                },
+            );
+        }
+        s
+    }
+
+    /// A layer stage reports the settings its host sets on the layer:
+    /// its own device, `MTLPixelFormatBGRA8Unorm_sRGB`, opaque only over an
+    /// opaque background, framebuffer-only, three drawables, no drawable
+    /// timeout and a nil colour space.
+    #[test]
+    #[ignore = "needs a GPU adapter"]
+    fn a_metal_stage_reports_its_layer_settings() {
+        for (background, opaque) in [(BACKGROUND_TRANSPARENT, 0), (BACKGROUND_OPAQUE, 1)] {
+            unsafe {
+                let class = objc_getClass(c"CAMetalLayer".as_ptr());
+                let layer = send(class, c"new") as *mut c_void;
+                let (status, stage) = create_metal(layer, background);
+                if status == RENDER_ERROR {
+                    println!("skipped: no GPU device can draw on the layer here");
+                    send(layer, c"release");
+                    return;
+                }
+                assert_eq!(status, OK);
+                // Nothing is set on the layer by the stage.
+                assert_eq!(send(layer, c"device"), 0, "the layer has no device yet");
+                let settings = apply_layer_settings(layer, stage);
+                assert!(!settings.device.is_null());
+                assert_eq!(
+                    (
+                        settings.pixel_format,
+                        settings.opaque,
+                        settings.framebuffer_only,
+                        settings.maximum_drawable_count,
+                        settings.allows_next_drawable_timeout,
+                        settings.colorspace,
+                    ),
+                    (81, opaque, 1, 3, 0, ptr::null_mut())
+                );
+                assert_eq!(send(layer, c"device"), settings.device as usize);
+                avatar_stage_destroy(stage);
+                send(layer, c"release");
+            }
+        }
+    }
+
     #[test]
     #[ignore = "needs a GPU adapter"]
     fn a_metal_stage_retains_its_layer_until_destroy() {
@@ -309,6 +403,8 @@ mod metal {
             let row = Row::robot("a", 1);
             let spec = row.spec();
             assert_eq!(avatar_stage_set_creatures(stage, &spec, 1), OK);
+            // As the host sets the layer up on its main thread.
+            apply_layer_settings(layer, stage);
             // A layer outside a window may give no drawable at times; frames
             // go on until 60 are presented, a few milliseconds apart.
             let mut presented = 0;

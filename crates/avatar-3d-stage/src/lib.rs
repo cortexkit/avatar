@@ -120,8 +120,8 @@
 //!   when the stage was made. [`Stage::frame_stats`] times the read-back
 //!   apart from the drawing, and on a surface the wait for a drawable, so
 //!   its CPU time counts the frame's work and not its waiting.
-//! - **Devices.** `Stage::offscreen` and the surface constructors make a
-//!   device of their own; `Stage::offscreen_with_device` and
+//! - **Devices.** `Stage::offscreen`, the surface constructors and
+//!   `Stage::with_layer` make a device of their own; `Stage::offscreen_with_device` and
 //!   `WgpuRenderer::texture_with_device` draw with the
 //!   host's `wgpu::Device` and `wgpu::Queue` and leave that device's
 //!   callbacks to the host. Every constructor returns

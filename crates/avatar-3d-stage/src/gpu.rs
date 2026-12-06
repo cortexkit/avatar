@@ -9,7 +9,7 @@
 //! frame is drawn offscreen, then copied onto the surface or the host's
 //! texture, or converted to the image's alpha and read back. On Apple
 //! platforms a frame can also go onto a `CAMetalLayer` that the host
-//! configures, with no wgpu surface ([`layer`]).
+//! configures, with no wgpu surface (the `layer` module).
 
 #[cfg(target_vendor = "apple")]
 mod layer;
