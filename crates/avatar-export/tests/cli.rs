@@ -493,7 +493,7 @@ fn new_types_export_stored_genomes_at_version_1() {
 }
 
 #[test]
-fn new_types_mint_genomes_at_version_1() {
+fn new_types_mint_genomes_at_version_2() {
     let dir = ExportDir::new();
     let wild = dir.run(&["--mint-genomes", "agent_x", "--type", "creature.wild"]);
     assert!(wild.status.success(), "{wild:?}");
@@ -505,7 +505,7 @@ fn new_types_mint_genomes_at_version_1() {
         assert_eq!(records.len(), 1, "{type_name}");
         assert_eq!(records[0]["agent_id"], "agent_x");
         assert_eq!(records[0]["avatar_type"], type_name);
-        assert_eq!(records[0]["avatar_version"], 1, "{type_name}");
+        assert_eq!(records[0]["avatar_version"], 2, "{type_name}");
         // The same agent id mints the same 16,384 bytes under each type as
         // under wild.
         assert_eq!(

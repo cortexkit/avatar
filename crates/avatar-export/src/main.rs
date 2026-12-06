@@ -754,11 +754,12 @@ mod tests {
             }
             let png = export_from_hex(WILD_HEX, type_name, 1, Mood::Happy, 64, rasterize).unwrap();
             assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "{type_name}");
-            // A stored-genome export without --version draws version 1.
+            // A stored-genome export without --version draws version 2, the
+            // version new avatars of these types are written at.
             let info = mintable(type_name).expect("the type is mintable");
             assert_eq!(
                 (info.genome_len, info.current_version),
-                (16_384, 1),
+                (16_384, 2),
                 "{type_name}"
             );
         }
@@ -787,7 +788,7 @@ mod tests {
     }
 
     #[test]
-    fn new_types_mint_the_wild_genome_at_version_1() {
+    fn new_types_mint_the_wild_genome_at_version_2() {
         let ids: Vec<String> = ["agent_aaa", "agent_bbb"]
             .iter()
             .map(|s| (*s).to_owned())
@@ -801,9 +802,9 @@ mod tests {
                     "\"avatar_type\":\"creature.wild\"",
                     &format!("\"avatar_type\":\"{type_name}\""),
                 )
-                .replace("\"avatar_version\":3", "\"avatar_version\":1");
+                .replace("\"avatar_version\":4", "\"avatar_version\":2");
             // Both replacements must have matched every record.
-            assert_eq!(expected.matches("\"avatar_version\":1").count(), ids.len());
+            assert_eq!(expected.matches("\"avatar_version\":2").count(), ids.len());
             assert_eq!(
                 expected
                     .matches(&format!("\"avatar_type\":\"{type_name}\""))
@@ -840,7 +841,7 @@ mod tests {
         let wild = mint_manifest(&ids, "creature.wild");
         assert!(wild.contains("\"avatar_type\":\"creature.wild\""));
         // New rows carry the current wild generation, not the first one.
-        assert!(wild.contains("\"avatar_version\":3"));
+        assert!(wild.contains("\"avatar_version\":4"));
         let classic_hex = first
             .split("\"avatar_genome\":\"")
             .nth(1)

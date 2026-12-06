@@ -1,6 +1,6 @@
 [package]
 name = "cortexkit-avatar"
-version = "0.3.1"
+version = "0.3.2"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -21,5 +21,5 @@ avatar-pixel-critters = { version = "0.3.0", path = "../avatar-pixel-critters", 
 avatar-raster = { version = "0.3.0", path = "../avatar-raster", package = "cortexkit-avatar-raster" }
 avatar-small-robots = { version = "0.3.1", path = "../avatar-small-robots", package = "cortexkit-avatar-small-robots" }
 avatar-sprouts = { version = "0.3.1", path = "../avatar-sprouts", package = "cortexkit-avatar-sprouts" }
-avatar-svg = { version = "0.3.1", path = "../avatar-svg", package = "cortexkit-avatar-svg" }
+avatar-svg = { version = "0.3.2", path = "../avatar-svg", package = "cortexkit-avatar-svg" }
 avatar-wild-plus = { version = "0.3.1", path = "../avatar-wild-plus", package = "cortexkit-avatar-wild-plus" }
