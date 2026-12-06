@@ -274,7 +274,9 @@ impl std::error::Error for StageError {}
 /// picture ([`crate::picture_view`]), with a lens shift placing the square,
 /// and the orbit and zoom wait until the square is cleared.
 /// [`Stage::picture_margins`] tells the host how large to make the view
-/// round the square.
+/// round the square; in a smaller view a creature is drawn a little
+/// smaller than its picture rather than leaving the view
+/// ([`Stage::set_picture`]).
 ///
 /// The box and camera take tens of milliseconds to work out, which only a
 /// creature shown alone needs, so a creature is built with them, and with
@@ -697,9 +699,25 @@ impl<R: Renderer> Stage<R> {
     /// the camera looks from the side and above. While the square is set,
     /// [`Stage::orbit`] and [`Stage::zoom`] do not move the camera; they
     /// are kept for when it is cleared. Anchors and taps follow the fitted
-    /// camera, its shift included; the plaza is unaffected. A creature that
-    /// cannot be fitted in the view, such as in a view much shorter than
-    /// the square, is framed as without a square.
+    /// camera, its shift included; the plaza is unaffected.
+    ///
+    /// A host may size its view smaller than some creature's margins
+    /// ([`Stage::picture_margins`]), such as to fixed margins chosen before
+    /// the first frame. That creature then draws a little smaller than its
+    /// picture rather than leaving the view: when its margins need more
+    /// room on some side than the view leaves round the square, the camera
+    /// backs off along the same ray, at the same yaw and pitch and placed by
+    /// the same lens shift, by the least that keeps its whole reach (every
+    /// pose its reach box samples and its ground shadow) inside the view,
+    /// and its rest pose still stands on the picture's ground line, centred
+    /// on the ink box ([`avatar_3d::model::fit::PictureFit::fit_within`]).
+    /// This holds while the picture's feet point, the ink box's bottom at
+    /// its horizontal centre, lies inside the view; with that point on or
+    /// outside the view's edge, as with the square partly outside the view,
+    /// no shrink helps and the creature keeps its unshrunk fit. A creature
+    /// whose margins fit the view keeps its fit exactly. Only in a view
+    /// shorter than the square can a creature fail to fit at all; it is
+    /// then framed as without a square.
     ///
     /// The square holds for every creature shown alone from the next drawn
     /// frame on, until it is changed or cleared. A square with a value

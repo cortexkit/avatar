@@ -376,12 +376,28 @@ public final class Stage: @unchecked Sendable {
     /// follows the 3D view, a few percent off the drawing's. While the
     /// square is set, `orbit(yawDeg:pitchDeg:)` and `zoom(_:)` do not move
     /// the camera; they are kept for when it is cleared. Anchors and taps
-    /// follow the fitted camera; the plaza is unaffected. A creature that
-    /// cannot be fitted in the view, such as in a view much shorter than
-    /// the square, is framed as without a square. The square holds for
-    /// every creature shown alone from the next drawn frame on. Throws
-    /// `invalidArgument`, changing nothing, for a square with a value that
-    /// is not finite or an edge of 0 or less.
+    /// follow the fitted camera; the plaza is unaffected.
+    ///
+    /// A host may size its view smaller than some creature's margins
+    /// (`pictureMargins(key:)`), such as to fixed margins chosen before the
+    /// first frame. That creature then draws a little smaller than its
+    /// picture rather than leaving the view: when its margins need more
+    /// room on some side than the view leaves round the square, the camera
+    /// backs off along the same ray, at the same yaw and pitch and placed
+    /// by the same lens shift, by the least that keeps its whole reach
+    /// (every pose its reach box samples and its ground shadow) inside the
+    /// view, and its rest pose still stands on the picture's ground line,
+    /// centred on the ink box. This holds while the picture's feet point,
+    /// the ink box's bottom at its horizontal centre, lies inside the view;
+    /// with that point on or outside the view's edge, as with the square
+    /// partly outside the view, the creature keeps its unshrunk fit. A
+    /// creature whose margins fit the view keeps its fit exactly. Only in a
+    /// view shorter than the square can a creature fail to fit at all; it
+    /// is then framed as without a square.
+    ///
+    /// The square holds for every creature shown alone from the next drawn
+    /// frame on. Throws `invalidArgument`, changing nothing, for a square
+    /// with a value that is not finite or an edge of 0 or less.
     public func setPicture(_ square: StagePictureSquare?) throws {
         guard let square = square else {
             try checkStageStatus(avatar_stage_set_picture(handle, nil))

@@ -1,14 +1,20 @@
 //! The stage camera fitted to a creature's 2D picture through the stage:
 //! a square set on the stage view fits the creature shown alone, orbit and
 //! zoom wait while it is set, clearing it restores the framing exactly, the
-//! plaza ignores it, and a creature's picture margins arrive once a worker
-//! has fitted it.
+//! plaza ignores it, a creature's picture margins arrive once a worker
+//! has fitted it, and a view that leaves less room round the square than
+//! a creature's margins need shrinks the creature into it.
 
 use avatar_3d::model::camera::frame_box;
+use avatar_3d::model::fit::{rest_points, PictureFit, Square};
+use avatar_3d::model::Model;
+use avatar_3d::motion::Actor;
 use avatar_3d_stage::{
     picture_fit, picture_view, BuildMode, InvalidArgument, PictureSquare, StageView, Target, View,
     SMALL_ROBOTS, SMALL_ROBOTS_VERSION, WILD,
 };
+use avatar_3d_wgpu::frame::{rest_bounds, shadow};
+use avatar_small_robots::Mood;
 use avatar_svg::wild::probe_genome;
 
 use crate::support::{genome, harness, model, spec, Harness};
@@ -93,12 +99,27 @@ fn a_square_fits_the_creature_shown_alone_and_orbit_and_zoom_wait_until_it_is_cl
     h.frame().unwrap();
     assert_eq!(h.last().unwrap().view.unwrap(), view);
 
-    // A square moved moves the creature with it, seen the same.
+    // A square moved, still leaving the room the robot's margins need,
+    // moves the creature with it, seen the same.
     let moved = PictureSquare {
         x: 10.0,
-        y: 20.0,
+        y: 100.0,
         ..SQUARE
     };
+    let m = picture_fit(&model(SMALL_ROBOTS, SMALL_ROBOTS_VERSION, &genome(5)))
+        .unwrap()
+        .margins
+        .unwrap();
+    for square in [SQUARE, moved] {
+        let (width, height) = (f64::from(FRAME.0) / FRAME.2, f64::from(FRAME.1) / FRAME.2);
+        assert!(
+            m.top * square.edge <= square.y
+                && m.left * square.edge <= square.x
+                && (1.0 + m.right) * square.edge <= width - square.x
+                && (1.0 + m.bottom) * square.edge <= height - square.y,
+            "{m:?} round {square:?}"
+        );
+    }
     h.stage.set_picture(Some(moved)).unwrap();
     h.frame().unwrap();
     let there = h.last().unwrap().view.unwrap();
@@ -188,4 +209,343 @@ fn margins_arrive_once_a_worker_has_fitted_the_creature() {
     h.frame().unwrap();
     assert_eq!(h.stage.picture_margins("w"), None);
     assert_eq!(h.stage.picture_margins("r"), Some(want));
+}
+
+/// The corpus genomes of `vectors/wild/` the shrink is checked on, built as
+/// small robots.
+const CORPUS: [&str; 3] = ["wild-port-0000", "wild-port-0005", "wild-port-0021"];
+
+/// The seeds ([`genome`]) whose small robots, over seeds 0 to 1,999, reach
+/// furthest above, left of, right of and below their picture's square.
+const WORST: [u32; 4] = [1001, 1546, 1356, 655];
+
+/// Fixed margins a host may size its view by before the first frame, top,
+/// left, right and bottom, as shares of the square's edge.
+const PHONE: [f64; 4] = [0.40, 0.31, 0.31, 0.20];
+
+/// The square's edge the shrink is checked at, in pixels at a scale of 1.
+const EDGE: f64 = 288.0;
+
+/// A small robot the shrink is checked on, with what the checks project.
+struct Case {
+    name: String,
+    fit: PictureFit,
+    /// Every vertex of its neutral rest pose.
+    rest: Vec<[f64; 3]>,
+    /// The corners of its reach box and of the box its ground shadow may
+    /// cover.
+    reach: Vec<[f64; 3]>,
+}
+
+/// The robots of [`CORPUS`] and [`WORST`], fitted once for every test.
+fn cases() -> &'static [Case] {
+    static CASES: std::sync::OnceLock<Vec<Case>> = std::sync::OnceLock::new();
+    CASES.get_or_init(|| {
+        let corpus = CORPUS.map(|name| (name.to_owned(), corpus_genome(name)));
+        let worst = WORST.map(|seed| (format!("seed {seed}"), genome(seed)));
+        let named: Vec<(String, Vec<u8>)> = corpus.into_iter().chain(worst).collect();
+        std::thread::scope(|scope| {
+            let jobs: Vec<_> = named
+                .iter()
+                .map(|(name, genome)| {
+                    scope.spawn(move || {
+                        let robot = model(SMALL_ROBOTS, SMALL_ROBOTS_VERSION, genome);
+                        Case {
+                            name: name.clone(),
+                            fit: picture_fit(&robot).expect("a robot has a picture"),
+                            rest: rest_points(&robot),
+                            reach: reach_corners(&robot),
+                        }
+                    })
+                })
+                .collect();
+            jobs.into_iter()
+                .map(|job| job.join().expect("the robot is fitted"))
+                .collect()
+        })
+    })
+}
+
+/// The corpus genome of `vectors/wild/` named `name`.
+fn corpus_genome(name: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../vectors/wild")
+        .join(format!("{name}.hex"));
+    let text = std::fs::read_to_string(path).expect("the corpus genome reads");
+    let text = text.trim();
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).expect("hex"))
+        .collect()
+}
+
+/// The corners of `robot`'s reach box and of the box the stage holds its
+/// ground shadow in when it fits it to its picture (`picture_fit`): the
+/// shadow's rest disc grown across and in depth by as much as the reach
+/// box reaches past the rest vertices' box on that side.
+fn reach_corners(robot: &Model) -> Vec<[f64; 3]> {
+    let reach = robot.reach();
+    let mut corners: Vec<[f64; 3]> = (0..8)
+        .map(|i| {
+            [0, 1, 2].map(|k| {
+                if i >> k & 1 == 0 {
+                    reach.lo[k]
+                } else {
+                    reach.hi[k]
+                }
+            })
+        })
+        .collect();
+    let pose = Actor::new(robot, Mood::Neutral)
+        .without_idle()
+        .evaluate(0.0);
+    let disc = shadow(robot, &pose);
+    let [lo, hi] = rest_bounds(robot);
+    let span = |k: usize, radius: f64| {
+        [
+            disc.centre[k] - radius + (reach.lo[k] - lo[k]).min(0.0),
+            disc.centre[k] + radius + (reach.hi[k] - hi[k]).max(0.0),
+        ]
+    };
+    let (x, z) = (span(0, disc.radii[0]), span(2, disc.radii[1]));
+    corners.extend([
+        [x[0], 0.0, z[0]],
+        [x[1], 0.0, z[0]],
+        [x[0], 0.0, z[1]],
+        [x[1], 0.0, z[1]],
+    ]);
+    corners
+}
+
+/// The box round `points` projected through `view` into a frame `width` by
+/// `height` pixels, from its top-left corner: left, top, right, bottom.
+fn projected(view: &View, points: &[[f64; 3]], width: u32, height: u32) -> [f64; 4] {
+    let projector = view.projector();
+    let (w, h) = (f64::from(width), f64::from(height));
+    points.iter().fold(
+        [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ],
+        |b, p| {
+            let [x, y, _] = projector.project(*p).expect("in front of the camera");
+            let (x, y) = ((x + 1.0) * 0.5 * w, (1.0 - y) * 0.5 * h);
+            [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]
+        },
+    )
+}
+
+/// The square `picture_view` fits to, in pixels, for `square` in points at
+/// `scale` pixels a point, and the picture's size in pixels.
+fn in_pixels(square: PictureSquare, scale: f64) -> (Square, Option<u32>) {
+    let edge = square.edge * scale;
+    let square = Square {
+        x: square.x * scale,
+        y: square.y * scale,
+        edge,
+    };
+    (square, Some(edge.round() as u32))
+}
+
+#[test]
+fn a_view_that_holds_the_margins_keeps_the_fit_bit_for_bit() {
+    for case in cases() {
+        let fit = &case.fit;
+        let m = fit.margins.expect("the robot's margins are worked out");
+        // Exactly the square grown by the margins, in unrounded frame
+        // units, the square at its own place in it.
+        let (width, height) = (
+            (1.0 + m.left + m.right) * EDGE,
+            (1.0 + m.top + m.bottom) * EDGE,
+        );
+        let square = Square {
+            x: m.left * EDGE,
+            y: m.top * EDGE,
+            edge: EDGE,
+        };
+        let unshrunk = fit.fit(width, height, square, Some(288)).unwrap();
+        let within = fit.fit_within(width, height, square, Some(288)).unwrap();
+        assert_eq!(within, unshrunk, "{}", case.name);
+        assert_eq!(within.scale(), 1.0, "{}", case.name);
+
+        // The same in whole device pixels at three scales, and in a view
+        // half as large again, the square with the margins' room round it.
+        for (scale, edge) in [(1.0, 288.0), (2.0, 120.0), (3.0, 97.0)] {
+            for k in [1.0, 1.5] {
+                let px = edge * scale;
+                let grown = [(1.0 + m.left + m.right) * px, (1.0 + m.top + m.bottom) * px];
+                let (width, height) = ((k * grown[0]).ceil(), (k * grown[1]).ceil());
+                let square = PictureSquare {
+                    x: (m.left * px + 0.5 * (width - grown[0])) / scale,
+                    y: (m.top * px + 0.5 * (height - grown[1])) / scale,
+                    edge,
+                };
+                let (in_px, picture_px) = in_pixels(square, scale);
+                let unshrunk = fit.fit(width, height, in_px, picture_px).unwrap();
+                assert_eq!(
+                    picture_view(fit, width as u32, height as u32, scale, square),
+                    Some(View::from(&unshrunk.camera())),
+                    "{} in {width}x{height} at scale {scale}",
+                    case.name
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_view_with_less_room_than_the_margins_shrinks_the_creature_into_it() {
+    const SIDES: [&str; 4] = ["top", "left", "right", "bottom"];
+    let mut shrinks = Vec::new();
+    for case in cases() {
+        let fit = &case.fit;
+        let m = fit.margins.expect("the robot's margins are worked out");
+        let needed = [m.top, m.left, m.right, m.bottom];
+        // The room the view leaves on each side, top, left, right and
+        // bottom, as shares of the edge: half the margin on one side and
+        // a little more than the margin on the others, half on every side,
+        // and none above or below (a view exactly as tall as the square),
+        // each short of what the robot reaches in that view; then the fixed
+        // margins, which may hold it as fitted.
+        let mut rooms: Vec<(String, [f64; 4], bool)> = (0..4)
+            .filter(|side| needed[*side] > 0.02)
+            .map(|side| {
+                let room = std::array::from_fn(|k| {
+                    if k == side {
+                        0.5 * needed[k]
+                    } else {
+                        needed[k] + 0.05
+                    }
+                });
+                (format!("half the {} margin", SIDES[side]), room, true)
+            })
+            .collect();
+        rooms.push(("half every margin".into(), needed.map(|v| 0.5 * v), true));
+        rooms.push((
+            "a view as tall as the square".into(),
+            [0.0, needed[1] + 0.05, needed[2] + 0.05, 0.0],
+            true,
+        ));
+        rooms.push(("the fixed margins".into(), PHONE, false));
+        for (what, room, short) in rooms {
+            let width = ((1.0 + room[1] + room[2]) * EDGE).ceil();
+            let height = ((1.0 + room[0] + room[3]) * EDGE).ceil();
+            let (w, h) = (width as u32, height as u32);
+            let square = PictureSquare {
+                x: room[1] * EDGE,
+                y: room[0] * EDGE,
+                edge: EDGE,
+            };
+            let (in_px, picture_px) = in_pixels(square, 1.0);
+            let fitted = fit.fit_within(width, height, in_px, picture_px).unwrap();
+            let view = picture_view(fit, w, h, 1.0, square).expect("the robot fits");
+            assert_eq!(view, View::from(&fitted.camera()));
+            let scale = fitted.scale();
+            let at = format!("{} in {w}x{h} with {what}", case.name);
+            let unshrunk = View::from(&fit.fit(width, height, in_px, picture_px).unwrap().camera());
+            if short {
+                assert!(scale < 1.0, "{at}: scale {scale}");
+            } else if needed.iter().zip(&room).all(|(need, room)| need <= room) {
+                assert_eq!(view, unshrunk, "{at}");
+            }
+            assert_eq!(scale == 1.0, view == unshrunk, "{at}: scale {scale}");
+
+            // Every corner of the reach box and of the shadow's box lies in
+            // the view, and when shrunk, one reaches its edge: the least
+            // shrink that holds them.
+            let slack = 1e-6 * EDGE;
+            let [l, t, r, b] = projected(&view, &case.reach, w, h);
+            assert!(
+                l >= -slack && t >= -slack && r <= width + slack && b <= height + slack,
+                "{at}: the reach spans {:?}",
+                [l, t, r, b]
+            );
+            if scale < 1.0 {
+                let gap = l.min(t).min(width - r).min(height - b);
+                assert!(gap < slack, "{at}: the reach stops {gap} px short");
+            }
+
+            // The rest pose stands on the picture's ground line, centred on
+            // its ink box, `scale` of the ink box's height.
+            let ink = fit.picture.ink_in_square(picture_px);
+            let [l, t, r, b] = projected(&view, &case.rest, w, h);
+            let want_bottom = square.y + ink[3] * EDGE;
+            let want_centre = square.x + 0.5 * (ink[0] + ink[2]) * EDGE;
+            let want_height = scale * (ink[3] - ink[1]) * EDGE;
+            assert!((b - want_bottom).abs() < slack, "{at}: bottom {b}");
+            assert!(
+                (0.5 * (l + r) - want_centre).abs() < slack,
+                "{at}: centre {}",
+                0.5 * (l + r)
+            );
+            assert!(
+                ((b - t) - want_height).abs() < slack,
+                "{at}: height {} for {want_height}",
+                b - t
+            );
+            shrinks.push((scale, at));
+        }
+    }
+    shrinks.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (scale, at) in &shrinks {
+        eprintln!("{at}: scale {scale:.4}");
+    }
+}
+
+#[test]
+fn a_square_at_the_views_edge_shrinks_the_creature_and_its_anchors_and_taps_follow() {
+    let mut h = staged_harness();
+    h.stage.set_view(StageView::Stage { key: "r".into() });
+    h.until("r alone", |h| {
+        h.last()
+            .is_some_and(|f| f.items.len() == 1 && f.items[0].key == "r")
+    });
+    // Against the view's top edge, the square leaves no room for what the
+    // robot reaches above it.
+    let square = PictureSquare { y: 0.0, ..SQUARE };
+    let robot = model(SMALL_ROBOTS, SMALL_ROBOTS_VERSION, &genome(5));
+    let fit = picture_fit(&robot).unwrap();
+    assert!(fit.margins.unwrap().top > 0.0);
+    h.stage.set_picture(Some(square)).unwrap();
+    h.frame().unwrap();
+    let frame = h.last().unwrap();
+    let view = frame.view.unwrap();
+    assert_eq!(view, fitted(square));
+    let (in_px, picture_px) = in_pixels(square, FRAME.2);
+    let (width, height) = (f64::from(FRAME.0), f64::from(FRAME.1));
+    let unshrunk = View::from(&fit.fit(width, height, in_px, picture_px).unwrap().camera());
+    let [_, t, ..] = projected(&unshrunk, &reach_corners(&robot), FRAME.0, FRAME.1);
+    assert!(t < 0.0, "unshrunk, the robot reaches out of the view");
+    let [l, t, r, b] = projected(&view, &reach_corners(&robot), FRAME.0, FRAME.1);
+    let slack = 1e-6;
+    assert!(l >= -slack && t >= -slack && r <= width + slack && b <= height + slack);
+
+    // The anchors are the frame's pose through the shrunk camera, in
+    // points, and the head's top lies lower than the unshrunk camera puts
+    // it.
+    let item = &frame.items[0];
+    let anchors = h.stage.anchors();
+    assert_eq!(anchors.len(), avatar_3d_stage::ANCHOR_NAMES.len());
+    for anchor in &anchors {
+        let p = avatar_3d_wgpu::frame::anchor(&robot, &item.pose, anchor.name).unwrap();
+        let p = [0, 1, 2].map(|k| p[k] + item.offset[k]);
+        let [x, y] = view.to_screen(p, FRAME.0, FRAME.1).unwrap();
+        assert!(
+            (anchor.x - x / FRAME.2).abs() < 1e-9 && (anchor.y - y / FRAME.2).abs() < 1e-9,
+            "{anchor:?} against {:?}",
+            [x / FRAME.2, y / FRAME.2]
+        );
+        assert!(anchor.visible, "{anchor:?}");
+        if anchor.name == "headTop" {
+            let [_, unshrunk_y] = unshrunk.to_screen(p, FRAME.0, FRAME.1).unwrap();
+            assert!(y > unshrunk_y + 1.0, "{y} against {unshrunk_y}");
+        }
+    }
+
+    // A tap at the middle of the shrunk rest pose hits the robot.
+    let [l, t, r, b] = projected(&view, &rest_points(&robot), FRAME.0, FRAME.1);
+    let middle = (0.5 * (l + r) / FRAME.2, 0.5 * (t + b) / FRAME.2);
+    assert_eq!(h.stage.hit(middle.0, middle.1).as_deref(), Some("r"));
 }

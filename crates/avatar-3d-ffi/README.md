@@ -219,7 +219,20 @@ the status.
   While a square is set, `avatar_stage_orbit` and `avatar_stage_zoom` do not
   move the camera; they are kept for when it is cleared with NULL, which
   frames the creature exactly as a stage never given a square. Anchors and
-  taps follow the fitted camera; the plaza is unaffected.
+  taps follow the fitted camera; the plaza is unaffected. A host may size
+  its view smaller than some creature's margins, such as to fixed margins
+  chosen before the first frame: that creature then draws a little smaller
+  than its picture rather than leaving the view. When its margins need
+  more room on some side than the view leaves round the square, the camera
+  backs off along the same ray, at the same yaw, pitch and lens-shift
+  placement, by the least that keeps its whole reach inside the view, and
+  its rest pose still stands on the picture's ground line, centred on the
+  ink. This holds while the picture's feet point (the ink's bottom at its
+  horizontal centre) lies inside the view; with that point on or outside
+  the view's edge the creature keeps its unshrunk fit. A creature whose
+  margins fit keeps its fit exactly, and only in a view shorter than the
+  square can a creature fail to fit at all, when it is framed as without
+  a square.
 - Events (`AvatarEvent`) are ready, skipped, command dropped, settled or
   overflow, each with the `target_time` of the frame it belongs to. A
   settled event carries its rest in `rest`, a field that sits where the

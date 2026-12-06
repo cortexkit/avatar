@@ -159,12 +159,17 @@ pub fn picture_fit(model: &Model) -> Option<PictureFit> {
 
 /// The stage camera of a creature fitted to its picture shown in `square`
 /// of a frame `width_px` by `height_px` device pixels at `scale` device
-/// pixels per point: the camera [`PictureFit::fit`] places, with the
+/// pixels per point: the camera [`PictureFit::fit_within`] places, with the
 /// picture taken as drawn at the square's edge in device pixels, rounded
 /// to the nearest whole pixel (which places a Pixel critter's cells as
-/// the rasterizer does). `None` when the creature cannot be fitted there,
-/// such as in a frame with no area or a square much larger than the
-/// frame.
+/// the rasterizer does). It is [`PictureFit::fit`]'s camera unless the
+/// frame leaves less room round the square than the creature's margins
+/// need on some side; then the creature stands smaller than its picture,
+/// on the picture's ground line and centred on its ink box, by the least
+/// shrink that keeps its whole reach in the frame, as long as that ground
+/// point lies inside the frame. `None` when the creature cannot be fitted
+/// there at all, such as in a frame with no area or a square much taller
+/// than the frame.
 pub fn picture_view(
     fit: &PictureFit,
     width_px: u32,
@@ -179,6 +184,6 @@ pub fn picture_view(
     };
     let picture_px =
         (in_px.edge.round() >= 1.0).then(|| in_px.edge.round().min(f64::from(u32::MAX)) as u32);
-    let fitted = fit.fit(f64::from(width_px), f64::from(height_px), in_px, picture_px)?;
+    let fitted = fit.fit_within(f64::from(width_px), f64::from(height_px), in_px, picture_px)?;
     Some(View::from(&fitted.camera()))
 }

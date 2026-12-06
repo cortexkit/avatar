@@ -23,6 +23,16 @@
 //! the silhouette's height, which falls as the eye backs off, found by
 //! Newton's steps kept within a bracket; the shift then comes in closed
 //! form.
+//!
+//! A frame may leave less room round the square than what the creature
+//! does reaches ([`margins`]). Such a creature is shrunk to fit
+//! ([`PictureFit::fit_within`]): the eye backs off along the same ray until
+//! everything it reaches projects inside the frame, and the lens shift
+//! keeps its rest pose's bottom and horizontal centre where the picture
+//! puts them, so it is drawn a little smaller than its picture rather than
+//! leaving the frame. The distance comes from a bisection of a fixed
+//! number of steps ([`Fitted::shrunk_within`]), each step placing the
+//! camera exactly.
 
 use std::f64::consts::PI;
 
@@ -45,6 +55,20 @@ pub const VIEW_SIZES: [f64; 7] = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0, LARGEST_VIEW];
 /// the point it looks at, a fitted point must lie: the renderer's near
 /// clip plane (`avatar_3d_wgpu::view::View::clip_range`).
 const NEAR: f64 = 1.0 / 50.0;
+
+/// How far, as a share of the square's edge, a creature's margins may
+/// exceed the room a frame leaves round the square before
+/// [`PictureFit::fit_within`] shrinks it: rounding only. A frame a whole
+/// number of pixels high and wide, grown from the square by the margins,
+/// can leave a side a rounding error short of them.
+const ROUNDING: f64 = 1e-9;
+
+/// The steps of the bisection [`Fitted::shrunk_within`] finds a shrunk
+/// camera's distance by. Each halves the range of the eye's nearness (the
+/// unshrunk distance over the distance tried) the answer lies in, so the
+/// camera found is within 2^-48 of that range's width of the nearest that
+/// holds the reach.
+pub const SHRINK_STEPS: u32 = 48;
 
 /// A square in a frame: the x and y of its top-left corner and its edge,
 /// in the frame's units, with x to the right and y down from the frame's
@@ -202,6 +226,13 @@ pub struct Fitted {
     /// The focal length in frame units: half the frame's height over the
     /// tangent of half the field of view.
     focal: f64,
+    /// Where the rest silhouette's horizontal middle and its lowest point
+    /// land in the frame, x and y in frame units, y down: the ink box's
+    /// horizontal centre and bottom mapped into the square.
+    ground: [f64; 2],
+    /// The rest silhouette's height as a share of the ink box's: 1 unless
+    /// shrunk ([`Fitted::shrunk_within`]).
+    scale: f64,
 }
 
 impl Fitted {
@@ -219,6 +250,77 @@ impl Fitted {
             height_px: self.height.round().clamp(0.0, f64::from(u32::MAX)) as u32,
             shift: self.shift,
         }
+    }
+
+    /// How tall the rest silhouette is drawn, as a share of the ink box's
+    /// height mapped into the square: 1 for the camera [`fit`] places, less
+    /// once shrunk ([`Fitted::shrunk_within`]).
+    pub fn scale(&self) -> f64 {
+        self.scale
+    }
+
+    /// This camera, or the camera that stands further back on the same ray
+    /// until every point of `reach` projects inside the frame, `rest` being
+    /// the silhouette this camera was fitted to ([`fit`]). The shrunk
+    /// camera keeps the yaw, pitch and field of view, and its lens shift is
+    /// worked out afresh, as [`fit`] works it out, so the rest silhouette
+    /// keeps the bottom and horizontal centre the fit gave it and only its
+    /// height shrinks, by [`Fitted::scale`].
+    ///
+    /// Unchanged, bit for bit, when `reach` already projects inside the
+    /// frame. Otherwise the distance comes from a bisection of
+    /// [`SHRINK_STEPS`] steps over the eye's nearness, this camera's
+    /// distance over the distance tried: from 0, the eye infinitely far,
+    /// where everything shrinks to the rest silhouette's ground point (its
+    /// bottom at its horizontal centre), to 1, this camera. Each step places
+    /// the camera exactly and checks the reach's projection against the
+    /// frame, and the bisection keeps the nearer end that holds it, so the
+    /// camera returned always holds the reach. Where how far the reach
+    /// extends past the ground point only falls as the eye backs off, as
+    /// it does unless part of the reach lies far behind the rest
+    /// silhouette, that camera is the nearest that holds the reach, the
+    /// least shrink, to within one step. Perspective makes a closed form
+    /// awkward: the lens shift follows the rest silhouette's own extremes,
+    /// so each side's limit is a root of a cubic in the distance for every
+    /// set of points that can decide it.
+    ///
+    /// Unchanged too when no distance holds the reach, which happens when
+    /// the ground point lies on or outside the frame's edge, such as with
+    /// the picture's square partly outside the frame.
+    pub fn shrunk_within(&self, rest: &Silhouette, reach: &Silhouette) -> Self {
+        let holds = |fitted: &Self| {
+            fitted.extent(reach).is_some_and(|[l, t, r, b]| {
+                l >= 0.0 && t >= 0.0 && r <= fitted.width && b <= fitted.height
+            })
+        };
+        let [x, y] = self.ground;
+        let ground_inside = x > 0.0 && x < self.width && y > 0.0 && y < self.height;
+        if holds(self) || !ground_inside || rest.is_empty() {
+            return *self;
+        }
+        let height = spread(&rest.upward, self.distance);
+        let (mut near, mut far) = (1.0, 0.0);
+        let mut best = None;
+        for _ in 0..SHRINK_STEPS {
+            let nearness = 0.5 * (near + far);
+            let distance = self.distance / nearness;
+            let mut shrunk = place(
+                rest,
+                &self.bearing,
+                distance,
+                self.ground,
+                [self.width, self.height],
+                self.focal,
+            );
+            shrunk.scale = self.scale * spread(&rest.upward, distance) / height;
+            if holds(&shrunk) {
+                far = nearness;
+                best = Some(shrunk);
+            } else {
+                near = nearness;
+            }
+        }
+        best.unwrap_or(*self)
     }
 
     /// The box round `silhouette`'s points projected into the frame: left,
@@ -284,6 +386,32 @@ pub fn fit(
     }
     let focal = 0.5 * height / tan(0.5 * FOV_Y);
     let distance = solve_distance(&rest.upward, (ink[3] - ink[1]) * square.edge / focal)?;
+    let ground = [
+        square.x + 0.5 * (ink[0] + ink[2]) * square.edge,
+        square.y + ink[3] * square.edge,
+    ];
+    Some(place(
+        rest,
+        bearing,
+        distance,
+        ground,
+        [width, height],
+        focal,
+    ))
+}
+
+/// The camera on `bearing`'s ray `distance` behind its origin, in a frame
+/// `size` (width, height) with focal length `focal` in frame units, whose
+/// lens shift puts `rest`'s horizontal middle and lowest point at
+/// `ground`, x and y in frame units, y down. Its scale is 1.
+fn place(
+    rest: &Silhouette,
+    bearing: &Bearing,
+    distance: f64,
+    ground: [f64; 2],
+    [width, height]: [f64; 2],
+    focal: f64,
+) -> Fitted {
     // Where the lowest point and the middle across land with no shift,
     // relative to the frame's centre, in frame units.
     let lowest = rest
@@ -298,20 +426,34 @@ pub fn fit(
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
             (lo.min(v), hi.max(v))
         });
-    let bottom = square.y + ink[3] * square.edge;
-    let centre = square.x + 0.5 * (ink[0] + ink[2]) * square.edge;
+    let [centre, bottom] = ground;
     let shift = [
         (centre - 0.5 * width - focal * 0.5 * (left + right)) / (0.5 * width),
         (0.5 * height - focal * lowest - bottom) / (0.5 * height),
     ];
-    Some(Fitted {
+    Fitted {
         bearing: *bearing,
         distance,
         shift,
         width,
         height,
         focal,
-    })
+        ground,
+        scale: 1.0,
+    }
+}
+
+/// How far apart the highest and the lowest of `points`' projections lie,
+/// `y / (z + distance)` for each point's (up, forward) coordinates
+/// `(y, z)`: the height of their projection over the focal length.
+fn spread(points: &[[f64; 2]], distance: f64) -> f64 {
+    let (lo, hi) = points
+        .iter()
+        .map(|&[y, z]| y / (z + distance))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+            (lo.min(v), hi.max(v))
+        });
+    hi - lo
 }
 
 /// The eye's distance `d` behind the origin at which the highest and the
@@ -559,6 +701,41 @@ impl PictureFit {
         let ink = self.picture.ink_in_square(picture_px);
         fit(&self.rest, &self.bearing, ink, width, height, square)
     }
+
+    /// The camera [`PictureFit::fit`] places, shrunk when the frame leaves
+    /// less room round the square than the creature's margins need on some
+    /// side (by more than rounding), or when the margins could not be
+    /// worked out: then it stands back until every point of the reach
+    /// projects inside the frame, the least it must, and the rest pose is
+    /// drawn smaller than its picture, on the picture's ground line and
+    /// centred on its ink box ([`Fitted::shrunk_within`]). A creature whose
+    /// margins fit the room, or whose reach the frame holds as fitted,
+    /// keeps [`PictureFit::fit`]'s camera bit for bit, and so does one
+    /// whose rest pose's bottom centre lies on or outside the frame's edge,
+    /// which no shrink brings the reach inside. `None` when
+    /// [`PictureFit::fit`] is.
+    pub fn fit_within(
+        &self,
+        width: f64,
+        height: f64,
+        square: Square,
+        picture_px: Option<u32>,
+    ) -> Option<Fitted> {
+        let fitted = self.fit(width, height, square, picture_px)?;
+        let edge = square.edge;
+        // The room the frame leaves on each side of the square, as a share
+        // of its edge, with the rounding allowed.
+        let room = Margins {
+            top: square.y / edge + ROUNDING,
+            left: square.x / edge + ROUNDING,
+            right: (width - square.x) / edge - 1.0 + ROUNDING,
+            bottom: (height - square.y) / edge - 1.0 + ROUNDING,
+        };
+        Some(match self.margins {
+            Some(margins) if margins.within(&room) => fitted,
+            _ => fitted.shrunk_within(&self.rest, &self.reach),
+        })
+    }
 }
 
 /// The corners of the convex hull of `points`, by Andrew's monotone
@@ -782,5 +959,106 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A reach box wider, taller, deeper and lower than [`block`]'s rest
+    /// pose, as a creature's reach is round its rest pose.
+    fn reach_box() -> Vec<[f64; 3]> {
+        (0..8)
+            .map(|i| {
+                [
+                    if i & 1 == 0 { -2.6 } else { 2.4 },
+                    if i & 2 == 0 { -0.6 } else { 3.6 },
+                    if i & 4 == 0 { -0.9 } else { 1.2 },
+                ]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_fit_whose_reach_leaves_the_frame_shrinks_on_its_ground_point_until_the_reach_fits() {
+        let points = block();
+        let bearing = Bearing::new(11.0, 12.0, [0.0, 1.5, 0.0]);
+        let rest = Silhouette::new(&bearing, points.clone());
+        let reach_points = reach_box();
+        let reach = Silhouette::new(&bearing, reach_points.clone());
+        let ink = [0.25, 0.1, 0.75, 0.9];
+        let m = margins(&rest, &reach, &bearing, ink).unwrap();
+        let needed = [m.top, m.left, m.right, m.bottom];
+        assert!(needed.iter().all(|v| *v > 0.05), "{m:?}");
+        let edge = 288.0;
+        // Half the margins on one side, then on all four, and the margins
+        // and a little more on the others.
+        let one = |side: usize| std::array::from_fn(|k| k == side);
+        for short in [one(0), one(1), one(2), one(3), [true; 4]] {
+            let room: [f64; 4] = std::array::from_fn(|k| {
+                if short[k] {
+                    0.5 * needed[k]
+                } else {
+                    needed[k] + 0.1
+                }
+            });
+            let square = Square {
+                x: room[1] * edge,
+                y: room[0] * edge,
+                edge,
+            };
+            let width = (1.0 + room[1] + room[2]) * edge;
+            let height = (1.0 + room[0] + room[3]) * edge;
+            let fitted = fit(&rest, &bearing, ink, width, height, square).unwrap();
+            let shrunk = fitted.shrunk_within(&rest, &reach);
+            let scale = shrunk.scale();
+            assert!(scale > 0.5 && scale < 1.0, "{short:?}: scale {scale}");
+
+            let camera = shrunk.camera();
+            let [l, t, r, b] = projected(&camera, &reach_points, width, height);
+            let slack = 1e-9 * edge;
+            assert!(
+                l >= -slack && t >= -slack && r <= width + slack && b <= height + slack,
+                "{short:?}: the reach spans {:?} in {width} by {height}",
+                [l, t, r, b]
+            );
+            // The least shrink: the reach reaches the frame's edge.
+            let gap = l.min(t).min(width - r).min(height - b);
+            assert!(gap < 1e-6 * edge, "{short:?}: the reach stops {gap} short");
+
+            // The rest pose keeps the ink box's bottom and centre and is
+            // `scale` of its height.
+            let [l, t, r, b] = projected(&camera, &points, width, height);
+            let want_bottom = square.y + ink[3] * edge;
+            let want_centre = square.x + 0.5 * (ink[0] + ink[2]) * edge;
+            let want_height = scale * (ink[3] - ink[1]) * edge;
+            assert!((b - want_bottom).abs() < 1e-6, "{short:?}: bottom {b}");
+            assert!(
+                (0.5 * (l + r) - want_centre).abs() < 1e-6,
+                "{short:?}: centre {}",
+                0.5 * (l + r)
+            );
+            assert!(
+                ((b - t) - want_height).abs() < 1e-6,
+                "{short:?}: height {} for {want_height}",
+                b - t
+            );
+        }
+
+        // A frame that holds the reach keeps the fit bit for bit, and so
+        // does one whose ground point lies on its bottom edge, where no
+        // shrink brings the reach inside.
+        let roomy = Square {
+            x: (m.left + 0.1) * edge,
+            y: (m.top + 0.1) * edge,
+            edge,
+        };
+        let (width, height) = (
+            (1.2 + m.left + m.right + 0.1) * edge,
+            (1.2 + m.top + m.bottom) * edge,
+        );
+        let fitted = fit(&rest, &bearing, ink, width, height, roomy).unwrap();
+        assert_eq!(fitted.shrunk_within(&rest, &reach), fitted);
+        assert_eq!(fitted.scale(), 1.0);
+        let height = roomy.y + ink[3] * edge;
+        let fitted = fit(&rest, &bearing, ink, width, height, roomy).unwrap();
+        assert!(fitted.extent(&reach).unwrap()[3] > height);
+        assert_eq!(fitted.shrunk_within(&rest, &reach), fitted);
     }
 }
