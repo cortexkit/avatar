@@ -137,7 +137,7 @@ use avatar_svg::wild::{Generation, Layout, LayoutError, GENOME_LEN};
 use avatar_svg::Mood;
 
 use crate::mesh::MeshError;
-use crate::model::{check_texture_px, BuildOptions, Model};
+use crate::model::{check_texture_px, BuildOptions, Model, Picture, PictureSource};
 
 /// Model units per canvas unit.
 pub const SCALE: f64 = 0.0128;
@@ -278,7 +278,13 @@ pub fn build_with(
     options: BuildOptions,
 ) -> Result<Model, WildError> {
     let layout = Layout::from_genome(genome, generation)?;
-    build_layout(&layout, genome, options)
+    let model = build_layout(&layout, genome, options)?;
+    let cut = model.wild.as_ref().map_or(0.0, |w| w.cut);
+    let genome = Box::new(*genome);
+    Ok(model.with_picture_source(PictureSource::new(move || {
+        let tree = avatar_svg::wild::render_tree(&genome, Mood::Neutral, generation);
+        Picture::from_tree(&tree, SCALE, [AXIS, cut])
+    })))
 }
 
 /// Builds the creature `layout` describes, reading its depth and motion

@@ -125,7 +125,7 @@ use avatar_knitted_toys::DEFAULT_DETAIL_PX;
 use avatar_svg::Mood;
 
 use crate::mesh::MeshError;
-use crate::model::{check_texture_px, BuildOptions, Model};
+use crate::model::{check_texture_px, BuildOptions, Model, Picture, PictureSource};
 
 /// The genome's length in bytes.
 pub const GENOME_LEN: usize = 16_384;
@@ -350,7 +350,20 @@ pub fn build_detail(
     detail_px: u32,
 ) -> Result<Model, KnittedToysError> {
     let layout = Layout::from_genome(genome, version);
-    build_layout(&layout, genome, options, detail_px)
+    let model = build_layout(&layout, genome, options, detail_px)?;
+    let (axis, ground) = model
+        .knitted_toys
+        .as_ref()
+        .map_or((0.0, 0.0), |k| (k.axis, k.ground));
+    let genome = Box::new(*genome);
+    Ok(model.with_picture_source(PictureSource::new(move || {
+        let tree = match version {
+            Version::V1 => avatar_knitted_toys::render_tree(&genome, Mood::Neutral, None),
+            // Version 2, the one other version the 3D type draws.
+            _ => avatar_knitted_toys::render_tree_v2(&genome, Mood::Neutral, None),
+        };
+        Picture::from_tree(&tree, SCALE, [axis, ground])
+    })))
 }
 
 /// Builds the toy `layout` describes, reading its depth and motion bytes

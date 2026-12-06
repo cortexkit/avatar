@@ -1,0 +1,729 @@
+//! Fitting a creature shown alone to its own 2D picture: the camera that
+//! shows its rest pose where, and as large as, its 2D drawing shows it in
+//! a square of the frame, and how far beyond that square everything it
+//! does reaches.
+//!
+//! The camera looks along a fixed yaw and pitch ([`Bearing`]) through the
+//! stage's field of view ([`FOV_Y`]); only where it stands changes. It is
+//! placed so the rest pose's projected silhouette has the height, the
+//! bottom and the horizontal centre of the drawing's ink box mapped into
+//! the square ([`fit`]); its width follows the view. Every quantity a fit
+//! or a projection needs is an extreme of a linear or linear-fractional
+//! function of a point's coordinates along the camera's right, up and
+//! forward directions, so a set of points is kept as the corners of two
+//! convex hulls, of (right, forward) and of (up, forward) ([`Silhouette`]),
+//! and each extreme is exact.
+//!
+//! The camera's height and bottom come in closed form. With the eye at
+//! `(ex, ey, −d)` in those coordinates, a point `(x, y, z)` lands at
+//! `(x − ex) / (z + d)` across and `(y − ey) / (z + d)` up, times the
+//! focal length; asking the highest and lowest point to land at `T` and
+//! `B` gives `d = (max(y − T z) − min(y − B z)) / (T − B)` and
+//! `ey = min(y − B z) − B d`. The horizontal centre is a monotone,
+//! piecewise-linear function of `ex`, solved by Newton's steps kept within
+//! a bracket.
+
+use std::f64::consts::PI;
+
+use avatar_small_robots::Mood;
+use avatar_svg::wild::math;
+
+use super::camera::{posed, Camera, FOV_Y};
+use super::{Model, Picture};
+use crate::motion::Actor;
+
+/// The view sizes [`margins`] holds the reach within: from the grown
+/// square itself to this many times its width and its height.
+pub const LARGEST_VIEW: f64 = 4.0;
+
+/// The widths and heights, as multiples of the grown square's, that
+/// [`margins`] fits the creature in. Each is fitted with the square at
+/// each corner, at the middle of each edge and at the centre.
+pub const VIEW_SIZES: [f64; 7] = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0, LARGEST_VIEW];
+
+/// How far in front of the eye, as a share of the eye's distance from
+/// the point it looks at, a fitted point must lie: the renderer's near
+/// clip plane (`avatar_3d_wgpu::view::View::clip_range`).
+const NEAR: f64 = 1.0 / 50.0;
+
+/// A square in a frame: the x and y of its top-left corner and its edge,
+/// in the frame's units, with x to the right and y down from the frame's
+/// top-left corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Square {
+    /// Its left edge's distance from the frame's left edge.
+    pub x: f64,
+    /// Its top edge's distance below the frame's top edge.
+    pub y: f64,
+    /// Its edge.
+    pub edge: f64,
+}
+
+/// How far what a creature does reaches beyond its picture's square once
+/// fitted, on each side, as a share of the square's edge: 0 or more.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Margins {
+    /// Above the square.
+    pub top: f64,
+    /// Left of the square.
+    pub left: f64,
+    /// Right of the square.
+    pub right: f64,
+    /// Below the square.
+    pub bottom: f64,
+}
+
+impl Margins {
+    /// The larger of the two on each side.
+    pub fn max(self, other: Self) -> Self {
+        Self {
+            top: self.top.max(other.top),
+            left: self.left.max(other.left),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+
+    /// Whether no side of `self` lies further out than `other`'s.
+    fn within(&self, other: &Self) -> bool {
+        self.top <= other.top
+            && self.left <= other.left
+            && self.right <= other.right
+            && self.bottom <= other.bottom
+    }
+}
+
+/// The directions a camera at a yaw and pitch looks along, as the stage
+/// camera's (`camera::frame_box`) are, and the point coordinates along
+/// them are measured from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bearing {
+    origin: [f64; 3],
+    right: [f64; 3],
+    up: [f64; 3],
+    forward: [f64; 3],
+}
+
+impl Bearing {
+    /// The camera seen from `yaw_deg` degrees round from the front (+z)
+    /// toward +x and `pitch_deg` degrees above the floor, looking back
+    /// toward the creature, with +y up, measuring from `origin`.
+    ///
+    /// # Panics
+    ///
+    /// Panics unless both angles are finite and the pitch is not straight
+    /// up or down.
+    pub fn new(yaw_deg: f64, pitch_deg: f64, origin: [f64; 3]) -> Self {
+        assert!(
+            yaw_deg.is_finite() && pitch_deg.is_finite(),
+            "Bearing::new: the yaw and pitch must be finite, not {yaw_deg} and {pitch_deg}"
+        );
+        // Whole turns are taken off in degrees first, as frame_box does,
+        // so the portable sine only sees angles within one turn.
+        let (az, el) = (
+            (yaw_deg % 360.0) * PI / 180.0,
+            (pitch_deg % 360.0) * PI / 180.0,
+        );
+        let level = math::cos(el);
+        assert!(
+            level != 0.0,
+            "Bearing::new: a pitch of {pitch_deg} degrees looks straight along the camera's up"
+        );
+        let toward_eye = [math::sin(az) * level, math::sin(el), math::cos(az) * level];
+        let forward = toward_eye.map(|v| -v);
+        let right = unit(cross(forward, [0.0, 1.0, 0.0]));
+        let up = cross(right, forward);
+        Self {
+            origin,
+            right,
+            up,
+            forward,
+        }
+    }
+
+    /// A model point's coordinates along the camera's right, up and
+    /// forward directions, from the origin.
+    pub fn local(&self, p: [f64; 3]) -> [f64; 3] {
+        let v = sub(p, self.origin);
+        [dot(v, self.right), dot(v, self.up), dot(v, self.forward)]
+    }
+
+    /// The model point at these coordinates.
+    fn model(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
+        [0, 1, 2].map(|k| {
+            self.origin[k] + x * self.right[k] + y * self.up[k] + z * self.forward[k]
+        })
+    }
+}
+
+/// A set of points as a fit and a projection through a fitted camera need
+/// them: the corners of the convex hull of their (right, forward)
+/// coordinates and of their (up, forward) coordinates along a
+/// [`Bearing`]. Every extreme across or up of the points' projection
+/// through a camera looking along the bearing lies at one of those
+/// corners, so it is the same as over every point.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Silhouette {
+    across: Vec<[f64; 2]>,
+    upward: Vec<[f64; 2]>,
+}
+
+impl Silhouette {
+    /// The silhouette of `points`, model points, seen along `bearing`.
+    pub fn new(bearing: &Bearing, points: impl IntoIterator<Item = [f64; 3]>) -> Self {
+        let (mut across, mut upward) = (Vec::new(), Vec::new());
+        for p in points {
+            let [x, y, z] = bearing.local(p);
+            across.push([x, z]);
+            upward.push([y, z]);
+        }
+        Self {
+            across: hull(across),
+            upward: hull(upward),
+        }
+    }
+
+    /// Whether it holds no point.
+    pub fn is_empty(&self) -> bool {
+        self.across.is_empty()
+    }
+
+    /// The least forward coordinate of its points.
+    fn nearest(&self) -> f64 {
+        self.upward.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min)
+    }
+}
+
+/// A camera fitted to a picture's square, looking along a [`Bearing`],
+/// for a frame `width` by `height`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fitted {
+    bearing: Bearing,
+    /// The eye's coordinates along the bearing's right and up, and its
+    /// distance behind the origin along the bearing's forward.
+    eye: [f64; 3],
+    width: f64,
+    height: f64,
+    /// The focal length in frame units: half the frame's height over the
+    /// tangent of half the field of view.
+    focal: f64,
+}
+
+impl Fitted {
+    /// The camera, as [`camera::frame_box`](super::camera::frame_box)
+    /// gives one: looking at the point straight ahead of the eye at its
+    /// distance from the origin's plane, with +y up, [`FOV_Y`], the
+    /// frame's aspect, and the frame's height rounded to a whole number as
+    /// its height in pixels.
+    pub fn camera(&self) -> Camera {
+        let [ex, ey, d] = self.eye;
+        let eye = self.bearing.model([ex, ey, -d]);
+        let target = self.bearing.model([ex, ey, 0.0]);
+        Camera {
+            eye,
+            target,
+            up: [0.0, 1.0, 0.0],
+            fov_y_degrees: FOV_Y,
+            aspect: self.width / self.height,
+            height_px: self.height.round().clamp(0.0, f64::from(u32::MAX)) as u32,
+        }
+    }
+
+    /// The box round `silhouette`'s points projected into the frame: left,
+    /// top, right and bottom in frame units, y down. `None` when a point
+    /// lies within the near clip distance of the eye or behind it.
+    pub fn extent(&self, silhouette: &Silhouette) -> Option<[f64; 4]> {
+        let [ex, ey, d] = self.eye;
+        let near = NEAR * d;
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for &[x, z] in &silhouette.across {
+            if z + d < near {
+                return None;
+            }
+            let px = 0.5 * self.width + self.focal * (x - ex) / (z + d);
+            lo[0] = lo[0].min(px);
+            hi[0] = hi[0].max(px);
+        }
+        for &[y, z] in &silhouette.upward {
+            if z + d < near {
+                return None;
+            }
+            let py = 0.5 * self.height - self.focal * (y - ey) / (z + d);
+            lo[1] = lo[1].min(py);
+            hi[1] = hi[1].max(py);
+        }
+        (lo[0] <= hi[0]).then_some([lo[0], lo[1], hi[0], hi[1]])
+    }
+}
+
+/// The camera looking along `bearing` that shows `rest`, a creature's
+/// rest silhouette, in a frame `width` by `height` with the height, the
+/// bottom and the horizontal centre of `ink`, its picture's ink box as
+/// shares of the square ([`Picture::ink_in_square`]: left, top, right,
+/// bottom), mapped into `square`. The field of view is [`FOV_Y`]; the
+/// camera keeps the bearing's directions and moves only where it stands.
+///
+/// `None` when no camera can: the frame, the square or the ink box has no
+/// height, `rest` has no points or no height across the bearing's up, or
+/// the fitted eye would stand within the near clip distance of a point.
+pub fn fit(
+    rest: &Silhouette,
+    bearing: &Bearing,
+    ink: [f64; 4],
+    width: f64,
+    height: f64,
+    square: Square,
+) -> Option<Fitted> {
+    let valid = [width, height, square.x, square.y, square.edge]
+        .iter()
+        .chain(&ink)
+        .all(|v| v.is_finite())
+        && width > 0.0
+        && height > 0.0
+        && square.edge > 0.0
+        && ink[3] > ink[1];
+    if !valid || rest.is_empty() {
+        return None;
+    }
+    let focal = 0.5 * height / tan(0.5 * FOV_Y);
+    let top = (0.5 * height - (square.y + ink[1] * square.edge)) / focal;
+    let bottom = (0.5 * height - (square.y + ink[3] * square.edge)) / focal;
+    let reach_top = rest
+        .upward
+        .iter()
+        .map(|&[y, z]| y - top * z)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let reach_bottom = rest
+        .upward
+        .iter()
+        .map(|&[y, z]| y - bottom * z)
+        .fold(f64::INFINITY, f64::min);
+    let d = (reach_top - reach_bottom) / (top - bottom);
+    let ey = reach_bottom - bottom * d;
+    if !(d.is_finite() && d > 0.0 && rest.nearest() + d >= NEAR * d) {
+        return None;
+    }
+    let centre = (square.x + 0.5 * (ink[0] + ink[2]) * square.edge - 0.5 * width) / focal;
+    let ex = solve_across(&rest.across, d, centre)?;
+    Some(Fitted {
+        bearing: *bearing,
+        eye: [ex, ey, d],
+        width,
+        height,
+        focal,
+    })
+}
+
+/// The eye's coordinate across, `ex`, at which the middle of the leftmost
+/// and rightmost of `points`' projections, `(x − ex) / (z + d)`, is
+/// `centre`. That middle falls as `ex` grows, in straight pieces between
+/// the values where another point becomes the leftmost or rightmost, so
+/// each Newton step solves the piece it starts on exactly; steps that
+/// would leave the bracket round the answer halve it instead.
+fn solve_across(points: &[[f64; 2]], d: f64, centre: f64) -> Option<f64> {
+    // The middle and its slope at `ex`.
+    let at = |ex: f64| {
+        let (mut lo, mut hi) = ((f64::INFINITY, 0.0), (f64::NEG_INFINITY, 0.0));
+        for &[x, z] in points {
+            let w = 1.0 / (z + d);
+            let v = (x - ex) * w;
+            if v < lo.0 {
+                lo = (v, w);
+            }
+            if v > hi.0 {
+                hi = (v, w);
+            }
+        }
+        (0.5 * (lo.0 + hi.0), -0.5 * (lo.1 + hi.1))
+    };
+    let reach = points
+        .iter()
+        .map(|p| p[0].abs().max(p[1].abs()))
+        .fold(0.0, f64::max);
+    let span = reach + centre.abs() * 4.0 * (d + reach) + 1.0;
+    // The middle falls at least as fast as 1 / (z + d) at the farthest
+    // point, so these bracket the answer.
+    let (mut lo, mut hi) = (-span * 4.0, span * 4.0);
+    if !(at(lo).0 >= centre && at(hi).0 <= centre) {
+        return None;
+    }
+    let mut ex = 0.0;
+    for _ in 0..200 {
+        let (v, slope) = at(ex);
+        if v == centre {
+            return Some(ex);
+        }
+        if v > centre {
+            lo = ex;
+        } else {
+            hi = ex;
+        }
+        let step = ex + (centre - v) / slope;
+        let next = if step > lo && step < hi {
+            step
+        } else {
+            0.5 * (lo + hi)
+        };
+        if next == ex || hi - lo <= f64::EPSILON * hi.abs().max(lo.abs()) {
+            return Some(next);
+        }
+        ex = next;
+    }
+    Some(ex)
+}
+
+/// How far `reach`, the points everything a creature does reaches,
+/// extends beyond its picture's square when its rest silhouette `rest` is
+/// fitted along `bearing` to `ink`, the ink box as shares of the square:
+/// the most on each side over every view [`margins`] promises, so that a
+/// host that makes its view hold the square grown by these margins keeps
+/// every point of `reach` in view.
+///
+/// The views are those whose width and height are each from 1 to
+/// [`LARGEST_VIEW`] times the grown square's, sampled at [`VIEW_SIZES`],
+/// with the square at each corner, the middle of each edge and the centre
+/// of the view, and the far limit, where the eye stands so far off that
+/// the projection is parallel. A larger view moves the eye back, which
+/// changes the perspective a little; a square off the view's centre moves
+/// the eye sideways or up and down, so nearer and farther points shift
+/// apart. Because the views depend on the margins, the margins are grown
+/// until they hold for the views of their own grown square.
+///
+/// `None` when the creature cannot be fitted in one of those views
+/// ([`fit`]).
+pub fn margins(
+    rest: &Silhouette,
+    reach: &Silhouette,
+    bearing: &Bearing,
+    ink: [f64; 4],
+) -> Option<Margins> {
+    let far = far_margins(rest, reach, ink)?;
+    let mut held = far;
+    // Each round fits in the views of the margins held so far; the
+    // margins only grow, and a round that grows none ends it.
+    for _ in 0..64 {
+        let grown = [1.0 + held.left + held.right, 1.0 + held.top + held.bottom];
+        let mut needed = far;
+        for kw in VIEW_SIZES {
+            for kh in VIEW_SIZES {
+                let (width, height) = (kw * grown[0], kh * grown[1]);
+                let xs = [0.0, 0.5, 1.0].map(|k| held.left + k * (width - grown[0]));
+                let ys = [0.0, 0.5, 1.0].map(|k| held.top + k * (height - grown[1]));
+                for x in xs {
+                    for y in ys {
+                        let square = Square { x, y, edge: 1.0 };
+                        let fitted = fit(rest, bearing, ink, width, height, square)?;
+                        let [l, t, r, b] = fitted.extent(reach)?;
+                        needed = needed.max(Margins {
+                            top: y - t,
+                            left: x - l,
+                            right: r - (x + 1.0),
+                            bottom: b - (y + 1.0),
+                        });
+                    }
+                }
+            }
+        }
+        if needed.within(&held) {
+            return Some(held);
+        }
+        held = held.max(needed);
+    }
+    Some(held)
+}
+
+/// The margins in the far limit, where the projection is parallel along
+/// the bearing: the rest silhouette scaled to the ink box's height, its
+/// bottom on the box's bottom and its middle across on the box's middle.
+fn far_margins(rest: &Silhouette, reach: &Silhouette, ink: [f64; 4]) -> Option<Margins> {
+    let range = |points: &[[f64; 2]]| {
+        points.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+            (lo.min(p[0]), hi.max(p[0]))
+        })
+    };
+    let (rest_x, rest_y) = (range(&rest.across), range(&rest.upward));
+    let (reach_x, reach_y) = (range(&reach.across), range(&reach.upward));
+    let scale = (ink[3] - ink[1]) / (rest_y.1 - rest_y.0);
+    if !(scale.is_finite() && scale > 0.0) || reach.is_empty() {
+        return None;
+    }
+    let middle = 0.5 * (rest_x.0 + rest_x.1);
+    let across = |x: f64| 0.5 * (ink[0] + ink[2]) + scale * (x - middle);
+    let down = |y: f64| ink[3] - scale * (y - rest_y.0);
+    Some(Margins {
+        top: (-down(reach_y.1)).max(0.0),
+        left: (-across(reach_x.0)).max(0.0),
+        right: (across(reach_x.1) - 1.0).max(0.0),
+        bottom: (down(reach_y.0) - 1.0).max(0.0),
+    })
+}
+
+/// Every vertex of `model` in its neutral rest pose: the pose an actor in
+/// the neutral mood holds at its start with the idle layer off, each
+/// vertex carried as [`posed`] carries it.
+pub fn rest_points(model: &Model) -> Vec<[f64; 3]> {
+    let pose = Actor::new(model, Mood::Neutral)
+        .without_idle()
+        .evaluate(0.0);
+    model
+        .parts
+        .iter()
+        .flat_map(|part| {
+            let pose = &pose;
+            (0..part.mesh.positions.len()).map(move |i| posed(model, part, i, pose))
+        })
+        .collect()
+}
+
+/// A creature fitted to its own picture, as plain data: everything a
+/// camera fitted to the picture and the margins need, worked out once.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PictureFit {
+    /// The creature's picture.
+    pub picture: Picture,
+    /// The directions the camera looks along.
+    pub bearing: Bearing,
+    /// The rest pose's silhouette ([`rest_points`]).
+    pub rest: Silhouette,
+    /// The silhouette of the reach box's corners and the extra points
+    /// given.
+    pub reach: Silhouette,
+    /// [`margins`] of the reach, or `None` when they could not be fitted.
+    pub margins: Option<Margins>,
+}
+
+impl PictureFit {
+    /// The fit of `model` seen from `yaw_deg` and `pitch_deg`: its
+    /// [`Model::picture`], its [`rest_points`] and the corners of its
+    /// [`Model::reach`] box with `extra` points (a ground shadow's, say),
+    /// and their [`margins`] with the ink box spanning the whole canvas
+    /// as the picture's own. Works out the picture and the reach box if
+    /// they are not yet. `None` when the model has no picture.
+    pub fn new(model: &Model, yaw_deg: f64, pitch_deg: f64, extra: &[[f64; 3]]) -> Option<Self> {
+        let picture = model.picture()?;
+        let points = rest_points(model);
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for p in &points {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        if points.is_empty() {
+            return None;
+        }
+        let origin = [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), 0.0];
+        let bearing = Bearing::new(yaw_deg, pitch_deg, origin);
+        let rest = Silhouette::new(&bearing, points);
+        let box_ = model.reach();
+        let corners = (0..8).map(|i| {
+            [0, 1, 2].map(|k| if i >> k & 1 == 0 { box_.lo[k] } else { box_.hi[k] })
+        });
+        let reach = Silhouette::new(&bearing, corners.chain(extra.iter().copied()));
+        let margins = margins(&rest, &reach, &bearing, picture.ink_in_square(None));
+        Some(Self {
+            picture,
+            bearing,
+            rest,
+            reach,
+            margins,
+        })
+    }
+
+    /// The camera that fits the rest pose to the picture shown in
+    /// `square` of a frame `width` by `height` ([`fit`]), the picture drawn
+    /// `picture_px` pixels across ([`Picture::ink_in_square`]).
+    pub fn fit(
+        &self,
+        width: f64,
+        height: f64,
+        square: Square,
+        picture_px: Option<u32>,
+    ) -> Option<Fitted> {
+        let ink = self.picture.ink_in_square(picture_px);
+        fit(&self.rest, &self.bearing, ink, width, height, square)
+    }
+}
+
+/// The corners of the convex hull of `points`, by Andrew's monotone
+/// chain, leaving out points on an edge.
+fn hull(mut points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+    points.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    points.dedup();
+    if points.len() < 3 {
+        return points;
+    }
+    let turn = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| {
+        (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    };
+    let mut out: Vec<[f64; 2]> = Vec::with_capacity(points.len() + 1);
+    for pass in 0..2 {
+        let start = out.len();
+        let ordered: Box<dyn Iterator<Item = &[f64; 2]>> = if pass == 0 {
+            Box::new(points.iter())
+        } else {
+            Box::new(points.iter().rev())
+        };
+        for &p in ordered {
+            while out.len() >= start + 2 && turn(out[out.len() - 2], out[out.len() - 1], p) <= 0.0
+            {
+                out.pop();
+            }
+            out.push(p);
+        }
+        // Each chain's last point is the other's first.
+        out.pop();
+    }
+    out
+}
+
+/// The tangent of an angle in degrees, from the portable sine and cosine.
+fn tan(degrees: f64) -> f64 {
+    let a = degrees * PI / 180.0;
+    math::sin(a) / math::cos(a)
+}
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn unit(a: [f64; 3]) -> [f64; 3] {
+    let l = dot(a, a).sqrt();
+    [a[0] / l, a[1] / l, a[2] / l]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A box of points 2 wide, 3 high and 1 deep standing on the floor.
+    fn block() -> Vec<[f64; 3]> {
+        (0..8)
+            .map(|i| {
+                [
+                    if i & 1 == 0 { -1.0 } else { 1.0 },
+                    if i & 2 == 0 { 0.0 } else { 3.0 },
+                    if i & 4 == 0 { -0.5 } else { 0.5 },
+                ]
+            })
+            .collect()
+    }
+
+    /// The box round `points` projected through `camera` into a frame
+    /// `width` by `height`, as the camera's own projection places them.
+    fn projected(camera: &Camera, points: &[[f64; 3]], width: f64, height: f64) -> [f64; 4] {
+        let mut out = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for p in points {
+            let q = camera.project(*p);
+            let (x, y) = ((q[0] + 1.0) * 0.5 * width, (1.0 - q[1]) * 0.5 * height);
+            out = [out[0].min(x), out[1].min(y), out[2].max(x), out[3].max(y)];
+        }
+        out
+    }
+
+    #[test]
+    fn a_fitted_rest_pose_takes_the_inks_height_bottom_and_centre_anywhere_in_the_frame() {
+        let points = block();
+        let bearing = Bearing::new(28.0, 12.0, [0.0, 1.5, 0.0]);
+        let rest = Silhouette::new(&bearing, points.clone());
+        let ink = [0.2, 0.1, 0.7, 0.95];
+        for (width, height, square) in [
+            (300.0, 400.0, Square { x: 6.0, y: 60.0, edge: 288.0 }),
+            (900.0, 300.0, Square { x: 0.0, y: 12.0, edge: 288.0 }),
+            (1200.0, 1600.0, Square { x: 900.0, y: 1300.0, edge: 288.0 }),
+        ] {
+            let fitted = fit(&rest, &bearing, ink, width, height, square).unwrap();
+            let camera = fitted.camera();
+            let [l, t, r, b] = projected(&camera, &points, width, height);
+            let want_top = square.y + ink[1] * square.edge;
+            let want_bottom = square.y + ink[3] * square.edge;
+            let want_centre = square.x + 0.5 * (ink[0] + ink[2]) * square.edge;
+            assert!((t - want_top).abs() < 1e-6, "top {t} for {want_top}");
+            assert!((b - want_bottom).abs() < 1e-6, "bottom {b} for {want_bottom}");
+            assert!(
+                (0.5 * (l + r) - want_centre).abs() < 1e-6,
+                "centre {} for {want_centre}",
+                0.5 * (l + r)
+            );
+            let extent = fitted.extent(&rest).unwrap();
+            for (k, v) in [l, t, r, b].into_iter().enumerate() {
+                assert!((extent[k] - v).abs() < 1e-6, "{extent:?} against {:?}", [l, t, r, b]);
+            }
+        }
+    }
+
+    #[test]
+    fn the_hull_keeps_the_corners_and_drops_the_inside_and_the_edges() {
+        let points = vec![
+            [0.0, 0.0],
+            [2.0, 0.0],
+            [1.0, 0.0],
+            [2.0, 2.0],
+            [0.0, 2.0],
+            [1.0, 1.0],
+            [0.0, 1.0],
+        ];
+        let mut corners = hull(points);
+        corners.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+        assert_eq!(corners, vec![[0.0, 0.0], [0.0, 2.0], [2.0, 0.0], [2.0, 2.0]]);
+    }
+
+    #[test]
+    fn margins_hold_the_reach_in_every_view_they_promise() {
+        let points = block();
+        let bearing = Bearing::new(11.0, 12.0, [0.0, 1.5, 0.0]);
+        let rest = Silhouette::new(&bearing, points);
+        // A reach box wider, taller and deeper than the rest pose.
+        let reach_points: Vec<[f64; 3]> = (0..8)
+            .map(|i| {
+                [
+                    if i & 1 == 0 { -1.8 } else { 1.4 },
+                    if i & 2 == 0 { 0.0 } else { 3.6 },
+                    if i & 4 == 0 { -0.9 } else { 1.2 },
+                ]
+            })
+            .collect();
+        let reach = Silhouette::new(&bearing, reach_points.clone());
+        let ink = [0.25, 0.1, 0.75, 0.9];
+        let m = margins(&rest, &reach, &bearing, ink).unwrap();
+        // The reach box stands on the floor as the rest pose does, so it
+        // may need no room below the square, whose bottom lies below the
+        // ink's.
+        assert!(m.left > 0.0 && m.right > 0.0 && m.top > 0.0, "{m:?}");
+        let grown = [1.0 + m.left + m.right, 1.0 + m.top + m.bottom];
+        for kw in [1.0, 1.1, 1.7, 3.3, 4.0] {
+            for kh in [1.0, 1.4, 2.2, 3.9] {
+                let (width, height) = (kw * grown[0] * 288.0, kh * grown[1] * 288.0);
+                for fx in [0.0, 0.3, 0.5, 1.0] {
+                    for fy in [0.0, 0.6, 1.0] {
+                        let square = Square {
+                            x: (m.left + fx * (kw - 1.0) * grown[0]) * 288.0,
+                            y: (m.top + fy * (kh - 1.0) * grown[1]) * 288.0,
+                            edge: 288.0,
+                        };
+                        let fitted = fit(&rest, &bearing, ink, width, height, square).unwrap();
+                        let [l, t, r, b] =
+                            projected(&fitted.camera(), &reach_points, width, height);
+                        let slack = 1e-6;
+                        assert!(l >= square.x - m.left * 288.0 - slack, "left {l}");
+                        assert!(t >= square.y - m.top * 288.0 - slack, "top {t}");
+                        assert!(r <= square.x + (1.0 + m.right) * 288.0 + slack, "right {r}");
+                        assert!(b <= square.y + (1.0 + m.bottom) * 288.0 + slack, "bottom {b}");
+                    }
+                }
+            }
+        }
+    }
+}

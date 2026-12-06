@@ -111,7 +111,7 @@ use avatar_pixel_critters::{decode, decode_v2, Creature, Grid, PartKind, Side, G
 use avatar_svg::wild::Scheme;
 use avatar_svg::Mood;
 
-use crate::model::{check_texture_px, BuildOptions, Model};
+use crate::model::{check_texture_px, BuildOptions, Model, Picture, PictureSource};
 
 /// Model units per voxel, and so per cell of the sprite.
 pub const VOXEL: f64 = 3.0 / 32.0;
@@ -375,14 +375,21 @@ pub fn build_with(genome: &[u8; GENOME_LEN], version: Version, options: BuildOpt
     let creature = creature(genome, version);
     let shape = Shape::new(&creature, genome);
     let tog = version == Version::V2 && Scheme::of_genome(genome) == Scheme::Tog;
-    rig::build(
+    let model = rig::build(
         &shape,
         &creature.genes.temper,
         genome,
         version,
         tog,
         options,
-    )
+    );
+    // One drawing unit is one cell of the grid the voxels stand on.
+    let (axis, bottom) = (shape.axis, f64::from(shape.bottom));
+    let genome = Box::new(*genome);
+    model.with_picture_source(PictureSource::new(move || {
+        let tree = self::creature(&genome, version).render_tree(Mood::Neutral);
+        Picture::from_tree(&tree, VOXEL, [axis, bottom])
+    }))
 }
 
 /// Rasterizes one mood's face set at `px` pixels a side from the genome

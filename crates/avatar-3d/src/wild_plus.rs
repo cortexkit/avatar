@@ -132,7 +132,7 @@ use avatar_wild_plus::layout::AnatomyPart;
 use avatar_wild_plus::{Layout, Version};
 
 use crate::mesh::MeshError;
-use crate::model::{check_texture_px, BuildOptions, Model};
+use crate::model::{check_texture_px, BuildOptions, Model, Picture, PictureSource};
 
 /// Model units per canvas unit.
 pub const SCALE: f64 = 0.0137;
@@ -281,7 +281,17 @@ pub fn build_with(
     options: BuildOptions,
 ) -> Result<Model, WildPlusError> {
     let layout = Layout::from_genome(genome, version);
-    build_layout(&layout, genome, options)
+    let model = build_layout(&layout, genome, options)?;
+    let (axis, cut) = model.wild_plus.as_ref().map_or((0.0, 0.0), |w| (w.axis, w.cut));
+    let genome = Box::new(*genome);
+    Ok(model.with_picture_source(PictureSource::new(move || {
+        let tree = match version {
+            Version::V1 => avatar_wild_plus::render_tree(&genome, Mood::Neutral, None),
+            // Version 2, the one other version the 3D type draws.
+            _ => avatar_wild_plus::render_tree_v2(&genome, Mood::Neutral, None),
+        };
+        Picture::from_tree(&tree, SCALE, [axis, cut])
+    })))
 }
 
 /// Builds the creature `layout` describes, reading its depth and motion

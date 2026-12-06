@@ -116,10 +116,20 @@ fn reach(model: &Model) -> Bounds {
     for p in model.parts.iter().flat_map(|p| p.mesh.positions.iter()) {
         bounds.hold(*p);
     }
+    reach_poses(model, |pose| points.hold(model, pose, &mut bounds));
+    bounds
+}
+
+/// Calls `visit` with each pose [`super::Model::reach`] samples, in the
+/// order it samples them: at [`REACH_SAMPLES_PER_SECOND`] through every
+/// motion that starts from rest in a mood, with the idle layer off, as
+/// the reach box describes, leaving out each pose whose bones equal the
+/// pose sampled before it bit for bit, which carries every vertex where it
+/// already went. The rest vertices, which the reach box also holds, are
+/// not a pose and are not visited.
+pub fn reach_poses(model: &Model, mut visit: impl FnMut(&Pose)) {
     let mut sample = |actor: &Actor<'_>, end: f64| {
         let steps = (end * REACH_SAMPLES_PER_SECOND).floor() as u32;
-        // A pose whose bones equal the last one's bit for bit carries every
-        // vertex where it already went, so it cannot grow the box.
         let mut last: Option<Vec<[u64; 16]>> = None;
         for k in 0..=steps {
             let pose = actor.evaluate(f64::from(k) / REACH_SAMPLES_PER_SECOND);
@@ -127,7 +137,7 @@ fn reach(model: &Model) -> Bounds {
             if last.as_ref() == Some(&bits) {
                 continue;
             }
-            points.hold(model, &pose, &mut bounds);
+            visit(&pose);
             last = Some(bits);
         }
     };
@@ -157,7 +167,33 @@ fn reach(model: &Model) -> Bounds {
             sample(&actor, MOOD_BLEND);
         }
     }
-    bounds
+}
+
+/// Where vertex `index` of `part`, at rest position `rest`, lies in
+/// `pose`, worked out as the reach box carries it: a rigid vertex by its
+/// bone, `M · (v − joint)`, and a skinned vertex as the weighted sum of
+/// that over its four slots, in slot order, leaving out a slot of weight 0.
+pub fn posed(model: &Model, part: &super::Part, index: usize, pose: &Pose) -> [f64; 3] {
+    let carry = |bone: usize, v: [f64; 3]| {
+        let j = model.bones[bone].joint;
+        m_apply(&pose.bones[bone], [v[0] - j[0], v[1] - j[1], v[2] - j[2]])
+    };
+    let rest = part.mesh.positions[index];
+    match &part.skin {
+        Skin::Rigid { bone } => carry(*bone, rest),
+        Skin::Skinned { joints, weights } => {
+            let mut p = [0.0; 3];
+            for (j, w) in joints[index].iter().zip(&weights[index]) {
+                if *w != 0.0 {
+                    let q = carry(*j as usize, rest);
+                    for k in 0..3 {
+                        p[k] += w * q[k];
+                    }
+                }
+            }
+            p
+        }
+    }
 }
 
 /// The cells along each axis a set of skinned vertices sharing their

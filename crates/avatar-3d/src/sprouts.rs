@@ -136,7 +136,7 @@ use avatar_sprouts::GENOME_LEN;
 use avatar_svg::Mood;
 
 use crate::mesh::MeshError;
-use crate::model::{check_texture_px, BuildOptions, Model};
+use crate::model::{check_texture_px, BuildOptions, Model, Picture, PictureSource};
 
 /// Model units per canvas unit, as for Wild++
 /// ([`crate::wild_plus::SCALE`]): the 2D Sprouts and Wild++ creatures are
@@ -392,7 +392,17 @@ pub fn build_with(
     options: BuildOptions,
 ) -> Result<Model, SproutsError> {
     let layout = Layout::from_genome(genome, version);
-    build_layout(&layout, genome, options)
+    let model = build_layout(&layout, genome, options)?;
+    let (axis, ground) = model.sprouts.as_ref().map_or((0.0, 0.0), |s| (s.axis, s.ground));
+    let genome = Box::new(*genome);
+    Ok(model.with_picture_source(PictureSource::new(move || {
+        let tree = match version {
+            Version::V1 => avatar_sprouts::render_tree(&genome, Mood::Neutral),
+            // Version 2, the one other version the 3D type draws.
+            _ => avatar_sprouts::render_tree_v2(&genome, Mood::Neutral),
+        };
+        Picture::from_tree(&tree, SCALE, [axis, ground])
+    })))
 }
 
 /// Builds the creature `layout` describes, reading its depth and motion

@@ -89,6 +89,8 @@ mod bound;
 pub mod camera;
 mod digest;
 mod finish;
+pub mod fit;
+mod picture;
 mod pixel;
 mod skin;
 mod yarn;
@@ -98,6 +100,8 @@ pub use camera::{
 };
 pub use digest::mesh_bytes;
 pub use finish::{Emission, Finish, Material, FINISHES};
+pub use picture::{tree_ink, Picture};
+pub(crate) use picture::PictureSource;
 pub use pixel::{DirectionColours, DIRECTION_STEPS, FLOOR_ABOVE_OUTLINE, STEP_LINE};
 pub use skin::{strongest, Skin, INFLUENCES, WEIGHT_SUM_TOLERANCE};
 pub use yarn::{
@@ -182,6 +186,11 @@ pub struct Model {
     framing: OnceLock<(Bounds, Camera)>,
     /// A box holding the reach box, worked out on first use.
     bound: OnceLock<Bounds>,
+    /// What works out the creature's 2D picture; `None` for a model made
+    /// without one.
+    picture_source: Option<PictureSource>,
+    /// The 2D picture, worked out on first use.
+    picture: OnceLock<Option<Picture>>,
 }
 
 impl Model {
@@ -212,7 +221,48 @@ impl Model {
             knitted_toys: None,
             framing: OnceLock::new(),
             bound: OnceLock::new(),
+            picture_source: None,
+            picture: OnceLock::new(),
         }
+    }
+
+    /// The same model whose 2D picture is `picture`, for a model a builder
+    /// outside this crate makes.
+    pub fn with_picture(self, picture: Picture) -> Self {
+        let source = PictureSource::new(move || Some(picture));
+        self.with_picture_source(source)
+    }
+
+    /// The same model whose 2D picture `source` works out when first asked
+    /// for.
+    pub(crate) fn with_picture_source(mut self, source: PictureSource) -> Self {
+        self.picture_source = Some(source);
+        self.picture = OnceLock::new();
+        self
+    }
+
+    /// Where the creature's own 2D picture lies at rest: the square
+    /// `avatar::render_image` draws for the row the model was built from,
+    /// the neutral drawing's ink in it without the ground shadow, and how
+    /// the drawing's units map to model space ([`Picture`]). `None` for a
+    /// model made by [`Model::new`] alone, with no picture given.
+    ///
+    /// Building a model does not work it out: it draws the 2D tree, which
+    /// some builds' budgets have no room for, and only a creature fitted to
+    /// its picture on the stage needs it. The first call works it out and
+    /// keeps it, so later calls, and clones made after it, return at once.
+    pub fn picture(&self) -> Option<Picture> {
+        *self.picture.get_or_init(|| {
+            self.picture_source
+                .as_ref()
+                .and_then(PictureSource::picture)
+        })
+    }
+
+    /// Whether [`Self::picture`] is worked out, so that it returns at once.
+    /// It never works it out, nor waits for a thread working it out.
+    pub fn pictured(&self) -> bool {
+        self.picture.get().is_some()
     }
 
     /// The box the stage camera is fitted to: it holds every vertex at rest

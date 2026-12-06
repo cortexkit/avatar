@@ -76,7 +76,7 @@ pub use materials::{LightKind, StatusLight, StatusTable};
 use avatar_small_robots::layout::Frame;
 use avatar_small_robots::{Mood, GENOME_LEN};
 
-use crate::model::{check_texture_px, BuildOptions, Model};
+use crate::model::{check_texture_px, BuildOptions, Model, Picture, PictureSource};
 
 /// Model units per robot unit: 100 robot units, about one body width, make
 /// one model unit.
@@ -212,7 +212,42 @@ pub fn build_with(genome: &[u8; GENOME_LEN], options: BuildOptions) -> Model {
 /// As [`build_with`].
 pub fn build_at(genome: &[u8; GENOME_LEN], version: Version, options: BuildOptions) -> Model {
     check_texture_px(options.texture_px);
-    build::robot(&version.decode(genome), genome, options)
+    let model = build::robot(&version.decode(genome), genome, options);
+    let genome = Box::new(*genome);
+    model.with_picture_source(PictureSource::new(move || {
+        picture(&version.decode(&genome).render_tree(Mood::Neutral, None))
+    }))
+}
+
+/// The picture of a robot's neutral 2D tree. The 2D type draws the robot
+/// in robot units placed on its 240-unit canvas by a picture fit, a
+/// translation and a scale, which every primitive but the ground shadow
+/// takes first in its transform chain; a robot unit point (x, y) on the
+/// ground frame becomes the model point `UNIT · (x, −y)` ([`to_model`]),
+/// so a canvas point (x, y) becomes `UNIT / s · (x − tx, ty − y)`.
+fn picture(tree: &avatar_svg::RenderTree) -> Option<Picture> {
+    use avatar_svg::{Role, TransformOp};
+    // The fit is the chain every drawn primitive's transform begins with.
+    let mut chains = tree
+        .primitives
+        .iter()
+        .filter(|p| p.role != Some(Role::GroundShadow))
+        .map(|p| p.transform.as_ref().map_or(&[][..], |t| &t.ops[..]));
+    let first = chains.next()?;
+    let shared = chains.fold(first.len(), |n, ops| {
+        first.iter().zip(ops).take(n).take_while(|(a, b)| a == b).count()
+    });
+    let mut fit = first[..shared].iter().peekable();
+    // The 2D type leaves out a move of 0 and a scale of 1.
+    let (tx, ty) = match fit.next_if(|op| matches!(op, TransformOp::Translate { .. })) {
+        Some(&TransformOp::Translate { tx, ty }) => (tx as f64 / 100.0, ty as f64 / 100.0),
+        _ => (0.0, 0.0),
+    };
+    let s = match fit.next() {
+        Some(&TransformOp::Scale { sx, .. }) => sx.0 as f64 / (1_u64 << 32) as f64,
+        _ => 1.0,
+    };
+    Picture::from_tree(tree, UNIT / s, [tx, ty])
 }
 
 /// Rasterizes one mood's face set at `px` pixels a side from the genome
