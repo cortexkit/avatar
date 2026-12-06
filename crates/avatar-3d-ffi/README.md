@@ -44,7 +44,7 @@ a module map at the top of `Headers/`, so the nesting lets the app link both.
   `set_speaking`, `set_view`, `orbit`, `zoom`, `set_picture`, `resize`,
   `set_max_fps`, `tap`, `pause`, `resume`) and
   **reads** (`anchors`, `events`, `frame_stats`, `memory_report`,
-  `picture_margins`) may be
+  `picture_margins`, `layer_settings`) may be
   called from any thread at any time, also while a render call runs on
   another thread. They never wait on a frame, the GPU, a creature being
   built or a lock a frame holds, and are meant to return in well under 1 ms.
@@ -71,11 +71,30 @@ a module map at the top of `Headers/`, so the nesting lets the app link both.
   time of the first frame drawn after it, and events carry that time.
 - `tap` and `anchors` use view points: origin top-left, y down. The `scale`
   given with the size converts points to device pixels.
-- The stage configures the `CAMetalLayer`: `bgra8Unorm_srgb`, sRGB colour
-  space, and the drawable size of the latest `avatar_stage_resize`, applied
-  by the next render call on the render thread. The host never sets the
-  layer's `pixelFormat`, `colorspace` or `drawableSize`; it calls
-  `avatar_stage_resize` from any thread whenever its layout changes. Over a
+- The stage never sets a property of the `CAMetalLayer`, on any thread.
+  Setting a layer property off the main thread opens an implicit Core
+  Animation transaction on that thread; when the thread's run loop commits
+  it, Core Animation lays out and displays the window's layer tree there,
+  and a UIKit view's `draw(_:)` then runs off the main thread (on the phone,
+  a main-actor check stops the app). So the host sets the layer's properties
+  on the main thread, and the stage only takes drawables (`nextDrawable`)
+  and presents them on the render thread:
+  - before the first render call, and again whenever a render call returns
+    `AVATAR_STAGE_STATUS_LAYER_SETTINGS`, the host reads
+    `avatar_stage_layer_settings` and sets `device`, `pixelFormat`
+    (`bgra8Unorm_srgb`), `opaque`, `framebufferOnly`,
+    `maximumDrawableCount` (3), `allowsNextDrawableTimeout` (NO) and
+    `colorspace` (nil) on the main thread, leaving every other property,
+    `presentsWithTransaction` included, at its default;
+  - on each layout it sets `drawableSize` (bounds times scale) and
+    `contentsScale` on the main thread, and calls `avatar_stage_resize`
+    with the same size and scale, from any thread, for the camera, anchors
+    and taps. Each frame is drawn at its drawable's own size.
+
+  Until the host has set them, render calls return `SURFACE_LOST` (no
+  drawable) or `LAYER_SETTINGS`. After a lost device the stage draws with a
+  new device; if it is another `MTLDevice` than the layer's, the next render
+  calls return `LAYER_SETTINGS` until the host sets the new settings. Over a
   transparent background every frame clears to (0, 0, 0, 0) and stores
   premultiplied colour, and the layer is not opaque, so the host's
   background shows through and the ground shadow blends over it.
@@ -120,10 +139,11 @@ Every call but the free functions and destroy returns an `int32_t` status.
 | 7 | `PANIC` | A bug in the library; the panic did not unwind into the caller. |
 | 8 | `PAUSED` | The stage is paused; nothing was drawn. |
 | 9 | `NOT_DUE` | The size is 0, or the call came too soon for the fps cap. |
-| 10 | `SURFACE_LOST` | The layer's surface was lost or gave no drawable; call again next frame. |
+| 10 | `SURFACE_LOST` | The layer gave no drawable (a timeout, or no device or drawable size set yet); call again next frame. |
 | 11 | `BUSY` | Another render call is running. Nothing changed. |
 | 12 | `DEVICE_LOST` | The GPU device was lost; the next render call recovers it and rebuilds every creature. |
-| 13 | `WRONG_TARGET` | `avatar_stage_render` on an offscreen stage, or `avatar_stage_render_image` on a layer's stage. |
+| 13 | `WRONG_TARGET` | `avatar_stage_render` or `avatar_stage_layer_settings` on an offscreen stage, or `avatar_stage_render_image` on a layer's stage. |
+| 14 | `LAYER_SETTINGS` | The layer's drawable is not of the device or pixel format `avatar_stage_layer_settings` gives (not set yet, or a new device after a loss); nothing was drawn. Set the settings again on the main thread and call again next frame. |
 
 After a status other than `OK`, `avatar_stage_last_error()` on the same
 thread returns a message for logs: the call, then the reason. A create call
@@ -217,6 +237,14 @@ the status.
   memory estimate, so the fields before them keep their places. The header
   and the crate both assert the structs' sizes, so the two cannot drift
   apart.
+- `AvatarLayerSettings` (from `avatar_stage_layer_settings`) holds the
+  values the host sets on a layer stage's `CAMetalLayer`, each named after
+  its property: `device` (the stage's `id<MTLDevice>`, held by the stage and
+  never released by the host), `colorspace` (NULL for nil), `pixel_format`
+  (an `MTLPixelFormat` raw value, 81, `bgra8Unorm_srgb`),
+  `maximum_drawable_count` (3), and the flags as 1 or 0: `opaque` (1 over an
+  opaque background, 0 over a transparent one), `framebuffer_only` (1) and
+  `allows_next_drawable_timeout` (0).
 
 ## Ownership
 
@@ -243,7 +271,9 @@ never freed. Each free function accepts NULL.
 
 ## Platforms
 
-`avatar_stage_create_metal` exists on Apple platforms only. Everything else
+`avatar_stage_create_metal` exists on Apple platforms only, and
+`avatar_stage_layer_settings` returns `WRONG_TARGET` on any other stage.
+Everything else
 builds and runs on macOS, Windows and Linux, where `avatar_stage_create_offscreen`
 draws on whatever GPU adapter wgpu finds.
 

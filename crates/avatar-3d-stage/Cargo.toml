@@ -17,8 +17,15 @@ default = ["gpu"]
 # The wgpu renderer behind `Stage::offscreen` and `Stage::with_surface`.
 # Without it the crate builds the scene core alone (the cast, clock,
 # actors, faces, plaza and camera, drawn through the `Renderer` trait) and
-# links no wgpu or naga.
-gpu = ["avatar-3d-wgpu/gpu", "dep:wgpu"]
+# links no wgpu or naga. On Apple platforms it also draws on a
+# `CAMetalLayer` the host configures (`Stage::with_layer`).
+gpu = [
+    "avatar-3d-wgpu/gpu",
+    "dep:wgpu",
+    "dep:objc2",
+    "dep:objc2-metal",
+    "dep:objc2-quartz-core",
+]
 
 [dependencies]
 # The robots as plain data, and the actors that pose them.
@@ -55,6 +62,29 @@ crossbeam-queue = "0.3.6"
 # used.
 wgpu = { version = "~30.0", optional = true }
 
+# A `CAMetalLayer` drawn on without a wgpu surface: its drawables are
+# taken, wrapped for wgpu through wgpu-hal's Metal backend, and presented
+# on the stage's own Metal queue. The versions wgpu-hal 30 uses, so a build
+# carries one copy of each.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+objc2 = { version = "0.6.3", optional = true }
+objc2-metal = { version = "0.3.2", optional = true, default-features = false, features = [
+    "std",
+    "MTLCommandBuffer",
+    "MTLCommandQueue",
+    "MTLDevice",
+    "MTLDrawable",
+    "MTLPixelFormat",
+    "MTLResource",
+    "MTLTexture",
+] }
+objc2-quartz-core = { version = "0.3.2", optional = true, default-features = false, features = [
+    "std",
+    "CALayer",
+    "CAMetalLayer",
+    "objc2-metal",
+] }
+
 [dev-dependencies]
 # Checks that the type and version the stage accepts are the ones the 2D
 # dispatch names. The library itself does not link the 2D generators.
@@ -71,6 +101,39 @@ png = "0.17"
 # features less the Adwaita-styled Wayland title bar, so its font stack is
 # not pulled in; Wayland windows get winit's plain decorations instead.
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
+
+# The layer tests on macOS: they set a `CAMetalLayer` up as a host does,
+# read its properties back, copy a presented drawable into a buffer, and
+# look at a thread's run loop for a Core Animation transaction.
+[target.'cfg(target_vendor = "apple")'.dev-dependencies]
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFBase",
+    "CFCGTypes",
+    "CFRunLoop",
+    "CFString",
+] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CGColorSpace",
+] }
+objc2-metal = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "MTLBlitCommandEncoder",
+    "MTLBuffer",
+    "MTLCommandEncoder",
+    "MTLResource",
+    "MTLTypes",
+] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CALayer",
+    "CAMetalLayer",
+    "CATransaction",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-metal",
+] }
 
 # The examples and the GPU tests draw with the wgpu renderer.
 [[example]]

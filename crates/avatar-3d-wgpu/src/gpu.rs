@@ -694,6 +694,20 @@ impl Renderer {
         &self.info
     }
 
+    /// The device the renderer draws with, for a host that wraps a texture
+    /// of its own for the renderer to draw into, such as a Core Animation
+    /// layer's drawable ([`Renderer::set_up_layer`]).
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    /// The queue the renderer submits its frames on. Work a host submits on
+    /// it after a frame, such as presenting a layer's drawable, runs after
+    /// that frame.
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
     /// Whether the multisampled colour and depth targets are transient:
     /// kept in the GPU's tile memory while the scene pass draws and
     /// resolves, with no memory of their own. They are where the adapter

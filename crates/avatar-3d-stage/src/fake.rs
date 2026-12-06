@@ -17,7 +17,9 @@ use avatar_3d_wgpu::view::View;
 use avatar_small_robots::Mood;
 
 use crate::faces::SHUT;
-use crate::renderer::{Failure, Frame, GpuMemory, Image, LayerChange, Renderer, Target};
+use crate::renderer::{
+    Failure, Frame, GpuMemory, Image, LayerChange, LayerSettings, Renderer, Target,
+};
 
 /// The bytes the fake counts for each uploaded robot, besides its texture
 /// layers.
@@ -192,6 +194,8 @@ struct Log {
     gpu_ready: Vec<f64>,
     /// How long the next surface frames' begins block for their drawable.
     acquire_script: VecDeque<Duration>,
+    /// What the fake reports as the settings of the layer it draws on.
+    layer_settings: Option<LayerSettings>,
 }
 
 impl Log {
@@ -602,6 +606,10 @@ impl Renderer for FakeRenderer {
     fn memory(&self) -> GpuMemory {
         self.shared.log().memory()
     }
+
+    fn layer_settings(&self) -> Option<LayerSettings> {
+        self.shared.log().layer_settings
+    }
 }
 
 impl FakeControl {
@@ -700,6 +708,14 @@ impl FakeControl {
     /// Makes the next call at `step` fail with `failure`, once.
     pub fn fail(&self, step: Step, failure: Failure) {
         self.shared.log().faults.push((step, failure));
+    }
+
+    /// Has the fake report `settings` as the settings of the layer it
+    /// draws on ([`Renderer::layer_settings`]) from now on; `None`, the
+    /// default, for no layer. The stage reads them when it is made and
+    /// after each recovery, as it reads a real renderer's.
+    pub fn set_layer_settings(&self, settings: Option<LayerSettings>) {
+        self.shared.log().layer_settings = settings;
     }
 
     /// The GPU times the next finished frames take, in order; after them,

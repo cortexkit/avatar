@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use arc_swap::ArcSwap;
+use arc_swap::{ArcSwap, ArcSwapOption};
 use avatar_3d::model::Model;
 use avatar_3d::motion::{loudness, ActorState, Pose, Reaction, Rest, StatusLoop, ASLEEP_FACE};
 use avatar_3d_wgpu::view::View;
@@ -26,7 +26,7 @@ use crate::faces::{
 use crate::held::{FaceCommand, Held};
 use crate::layout::Layouts;
 use crate::memory::Memory;
-use crate::renderer::{DrawItem, Failure, Frame, Image, Renderer, Target};
+use crate::renderer::{DrawItem, Failure, Frame, Image, LayerSettings, Renderer, Target};
 use crate::screen::{Drawn, HitShape, Projection, Screen};
 use crate::spec::{Accepted, Cast, KNITTED_TOYS};
 use crate::stats::{FrameStats, Window};
@@ -116,6 +116,10 @@ pub(crate) struct Shared {
     /// the key, or else the one waiting to take over, once a worker has
     /// fitted it to its picture.
     pub margins: ArcSwap<HashMap<String, PictureMargins>>,
+    /// What the host sets on the layer the renderer draws on, for
+    /// [`crate::Stage::layer_settings`]: published when the stage is made
+    /// and after each new device; `None` for a renderer on no layer.
+    pub layer: ArcSwapOption<LayerSettings>,
 }
 
 impl Shared {
@@ -127,6 +131,7 @@ impl Shared {
             paused: AtomicBool::new(false),
             memory: Arc::default(),
             margins: ArcSwap::from_pointee(HashMap::new()),
+            layer: ArcSwapOption::empty(),
         }
     }
 }
@@ -484,6 +489,12 @@ impl<R: Renderer> Core<R> {
         if self.device_lost {
             self.renderer.recover().map_err(|f| self.failed(f))?;
             self.device_lost = false;
+            // A new device can ask for new layer settings: the host reads
+            // them once this frame's drawable check reports the layer's as
+            // stale.
+            shared
+                .layer
+                .store(self.renderer.layer_settings().map(Arc::new));
             self.drop_robots(false);
             self.sample_memory();
         }
@@ -689,6 +700,7 @@ impl<R: Renderer> Core<R> {
     fn failed(&mut self, failure: Failure) -> RenderStatus {
         match failure {
             Failure::SurfaceLost => RenderStatus::SurfaceLost,
+            Failure::LayerSettings => RenderStatus::LayerSettings,
             Failure::DeviceLost => {
                 self.device_lost = true;
                 RenderStatus::DeviceLost

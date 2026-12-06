@@ -1,13 +1,14 @@
 //! What crosses the boundary as C structs, how the stage's values become
 //! them, and the free functions that take back what was handed out.
 
-use std::ffi::{c_char, CStr, CString};
+use std::ffi::{c_char, c_void, CStr, CString};
 use std::ptr;
 
 use avatar_3d::motion::Rest;
 use avatar_3d_stage::ANCHOR_NAMES;
 use avatar_3d_stage::{
-    CommandKind, Event, FrameStats, MemoryReport, PictureMargins, ScreenAnchor, Series, SkipReason,
+    CommandKind, Event, FrameStats, LayerSettings, MemoryReport, PictureMargins, ScreenAnchor,
+    Series, SkipReason,
 };
 
 use crate::quietly;
@@ -181,6 +182,58 @@ impl From<PictureMargins> for AvatarPictureMargins {
     }
 }
 
+/// What `avatar_stage_layer_settings` fills: the properties the host sets
+/// on a layer stage's `CAMetalLayer`, each named after its property, with
+/// the flags as 1 or 0.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AvatarLayerSettings {
+    /// `device`: the stage's `id<MTLDevice>`, held by the stage.
+    pub device: *mut c_void,
+    /// `colorspace`: a `CGColorSpaceRef`, or NULL for nil.
+    pub colorspace: *mut c_void,
+    /// `pixelFormat`: an `MTLPixelFormat` raw value.
+    pub pixel_format: u64,
+    /// `maximumDrawableCount`.
+    pub maximum_drawable_count: u64,
+    /// `opaque`.
+    pub opaque: u8,
+    /// `framebufferOnly`.
+    pub framebuffer_only: u8,
+    /// `allowsNextDrawableTimeout`.
+    pub allows_next_drawable_timeout: u8,
+}
+
+impl Default for AvatarLayerSettings {
+    /// Every field NULL or 0, as an output is cleared before a call can
+    /// fail.
+    fn default() -> Self {
+        Self {
+            device: ptr::null_mut(),
+            colorspace: ptr::null_mut(),
+            pixel_format: 0,
+            maximum_drawable_count: 0,
+            opaque: 0,
+            framebuffer_only: 0,
+            allows_next_drawable_timeout: 0,
+        }
+    }
+}
+
+impl From<&LayerSettings> for AvatarLayerSettings {
+    fn from(settings: &LayerSettings) -> Self {
+        Self {
+            device: settings.device,
+            colorspace: settings.colorspace,
+            pixel_format: settings.pixel_format,
+            maximum_drawable_count: settings.maximum_drawable_count,
+            opaque: u8::from(settings.opaque),
+            framebuffer_only: u8::from(settings.framebuffer_only),
+            allows_next_drawable_timeout: u8::from(settings.allows_next_drawable_timeout),
+        }
+    }
+}
+
 // The sizes and offsets `include/AvatarStage.h` asserts for the same
 // structs, so a layout changed on one side only fails to build.
 #[cfg(target_pointer_width = "64")]
@@ -201,6 +254,10 @@ const _: () = {
     assert!(offset_of!(AvatarPictureSquare, edge) == 16);
     assert!(size_of::<AvatarPictureMargins>() == 32);
     assert!(offset_of!(AvatarPictureMargins, bottom) == 24);
+    assert!(size_of::<AvatarLayerSettings>() == 40);
+    assert!(offset_of!(AvatarLayerSettings, pixel_format) == 16);
+    assert!(offset_of!(AvatarLayerSettings, opaque) == 32);
+    assert!(offset_of!(AvatarLayerSettings, allows_next_drawable_timeout) == 34);
 };
 
 /// The stage's anchor names as static C strings, in [`ANCHOR_NAMES`]'

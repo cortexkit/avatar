@@ -15,8 +15,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 
 use crate::{
-    BUSY, DEVICE_LOST, INVALID_ARGUMENT, NOT_DUE, PANIC, PAUSED, RENDER_ERROR, SURFACE_LOST,
-    UNKNOWN_MOOD, WRONG_TARGET,
+    BUSY, DEVICE_LOST, INVALID_ARGUMENT, LAYER_SETTINGS, NOT_DUE, PANIC, PAUSED, RENDER_ERROR,
+    SURFACE_LOST, UNKNOWN_MOOD, WRONG_TARGET,
 };
 
 thread_local! {
@@ -69,6 +69,7 @@ fn status_text(status: i32) -> &'static str {
         BUSY => "another render call is running",
         DEVICE_LOST => "the GPU device was lost",
         WRONG_TARGET => "the stage renders to the other target",
+        LAYER_SETTINGS => "the layer's drawable does not match the stage's layer settings",
         _ => "failed",
     }
 }

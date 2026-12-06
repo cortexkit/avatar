@@ -194,6 +194,7 @@ static void call_every_function(void) {
     AvatarPictureSquare square = {0.0, 0.0, 1.0};
     AvatarPictureMargins margins;
     uint8_t ready = 0;
+    AvatarLayerSettings settings;
     char *key = NULL;
     uint8_t *pixels = NULL;
     size_t count = 0, len = 0;
@@ -225,6 +226,7 @@ static void call_every_function(void) {
     avatar_stage_events_free(events, count);
     avatar_stage_frame_stats(stage, &stats);
     avatar_stage_memory_report(stage, &report);
+    avatar_stage_layer_settings(stage, &settings);
     avatar_stage_render(stage, 0.0);
     avatar_stage_render_image(stage, 0.0, &pixels, &len, &width, &height);
     avatar_stage_image_free(pixels, len);

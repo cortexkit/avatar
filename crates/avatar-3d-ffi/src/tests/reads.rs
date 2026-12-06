@@ -1,10 +1,13 @@
 //! Reads through the C API: anchors, tap, events and frame statistics,
 //! and the functions that free what they return.
 
+use std::ffi::c_void;
 use std::ptr;
 
-use avatar_3d_stage::fake::FAKE_GPU_SECONDS;
-use avatar_3d_stage::{FrameStats, Series, Target, Times, EVENT_CAPACITY};
+use avatar_3d_stage::fake::{FakeRenderer, FAKE_GPU_SECONDS};
+use avatar_3d_stage::{
+    FrameStats, LayerSettings, Series, Stage, StageOptions, Target, Times, EVENT_CAPACITY,
+};
 
 use super::support::*;
 use crate::outputs::*;
@@ -397,6 +400,68 @@ fn the_memory_report_gives_the_stages_own_figures_now_and_at_their_peaks() {
     assert_eq!(cleared, AvatarMemoryReport::default());
     assert_eq!(
         unsafe { avatar_stage_memory_report(f.stage, ptr::null_mut()) },
+        INVALID_ARGUMENT
+    );
+}
+
+/// The layer settings reach C field by field, with the flags as 1 and 0;
+/// a stage on no layer reports none, and a NULL stage or output is
+/// refused, each with the output cleared.
+#[test]
+fn layer_settings_reach_c_field_by_field() {
+    let device = 0x5000_usize as *mut c_void;
+    let colorspace = 0x6000_usize as *mut c_void;
+    for (opaque, timeout) in [(true, false), (false, true)] {
+        let settings = LayerSettings {
+            device,
+            pixel_format: 81,
+            opaque,
+            framebuffer_only: true,
+            maximum_drawable_count: 3,
+            allows_next_drawable_timeout: timeout,
+            colorspace,
+        };
+        let (renderer, fake) = FakeRenderer::new(Target::Surface, true);
+        fake.set_layer_settings(Some(settings));
+        let stage = Stage::new(renderer, WIDTH, HEIGHT, SCALE, StageOptions::default())
+            .expect("a valid scale");
+        let stage = Box::into_raw(Box::new(AvatarStageHandle::new(Box::new(stage))));
+        let mut out = AvatarLayerSettings::default();
+        assert_eq!(unsafe { avatar_stage_layer_settings(stage, &mut out) }, OK);
+        assert_eq!(
+            out,
+            AvatarLayerSettings {
+                device,
+                colorspace,
+                pixel_format: 81,
+                maximum_drawable_count: 3,
+                opaque: u8::from(opaque),
+                framebuffer_only: 1,
+                allows_next_drawable_timeout: u8::from(timeout),
+            }
+        );
+        unsafe { avatar_stage_destroy(stage) };
+    }
+
+    let f = Fixture::new(Target::Image);
+    let mut out = AvatarLayerSettings {
+        device,
+        pixel_format: 9,
+        ..AvatarLayerSettings::default()
+    };
+    assert_eq!(
+        unsafe { avatar_stage_layer_settings(f.stage, &mut out) },
+        WRONG_TARGET
+    );
+    assert_eq!(out, AvatarLayerSettings::default());
+    out.opaque = 1;
+    assert_eq!(
+        unsafe { avatar_stage_layer_settings(ptr::null_mut(), &mut out) },
+        INVALID_ARGUMENT
+    );
+    assert_eq!(out, AvatarLayerSettings::default());
+    assert_eq!(
+        unsafe { avatar_stage_layer_settings(f.stage, ptr::null_mut()) },
         INVALID_ARGUMENT
     );
 }

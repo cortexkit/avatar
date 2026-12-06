@@ -15,8 +15,10 @@
 //! statistics. It drives the GPU only through the [`Renderer`] trait. With
 //! the default `gpu` feature, `WgpuRenderer` implements it on wgpu, behind
 //! `Stage::offscreen`, `Stage::offscreen_with_device`, `Stage::with_surface`
-//! and `Stage::with_surface_unsafe`, and `WgpuRenderer::texture_with_device`
-//! for a stage drawing into a host's textures; [`fake::FakeRenderer`]
+//! and `Stage::with_surface_unsafe`, `Stage::with_layer` for a
+//! `CAMetalLayer` on Apple platforms, and
+//! `WgpuRenderer::texture_with_device` for a stage drawing into a host's
+//! textures; [`fake::FakeRenderer`]
 //! implements it without a GPU, so every rule here is tested on any
 //! machine. Without the `gpu` feature the crate links no wgpu or naga.
 //!
@@ -29,7 +31,8 @@
 //!   [`Stage::set_picture`], [`Stage::resize`], [`Stage::set_max_fps`],
 //!   [`Stage::tap`], [`Stage::pause`], [`Stage::resume`]) and reads
 //!   ([`Stage::anchors`], [`Stage::events`], [`Stage::frame_stats`],
-//!   [`Stage::picture_margins`]) may come from any thread
+//!   [`Stage::picture_margins`], [`Stage::layer_settings`]) may come from
+//!   any thread
 //!   at any time, also while a render call runs on another. They never
 //!   wait on a frame, a GPU fence, a build, a layout or a lock held across
 //!   GPU work: commands go into a lock-free queue, reads load what a frame
@@ -75,12 +78,19 @@
 //!   lights from another mood than the face. [`Stage`] documents the rules:
 //!   drawn moods, face commands held until their set is drawable, which
 //!   sets stay resident, and the texture edge a robot is drawn at.
-//! - **Surface and colour.** The stage configures a window's or layer's
-//!   surface itself: an sRGB format where the surface offers one (on a
-//!   `CAMetalLayer`, `bgra8Unorm_srgb`), and the size of the latest
-//!   [`Stage::resize`], set by the next render call on the render thread,
-//!   so no frame is drawn at another size. The host never sets the
-//!   layer's pixel format, colour space or drawable size. Shading runs in
+//! - **Surface and colour.** The stage configures a window's surface
+//!   itself: an sRGB format where the surface offers one, and the size of
+//!   the latest [`Stage::resize`], set by the next render call on the
+//!   render thread, so no frame is drawn at another size. A
+//!   `CAMetalLayer` (`Stage::with_layer`) is the exception: the stage never
+//!   sets a property of the layer, on any thread, because setting one off
+//!   the main thread opens an implicit Core Animation transaction that
+//!   lays out and displays the window's layers on the render thread. The
+//!   host sets the layer's properties on the main thread from
+//!   [`Stage::layer_settings`] (pixel format `bgra8Unorm_srgb`, the
+//!   stage's device, opacity and the rest) and its drawable size on each
+//!   layout; the stage only takes drawables and presents them, and draws
+//!   each frame at its drawable's own size. Shading runs in
 //!   linear light. Over an opaque background the surface is opaque and
 //!   stores the frame encoded to sRGB on write. Over a transparent
 //!   background every frame clears to (0, 0, 0, 0), the surface
@@ -90,7 +100,9 @@
 //!   surface without its sRGB encoding. These are the bytes a
 //!   premultiplied image of the same frame holds, and what a window
 //!   system reads from a layer that is not opaque, so the host's own
-//!   background shows through and the ground shadow blends over it.
+//!   background shows through and the ground shadow blends over it. A
+//!   layer's drawables store the same bytes as a surface on that layer
+//!   would.
 //! - **A host's texture.** `Stage::render_to_texture` draws each frame
 //!   into a texture the host owns, on the host's device and queue
 //!   (`WgpuRenderer::texture_with_device`), for a host that composites the
@@ -110,8 +122,8 @@
 //!   when the stage was made. [`Stage::frame_stats`] times the read-back
 //!   apart from the drawing, and on a surface the wait for a drawable, so
 //!   its CPU time counts the frame's work and not its waiting.
-//! - **Devices.** `Stage::offscreen` and the surface constructors make a
-//!   device of their own; `Stage::offscreen_with_device` and
+//! - **Devices.** `Stage::offscreen`, the surface constructors and
+//!   `Stage::with_layer` make a device of their own; `Stage::offscreen_with_device` and
 //!   `WgpuRenderer::texture_with_device` draw with the
 //!   host's `wgpu::Device` and `wgpu::Queue` and leave that device's
 //!   callbacks to the host. Every constructor returns
@@ -170,7 +182,8 @@ pub use gpu::{DeviceLoss, WgpuRenderer, WgpuRobot};
 pub use layout::{rest_footprint, LayoutRequest, LAYOUT_INTERVAL};
 pub use memory::{Gauge, MemoryReport};
 pub use renderer::{
-    DrawItem, Failure, Frame, GpuMemory, Image, LayerChange, RenderError, Renderer, Target,
+    DrawItem, Failure, Frame, GpuMemory, Image, LayerChange, LayerSettings, RenderError, Renderer,
+    Target,
 };
 pub use screen::{ScreenAnchor, ANCHOR_NAMES};
 pub use spec::{

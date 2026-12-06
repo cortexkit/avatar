@@ -1,5 +1,9 @@
 import AvatarKit
 import Foundation
+#if canImport(Metal) && canImport(QuartzCore)
+import Metal
+import QuartzCore
+#endif
 
 /// A status other than OK from the stage library (`AvatarStage.h`), thrown
 /// by every `Stage` call that gets one. Statuses 1 to 3 of the header are
@@ -31,8 +35,9 @@ public enum StageError: Error, Equatable, Sendable {
     /// No frame is due: the size is 0, or the call came too soon for the
     /// frame rate cap. Nothing was drawn or advanced (status 9).
     case notDue
-    /// The layer's surface was lost, out of date or gave no drawable, and
-    /// has been set up again. Render again at the next frame (status 10).
+    /// The layer gave no drawable this time: a timeout, or a layer with no
+    /// device or drawable size set yet. Render again at the next frame
+    /// (status 10).
     case surfaceLost
     /// Another render call is running. Nothing changed (status 11).
     case busy
@@ -40,9 +45,16 @@ public enum StageError: Error, Equatable, Sendable {
     /// rebuilds every creature in its latest mood and status loop (status
     /// 12).
     case deviceLost
-    /// `render` on an offscreen stage, or `renderImage` on a layer's stage
-    /// (status 13). Nothing changed.
+    /// `render` on an offscreen stage, `renderImage` on a layer's stage, or
+    /// `layerSettings` on an offscreen stage (status 13). Nothing changed.
     case wrongTarget
+    /// The layer's drawable does not match `Stage.layerSettings()`: its
+    /// device or pixel format is another, because the app has not set the
+    /// settings on the layer yet, or because the stage made a new GPU
+    /// device after a lost one. Nothing was drawn or advanced. Read
+    /// `layerSettings()` again, apply it to the layer on the main thread,
+    /// and render again at the next frame (status 14).
+    case layerSettings
     /// The library returned success with an output it cannot have meant,
     /// such as an image whose length is not width × height × 4, or a value
     /// this wrapper does not know. The library and this wrapper ship
@@ -66,6 +78,7 @@ extension StageError: CustomStringConvertible, LocalizedError {
         case .busy: return "another render call is running"
         case .deviceLost: return "the GPU device was lost"
         case .wrongTarget: return "the stage renders to the other target"
+        case .layerSettings: return "the layer's drawable does not match the stage's layer settings"
         case .invalidResponse: return "the stage library returned an output this wrapper cannot read"
         case .unknownStatus(let status): return "unknown status \(status)"
         }
@@ -358,3 +371,58 @@ public struct StageImage: Equatable, Sendable {
     /// each pixel, rows top first, each row left to right, with no padding.
     public let pixels: [UInt8]
 }
+
+#if canImport(Metal) && canImport(QuartzCore)
+/// The values the app sets on a layer stage's `CAMetalLayer`, on the main
+/// thread, as `Stage.layerSettings()` reads them: before the first
+/// `render`, and again whenever `render` throws `StageError.layerSettings`.
+/// Each is named after the layer property it is for. Every other property
+/// keeps its default (`presentsWithTransaction` stays false), except
+/// `drawableSize` (the bounds times the scale) and `contentsScale`, which
+/// the app sets on each layout.
+///
+/// The stage itself never sets a property of the layer, on any thread:
+/// setting one off the main thread opens an implicit Core Animation
+/// transaction on that thread, and when the thread's run loop commits it,
+/// Core Animation lays out and displays the window's layers there, so a
+/// view's `draw(_:)` runs off the main thread. The stage only takes the
+/// layer's drawables and presents them.
+public struct StageLayerSettings: @unchecked Sendable {
+    // @unchecked: the device and the colour space are immutable objects
+    // the stage holds, which Metal and Core Graphics let any thread use.
+
+    /// `device`: the GPU device the stage draws with.
+    public let device: any MTLDevice
+    /// `pixelFormat`: `.bgra8Unorm_srgb`, so the stage's linear-light
+    /// shading is encoded to sRGB on write.
+    public let pixelFormat: MTLPixelFormat
+    /// `isOpaque`: true over an opaque background; false over a
+    /// transparent one, whose premultiplied pixels show what lies behind
+    /// the layer.
+    public let isOpaque: Bool
+    /// `framebufferOnly`: true, as the stage only renders into the
+    /// drawables.
+    public let framebufferOnly: Bool
+    /// `maximumDrawableCount`: 3.
+    public let maximumDrawableCount: Int
+    /// `allowsNextDrawableTimeout`: false, so a render call waits for a
+    /// drawable to come back rather than giving up after a second.
+    public let allowsNextDrawableTimeout: Bool
+    /// `colorspace`: nil, the layer's default, which reads the drawables
+    /// as sRGB.
+    public let colorspace: CGColorSpace?
+
+    /// Sets every value on `layer`. Call it on the main thread, and leave
+    /// the layer's other properties to the app's layout.
+    @MainActor
+    public func apply(to layer: CAMetalLayer) {
+        layer.device = device
+        layer.pixelFormat = pixelFormat
+        layer.isOpaque = isOpaque
+        layer.framebufferOnly = framebufferOnly
+        layer.maximumDrawableCount = maximumDrawableCount
+        layer.allowsNextDrawableTimeout = allowsNextDrawableTimeout
+        layer.colorspace = colorspace
+    }
+}
+#endif

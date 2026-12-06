@@ -7,7 +7,12 @@
 //! ([`avatar_3d_wgpu::Renderer::upload_consuming`]), their resident layers
 //! change without a GPU wait ([`avatar_3d_wgpu::Renderer::restock`]), and a
 //! frame is drawn offscreen, then copied onto the surface or the host's
-//! texture, or converted to the image's alpha and read back.
+//! texture, or converted to the image's alpha and read back. On Apple
+//! platforms a frame can also go onto a `CAMetalLayer` that the host
+//! configures, with no wgpu surface (the `layer` module).
+
+#[cfg(target_vendor = "apple")]
+mod layer;
 
 use std::fmt;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -23,7 +28,7 @@ use avatar_3d_wgpu::{
 
 use crate::build::StageOptions;
 use crate::renderer::{
-    Failure, Frame, GpuMemory, Image, LayerChange, RenderError, Renderer, Target,
+    Failure, Frame, GpuMemory, Image, LayerChange, LayerSettings, RenderError, Renderer, Target,
 };
 use crate::stage::{RenderStatus, Stage, StageError};
 
@@ -44,6 +49,10 @@ enum Output {
     },
     /// A window's or layer's surface.
     Surface(Box<Window>),
+    /// A `CAMetalLayer` whose properties the host sets, drawn on with no
+    /// surface.
+    #[cfg(target_vendor = "apple")]
+    Layer(Box<layer::Layer>),
     /// A texture the host owns on its own device, handed in with each
     /// render call.
     Texture {
@@ -245,6 +254,16 @@ fn lost(gpu: &Gpu, loss: &DeviceLoss) -> Failure {
     Failure::DeviceLost
 }
 
+/// How a surface or layer composites a frame over `background`:
+/// premultiplied alpha over a transparent one, so what lies behind shows
+/// through, and opaque otherwise.
+fn composite(background: Background) -> wgpu::CompositeAlphaMode {
+    match background {
+        Background::Transparent => wgpu::CompositeAlphaMode::PreMultiplied,
+        Background::Opaque(_) => wgpu::CompositeAlphaMode::Opaque,
+    }
+}
+
 impl WgpuRenderer {
     fn with(gpu: Gpu, background: Background, output: Output) -> Self {
         Self {
@@ -361,10 +380,11 @@ impl WgpuRenderer {
     }
 
     /// A renderer presenting on a surface made from a raw window or layer
-    /// handle, such as a `CAMetalLayer`
-    /// (`wgpu::SurfaceTargetUnsafe::CoreAnimationLayer` on Apple platforms),
-    /// with an instance
-    /// of its own; as [`WgpuRenderer::with_surface`] otherwise.
+    /// handle, with an instance of its own; as
+    /// [`WgpuRenderer::with_surface`] otherwise, so it sets the window's or
+    /// layer's properties each time it configures the surface, on the
+    /// render thread. A `CAMetalLayer` in a window's layer tree is drawn on
+    /// with `WgpuRenderer::with_layer` instead, which sets none.
     ///
     /// # Safety
     ///
@@ -382,6 +402,34 @@ impl WgpuRenderer {
         let surface = unsafe { instance.create_surface_unsafe(target) }
             .map_err(|e| StageError::Surface(e.to_string()))?;
         Self::with_surface(instance, surface, background)
+    }
+
+    /// A renderer drawing on `layer`, a `CAMetalLayer`, with no wgpu
+    /// surface, on a device of its own (as [`WgpuRenderer::offscreen`]
+    /// makes one). It retains the layer until it is dropped and never sets
+    /// a property of it, on any thread; the host sets them all on the main
+    /// thread from [`Renderer::layer_settings`] (see
+    /// [`crate::LayerSettings`]), and its drawable size on each layout. Each
+    /// frame takes the layer's next drawable, draws on it at its own size
+    /// exactly as a surface made on the layer would be drawn on, with the
+    /// same format and alpha, and presents it on a command buffer of the
+    /// renderer's own queue. Fails with [`StageError::Surface`] when
+    /// `layer` is not a `CAMetalLayer` or the device does not draw with
+    /// Metal, and as [`WgpuRenderer::offscreen`] otherwise.
+    ///
+    /// # Safety
+    ///
+    /// `layer` must be a live Objective-C object.
+    #[cfg(target_vendor = "apple")]
+    pub unsafe fn with_layer(
+        layer: std::ptr::NonNull<std::ffi::c_void>,
+        background: Background,
+    ) -> Result<Self, StageError> {
+        let gpu = Gpu::new().map_err(start_error)?;
+        // SAFETY: a live object, by the caller's contract.
+        let layer = unsafe { layer::Layer::new(layer, &gpu, composite(background)) }
+            .map_err(StageError::Surface)?;
+        Ok(Self::with(gpu, background, Output::Layer(Box::new(layer))))
     }
 
     /// The adapter's name and backend.
@@ -420,10 +468,7 @@ impl WgpuRenderer {
         if window.configured == Some((width, height)) {
             return Ok(());
         }
-        let mode = match self.background {
-            Background::Transparent => wgpu::CompositeAlphaMode::PreMultiplied,
-            Background::Opaque(_) => wgpu::CompositeAlphaMode::Opaque,
-        };
+        let mode = composite(self.background);
         self.gpu
             .configure(&window.surface, width, height, mode)
             .map_err(|e| failure(&self.gpu, &self.loss, e))?;
@@ -469,6 +514,8 @@ impl Renderer for WgpuRenderer {
         match self.output {
             Output::Image { .. } => Target::Image,
             Output::Surface(_) => Target::Surface,
+            #[cfg(target_vendor = "apple")]
+            Output::Layer(_) => Target::Surface,
             Output::Texture { .. } => Target::Texture,
         }
     }
@@ -495,6 +542,24 @@ impl Renderer for WgpuRenderer {
                     "the host's texture is not {width_px} x {height_px}, the size of a resize \
                      made while the call began"
                 )))),
+            };
+        }
+        #[cfg(target_vendor = "apple")]
+        if let Output::Layer(layer) = &mut self.output {
+            // As a surface's acquire, only the wait for the drawable is
+            // timed.
+            let start = Instant::now();
+            let acquired = layer.acquire(&self.gpu);
+            let waited = start.elapsed();
+            if self.gpu.device_lost() {
+                layer.release();
+                return Err(lost(&self.gpu, &self.loss));
+            }
+            // No drawable this time is skipped as a surface's timeout is,
+            // and the host's next call tries again.
+            return match acquired? {
+                true => Ok(waited),
+                false => Err(Failure::SurfaceLost),
             };
         }
         let Output::Surface(window) = &mut self.output else {
@@ -628,6 +693,31 @@ impl Renderer for WgpuRenderer {
                 // the frame is shown once the GPU has drawn it.
                 self.gpu.present(&scene, texture);
             }
+            #[cfg(target_vendor = "apple")]
+            Output::Layer(layer) => {
+                let drawable = layer.take().ok_or_else(|| {
+                    Failure::Render(RenderError::new("no drawable was taken from the layer"))
+                })?;
+                // Drawn at the drawable's own size, which the host sets on
+                // the main thread and which can still differ from the
+                // latest resize while a resize is on its way: that frame is
+                // seen through the same camera at the drawable's aspect.
+                let (width, height) = drawable.size();
+                let view = if (width, height) == (scene.width, scene.height) {
+                    scene.view
+                } else {
+                    scene.view.with_aspect(f64::from(width) / f64::from(height))
+                };
+                let scene = Scene {
+                    view,
+                    width,
+                    height,
+                    ..scene
+                };
+                self.targets = Some((width, height));
+                // Presented once the GPU has drawn it, as on a surface.
+                layer.draw(&self.gpu, &scene, drawable)?;
+            }
             Output::Texture { frame, .. } => {
                 let texture = frame.as_ref().ok_or_else(|| {
                     Failure::Render(RenderError::new("no host texture was handed in"))
@@ -670,6 +760,10 @@ impl Renderer for WgpuRenderer {
         if let Output::Surface(window) = &mut self.output {
             window.frame = None;
         }
+        #[cfg(target_vendor = "apple")]
+        if let Output::Layer(layer) = &mut self.output {
+            layer.release();
+        }
     }
 
     fn recover(&mut self) -> Result<(), Failure> {
@@ -690,6 +784,11 @@ impl Renderer for WgpuRenderer {
                 window.configured = None;
                 Gpu::for_surface(&window.instance, &window.surface)
             }
+            #[cfg(target_vendor = "apple")]
+            Output::Layer(layer) => {
+                layer.release();
+                Gpu::new()
+            }
         };
         // Without a device yet, the stage asks again on its next call.
         self.gpu = gpu.map_err(|e| {
@@ -697,6 +796,16 @@ impl Renderer for WgpuRenderer {
                 .record(Some(format!("no new device after a loss: {e}")));
             Failure::DeviceLost
         })?;
+        // The new device draws on the layer as the old one did. Nothing is
+        // set on the layer: the host sets the new device's settings, and
+        // until it has, its drawables come from the old device and frames
+        // return `LayerSettings`.
+        #[cfg(target_vendor = "apple")]
+        if let Output::Layer(layer) = &mut self.output {
+            layer
+                .set_up(&self.gpu, composite(self.background))
+                .map_err(|e| Failure::Render(RenderError::new(e)))?;
+        }
         self.held = Held::default();
         self.targets = None;
         self.image_target = false;
@@ -712,6 +821,8 @@ impl Renderer for WgpuRenderer {
             let readback = match self.output {
                 Output::Image { .. } => readback_bytes(w, h),
                 Output::Surface(_) | Output::Texture { .. } => 0,
+                #[cfg(target_vendor = "apple")]
+                Output::Layer(_) => 0,
             };
             let image = if self.image_target {
                 transparent_image_bytes(w, h)
@@ -725,6 +836,14 @@ impl Renderer for WgpuRenderer {
             resident_layers: self.held.resident,
             targets,
             meshes: self.held.meshes,
+        }
+    }
+
+    fn layer_settings(&self) -> Option<LayerSettings> {
+        match &self.output {
+            #[cfg(target_vendor = "apple")]
+            Output::Layer(layer) => Some(layer.settings()),
+            _ => None,
         }
     }
 }
@@ -809,8 +928,10 @@ impl Stage<WgpuRenderer> {
     }
 
     /// A stage as [`Stage::with_surface`] makes, on a surface made from a
-    /// raw window or layer handle, such as a `CAMetalLayer`
-    /// ([`WgpuRenderer::with_surface_unsafe`]).
+    /// raw window or layer handle ([`WgpuRenderer::with_surface_unsafe`]).
+    /// The stage configures the surface, setting the window's or layer's
+    /// properties on the render thread; for a `CAMetalLayer` in a window's
+    /// layer tree, use `Stage::with_layer`, which sets none.
     ///
     /// # Safety
     ///
@@ -826,6 +947,48 @@ impl Stage<WgpuRenderer> {
         check_scale(scale)?;
         // SAFETY: the caller keeps the handle valid for the stage's life.
         let renderer = unsafe { WgpuRenderer::with_surface_unsafe(target, background) }?;
+        Self::new(
+            renderer,
+            width_px,
+            height_px,
+            scale,
+            StageOptions::default(),
+        )
+    }
+
+    /// A stage drawing on `layer`, a `CAMetalLayer`, on a device of its own
+    /// ([`WgpuRenderer::with_layer`]), presented with
+    /// [`Stage::render_to_surface`]. The stage retains the layer until it is
+    /// dropped and never sets a property of it, on any thread. The host
+    /// sets the layer's properties on the main thread from
+    /// [`Stage::layer_settings`] before the first render call, and again
+    /// whenever a render call returns [`RenderStatus::LayerSettings`]; it
+    /// sets the layer's drawable size (its bounds times its scale) and
+    /// contents scale on each layout, and gives the same size and scale to
+    /// [`Stage::resize`]. Each frame is drawn at its drawable's own size,
+    /// with the colour a surface on the layer would get: an sRGB format,
+    /// and under a transparent background premultiplied sRGB, `encode(c)·a`.
+    /// Until the host has set the settings, render calls return
+    /// [`RenderStatus::SurfaceLost`] (no drawable) or
+    /// [`RenderStatus::LayerSettings`]. Fails as
+    /// [`WgpuRenderer::with_layer`] does, and with
+    /// [`StageError::InvalidArgument`] for a scale that is not finite and
+    /// above 0, before the layer is touched.
+    ///
+    /// # Safety
+    ///
+    /// `layer` must be a live Objective-C object.
+    #[cfg(target_vendor = "apple")]
+    pub unsafe fn with_layer(
+        layer: std::ptr::NonNull<std::ffi::c_void>,
+        width_px: u32,
+        height_px: u32,
+        scale: f64,
+        background: Background,
+    ) -> Result<Self, StageError> {
+        check_scale(scale)?;
+        // SAFETY: a live object, by the caller's contract.
+        let renderer = unsafe { WgpuRenderer::with_layer(layer, background) }?;
         Self::new(
             renderer,
             width_px,
