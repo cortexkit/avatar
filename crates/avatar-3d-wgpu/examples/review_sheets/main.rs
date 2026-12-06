@@ -34,6 +34,11 @@
 //!                                knitted-2d,knitted-moods,knitted-faces,
 //!                                knitted-stacked,knitted-close,knitted-probe-3,
 //!                                knitted-strips]
+//! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
+//!     --picture-fit DIR [--only picture-fit-small-robots,picture-fit-wild,
+//!                               picture-fit-wild-plus,picture-fit-pixel-critters,
+//!                               picture-fit-sprouts,picture-fit-knitted-toys,
+//!                               picture-fit-robot-colours]
 //! ```
 //!
 //! With `--numbers` it draws no sheet and prints the first numbers of the
@@ -51,8 +56,10 @@
 //! Wild++ creatures' (see the `wild_plus` module), with
 //! `--pixel-critters` the 3D Pixel critters' (see the `pixel_critters`
 //! module), with `--sprouts` the 3D Sprouts' (see the `sprouts` module),
-//! and with `--knitted-toys` the 3D Knitted toys' (see the `knitted_toys`
-//! module).
+//! with `--knitted-toys` the 3D Knitted toys' (see the `knitted_toys`
+//! module), and with `--picture-fit` each type fitted to its own 2D
+//! picture, as the stage fits a creature shown alone to the square its
+//! picture sits in (see the `picture_fit` module).
 //!
 //! The sheets:
 //!
@@ -82,6 +89,7 @@ mod film;
 mod knit_plaza;
 mod knitted_toys;
 mod numbers;
+mod picture_fit;
 mod pixel_critters;
 #[path = "../shared/robots.rs"]
 mod robots;
@@ -121,7 +129,8 @@ usage: review_sheets --out DIR [--only random,random-509,moods,reactions,views,p
        review_sheets --wild-plus DIR [--only wild-plus-random-a,...]
        review_sheets --pixel-critters DIR [--only pixel-critters-random-a,...]
        review_sheets --sprouts DIR [--only sprouts-random-a,...]
-       review_sheets --knitted-toys DIR [--only knitted-random-a,...]";
+       review_sheets --knitted-toys DIR [--only knitted-random-a,...]
+       review_sheets --picture-fit DIR [--only picture-fit-small-robots,...]";
 /// What `--help` prints after the usage: every option, one per line.
 const OPTIONS: &str = "\
 options:
@@ -138,6 +147,8 @@ options:
   --sprouts DIR draw the 3D Sprouts' sheets into DIR
   --knitted-toys DIR
                 draw the 3D Knitted toys' sheets into DIR
+  --picture-fit DIR
+                draw each type fitted to its 2D picture, and the robots' paint colours, into DIR
   --only NAMES  draw only the named sheets or films, separated by commas
   -h, --help    print this help and exit";
 
@@ -424,6 +435,7 @@ fn main() -> ExitCode {
     let mut pixel_critters_dir: Option<PathBuf> = None;
     let mut sprouts_dir: Option<PathBuf> = None;
     let mut knitted_dir: Option<PathBuf> = None;
+    let mut picture_fit_dir: Option<PathBuf> = None;
     let mut only: Option<Vec<String>> = None;
     let mut numbers = false;
     let mut knit_numbers = false;
@@ -446,6 +458,7 @@ fn main() -> ExitCode {
             "--pixel-critters" => pixel_critters_dir = args.next().map(PathBuf::from),
             "--sprouts" => sprouts_dir = args.next().map(PathBuf::from),
             "--knitted-toys" => knitted_dir = args.next().map(PathBuf::from),
+            "--picture-fit" => picture_fit_dir = args.next().map(PathBuf::from),
             "--only" => {
                 only = args
                     .next()
@@ -514,6 +527,15 @@ fn main() -> ExitCode {
     }
     if let Some(dir) = sprouts_dir {
         return match sprouts::run(&dir, &wanted) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("review_sheets: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let Some(dir) = picture_fit_dir {
+        return match picture_fit::run(&dir, &wanted) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("review_sheets: {e}");

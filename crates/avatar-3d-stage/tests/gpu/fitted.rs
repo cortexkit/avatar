@@ -70,5 +70,8 @@ fn a_fitted_creature_is_drawn_where_its_rest_silhouette_projects() {
     // And the silhouette is where the picture puts the ink.
     let ink = fit.picture.ink_in_square(Some(200));
     let bottom = square.y + ink[3] * square.edge;
-    assert!((silhouette[3] - bottom).abs() < 1e-6, "{silhouette:?} against bottom {bottom}");
+    assert!(
+        (silhouette[3] - bottom).abs() < 1e-6,
+        "{silhouette:?} against bottom {bottom}"
+    );
 }

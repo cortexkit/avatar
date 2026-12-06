@@ -74,7 +74,10 @@ impl Camera {
         let v = sub(p, self.eye);
         let depth = dot(v, f);
         let k = tan(0.5 * self.fov_y_degrees);
-        let (x, y) = (dot(v, r) / (depth * k * self.aspect), dot(v, u) / (depth * k));
+        let (x, y) = (
+            dot(v, r) / (depth * k * self.aspect),
+            dot(v, u) / (depth * k),
+        );
         if self.shift == [0.0; 2] {
             [x, y, depth]
         } else {

@@ -14,8 +14,7 @@ use std::sync::Arc;
 
 use avatar_svg::wild::math;
 use avatar_svg::{
-    Effect, Paint, Primitive, RenderTree, Role, Segment, Shape, StrokeCap, StrokeJoin,
-    TransformOp,
+    Effect, Paint, Primitive, RenderTree, Role, Segment, Shape, StrokeCap, StrokeJoin, TransformOp,
 };
 
 /// Tree coordinates per canvas unit: a render tree's coordinates are a
@@ -156,7 +155,7 @@ fn primitive_ink(primitive: &Primitive) -> Option<[f64; 4]> {
     if !fills && stroke.is_none() {
         return None;
     }
-    let map = Affine::of(&primitive.transform.as_ref().map_or(&[][..], |t| &t.ops));
+    let map = Affine::of(primitive.transform.as_ref().map_or(&[][..], |t| &t.ops));
     let mut extent = Extent::new();
     add_shape(&mut extent, &primitive.shape, &map);
     if let Some(stroke) = stroke {
@@ -456,7 +455,12 @@ fn stroke_tips(shape: &Shape, half: f64, join: StrokeJoin, cap: StrokeCap) -> Ve
         }
         if cap == StrokeCap::Square && !closed {
             let (first, last) = (&pieces[0], &pieces[n - 1]);
-            square_cap(&mut tips, first.start, [-first.into[0], -first.into[1]], half);
+            square_cap(
+                &mut tips,
+                first.start,
+                [-first.into[0], -first.into[1]],
+                half,
+            );
             square_cap(&mut tips, last.end, last.out, half);
         }
     };
@@ -562,13 +566,18 @@ fn miter_tip(corner: [f64; 2], t1: [f64; 2], t2: [f64; 2], half: f64) -> Option<
     // The miter reaches half / sin(θ/2) from the corner, θ the angle
     // between the two pieces at the corner, along the bisector outside
     // the turn, t1 − t2.
-    let sin_half = ((1.0 + t1[0] * t2[0] + t1[1] * t2[1]) / 2.0).max(0.0).sqrt();
+    let sin_half = ((1.0 + t1[0] * t2[0] + t1[1] * t2[1]) / 2.0)
+        .max(0.0)
+        .sqrt();
     if sin_half * MITER_LIMIT < 1.0 {
         return None;
     }
     let outward = direction(t2, t1)?;
     let reach = half / sin_half;
-    Some([corner[0] + outward[0] * reach, corner[1] + outward[1] * reach])
+    Some([
+        corner[0] + outward[0] * reach,
+        corner[1] + outward[1] * reach,
+    ])
 }
 
 /// Adds the two outer corners of a square cap at `end`, the contour
@@ -769,7 +778,10 @@ mod tests {
         let ink = picture.ink_in_square(Some(100));
         assert!(close(ink, [0.02, 0.5, 0.98, 0.98]), "{ink:?}");
         // 288 px: 12 px a cell, no margin.
-        assert!(close(picture.ink_in_square(Some(288)), [0.0, 0.5, 1.0, 1.0]));
+        assert!(close(
+            picture.ink_in_square(Some(288)),
+            [0.0, 0.5, 1.0, 1.0]
+        ));
         // Below one pixel a cell, and with no size, the canvas fills it.
         assert!(close(picture.ink_in_square(Some(20)), [0.0, 0.5, 1.0, 1.0]));
         assert!(close(picture.ink_in_square(None), [0.0, 0.5, 1.0, 1.0]));

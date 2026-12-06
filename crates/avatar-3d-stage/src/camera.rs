@@ -135,7 +135,9 @@ pub type PictureMargins = Margins;
 /// picture and reach box if they are not yet, so it belongs on a worker.
 /// `None` for a model with no picture ([`Model::picture`]).
 pub fn picture_fit(model: &Model) -> Option<PictureFit> {
-    let pose = Actor::new(model, Mood::Neutral).without_idle().evaluate(0.0);
+    let pose = Actor::new(model, Mood::Neutral)
+        .without_idle()
+        .evaluate(0.0);
     let disc = shadow(model, &pose);
     let [lo, hi] = rest_bounds(model);
     let reach = model.reach();
@@ -175,12 +177,8 @@ pub fn picture_view(
         y: square.y * scale,
         edge: square.edge * scale,
     };
-    let picture_px = (in_px.edge.round() >= 1.0).then(|| in_px.edge.round().min(f64::from(u32::MAX)) as u32);
-    let fitted = fit.fit(
-        f64::from(width_px),
-        f64::from(height_px),
-        in_px,
-        picture_px,
-    )?;
+    let picture_px =
+        (in_px.edge.round() >= 1.0).then(|| in_px.edge.round().min(f64::from(u32::MAX)) as u32);
+    let fitted = fit.fit(f64::from(width_px), f64::from(height_px), in_px, picture_px)?;
     Some(View::from(&fitted.camera()))
 }

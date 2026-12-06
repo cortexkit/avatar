@@ -692,10 +692,16 @@ fn a_picture_square_fits_the_creature_and_its_margins_arrive() {
     assert_eq!(unsafe { avatar_stage_set_picture(f.stage, &moved) }, OK);
     assert_eq!(f.render_at(f.t), OK);
     for (there, here) in f.anchors().iter().zip(&fitted) {
-        assert!(((there.x - here.x) - 6.0).abs() < 1e-3, "{there:?} {here:?}");
+        assert!(
+            ((there.x - here.x) - 6.0).abs() < 1e-3,
+            "{there:?} {here:?}"
+        );
         assert!((there.y - here.y).abs() < 1e-3, "{there:?} {here:?}");
     }
-    assert_eq!(unsafe { avatar_stage_set_picture(f.stage, ptr::null()) }, OK);
+    assert_eq!(
+        unsafe { avatar_stage_set_picture(f.stage, ptr::null()) },
+        OK
+    );
     assert_eq!(f.render_at(f.t), OK);
     assert_eq!(f.anchors(), framed);
 }

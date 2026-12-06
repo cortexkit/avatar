@@ -119,7 +119,7 @@ impl Bearing {
             "Bearing::new: the yaw and pitch must be finite, not {yaw_deg} and {pitch_deg}"
         );
         // Whole turns are taken off in degrees first, as frame_box does,
-        // so the portable sine only sees angles within one turn.
+        // so `math::sin` and `math::cos` only see angles within one turn.
         let (az, el) = (
             (yaw_deg % 360.0) * PI / 180.0,
             (pitch_deg % 360.0) * PI / 180.0,
@@ -150,9 +150,7 @@ impl Bearing {
 
     /// The model point at these coordinates.
     fn model(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
-        [0, 1, 2].map(|k| {
-            self.origin[k] + x * self.right[k] + y * self.up[k] + z * self.forward[k]
-        })
+        [0, 1, 2].map(|k| self.origin[k] + x * self.right[k] + y * self.up[k] + z * self.forward[k])
     }
 }
 
@@ -447,9 +445,11 @@ pub fn margins(
 /// bottom on the box's bottom and its middle across on the box's middle.
 fn far_margins(rest: &Silhouette, reach: &Silhouette, ink: [f64; 4]) -> Option<Margins> {
     let range = |points: &[[f64; 2]]| {
-        points.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
-            (lo.min(p[0]), hi.max(p[0]))
-        })
+        points
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                (lo.min(p[0]), hi.max(p[0]))
+            })
     };
     let (rest_x, rest_y) = (range(&rest.across), range(&rest.upward));
     let (reach_x, reach_y) = (range(&reach.across), range(&reach.upward));
@@ -527,7 +527,13 @@ impl PictureFit {
         let rest = Silhouette::new(&bearing, points);
         let box_ = model.reach();
         let corners = (0..8).map(|i| {
-            [0, 1, 2].map(|k| if i >> k & 1 == 0 { box_.lo[k] } else { box_.hi[k] })
+            [0, 1, 2].map(|k| {
+                if i >> k & 1 == 0 {
+                    box_.lo[k]
+                } else {
+                    box_.hi[k]
+                }
+            })
         });
         let reach = Silhouette::new(&bearing, corners.chain(extra.iter().copied()));
         let margins = margins(&rest, &reach, &bearing, picture.ink_in_square(None));
@@ -575,8 +581,7 @@ fn hull(mut points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
             Box::new(points.iter().rev())
         };
         for &p in ordered {
-            while out.len() >= start + 2 && turn(out[out.len() - 2], out[out.len() - 1], p) <= 0.0
-            {
+            while out.len() >= start + 2 && turn(out[out.len() - 2], out[out.len() - 1], p) <= 0.0 {
                 out.pop();
             }
             out.push(p);
@@ -587,7 +592,7 @@ fn hull(mut points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
     out
 }
 
-/// The tangent of an angle in degrees, from the portable sine and cosine.
+/// The tangent of an angle in degrees, from `math::sin` and `math::cos`.
 fn tan(degrees: f64) -> f64 {
     let a = degrees * PI / 180.0;
     math::sin(a) / math::cos(a)
@@ -634,7 +639,12 @@ mod tests {
     /// The box round `points` projected through `camera` into a frame
     /// `width` by `height`, as the camera's own projection places them.
     fn projected(camera: &Camera, points: &[[f64; 3]], width: f64, height: f64) -> [f64; 4] {
-        let mut out = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        let mut out = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
         for p in points {
             let q = camera.project(*p);
             let (x, y) = ((q[0] + 1.0) * 0.5 * width, (1.0 - q[1]) * 0.5 * height);
@@ -650,9 +660,33 @@ mod tests {
         let rest = Silhouette::new(&bearing, points.clone());
         let ink = [0.2, 0.1, 0.7, 0.95];
         for (width, height, square) in [
-            (300.0, 400.0, Square { x: 6.0, y: 60.0, edge: 288.0 }),
-            (900.0, 300.0, Square { x: 0.0, y: 12.0, edge: 288.0 }),
-            (1200.0, 1600.0, Square { x: 900.0, y: 1300.0, edge: 288.0 }),
+            (
+                300.0,
+                400.0,
+                Square {
+                    x: 6.0,
+                    y: 60.0,
+                    edge: 288.0,
+                },
+            ),
+            (
+                900.0,
+                300.0,
+                Square {
+                    x: 0.0,
+                    y: 12.0,
+                    edge: 288.0,
+                },
+            ),
+            (
+                1200.0,
+                1600.0,
+                Square {
+                    x: 900.0,
+                    y: 1300.0,
+                    edge: 288.0,
+                },
+            ),
         ] {
             let fitted = fit(&rest, &bearing, ink, width, height, square).unwrap();
             let camera = fitted.camera();
@@ -661,7 +695,10 @@ mod tests {
             let want_bottom = square.y + ink[3] * square.edge;
             let want_centre = square.x + 0.5 * (ink[0] + ink[2]) * square.edge;
             assert!((t - want_top).abs() < 1e-6, "top {t} for {want_top}");
-            assert!((b - want_bottom).abs() < 1e-6, "bottom {b} for {want_bottom}");
+            assert!(
+                (b - want_bottom).abs() < 1e-6,
+                "bottom {b} for {want_bottom}"
+            );
             assert!(
                 (0.5 * (l + r) - want_centre).abs() < 1e-6,
                 "centre {} for {want_centre}",
@@ -669,7 +706,11 @@ mod tests {
             );
             let extent = fitted.extent(&rest).unwrap();
             for (k, v) in [l, t, r, b].into_iter().enumerate() {
-                assert!((extent[k] - v).abs() < 1e-6, "{extent:?} against {:?}", [l, t, r, b]);
+                assert!(
+                    (extent[k] - v).abs() < 1e-6,
+                    "{extent:?} against {:?}",
+                    [l, t, r, b]
+                );
             }
         }
     }
@@ -687,7 +728,10 @@ mod tests {
         ];
         let mut corners = hull(points);
         corners.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
-        assert_eq!(corners, vec![[0.0, 0.0], [0.0, 2.0], [2.0, 0.0], [2.0, 2.0]]);
+        assert_eq!(
+            corners,
+            vec![[0.0, 0.0], [0.0, 2.0], [2.0, 0.0], [2.0, 2.0]]
+        );
     }
 
     #[test]
@@ -730,7 +774,10 @@ mod tests {
                         assert!(l >= square.x - m.left * 288.0 - slack, "left {l}");
                         assert!(t >= square.y - m.top * 288.0 - slack, "top {t}");
                         assert!(r <= square.x + (1.0 + m.right) * 288.0 + slack, "right {r}");
-                        assert!(b <= square.y + (1.0 + m.bottom) * 288.0 + slack, "bottom {b}");
+                        assert!(
+                            b <= square.y + (1.0 + m.bottom) * 288.0 + slack,
+                            "bottom {b}"
+                        );
                     }
                 }
             }

@@ -235,7 +235,12 @@ fn picture(tree: &avatar_svg::RenderTree) -> Option<Picture> {
         .map(|p| p.transform.as_ref().map_or(&[][..], |t| &t.ops[..]));
     let first = chains.next()?;
     let shared = chains.fold(first.len(), |n, ops| {
-        first.iter().zip(ops).take(n).take_while(|(a, b)| a == b).count()
+        first
+            .iter()
+            .zip(ops)
+            .take(n)
+            .take_while(|(a, b)| a == b)
+            .count()
     });
     let mut fit = first[..shared].iter().peekable();
     // The 2D type leaves out a move of 0 and a scale of 1.

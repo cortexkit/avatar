@@ -100,8 +100,8 @@ pub use camera::{
 };
 pub use digest::mesh_bytes;
 pub use finish::{Emission, Finish, Material, FINISHES};
-pub use picture::{tree_ink, Picture};
 pub(crate) use picture::PictureSource;
+pub use picture::{tree_ink, Picture};
 pub use pixel::{DirectionColours, DIRECTION_STEPS, FLOOR_ABOVE_OUTLINE, STEP_LINE};
 pub use skin::{strongest, Skin, INFLUENCES, WEIGHT_SUM_TOLERANCE};
 pub use yarn::{

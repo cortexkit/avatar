@@ -253,12 +253,22 @@ fn alpha_box(genome: &[u8], avatar_type: &str, version: u32, size: u32) -> [f64;
     };
     let image = render_image(genome, avatar_type, version, Mood::Neutral, size, &options)
         .expect("the picture draws");
-    let mut out = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    let mut out = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
     for y in 0..size {
         for x in 0..size {
             if image.pixels[((y * size + x) * 4 + 3) as usize] > 0 {
                 let (x, y) = (f64::from(x), f64::from(y));
-                out = [out[0].min(x), out[1].min(y), out[2].max(x + 1.0), out[3].max(y + 1.0)];
+                out = [
+                    out[0].min(x),
+                    out[1].min(y),
+                    out[2].max(x + 1.0),
+                    out[3].max(y + 1.0),
+                ];
             }
         }
     }
@@ -272,7 +282,10 @@ fn check(avatar_type: &str, version: u32) -> Findings {
         let fit = picture_fit(&model).expect("every type the stage draws has a picture");
         let margins = fit.margins.expect("the creature is fitted in every view");
         let m = sides(margins);
-        assert!(m.iter().all(|v| v.is_finite() && *v >= 0.0), "{name}: {margins:?}");
+        assert!(
+            m.iter().all(|v| v.is_finite() && *v >= 0.0),
+            "{name}: {margins:?}"
+        );
 
         // The ink box against the picture drawn at 288 pixels.
         let ink = fit.picture.ink_in_square(Some(288)).map(|v| v * 288.0);
@@ -298,7 +311,15 @@ fn check(avatar_type: &str, version: u32) -> Findings {
         let rest = reduce(&rest_points(&model), &probe);
         let box_ = model.reach();
         let corners: Vec<[f64; 3]> = (0..8)
-            .map(|i| [0, 1, 2].map(|k| if i >> k & 1 == 0 { box_.lo[k] } else { box_.hi[k] }))
+            .map(|i| {
+                [0, 1, 2].map(|k| {
+                    if i >> k & 1 == 0 {
+                        box_.lo[k]
+                    } else {
+                        box_.hi[k]
+                    }
+                })
+            })
             .collect();
         let posed = POSED
             .contains(&index)
@@ -337,7 +358,8 @@ fn check(avatar_type: &str, version: u32) -> Findings {
                             );
                             findings.fit_error = findings.fit_error.max(error * 288.0 / e);
                             let held = std::iter::once(&corners).chain(posed.as_ref());
-                            for (what, points) in ["reach box", "sampled vertices"].iter().zip(held) {
+                            for (what, points) in ["reach box", "sampled vertices"].iter().zip(held)
+                            {
                                 let [l, t, r, b] = projected(&view, points, w, h);
                                 let slack = 1e-6 * e;
                                 assert!(
@@ -365,7 +387,9 @@ fn check(avatar_type: &str, version: u32) -> Findings {
         if let Some(posed) = &posed {
             let exact = sides(self_consistent(&fit, posed));
             let boxed = sides(self_consistent(&fit, &corners));
-            findings.excess.push(std::array::from_fn(|k| m[k] - exact[k]));
+            findings
+                .excess
+                .push(std::array::from_fn(|k| m[k] - exact[k]));
             findings
                 .corner_excess
                 .push(std::array::from_fn(|k| boxed[k] - exact[k]));

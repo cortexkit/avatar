@@ -282,7 +282,10 @@ pub fn build_with(
 ) -> Result<Model, WildPlusError> {
     let layout = Layout::from_genome(genome, version);
     let model = build_layout(&layout, genome, options)?;
-    let (axis, cut) = model.wild_plus.as_ref().map_or((0.0, 0.0), |w| (w.axis, w.cut));
+    let (axis, cut) = model
+        .wild_plus
+        .as_ref()
+        .map_or((0.0, 0.0), |w| (w.axis, w.cut));
     let genome = Box::new(*genome);
     Ok(model.with_picture_source(PictureSource::new(move || {
         let tree = match version {

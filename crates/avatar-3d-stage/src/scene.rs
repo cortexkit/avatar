@@ -941,7 +941,8 @@ impl<R: Renderer> Core<R> {
         }
         // Margins asked for a key no longer listed are forgotten.
         let creatures = &self.creatures;
-        self.margins_wanted.retain(|key| creatures.contains_key(key));
+        self.margins_wanted
+            .retain(|key| creatures.contains_key(key));
     }
 
     /// Asks for a build of every key that needs one, in cast order, in the
@@ -1399,11 +1400,12 @@ impl<R: Renderer> Core<R> {
                 let robot = &shown.body.robot;
                 // Fitted to the picture while the host shows one; a creature
                 // that cannot be fitted there is framed as before.
-                let fitted = self.picture.zip(shown.body.fitting.as_deref()).and_then(
-                    |(square, fit)| {
-                        picture_view(fit, self.width_px, self.height_px, self.scale, square)
-                    },
-                );
+                let fitted =
+                    self.picture
+                        .zip(shown.body.fitting.as_deref())
+                        .and_then(|(square, fit)| {
+                            picture_view(fit, self.width_px, self.height_px, self.scale, square)
+                        });
                 Some(fitted.unwrap_or_else(|| self.orbit.view(robot, aspect)))
             }
         }

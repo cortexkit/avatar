@@ -393,7 +393,10 @@ pub fn build_with(
 ) -> Result<Model, SproutsError> {
     let layout = Layout::from_genome(genome, version);
     let model = build_layout(&layout, genome, options)?;
-    let (axis, ground) = model.sprouts.as_ref().map_or((0.0, 0.0), |s| (s.axis, s.ground));
+    let (axis, ground) = model
+        .sprouts
+        .as_ref()
+        .map_or((0.0, 0.0), |s| (s.axis, s.ground));
     let genome = Box::new(*genome);
     Ok(model.with_picture_source(PictureSource::new(move || {
         let tree = match version {

@@ -51,7 +51,8 @@ fn a_square_fits_the_creature_shown_alone_and_orbit_and_zoom_wait_until_it_is_cl
     let mut h = staged_harness();
     h.stage.set_view(StageView::Stage { key: "r".into() });
     h.until("r alone", |h| {
-        h.last().is_some_and(|f| f.items.len() == 1 && f.items[0].key == "r")
+        h.last()
+            .is_some_and(|f| f.items.len() == 1 && f.items[0].key == "r")
     });
     let framed = h.last().unwrap().view.unwrap();
 
@@ -60,7 +61,11 @@ fn a_square_fits_the_creature_shown_alone_and_orbit_and_zoom_wait_until_it_is_cl
     let view = h.last().unwrap().view.unwrap();
     assert_eq!(view, fitted(SQUARE));
     assert_ne!(view, framed);
-    assert_ne!(view.shift, [0.0, 0.0], "the square is placed by the lens shift");
+    assert_ne!(
+        view.shift,
+        [0.0, 0.0],
+        "the square is placed by the lens shift"
+    );
 
     // The anchors and taps follow the fitted camera: the creature is hit
     // where its picture stands, and nothing far outside the square is.

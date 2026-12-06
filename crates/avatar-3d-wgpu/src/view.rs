@@ -186,7 +186,10 @@ impl Projector {
             return None;
         }
         let k = self.tan_half_fov;
-        let (x, y) = (dot(v, r) / (depth * k * self.aspect), dot(v, u) / (depth * k));
+        let (x, y) = (
+            dot(v, r) / (depth * k * self.aspect),
+            dot(v, u) / (depth * k),
+        );
         // Added only when set, so a view with no shift projects exactly
         // as before, the sign of a zero included.
         if self.shift == [0.0; 2] {
