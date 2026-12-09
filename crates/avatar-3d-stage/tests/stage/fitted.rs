@@ -283,7 +283,7 @@ fn corpus_genome(name: &str) -> Vec<u8> {
 /// ground shadow in when it fits it to its picture (`picture_fit`): the
 /// shadow's rest disc grown across and in depth by as much as the reach
 /// box reaches past the rest vertices' box on that side.
-fn reach_corners(robot: &Model) -> Vec<[f64; 3]> {
+pub(crate) fn reach_corners(robot: &Model) -> Vec<[f64; 3]> {
     let reach = robot.reach();
     let mut corners: Vec<[f64; 3]> = (0..8)
         .map(|i| {
@@ -319,7 +319,7 @@ fn reach_corners(robot: &Model) -> Vec<[f64; 3]> {
 
 /// The box round `points` projected through `view` into a frame `width` by
 /// `height` pixels, from its top-left corner: left, top, right, bottom.
-fn projected(view: &View, points: &[[f64; 3]], width: u32, height: u32) -> [f64; 4] {
+pub(crate) fn projected(view: &View, points: &[[f64; 3]], width: u32, height: u32) -> [f64; 4] {
     let projector = view.projector();
     let (w, h) = (f64::from(width), f64::from(height));
     points.iter().fold(

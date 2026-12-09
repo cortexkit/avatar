@@ -10,7 +10,7 @@ use avatar_3d::motion::{Reaction, Rest, StatusLoop};
 use avatar_small_robots::Mood;
 
 use crate::build::{Builder, Builds, CreatureBuilder, StageOptions};
-use crate::camera::{PictureMargins, PictureSquare};
+use crate::camera::{PictureMargins, PictureSquare, MAX_TURN_IN};
 use crate::events::Event;
 use crate::memory::MemoryReport;
 use crate::renderer::{Image, LayerSettings, RenderError, Renderer, Target};
@@ -149,7 +149,8 @@ impl std::error::Error for StageError {}
 /// `Stage` is `Send + Sync`. Commands ([`Stage::set_creatures`],
 /// [`Stage::set_state`], [`Stage::play`], [`Stage::settle`],
 /// [`Stage::settle_instantly`], [`Stage::set_view`],
-/// [`Stage::orbit`], [`Stage::zoom`], [`Stage::resize`],
+/// [`Stage::orbit`], [`Stage::zoom`], [`Stage::set_picture`],
+/// [`Stage::turn_in`], [`Stage::resize`],
 /// [`Stage::set_max_fps`], [`Stage::tap`], [`Stage::pause`],
 /// [`Stage::resume`]) and reads ([`Stage::anchors`], [`Stage::events`],
 /// [`Stage::frame_stats`], [`Stage::layer_settings`]) may come from any
@@ -276,7 +277,9 @@ impl std::error::Error for StageError {}
 /// [`Stage::picture_margins`] tells the host how large to make the view
 /// round the square; in a smaller view a creature is drawn a little
 /// smaller than its picture rather than leaving the view
-/// ([`Stage::set_picture`]).
+/// ([`Stage::set_picture`]). [`Stage::turn_in`] turns the fitted creature
+/// from straight on, as its picture faces, to its own type's yaw, each
+/// frame of the turn fitted to the picture at that frame's yaw.
 ///
 /// The box and camera take tens of milliseconds to work out, which only a
 /// creature shown alone needs, so a creature is built with them, and with
@@ -383,7 +386,8 @@ impl std::error::Error for StageError {}
 /// first frame its robot holds still: its pose no longer changes, its
 /// drawn face is the one the pose asks for, its layers are steady (a
 /// coming move to smaller layers, which draws it no differently, does not
-/// count), and it has no held command or new build on its way. A robot
+/// count), it has no held command or new build on its way, and no turn
+/// into its fitted view ([`Stage::turn_in`]) is running. A robot
 /// resting after an
 /// instant settle switches its drawn mood as soon as the set is drawable,
 /// without waiting for a blink. Any later [`Stage::set_state`] or
@@ -429,6 +433,9 @@ pub struct Stage<R: Renderer> {
     size: AtomicU64,
     /// Set while a render call runs, so a second one returns `Busy`.
     rendering: AtomicBool,
+    /// Whether the latest accepted [`Stage::set_picture`] set a square, so
+    /// [`Stage::turn_in`] can refuse a turn with nothing to fit.
+    picture_set: AtomicBool,
     /// Set by `pause` until the thread that next holds the frame lock has
     /// taken the pause and freed the GPU resources.
     pause_waiting: AtomicBool,
@@ -502,6 +509,7 @@ impl<R: Renderer> Stage<R> {
             target,
             size: AtomicU64::new(pack(width_px, height_px)),
             rendering: AtomicBool::new(false),
+            picture_set: AtomicBool::new(false),
             pause_waiting: AtomicBool::new(false),
         })
     }
@@ -727,7 +735,52 @@ impl<R: Renderer> Stage<R> {
         if square.is_some_and(|s| !s.valid()) {
             return Err(InvalidArgument);
         }
+        // Stored before the command is queued, so a turn asked for after
+        // this call on the same thread queues after it.
+        self.picture_set.store(square.is_some(), Ordering::SeqCst);
         self.scene(SceneCommand::SetPicture(square));
+        Ok(())
+    }
+
+    /// Turns the creature fitted to its picture ([`Stage::set_picture`])
+    /// in from straight on, as its 2D picture faces, to its fitted view, so
+    /// a host crossfading from the picture to the stage shows no jump in
+    /// the creature's angle. The next drawn frame shows the creature shown
+    /// alone fitted to its picture from yaw 0 at its type's own pitch
+    /// ([`avatar_3d::model::camera::ELEVATION`]); from that frame on the yaw
+    /// eases to its type's own ([`crate::WILD_AZIMUTH`] for a Wild
+    /// creature, [`avatar_3d::model::camera::AZIMUTH`] for the other types)
+    /// over `seconds` of stage time, by 3s² − 2s³ of the share s of
+    /// `seconds` gone. Each frame of the turn is a whole fit at its yaw
+    /// ([`avatar_3d::model::fit::PictureFit::turned`]), placed in the
+    /// square by the same rules as the fit at rest (lens shift, shrink into
+    /// a small view, the picture's ground point, and framing as without a
+    /// square where it cannot fit), so the creature keeps its picture's
+    /// size and place as it turns; from the first frame at or after the
+    /// end, the view is the fitted view itself, bit for bit. Anchors and
+    /// taps follow each frame's camera.
+    ///
+    /// The turn counts as motion: no frame of it holds still, so stage time
+    /// runs through it even for a creature at rest, and no
+    /// [`Event::Settled`] goes out until it has ended. A creature at rest
+    /// whose `Settled` went out before reports it again on the first frame
+    /// after the turn that holds still. Once the turn has ended, frames
+    /// cost what they did before it.
+    ///
+    /// A later call starts the turn again from straight on. Clearing the
+    /// square, or setting another, ends a running turn at once; setting the
+    /// same square again does not. The plaza ignores the turn, as it
+    /// ignores the square, and the turn's time runs on there.
+    ///
+    /// Refused, changing nothing, unless the latest square set is a square
+    /// (not `None`) and `seconds` is finite, above 0 and at most
+    /// [`crate::MAX_TURN_IN`]. Never waits.
+    pub fn turn_in(&self, seconds: f64) -> Result<(), InvalidArgument> {
+        let valid = seconds.is_finite() && seconds > 0.0 && seconds <= MAX_TURN_IN;
+        if !valid || !self.picture_set.load(Ordering::SeqCst) {
+            return Err(InvalidArgument);
+        }
+        self.scene(SceneCommand::TurnIn(seconds));
         Ok(())
     }
 

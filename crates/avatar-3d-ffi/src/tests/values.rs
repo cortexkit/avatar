@@ -143,6 +143,7 @@ fn the_header_declares_exactly_the_exported_functions() {
             "avatar_stage_set_picture",
             avatar_stage_set_picture as *const (),
         ),
+        ("avatar_stage_turn_in", avatar_stage_turn_in as *const ()),
         (
             "avatar_stage_picture_margins",
             avatar_stage_picture_margins as *const (),

@@ -205,10 +205,92 @@ impl Silhouette {
         }
     }
 
+    /// The silhouette of `points`, model points, seen along `bearing`,
+    /// the same as [`Silhouette::new`] makes, for a set of thousands of
+    /// points, such as a mesh's vertices: in each plane the points that lie
+    /// well inside the octagon of the extreme points are dropped first
+    /// ([`outer`]), so the hull sorts only the few left. No such point is a
+    /// corner of the hull, so the corners are those of every point.
+    fn of_many(bearing: &Bearing, points: &[[f64; 3]]) -> Self {
+        let (mut across, mut upward) = (
+            Vec::with_capacity(points.len()),
+            Vec::with_capacity(points.len()),
+        );
+        for p in points {
+            let [x, y, z] = bearing.local(*p);
+            across.push([x, z]);
+            upward.push([y, z]);
+        }
+        Self {
+            across: hull(outer(across)),
+            upward: hull(outer(upward)),
+        }
+    }
+
     /// Whether it holds no point.
     pub fn is_empty(&self) -> bool {
         self.across.is_empty()
     }
+}
+
+/// Of `points`, those that may be corners of their convex hull: every
+/// point but those lying inside each edge of the octagon whose corners are
+/// the points furthest along ±x, ±y, ±(x + y) and ±(x − y), by more than a
+/// billionth of the points' extent. Those corners are points of the set,
+/// in turn round the hull, so a point inside every edge lies inside their
+/// polygon, within the hull and off its boundary, and so is no corner of
+/// it. The margin is far more than the rounding of the test, so no corner
+/// is ever dropped.
+fn outer(points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+    /// The directions, counter-clockwise from +x.
+    const DIRECTIONS: [[f64; 2]; 8] = [
+        [1.0, 0.0],
+        [1.0, 1.0],
+        [0.0, 1.0],
+        [-1.0, 1.0],
+        [-1.0, 0.0],
+        [-1.0, -1.0],
+        [0.0, -1.0],
+        [1.0, -1.0],
+    ];
+    let Some(&first) = points.first() else {
+        return points;
+    };
+    let mut corners = [first; 8];
+    let mut furthest = [f64::NEG_INFINITY; 8];
+    let mut extent: f64 = 0.0;
+    for &p in &points {
+        for (k, d) in DIRECTIONS.iter().enumerate() {
+            let along = p[0] * d[0] + p[1] * d[1];
+            if along > furthest[k] {
+                furthest[k] = along;
+                corners[k] = p;
+            }
+        }
+        extent = extent.max(p[0].abs()).max(p[1].abs());
+    }
+    let margin = 1e-9 * extent;
+    // Each edge as its start, its direction and its length; an edge whose
+    // ends are the same point has none.
+    let edges: Vec<([f64; 2], [f64; 2], f64)> = (0..8)
+        .filter_map(|k| {
+            let (a, b) = (corners[k], corners[(k + 1) % 8]);
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let length = (d[0] * d[0] + d[1] * d[1]).sqrt();
+            (length > 0.0).then_some((a, d, length))
+        })
+        .collect();
+    if edges.len() < 3 {
+        return points;
+    }
+    points
+        .into_iter()
+        .filter(|p| {
+            !edges
+                .iter()
+                .all(|(a, d, length)| d[0] * (p[1] - a[1]) - d[1] * (p[0] - a[0]) > margin * length)
+        })
+        .collect()
 }
 
 /// A camera fitted to a picture's square, on a [`Bearing`]'s ray, for a
@@ -642,6 +724,12 @@ pub struct PictureFit {
     pub reach: Silhouette,
     /// [`margins`] of the reach, or `None` when they could not be fitted.
     pub margins: Option<Margins>,
+    /// The pitch in degrees the camera looks from, which
+    /// [`PictureFit::turned`] keeps.
+    pitch: f64,
+    /// The reach box's corners and the extra points given, in model space,
+    /// which [`PictureFit::turned`] sees from another yaw.
+    reach_points: Vec<[f64; 3]>,
 }
 
 impl PictureFit {
@@ -677,7 +765,8 @@ impl PictureFit {
                 }
             })
         });
-        let reach = Silhouette::new(&bearing, corners.chain(extra.iter().copied()));
+        let reach_points: Vec<[f64; 3]> = corners.chain(extra.iter().copied()).collect();
+        let reach = Silhouette::new(&bearing, reach_points.iter().copied());
         let margins = margins(&rest, &reach, &bearing, picture.ink_in_square(None));
         Some(Self {
             picture,
@@ -685,7 +774,37 @@ impl PictureFit {
             rest,
             reach,
             margins,
+            pitch: pitch_deg,
+            reach_points,
         })
+    }
+
+    /// The same creature's fit seen from `yaw_deg` degrees instead, at the
+    /// same pitch and looking at the same point: the rest pose's and the
+    /// reach's silhouettes and their margins worked out afresh along the
+    /// turned bearing, as [`PictureFit::new`] works them out at that yaw.
+    /// `model` is the model this fit was made of; its rest vertices are
+    /// posed again ([`rest_points`]). Quick enough for a frame: for a
+    /// creature of a few thousand vertices, posing them and taking their
+    /// silhouette ([`Silhouette::of_many`]) is the most of it.
+    ///
+    /// # Panics
+    ///
+    /// Panics unless `yaw_deg` is finite.
+    pub fn turned(&self, model: &Model, yaw_deg: f64) -> Self {
+        let bearing = Bearing::new(yaw_deg, self.pitch, self.bearing.origin);
+        let rest = Silhouette::of_many(&bearing, &rest_points(model));
+        let reach = Silhouette::new(&bearing, self.reach_points.iter().copied());
+        let margins = margins(&rest, &reach, &bearing, self.picture.ink_in_square(None));
+        Self {
+            picture: self.picture,
+            bearing,
+            rest,
+            reach,
+            margins,
+            pitch: self.pitch,
+            reach_points: self.reach_points.clone(),
+        }
     }
 
     /// The camera that fits the rest pose to the picture shown in
@@ -890,6 +1009,67 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Points by xorshift from `seed`, each coordinate in 0..1.
+    fn scatter(seed: u32, count: usize) -> Vec<[f64; 3]> {
+        let mut x = seed | 1;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            f64::from(x) / f64::from(u32::MAX)
+        };
+        (0..count).map(|_| [next(), next(), next()]).collect()
+    }
+
+    #[test]
+    fn a_silhouette_of_many_points_has_the_corners_of_all_of_them() {
+        // Points filling a box, with its corners twice over; points on an
+        // ellipsoid, every one near the outline; and a few points.
+        let mut filled: Vec<[f64; 3]> = scatter(7, 4000)
+            .into_iter()
+            .map(|[x, y, z]| [2.0 * x - 1.0, 3.0 * y, z - 0.5])
+            .collect();
+        filled.extend(block());
+        filled.extend(block());
+        let shell: Vec<[f64; 3]> = scatter(11, 4000)
+            .into_iter()
+            .filter_map(|p| {
+                let v = p.map(|c| 2.0 * c - 1.0);
+                let length = dot(v, v).sqrt();
+                (length > 0.1).then(|| {
+                    [
+                        v[0] / length,
+                        1.5 + 1.5 * v[1] / length,
+                        0.4 * v[2] / length,
+                    ]
+                })
+            })
+            .collect();
+        let few = block()[..3].to_vec();
+        for points in [&filled, &shell, &few] {
+            for yaw in [0.0, 7.5, 11.0, 28.0, -40.0] {
+                let bearing = Bearing::new(yaw, 12.0, [0.0, 1.5, 0.0]);
+                assert_eq!(
+                    Silhouette::of_many(&bearing, points),
+                    Silhouette::new(&bearing, points.iter().copied()),
+                    "{} points from {yaw}",
+                    points.len()
+                );
+            }
+        }
+        // Most of the points filling the box are dropped before the hull.
+        let bearing = Bearing::new(11.0, 12.0, [0.0, 1.5, 0.0]);
+        let across: Vec<[f64; 2]> = filled
+            .iter()
+            .map(|p| {
+                let [x, _, z] = bearing.local(*p);
+                [x, z]
+            })
+            .collect();
+        let kept = outer(across).len();
+        assert!(kept < filled.len() / 4, "{kept} of {} kept", filled.len());
     }
 
     #[test]

@@ -40,8 +40,8 @@ import Metal
 ///   the render thread before starting the display link, never on the main
 ///   thread.
 /// - Commands (`setCreatures`, `setState`, `play`, `settle`, `setSpeaking`,
-///   `setView`, `orbit`, `zoom`, `setPicture`, `resize`, `setMaxFps`, `tap`,
-///   `pause`, `resume`) and
+///   `setView`, `orbit`, `zoom`, `setPicture`, `turnIn`, `resize`,
+///   `setMaxFps`, `tap`, `pause`, `resume`) and
 ///   reads (`anchors`, `events`, `frameStats`, `memoryReport`,
 ///   `pictureMargins`, `layerSettings`) may be
 ///   called from any thread at any time, also while a render call runs on
@@ -405,6 +405,38 @@ public final class Stage: @unchecked Sendable {
         }
         var cSquare = AvatarPictureSquare(x: square.x, y: square.y, edge: square.edge)
         try checkStageStatus(avatar_stage_set_picture(handle, &cSquare))
+    }
+
+    /// Turns the creature fitted to its picture (`setPicture(_:)`) in from
+    /// straight on, as its 2D picture faces, to its fitted view, so the
+    /// crossfade from the picture to the stage shows no jump in the
+    /// creature's angle. Call it when that crossfade starts; under the
+    /// system's Reduce Motion setting the host may skip it, and the
+    /// creature then shows its fitted view at once.
+    ///
+    /// The next drawn frame shows the creature shown alone fitted to its
+    /// picture from yaw 0 at its type's own pitch (12 degrees); from that
+    /// frame on the yaw eases to its type's own (11 degrees, 28 for a Wild
+    /// creature) over `seconds` of stage time, by 3s² − 2s³ of the share s
+    /// of `seconds` gone. Each frame of the turn is a whole fit at its yaw,
+    /// placed in the square by the same rules as the fit at rest, so the
+    /// creature keeps its picture's size and place as it turns; from the
+    /// first frame at or after the end, the view is the fitted view itself,
+    /// exactly. Anchors and taps follow each frame's camera.
+    ///
+    /// The turn counts as motion: stage time runs through it, and no
+    /// `StageEvent.settled` goes out until it has ended, after which a
+    /// creature at rest reports it again, so keep the display link
+    /// running until then. A later call starts the turn again from straight
+    /// on; clearing the square, or setting another, ends a running turn at
+    /// once, and setting the same square again does not. The plaza ignores
+    /// the turn, as it ignores the square. Never waits.
+    ///
+    /// Throws `invalidArgument`, changing nothing, when the latest
+    /// `setPicture(_:)` set no square, or for `seconds` that are not
+    /// finite, above 0 and at most 5.
+    public func turnIn(seconds: TimeInterval) throws {
+        try checkStageStatus(avatar_stage_turn_in(handle, seconds))
     }
 
     /// How far the creature of `key` reaches beyond its picture's square

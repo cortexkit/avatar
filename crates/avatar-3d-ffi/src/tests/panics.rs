@@ -55,6 +55,9 @@ impl Host for Panicking {
     fn set_picture(&self, _: Option<PictureSquare>) -> Result<(), InvalidArgument> {
         panic!("set_picture probe");
     }
+    fn turn_in(&self, _: f64) -> Result<(), InvalidArgument> {
+        panic!("turn_in probe");
+    }
     fn picture_margins(&self, _: &str) -> Option<PictureMargins> {
         panic!("picture_margins probe");
     }
@@ -132,6 +135,7 @@ fn a_panic_in_any_call_returns_the_panic_status_with_outputs_cleared() {
             edge: 1.0,
         };
         assert_eq!(avatar_stage_set_picture(stage, &square), PANIC);
+        assert_eq!(avatar_stage_turn_in(stage, 0.25), PANIC);
         let mut margins = AvatarPictureMargins {
             top: 1.0,
             ..Default::default()

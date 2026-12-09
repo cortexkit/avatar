@@ -129,6 +129,7 @@ pub(crate) trait Host: Send + Sync {
     fn orbit(&self, yaw_deg: f64, pitch_deg: f64) -> Result<(), InvalidArgument>;
     fn zoom(&self, zoom: f64) -> Result<(), InvalidArgument>;
     fn set_picture(&self, square: Option<PictureSquare>) -> Result<(), InvalidArgument>;
+    fn turn_in(&self, seconds: f64) -> Result<(), InvalidArgument>;
     fn picture_margins(&self, key: &str) -> Option<PictureMargins>;
     fn resize(&self, width_px: u32, height_px: u32, scale: f64) -> Result<(), InvalidArgument>;
     fn set_max_fps(&self, fps: u32);
@@ -183,6 +184,10 @@ impl<R: Renderer> Host for Stage<R> {
 
     fn set_picture(&self, square: Option<PictureSquare>) -> Result<(), InvalidArgument> {
         Stage::set_picture(self, square)
+    }
+
+    fn turn_in(&self, seconds: f64) -> Result<(), InvalidArgument> {
+        Stage::turn_in(self, seconds)
     }
 
     fn picture_margins(&self, key: &str) -> Option<PictureMargins> {

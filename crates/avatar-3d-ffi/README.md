@@ -41,8 +41,8 @@ a module map at the top of `Headers/`, so the nesting lets the app link both.
   up to about 100 ms: on the phone, call it on the render thread before
   starting the display link, never on the main thread.
 - **Commands** (`set_creatures`, `set_state`, `play`, `settle`,
-  `set_speaking`, `set_view`, `orbit`, `zoom`, `set_picture`, `resize`,
-  `set_max_fps`, `tap`, `pause`, `resume`) and
+  `set_speaking`, `set_view`, `orbit`, `zoom`, `set_picture`, `turn_in`,
+  `resize`, `set_max_fps`, `tap`, `pause`, `resume`) and
   **reads** (`anchors`, `events`, `frame_stats`, `memory_report`,
   `picture_margins`, `layer_settings`) may be
   called from any thread at any time, also while a render call runs on
@@ -109,7 +109,10 @@ a module map at the top of `Headers/`, so the nesting lets the app link both.
   host may stop its display link until its next call that changes the
   scene: the frame after the gap advances no stage time and counts no
   dropped frames. A later `set_state` or `play` wakes the creature, and so
-  does a speaking level above silence.
+  does a speaking level above silence. A turn into the fitted view
+  (`avatar_stage_turn_in`) counts as motion: no frame of it holds still,
+  and a creature at rest reports `AVATAR_EVENT_SETTLED` again once the turn
+  has ended, so keep the display link running until then.
 - `avatar_stage_set_speaking` gives the level of the voice a creature speaks
   with, about every 100 ms while it speaks and 0 when it stops: its linear
   amplitude from 0 to 1, 1.0 at full scale (0 dBov, decibels relative to full scale), as WebRTC's
@@ -233,6 +236,19 @@ the status.
   margins fit keeps its fit exactly, and only in a view shorter than the
   square can a creature fail to fit at all, when it is framed as without
   a square.
+- **Turning in from the picture.** The 2D picture faces straight on, while
+  the fitted creature stands at its type's own yaw. Call
+  `avatar_stage_turn_in` with the turn's length in seconds (above 0, at
+  most 5; 0.25 for a crossfade of that length) when the crossfade from the
+  picture to the stage starts: the next drawn frame shows the creature
+  fitted to its picture from straight on, like the picture, and over those
+  seconds it turns, eased, to its fitted view, each frame fitted to the
+  picture at its own angle so the creature keeps the picture's size and
+  place. Under the system's Reduce Motion setting a host may skip the
+  call; the creature then shows its fitted view at once. The call needs a
+  square set (`INVALID_ARGUMENT` otherwise, as for seconds out of range,
+  with the reason in `avatar_stage_last_error`); a later call starts the
+  turn again, and clearing or moving the square ends it.
 - Events (`AvatarEvent`) are ready, skipped, command dropped, settled or
   overflow, each with the `target_time` of the frame it belongs to. A
   settled event carries its rest in `rest`, a field that sits where the

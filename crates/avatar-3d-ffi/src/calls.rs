@@ -3,7 +3,7 @@
 use std::ffi::{c_char, CStr};
 use std::ptr;
 
-use avatar_3d_stage::{CreatureSpec, PictureSquare, StageView};
+use avatar_3d_stage::{CreatureSpec, PictureSquare, StageView, MAX_TURN_IN};
 
 use crate::outputs::{
     anchor_array, event_array, pixel_array, AvatarAnchor, AvatarCreatureSpec, AvatarEvent,
@@ -310,6 +310,33 @@ pub unsafe extern "C" fn avatar_stage_set_picture(
         match stage.set_picture(square) {
             Ok(()) => OK,
             Err(_) => INVALID_ARGUMENT,
+        }
+    })
+}
+
+/// Turns the creature fitted to its picture in from straight on; see
+/// `avatar_stage_turn_in` in the header.
+///
+/// # Safety
+/// `stage` must be NULL or a live handle.
+#[no_mangle]
+pub unsafe extern "C" fn avatar_stage_turn_in(stage: *mut AvatarStageHandle, seconds: f64) -> i32 {
+    boundary("avatar_stage_turn_in", || {
+        // SAFETY: NULL or a live handle, by the contract.
+        let Some(stage) = (unsafe { host(stage) }) else {
+            return INVALID_ARGUMENT;
+        };
+        // The stage refuses these too; checked here first to say which
+        // argument it was.
+        if !(seconds.is_finite() && seconds > 0.0 && seconds <= MAX_TURN_IN) {
+            return errors::invalid(format_args!(
+                "the seconds must be finite, above 0 and at most {MAX_TURN_IN}, not {seconds}"
+            ));
+        }
+        match stage.turn_in(seconds) {
+            Ok(()) => OK,
+            // With the seconds in range, only a missing square refuses it.
+            Err(_) => errors::invalid("no picture square is set"),
         }
     })
 }

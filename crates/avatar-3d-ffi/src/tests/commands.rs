@@ -61,6 +61,7 @@ fn every_call_refuses_a_null_stage() {
             avatar_stage_set_picture(stage, ptr::null()),
             INVALID_ARGUMENT
         );
+        assert_eq!(avatar_stage_turn_in(stage, 0.25), INVALID_ARGUMENT);
         let mut margins = AvatarPictureMargins {
             top: 1.0,
             ..Default::default()
@@ -704,6 +705,56 @@ fn a_picture_square_fits_the_creature_and_its_margins_arrive() {
     );
     assert_eq!(f.render_at(f.t), OK);
     assert_eq!(f.anchors(), framed);
+}
+
+#[test]
+fn turn_in_turns_the_fitted_creature_in_from_straight_on() {
+    let mut f = Fixture::new(Target::Image);
+    assert_eq!(f.set_creatures(&[Row::robot("a", 3)]), OK);
+    f.until_ready(&["a"]);
+    let a = c("a");
+    assert_eq!(
+        unsafe { avatar_stage_set_view(f.stage, VIEW_STAGE, a.as_ptr()) },
+        OK
+    );
+    // At rest, so only the camera moves the anchors.
+    assert_eq!(
+        unsafe { avatar_stage_settle(f.stage, a.as_ptr(), REST_AWAKE, 1) },
+        OK
+    );
+    assert_eq!(f.frame(), OK);
+    // Without a square there is nothing to turn.
+    assert_eq!(
+        unsafe { avatar_stage_turn_in(f.stage, 0.25) },
+        INVALID_ARGUMENT
+    );
+    let square = AvatarPictureSquare {
+        x: 20.0,
+        y: 10.0,
+        edge: 40.0,
+    };
+    assert_eq!(unsafe { avatar_stage_set_picture(f.stage, &square) }, OK);
+    assert_eq!(f.frame(), OK);
+    let fitted = f.anchors();
+    for seconds in [f64::NAN, f64::INFINITY, 0.0, -1.0, 5.5] {
+        assert_eq!(
+            unsafe { avatar_stage_turn_in(f.stage, seconds) },
+            INVALID_ARGUMENT,
+            "{seconds}"
+        );
+    }
+    assert_eq!(f.frame(), OK);
+    assert_eq!(f.anchors(), fitted, "refused calls change nothing");
+
+    // The next frame sees the creature from straight on; a little over a
+    // quarter of a second later the turn has ended on the fitted view.
+    assert_eq!(unsafe { avatar_stage_turn_in(f.stage, 0.25) }, OK);
+    assert_eq!(f.frame(), OK);
+    assert_ne!(f.anchors(), fitted);
+    for _ in 0..20 {
+        assert_eq!(f.frame(), OK);
+    }
+    assert_eq!(f.anchors(), fitted);
 }
 
 #[test]

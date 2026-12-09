@@ -16,7 +16,7 @@ use avatar_small_robots::{Mood, GENOME_LEN};
 use crossbeam_queue::SegQueue;
 
 use crate::build::{Builds, Fitting, Job, Output, Work};
-use crate::camera::{picture_view, Orbit, PictureMargins, PictureSquare};
+use crate::camera::{own_yaw, picture_view, Orbit, PictureMargins, PictureSquare, TurnIn};
 use crate::clock::{Clock, Tick};
 use crate::events::{CommandKind, Event, EventQueue};
 use crate::faces::{
@@ -86,6 +86,9 @@ pub(crate) enum SceneCommand {
     Zoom(f64),
     /// The square the host shows the picture in, in view points, or none.
     SetPicture(Option<PictureSquare>),
+    /// A turn from straight on to the fitted view, over this many seconds:
+    /// above 0 and at most [`crate::MAX_TURN_IN`].
+    TurnIn(f64),
     /// The host asked for this key's picture margins and has none yet.
     WantMargins(String),
 }
@@ -303,7 +306,9 @@ struct Shown<G> {
     announced: bool,
     /// How many settles the actor has taken, and how many of them a
     /// `Settled` event has gone out for: at most the latest, once its pose
-    /// holds still.
+    /// holds still. A turn into the fitted view that moves the creature at
+    /// rest after its `Settled` went out counts as one more, so the rest is
+    /// reported again once the turn has ended.
     settles: u64,
     settles_announced: u64,
 }
@@ -372,6 +377,9 @@ pub(crate) struct Core<R: Renderer> {
     /// points; while it is set the stage camera is fitted to the picture
     /// and the orbit and zoom wait.
     picture: Option<PictureSquare>,
+    /// The turn into the picture's fitted view, from the frame that took it
+    /// until the first frame at or after its end, which drops it.
+    turn: Option<TurnIn>,
     /// The keys of the cast whose picture margins the host asked for:
     /// each is built with its fit, or framed, as a staged key is.
     margins_wanted: HashSet<String>,
@@ -435,6 +443,7 @@ impl<R: Renderer> Core<R> {
             drawn_view: StageView::Plaza,
             orbit: Orbit::default(),
             picture: None,
+            turn: None,
             margins_wanted: HashSet::new(),
             layouts: Layouts::default(),
             plaza_edge: None,
@@ -540,8 +549,18 @@ impl<R: Renderer> Core<R> {
             }
         }
 
+        // How far round a turn into the fitted view is on this frame; a turn
+        // whose time is up is dropped, so the frames after it cost nothing
+        // more and draw the fitted view itself.
+        let turn = self.turn.and_then(|turn| turn.eased(t));
+        if turn.is_none() {
+            self.turn = None;
+        }
+        // A turn moves only the creature shown alone; the plaza ignores it.
+        let turning = turn.is_some() && matches!(self.drawn_view, StageView::Stage { .. });
+
         let (drawn, offsets): (Vec<String>, Vec<[f64; 3]>) = self.drawn().into_iter().unzip();
-        let view = self.frame_view();
+        let view = self.frame_view(turn);
         let mut poses = Vec::with_capacity(drawn.len());
         // Whether each robot drawn talks this frame.
         let mut talking = Vec::with_capacity(drawn.len());
@@ -551,6 +570,12 @@ impl<R: Renderer> Core<R> {
                 .get_mut(key)
                 .and_then(|c| c.shown.as_mut())
                 .expect("drawn keys are shown");
+            if turning && shown.actor.rest().is_some() && shown.settles == shown.settles_announced {
+                // A creature at rest whose settle was reported moves while
+                // the view turns round it, so its rest is reported again
+                // once the turn has ended.
+                shown.settles += 1;
+            }
             let robot = &shown.body.robot;
             let pose = shown.actor.evaluate(robot, t);
             if shown.actor.instant_at(t) {
@@ -566,7 +591,7 @@ impl<R: Renderer> Core<R> {
             poses.push((as_drawn(robot, pose, faces.drawn(), faces), posed_face));
         }
         self.look_after(&drawn, &offsets, &poses, &talking, view.as_ref(), t);
-        let (settled, at_rest) = self.holding_still(&drawn, &poses, t);
+        let (settled, at_rest) = self.holding_still(&drawn, &poses, turning, t);
         if at_rest {
             self.clock.rest();
         }
@@ -773,7 +798,21 @@ impl<R: Renderer> Core<R> {
                 SceneCommand::Speak { key, level } => self.speak(&key, level, t),
                 SceneCommand::Orbit { yaw, pitch } => self.orbit.turn(yaw, pitch),
                 SceneCommand::Zoom(zoom) => self.orbit.zoom(zoom),
-                SceneCommand::SetPicture(square) => self.picture = square,
+                SceneCommand::SetPicture(square) => {
+                    // Clearing the square or moving it ends a turn; the
+                    // same square again leaves it running.
+                    if square != self.picture {
+                        self.turn = None;
+                    }
+                    self.picture = square;
+                }
+                SceneCommand::TurnIn(seconds) => {
+                    // The call was refused without a square; one cleared
+                    // since, earlier in the queue, leaves nothing to turn.
+                    if self.picture.is_some() {
+                        self.turn = Some(TurnIn { start: t, seconds });
+                    }
+                }
                 SceneCommand::WantMargins(key) => {
                     if self.creatures.contains_key(&key) {
                         self.margins_wanted.insert(key);
@@ -1399,8 +1438,10 @@ impl<R: Renderer> Core<R> {
     /// camera framing the staged robot; `None` before there is one. The
     /// staged robot is framed by the time it is drawn on the stage (see
     /// [`Core::choose_view`] and [`Core::take_over`]); were it not, the
-    /// frame would have no camera rather than work one out here.
-    fn frame_view(&self) -> Option<View> {
+    /// frame would have no camera rather than work one out here. `turn` is
+    /// how far round a turn into the fitted view the frame is
+    /// ([`TurnIn::eased`]), or `None` with no turn running.
+    fn frame_view(&self, turn: Option<f64>) -> Option<View> {
         let aspect = f64::from(self.width_px) / f64::from(self.height_px);
         match &self.drawn_view {
             StageView::Plaza => self.layouts.view(aspect),
@@ -1411,12 +1452,21 @@ impl<R: Renderer> Core<R> {
                 }
                 let robot = &shown.body.robot;
                 // Fitted to the picture while the host shows one; a creature
-                // that cannot be fitted there is framed as before.
+                // that cannot be fitted there is framed as before. Mid-turn,
+                // the fit is worked out afresh at the frame's yaw, from
+                // straight on toward the creature's own.
                 let fitted =
                     self.picture
                         .zip(shown.body.fitting.as_deref())
                         .and_then(|(square, fit)| {
-                            picture_view(fit, self.width_px, self.height_px, self.scale, square)
+                            let (w, h, scale) = (self.width_px, self.height_px, self.scale);
+                            match turn {
+                                Some(share) => {
+                                    let turned = fit.turned(robot, share * own_yaw(robot));
+                                    picture_view(&turned, w, h, scale, square)
+                                }
+                                None => picture_view(fit, w, h, scale, square),
+                            }
                         });
                 Some(fitted.unwrap_or_else(|| self.orbit.view(robot, aspect)))
             }
@@ -1532,8 +1582,9 @@ impl<R: Renderer> Core<R> {
     ///
     /// A robot holds still when its actor's pose no longer changes at `t`,
     /// its drawn face is the one the pose asks for, its layers are steady,
-    /// it has no held command, and no new build of its key is on its way or
-    /// waiting to take over. Everything in view holds still when the frame
+    /// it has no held command, no new build of its key is on its way or
+    /// waiting to take over, and the view is not `turning` round it into
+    /// its fitted view. Everything in view holds still when the frame
     /// draws at least one robot, every key the view shows (each key of the
     /// cast in the plaza, the staged key alone otherwise) is drawn and holds
     /// still, and in the plaza no layout job runs or is due. A view with
@@ -1542,6 +1593,7 @@ impl<R: Renderer> Core<R> {
         &self,
         drawn: &[String],
         poses: &[(Pose, Mood)],
+        turning: bool,
         t: f64,
     ) -> (Vec<(String, Rest, u64)>, bool) {
         let mut settled = Vec::new();
@@ -1549,10 +1601,11 @@ impl<R: Renderer> Core<R> {
         for (key, (_, posed_face)) in drawn.iter().zip(poses) {
             let creature = &self.creatures[key];
             let shown = creature.shown.as_ref().expect("drawn keys are shown");
-            let still = shown
-                .actor
-                .settled_at(&shown.body.robot)
-                .is_some_and(|at| at <= t)
+            let still = !turning
+                && shown
+                    .actor
+                    .settled_at(&shown.body.robot)
+                    .is_some_and(|at| at <= t)
                 && shown.body.faces.drawn() == *posed_face
                 && shown.body.faces.steady()
                 && creature.held.is_empty()

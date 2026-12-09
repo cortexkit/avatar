@@ -213,6 +213,7 @@ static void call_every_function(void) {
     avatar_stage_orbit(stage, 0.0, 0.0);
     avatar_stage_zoom(stage, 1.0);
     avatar_stage_set_picture(stage, &square);
+    avatar_stage_turn_in(stage, 0.25);
     avatar_stage_picture_margins(stage, "key", &margins, &ready);
     avatar_stage_resize(stage, 1, 1, 1.0);
     avatar_stage_set_max_fps(stage, 0);

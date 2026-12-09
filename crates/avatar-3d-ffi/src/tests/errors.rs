@@ -142,6 +142,40 @@ fn a_successful_call_clears_the_message_and_freeing_keeps_it() {
 }
 
 #[test]
+fn a_refused_turn_in_says_which_argument() {
+    let f = Fixture::new(Target::Image);
+    assert_eq!(
+        unsafe { avatar_stage_turn_in(f.stage, 0.25) },
+        INVALID_ARGUMENT
+    );
+    assert_eq!(
+        last_error().as_deref(),
+        Some("avatar_stage_turn_in: invalid argument: no picture square is set")
+    );
+    let square = AvatarPictureSquare {
+        x: 0.0,
+        y: 0.0,
+        edge: 10.0,
+    };
+    assert_eq!(unsafe { avatar_stage_set_picture(f.stage, &square) }, OK);
+    for (seconds, text) in [(f64::NAN, "NaN"), (0.0, "0"), (6.0, "6")] {
+        assert_eq!(
+            unsafe { avatar_stage_turn_in(f.stage, seconds) },
+            INVALID_ARGUMENT
+        );
+        assert_eq!(
+            last_error(),
+            Some(format!(
+                "avatar_stage_turn_in: invalid argument: the seconds must be finite, above 0 \
+                 and at most 5, not {text}"
+            ))
+        );
+    }
+    assert_eq!(unsafe { avatar_stage_turn_in(f.stage, 0.25) }, OK);
+    assert_eq!(last_error(), None);
+}
+
+#[test]
 fn each_thread_reads_its_own_message() {
     assert_eq!(
         unsafe { avatar_stage_pause(ptr::null_mut()) },

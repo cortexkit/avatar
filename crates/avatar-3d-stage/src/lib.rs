@@ -168,8 +168,8 @@ pub use build::{
     StageOptions, Work,
 };
 pub use camera::{
-    picture_fit, picture_view, PictureMargins, PictureSquare, MAX_PITCH, MAX_ZOOM, MIN_PITCH,
-    MIN_ZOOM, WILD_AZIMUTH,
+    picture_fit, picture_view, PictureMargins, PictureSquare, MAX_PITCH, MAX_TURN_IN, MAX_ZOOM,
+    MIN_PITCH, MIN_ZOOM, WILD_AZIMUTH,
 };
 pub use clock::{DUE_SLACK, MAX_STEP, UNCAPPED_PERIOD};
 pub use events::{CommandKind, Event, EVENT_CAPACITY};
