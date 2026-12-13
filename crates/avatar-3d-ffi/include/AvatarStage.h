@@ -35,8 +35,7 @@ extern "C" {
  *   up to about 100 ms, so call it on the render thread before starting
  *   the display link, never on the main thread.
  * - Commands (set_creatures, set_state, play, settle, set_view, orbit,
- *   zoom, set_picture, turn_in, resize, set_max_fps, tap, pause, resume)
- *   and reads
+ *   zoom, set_picture, resize, set_max_fps, tap, pause, resume) and reads
  *   (anchors, events, frame_stats, memory_report, picture_margins,
  *   layer_settings) may be called from any thread at any time, also while a
  *   render call runs on another thread. They never wait on a frame, the
@@ -128,10 +127,7 @@ extern "C" {
  * back from the still pose, and so does a speaking level above silence;
  * a settle given while the creature talks waits until the speech has been
  * 0 for half a second. A creature rebuilt for a key at rest shows the
- * rest at once and reports it again. A turn into the fitted view
- * (avatar_stage_turn_in) counts as motion: no frame of it holds still,
- * and a creature at rest reports AVATAR_EVENT_SETTLED again once the
- * turn has ended.
+ * rest at once and reports it again.
  *
  * INPUTS AND OUTPUTS
  *
@@ -701,15 +697,17 @@ int32_t avatar_stage_zoom(AvatarStageHandle *stage, double zoom);
  * square. The picture is the square avatar_render_image draws for the
  * creature's row in the neutral mood, taken as drawn at the square's edge
  * in device pixels, rounded. With a square, the camera stands on the ray
- * from the middle of the creature's rest pose at its own type's yaw (11
- * degrees, 28 for a Wild creature) and pitch 12, looking back along it, at
+ * from the middle of the creature's rest pose straight in front of it, at
+ * yaw 0 whatever the creature's type, as the 2D picture faces, and pitch
+ * 12, looking back along it, at
  * the stage's field of view, at the distance where the neutral rest pose
  * (its vertices, no shadow) takes the height of the drawing's ink box
  * (everything the neutral drawing paints but its ground shadow) mapped
  * into the square; a lens shift then moves the image so the rest pose takes
  * the box's bottom and horizontal centre. So the creature looks the same
- * wherever the square sits; its width follows the 3D view, a few percent
- * off the drawing's. While the square is set, avatar_stage_orbit and
+ * wherever the square sits; its width is its 3D body's own, seen straight
+ * on as the drawing is, within about a tenth of the drawing's on the
+ * genomes measured. While the square is set, avatar_stage_orbit and
  * avatar_stage_zoom do not move the camera; they are kept for when it is
  * cleared. Anchors and taps follow the fitted camera, shrunk or not; the
  * plaza is unaffected. A host may size its view smaller than some
@@ -733,35 +731,6 @@ int32_t avatar_stage_zoom(AvatarStageHandle *stage, double zoom);
  * 0 or less. */
 int32_t avatar_stage_set_picture(AvatarStageHandle *stage,
                                  const AvatarPictureSquare *square);
-
-/* Turns the creature fitted to its picture (avatar_stage_set_picture) in
- * from straight on, as its 2D picture faces, to its fitted view, so a host
- * crossfading from the picture to the stage shows no jump in the
- * creature's angle. Call it when the crossfade from the picture starts;
- * under the system's Reduce Motion setting a host may skip it, and the
- * creature then appears at its fitted view at once. The next drawn frame
- * shows the creature shown alone fitted to its picture from yaw 0 at its
- * type's own pitch (12 degrees); from that frame on the yaw eases to its
- * type's own (11 degrees, 28 for a Wild creature) over the given seconds
- * of stage time, by 3s^2 - 2s^3 of the share s of those seconds gone.
- * Each frame of the turn is a whole fit at its yaw, placed in the square
- * by the same rules as the fit at rest (lens shift, shrink into a small
- * view, the picture's ground point, and framing as without a square where
- * it cannot fit), so the creature keeps its picture's size and place as
- * it turns; from the first frame at or after the end, the view is the
- * fitted view itself, exactly. Anchors and taps follow each frame's
- * camera. The turn counts as motion (see REST): stage time runs through it
- * and no AVATAR_EVENT_SETTLED goes out until it has ended, after which a
- * creature at rest reports it again, so keep the display link running
- * until then. A later call starts the turn again from straight on;
- * clearing the square, or setting another, ends a running turn at once,
- * and setting the same square again does not. The plaza ignores the turn,
- * as it ignores the square. Never waits. Returns INVALID_ARGUMENT,
- * changing nothing, for a NULL stage, when the latest
- * avatar_stage_set_picture set no square, or for seconds that are not
- * finite, above 0 and at most 5; the message (avatar_stage_last_error)
- * says which. */
-int32_t avatar_stage_turn_in(AvatarStageHandle *stage, double seconds);
 
 /* How far the creature of key reaches beyond its picture's square when it
  * is fitted to it (see AvatarPictureMargins), for sizing the stage view

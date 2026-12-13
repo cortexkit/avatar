@@ -33,9 +33,6 @@ pub const MIN_ZOOM: f64 = 1.0;
 /// distance.
 pub const MAX_ZOOM: f64 = 4.0;
 
-/// The longest turn [`crate::Stage::turn_in`] takes, in seconds.
-pub const MAX_TURN_IN: f64 = 5.0;
-
 /// Where the stage camera stands round a creature shown alone.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Orbit {
@@ -71,27 +68,6 @@ pub(crate) fn own_yaw(model: &Model) -> f64 {
         WILD_AZIMUTH
     } else {
         AZIMUTH
-    }
-}
-
-/// A turn of a creature fitted to its picture from straight on to its own
-/// type's yaw ([`crate::Stage::turn_in`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct TurnIn {
-    /// The stage time it starts at: that of the frame that took it.
-    pub start: f64,
-    /// How long it lasts in seconds of stage time: above 0 and at most
-    /// [`MAX_TURN_IN`].
-    pub seconds: f64,
-}
-
-impl TurnIn {
-    /// How far round the turn is at stage time `t`, as a share of the
-    /// creature's own yaw, eased by 3s² − 2s³ of the share s of its time
-    /// gone: 0 at its start. `None` once its time is up.
-    pub fn eased(&self, t: f64) -> Option<f64> {
-        let s = ((t - self.start) / self.seconds).max(0.0);
-        (s < 1.0).then_some(s * s * (3.0 - 2.0 * s))
     }
 }
 
@@ -148,9 +124,17 @@ impl PictureSquare {
 /// square's edge (0 or more): [`crate::Stage::picture_margins`].
 pub type PictureMargins = Margins;
 
+/// The yaw in degrees a creature fitted to its picture
+/// ([`crate::Stage::set_picture`]) is seen from, whatever its type:
+/// straight on, as its 2D picture faces, so the creature that takes the
+/// picture's place faces the same way. Without a picture each type keeps
+/// its own yaw ([`own_yaw`]).
+const PICTURE_YAW: f64 = 0.0;
+
 /// A creature shown alone fitted to its own 2D picture, as the stage fits
-/// it: [`PictureFit`] seen from its own type's yaw ([`own_yaw`]) and
-/// [`ELEVATION`], its reach the corners of its reach box
+/// it: [`PictureFit`] seen from straight on ([`PICTURE_YAW`]), as its
+/// picture faces, at the stage camera's pitch, [`ELEVATION`], with its
+/// reach the corners of its reach box
 /// ([`Model::reach`]) and of the box its ground shadow may cover. That box
 /// is the shadow's rest disc ([`shadow`], under the neutral rest pose)
 /// grown across and in depth by as much as the reach box reaches past the
@@ -178,7 +162,7 @@ pub fn picture_fit(model: &Model) -> Option<PictureFit> {
         [x[0], 0.0, z[1]],
         [x[1], 0.0, z[1]],
     ];
-    PictureFit::new(model, own_yaw(model), ELEVATION, &corners)
+    PictureFit::new(model, PICTURE_YAW, ELEVATION, &corners)
 }
 
 /// The stage camera of a creature fitted to its picture shown in `square`
@@ -194,11 +178,6 @@ pub fn picture_fit(model: &Model) -> Option<PictureFit> {
 /// point lies inside the frame. `None` when the creature cannot be fitted
 /// there at all, such as in a frame with no area or a square much taller
 /// than the frame.
-///
-/// While the creature turns in ([`crate::Stage::turn_in`]), the stage
-/// places each frame's camera with this from the fit turned to that
-/// frame's yaw ([`PictureFit::turned`]), so every frame of the turn is a
-/// whole fit at its yaw.
 pub fn picture_view(
     fit: &PictureFit,
     width_px: u32,

@@ -1,7 +1,8 @@
 //! A creature fitted to its 2D picture, drawn on the GPU: the frame's
 //! alpha box is the box of its rest pose's silhouette as the fitted camera
 //! projects it, and, for every type the stage draws, settled in a phone's
-//! square, the box of its picture's ink.
+//! square, it takes the top, bottom and horizontal centre of its picture's
+//! ink box.
 
 use std::path::PathBuf;
 
@@ -116,54 +117,6 @@ fn screen_box(
     [lo[0], lo[1], hi[0], hi[1]]
 }
 
-#[test]
-#[ignore = "needs a GPU adapter"]
-fn the_first_frame_of_a_turn_in_is_drawn_where_the_fit_from_straight_on_puts_it() {
-    let Some(renderer) = renderer(Background::Transparent, Alpha::Straight) else {
-        return;
-    };
-    let (width, height) = (288_u32, 432_u32);
-    let stage = inline_stage(renderer, width, height);
-    stage.set_creatures(&[robot_spec("a", 7)]);
-    stage.set_view(StageView::Stage { key: "a".into() });
-    let square = PictureSquare {
-        x: 40.0,
-        y: 150.0,
-        edge: 200.0,
-    };
-    stage.set_picture(Some(square)).unwrap();
-    stage.settle_instantly("a", Rest::Awake);
-    let mut t = 10.0;
-    until_ready(&stage, &["a"], &mut t, TICK);
-    stage.turn_in(0.25).unwrap();
-    let drawn_box = alpha_box(&drawn(stage.render_to_image(t + 1.0)));
-
-    let genome: [u8; GENOME_LEN] = genome(503, 7).try_into().unwrap();
-    let model = build_at(&genome, Version::V1, BuildOptions::untextured());
-    let fit = picture_fit(&model).expect("a robot has a picture");
-    let points = rest_points(&model);
-    let straight = picture_view(&fit.turned(&model, 0.0), width, height, 1.0, square)
-        .expect("the robot fits from straight on");
-    let predicted = screen_box(&straight, &points, width, height);
-    let at_rest = picture_view(&fit, width, height, 1.0, square).expect("the robot fits");
-    let fitted = screen_box(&at_rest, &points, width, height);
-    eprintln!(
-        "drawn {drawn_box:?}, predicted from straight on {predicted:?}, fitted at rest {fitted:?}"
-    );
-    for k in 0..4 {
-        assert!(
-            (drawn_box[k] - predicted[k]).abs() <= TOLERANCE_PX,
-            "the drawn box {drawn_box:?} against the silhouette from straight on {predicted:?}"
-        );
-    }
-    // The fit at rest, from the robot's own yaw, puts some edge further off
-    // than the tolerance, so only the view from straight on matches.
-    assert!(
-        (0..4).any(|k| (drawn_box[k] - fitted[k]).abs() > TOLERANCE_PX),
-        "the drawn box {drawn_box:?} also matches the fit at rest {fitted:?}"
-    );
-}
-
 /// Every type and version the stage draws in 3D.
 const EVERY_TYPE: [(&str, u32); 12] = [
     (SMALL_ROBOTS, 1),
@@ -199,8 +152,8 @@ const PHONE_SQUARE: PictureSquare = PictureSquare {
 /// The view round [`PHONE_SQUARE`], in points.
 const PHONE_VIEW: [f64; 2] = [288.0, 384.0];
 
-/// The host's time between frames while a creature turns in and settles:
-/// six frames at 60 Hz, under the stage's cap on one frame's step.
+/// The host's time between frames while a creature settles: six frames at
+/// 60 Hz, under the stage's cap on one frame's step.
 const SETTLE_STEP: f64 = 6.0 * TICK;
 
 /// How far each edge of the drawn alpha box may lie from the ink box
@@ -316,12 +269,16 @@ impl Measured {
 /// Every type and version, fitted to its picture in a phone's square, is
 /// drawn on the picture's ink box once settled: the drawn alpha box takes
 /// the ink box's top, bottom and horizontal centre, as a host crossfading
-/// from the picture needs. Each creature is drawn twice: in the first
-/// frame after the square is set, and once it has turned in and reports
-/// `Settled`. Every frame's edges are printed against the ink box and the
-/// projected rest silhouette; only the settled frames are checked, as the
-/// first frame's idle layer (breathing and sway) moves the top by up to a
-/// few pixels, and the fit measures the rest pose without it.
+/// from the picture needs, and every edge of it is the projected rest
+/// silhouette's. The fit sets only the height, so the width is the 3D
+/// body's own, seen straight on as the picture is; how far its left and
+/// right edges lie from the ink box's is printed, not checked. Each
+/// creature is drawn twice: in the first frame after the square is set,
+/// and once it reports `Settled`. Every frame's edges are printed against
+/// the ink box and the projected rest silhouette; only the settled frames
+/// are checked, as the first frame's idle layer (breathing and sway) moves
+/// the top by up to a few pixels, and the fit measures the rest pose
+/// without it.
 #[test]
 #[ignore = "needs a GPU adapter"]
 fn every_type_fitted_in_a_phone_square_is_drawn_on_its_pictures_ink_box() {
@@ -378,7 +335,6 @@ fn every_type_fitted_in_a_phone_square_is_drawn_on_its_pictures_ink_box() {
             stage.set_picture(Some(PHONE_SQUARE)).unwrap();
             let mut t = 10.0;
             let at_rest = until_ready(&stage, &[name], &mut t, TICK);
-            stage.turn_in(0.25).unwrap();
             stage.settle(name, Rest::Awake);
             let settled = until_settled(&stage, name, &mut t, SETTLE_STEP);
 
@@ -406,34 +362,40 @@ fn every_type_fitted_in_a_phone_square_is_drawn_on_its_pictures_ink_box() {
 
     eprintln!(
         "drawn box less the ink box, then less the rest silhouette, in pixels \
-         (left, top, right, bottom; positive is right and down), square {edge_px} px:"
+         (left, top, right, bottom; positive is right and down), and the drawn width \
+         against the ink box's, square {edge_px} px:"
     );
     for m in &measured {
         let [il, it, ir, ib] = m.off_ink();
         let [sl, st, sr, sb] = m.off_silhouette();
+        let ink_width = m.ink[2] - m.ink[0];
         eprintln!(
             "{:<52} ink height {:6.1}: ink {il:+6.1} {it:+6.1} {ir:+6.1} {ib:+6.1} | \
-             silhouette {sl:+6.1} {st:+6.1} {sr:+6.1} {sb:+6.1}",
+             silhouette {sl:+6.1} {st:+6.1} {sr:+6.1} {sb:+6.1} | \
+             width {:+5.1}% of {ink_width:.1}",
             m.what,
             m.ink[3] - m.ink[1],
+            100.0 * (ir - il) / ink_width,
         );
     }
-    // The width follows the 3D view, seen from the side and above, so the
-    // left and right edges are not the ink box's; their middle is.
+    // The top, the bottom and the middle of the width are the ink box's;
+    // the width itself is the 3D body's, so every edge is the silhouette's.
     let off: Vec<&Measured> = measured
         .iter()
         .filter(|m| m.settled)
         .filter(|m| {
             let [left, top, right, bottom] = m.off_ink();
             let centre = 0.5 * (left + right);
-            [top, bottom, centre]
+            let off_ink = [top, bottom, centre]
                 .iter()
-                .any(|v| v.abs() > INK_TOLERANCE_PX)
+                .any(|v| v.abs() > INK_TOLERANCE_PX);
+            let off_silhouette = m.off_silhouette().iter().any(|v| v.abs() > TOLERANCE_PX);
+            off_ink || off_silhouette
         })
         .collect();
     assert!(
         off.is_empty(),
-        "settled off their ink box's top, bottom or centre: {:?}",
+        "settled off their ink box's top, bottom or centre, or off their silhouette: {:?}",
         off.iter().map(|m| &m.what).collect::<Vec<_>>()
     );
 }

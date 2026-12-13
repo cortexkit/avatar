@@ -1,11 +1,12 @@
 //! The stage camera fitted to a creature's 2D picture through the stage:
-//! a square set on the stage view fits the creature shown alone, orbit and
-//! zoom wait while it is set, clearing it restores the framing exactly, the
+//! a square set on the stage view fits the creature shown alone, seen from
+//! straight on as its picture is, orbit and zoom wait while it is set,
+//! clearing it restores the framing exactly, the
 //! plaza ignores it, a creature's picture margins arrive once a worker
 //! has fitted it, and a view that leaves less room round the square than
 //! a creature's margins need shrinks the creature into it.
 
-use avatar_3d::model::camera::frame_box;
+use avatar_3d::model::camera::{frame_box, ELEVATION};
 use avatar_3d::model::fit::{rest_points, PictureFit, Square};
 use avatar_3d::model::Model;
 use avatar_3d::motion::Actor;
@@ -139,6 +140,48 @@ fn a_square_fits_the_creature_shown_alone_and_orbit_and_zoom_wait_until_it_is_cl
 }
 
 #[test]
+fn a_creature_fitted_to_its_picture_is_seen_from_straight_on_whatever_its_type() {
+    // The direction from the point a camera looks at to its eye, of unit
+    // length.
+    let toward_eye = |view: &View| {
+        let d: [f64; 3] = std::array::from_fn(|k| view.eye[k] - view.target[k]);
+        let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        d.map(|v| v / length)
+    };
+    // The stage camera's direction from yaw 0 at its own pitch; the box it
+    // frames moves the eye along that direction only.
+    let straight = toward_eye(&View::from(&frame_box(
+        [-1.0; 3], [1.0; 3], 0.0, ELEVATION, 1.0, 1.0,
+    )));
+    let mut h = staged_harness();
+    // A robot and a Wild creature: without a square each is seen from its
+    // own type's yaw, the Wild creature's further round than the robot's.
+    for key in ["r", "w"] {
+        h.stage.set_picture(None).unwrap();
+        h.stage.set_view(StageView::Stage { key: key.into() });
+        h.until(&format!("{key} alone"), |h| {
+            h.last()
+                .is_some_and(|f| f.items.len() == 1 && f.items[0].key == key)
+        });
+        let framed = toward_eye(&h.last().unwrap().view.unwrap());
+        assert!(
+            framed[0] > 0.1,
+            "{key} is framed from its own yaw: {framed:?}"
+        );
+
+        h.stage.set_picture(Some(SQUARE)).unwrap();
+        h.frame().unwrap();
+        let view = h.last().unwrap().view.unwrap();
+        assert_ne!(view.shift, [0.0, 0.0], "{key} is fitted to its picture");
+        let fitted = toward_eye(&view);
+        assert!(
+            (0..3).all(|k| (fitted[k] - straight[k]).abs() < 1e-12),
+            "{key} is seen along {fitted:?}, not straight on along {straight:?}"
+        );
+    }
+}
+
+#[test]
 fn the_plaza_ignores_the_square() {
     let mut h = staged_harness();
     let plaza = h.last().unwrap().view.unwrap();
@@ -216,8 +259,9 @@ fn margins_arrive_once_a_worker_has_fitted_the_creature() {
 const CORPUS: [&str; 3] = ["wild-port-0000", "wild-port-0005", "wild-port-0021"];
 
 /// The seeds ([`genome`]) whose small robots, over seeds 0 to 1,999, reach
-/// furthest above, left of, right of and below their picture's square.
-const WORST: [u32; 4] = [1001, 1546, 1356, 655];
+/// furthest above, beside (1546 both left and right) and below their
+/// picture's square.
+const WORST: [u32; 3] = [1001, 1546, 504];
 
 /// Fixed margins a host may size its view by before the first frame, top,
 /// left, right and bottom, as shares of the square's edge.
@@ -283,7 +327,7 @@ fn corpus_genome(name: &str) -> Vec<u8> {
 /// ground shadow in when it fits it to its picture (`picture_fit`): the
 /// shadow's rest disc grown across and in depth by as much as the reach
 /// box reaches past the rest vertices' box on that side.
-pub(crate) fn reach_corners(robot: &Model) -> Vec<[f64; 3]> {
+fn reach_corners(robot: &Model) -> Vec<[f64; 3]> {
     let reach = robot.reach();
     let mut corners: Vec<[f64; 3]> = (0..8)
         .map(|i| {
@@ -319,7 +363,7 @@ pub(crate) fn reach_corners(robot: &Model) -> Vec<[f64; 3]> {
 
 /// The box round `points` projected through `view` into a frame `width` by
 /// `height` pixels, from its top-left corner: left, top, right, bottom.
-pub(crate) fn projected(view: &View, points: &[[f64; 3]], width: u32, height: u32) -> [f64; 4] {
+fn projected(view: &View, points: &[[f64; 3]], width: u32, height: u32) -> [f64; 4] {
     let projector = view.projector();
     let (w, h) = (f64::from(width), f64::from(height));
     points.iter().fold(
