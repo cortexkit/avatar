@@ -27,7 +27,7 @@
 use std::fs;
 use std::path::Path;
 
-use avatar_3d::model::camera::{posed, AZIMUTH, ELEVATION};
+use avatar_3d::model::camera::{posed, ELEVATION};
 use avatar_3d::model::fit::{Margins, PictureFit, Square};
 use avatar_3d::model::{BuildOptions, Model, MoodSet, NO_FACE};
 use avatar_3d::motion::{Actor, Pose, REACTIONS};
@@ -54,10 +54,6 @@ const MARGIN_EDGE: f64 = 120.0;
 
 /// How many creatures of each type.
 const COLUMNS: usize = 6;
-
-/// The yaw in degrees a Wild creature shown alone is seen from,
-/// `avatar_3d_stage::WILD_AZIMUTH`.
-const WILD_AZIMUTH: f64 = 28.0;
 
 /// The knit detail size a Knitted toy is drawn at here: its 2D picture's.
 const KNIT_DETAIL: u32 = EDGE;
@@ -130,9 +126,9 @@ fn tree(kind: &str, genome: &[u8; GENOME_LEN], size: u32) -> RenderTree {
 }
 
 /// The creature's fit to its picture as the stage works it out
-/// (`avatar_3d_stage::picture_fit`): from its own type's yaw and the
-/// default pitch, its reach the reach box's corners and the box its
-/// ground shadow may cover.
+/// (`avatar_3d_stage::picture_fit`): facing front at the default pitch,
+/// its reach the reach box's corners and the box its ground shadow may
+/// cover.
 fn fit(model: &Model) -> PictureFit {
     let pose = Actor::new(model, Mood::Neutral)
         .without_idle()
@@ -153,12 +149,7 @@ fn fit(model: &Model) -> PictureFit {
         [x[0], 0.0, z[1]],
         [x[1], 0.0, z[1]],
     ];
-    let yaw = if model.wild.is_some() {
-        WILD_AZIMUTH
-    } else {
-        AZIMUTH
-    };
-    PictureFit::new(model, yaw, ELEVATION, &corners).expect("every type has a picture")
+    PictureFit::new(model, 0.0, ELEVATION, &corners).expect("every type has a picture")
 }
 
 /// The first `COLUMNS` corpus genomes, without the flipped twins.
