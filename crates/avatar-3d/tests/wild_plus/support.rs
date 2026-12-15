@@ -70,8 +70,9 @@ pub fn corpus() -> Vec<(String, Version, Box<[u8; GENOME_LEN]>)> {
             "1" => Version::V1,
             "2" => Version::V2,
             // Version 3 changes only the 2D Blocked face. The 3D creatures
-            // are built and pinned at versions 1 and 2 until the stage
-            // admits version 3.
+            // are built and pinned at versions 1 and 2 until the 3D stage
+            // draws version 3 (the version lists in avatar-3d-stage's
+            // spec.rs).
             "3" => continue,
             v => panic!("unknown version {v}"),
         };
