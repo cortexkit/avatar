@@ -6,7 +6,10 @@
 //! from the layout of the generation it is drawn at; the 3D creature adds
 //! only depth, read from the genome's depth bytes 6160 to 6175 ([`Depth`]),
 //! which the 2D type never reads. Only generations with a layout are built:
-//! version 3, and version 4, which differs from it only in colour.
+//! version 3; version 4, which differs from it only in colour; and version
+//! 5, which differs from version 4 only in its Blocked face, drawn as
+//! worried waiting rather than anger, and the Blocked posture that goes
+//! with it.
 //!
 //! # Space and units
 //!

@@ -487,17 +487,19 @@ fn sprout_and_knitted_toy_rows_are_built_as_their_own_type_and_version() {
     h.stage.set_creatures(&[
         CreatureSpec::sprout("s0", genome.clone(), 0),
         CreatureSpec::sprout("s1", genome.clone(), 1),
-        CreatureSpec::sprout("s3", genome.clone(), 3),
+        CreatureSpec::sprout("s4", genome.clone(), 4),
         CreatureSpec::knitted_toy("k2", genome.clone(), 2),
-        CreatureSpec::knitted_toy("k3", genome.clone(), 3),
+        CreatureSpec::knitted_toy("k4", genome.clone(), 4),
         short,
         CreatureSpec::sprout("s2", genome.clone(), 2),
         head,
         long,
         CreatureSpec::knitted_toy("k1", genome.clone(), 1),
         CreatureSpec::knitted_toy("k0", genome.clone(), 0),
+        CreatureSpec::sprout("s3", genome.clone(), 3),
+        CreatureSpec::knitted_toy("k3", genome.clone(), 3),
     ]);
-    let drawn = ["s1", "k2", "s2", "k1"];
+    let drawn = ["s1", "k2", "s2", "k1", "s3", "k3"];
     h.until_drawn(&drawn);
     assert_eq!(h.last().unwrap().keys(), drawn);
     let skipped = |key: &str, reason| (key.to_owned(), reason);
@@ -505,8 +507,8 @@ fn sprout_and_knitted_toy_rows_are_built_as_their_own_type_and_version() {
         skips(&h.events),
         [
             skipped("s0", SkipReason::UnknownVersion),
-            skipped("s3", SkipReason::UnknownVersion),
-            skipped("k3", SkipReason::UnknownVersion),
+            skipped("s4", SkipReason::UnknownVersion),
+            skipped("k4", SkipReason::UnknownVersion),
             skipped("short", SkipReason::GenomeLength),
             skipped("d", SkipReason::UnknownType),
             skipped("long", SkipReason::GenomeLength),
@@ -521,6 +523,8 @@ fn sprout_and_knitted_toy_rows_are_built_as_their_own_type_and_version() {
         (KNITTED_TOYS, 2),
         (SPROUTS, 2),
         (KNITTED_TOYS, 1),
+        (SPROUTS, 3),
+        (KNITTED_TOYS, 3),
     ];
     let calls = h.builder.calls();
     let made: Vec<_> = calls

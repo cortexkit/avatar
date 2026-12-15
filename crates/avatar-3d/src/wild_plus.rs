@@ -1,6 +1,6 @@
 //! Wild++ creatures in 3D: the shipped 2D type `creature.wild-plus` built
 //! as a [`Model`] from its layout ([`avatar_wild_plus::Layout`]), at
-//! versions 1 and 2.
+//! versions 1 to 3.
 //!
 //! A 3D Wild++ creature is the same individual as its 2D drawing. Its body
 //! outline, its anatomy, its face, its colours, its skin paint and its hide
@@ -10,7 +10,9 @@
 //! 2 with bit 0 of byte 16,002 clear draws what version 1 draws, so it
 //! builds the same model, but for its Waiting face; with the bit set its
 //! colours change, and so may its face box where the face's backing
-//! follows the darker or lighter skin.
+//! follows the darker or lighter skin. Version 3 is version 2's creature
+//! with its Blocked face drawn as worried waiting rather than anger; its
+//! face box holds that face too.
 //!
 //! # Space and units
 //!
@@ -190,8 +192,8 @@ pub struct WildPlusExtension {
     /// The version the creature is drawn at.
     pub version: Version,
     /// Whether it is drawn in the curated-palette (TOG) colours
-    /// ([`avatar_svg::wild::Scheme::Tog`]: version 2 with bit 0 of byte
-    /// 16,002 set).
+    /// ([`avatar_svg::wild::Scheme::Tog`]: version 2 or 3 with bit 0 of
+    /// byte 16,002 set).
     pub tog: bool,
     /// Its body plan, one of [`avatar_wild_plus::PLANS`].
     pub plan: &'static str,
@@ -290,8 +292,9 @@ pub fn build_with(
     Ok(model.with_picture_source(PictureSource::new(move || {
         let tree = match version {
             Version::V1 => avatar_wild_plus::render_tree(&genome, Mood::Neutral, None),
-            // Version 2, the one other version the 3D type draws.
-            _ => avatar_wild_plus::render_tree_v2(&genome, Mood::Neutral, None),
+            Version::V2 => avatar_wild_plus::render_tree_v2(&genome, Mood::Neutral, None),
+            // Version 3, the one other version the 3D type draws.
+            _ => avatar_wild_plus::render_tree_v3(&genome, Mood::Neutral, None),
         };
         Picture::from_tree(&tree, SCALE, [axis, cut])
     })))

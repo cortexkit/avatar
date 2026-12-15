@@ -11,7 +11,8 @@
 //!   joint's turn (degrees clockwise on the page, so about −z); an arm (not
 //!   a wing) reaches forward and an ear leans back by the mood's [`POSE3D`]
 //!   angles, about the line in the drawing's plane across the part, so its
-//!   tip comes toward the viewer or goes back;
+//!   tip comes toward the viewer or goes back (version 3's Blocked takes
+//!   [`BLOCKED_WAITS_POSE3D`] in place of its row);
 //! - a stacked head turns about its neck by the head joint's turn, drops by
 //!   its shift and nods forward by the mood's [`POSE3D`] nod;
 //! - the whole toy leans by the root joint's turn and is scaled by its
@@ -31,7 +32,7 @@
 //! sways after the one before it, [`FOLLOW_LAG`] of a cycle later and
 //! [`FOLLOW_SHARE`] as far, so the part bends as it swings.
 
-use avatar_knitted_toys::layout::{ArmKind, CrownKind, Layout, PartKind, Plan};
+use avatar_knitted_toys::layout::{ArmKind, CrownKind, Layout, PartKind, Plan, Version};
 use avatar_small_robots::MOODS;
 use avatar_svg::Mood;
 
@@ -51,6 +52,13 @@ pub const POSE3D: [[f64; 3]; 7] = [
     [9.0, 14.0, -2.0],
     [10.0, 10.0, -2.0],
 ];
+
+/// Version 3's Blocked turns, in [`POSE3D`]'s terms. Version 3 draws
+/// Blocked as worried waiting rather than anger, so a stacked head bows a
+/// little more, the ears lean back only a little where earlier versions
+/// pin them back, and the arms stay in the drawing's plane rather than
+/// reaching forward.
+pub const BLOCKED_WAITS_POSE3D: [f64; 3] = [4.0, 6.0, 0.0];
 
 /// The share of a mood's nod a one-piece toy pitches by.
 pub const ONE_PIECE_NOD: f64 = 0.45;
@@ -134,7 +142,11 @@ pub(super) fn postures(input: &Input) -> Vec<Posture> {
         .iter()
         .enumerate()
         .map(|(mi, &mood)| {
-            let [nod, ear, arm] = POSE3D[mi];
+            let [nod, ear, arm] = if mood == Mood::Blocked && layout.version() == Version::V3 {
+                BLOCKED_WAITS_POSE3D
+            } else {
+                POSE3D[mi]
+            };
             let mut offsets = Vec::new();
             for part in input.parts.iter().filter(|p| !p.bones.is_empty()) {
                 let turned = matches!(

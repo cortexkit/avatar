@@ -18,73 +18,101 @@ use avatar_wild_plus::Version as WildPlusVersion;
 pub const SMALL_ROBOTS: &str = "creature.small-robots";
 
 /// The version of [`SMALL_ROBOTS`] [`CreatureSpec::small_robot`] stores:
-/// version 1, today's colours. The stage draws versions 1 and 2, version 2
-/// being the same robot in the colours bit 0 of byte 16,002 picks; a row
-/// of a later version is refused as an unknown version until 3D supports
-/// it.
+/// version 1, today's colours. The stage draws versions 1 to 3, version 2
+/// being the same robot in the colours bit 0 of byte 16,002 picks and
+/// version 3 version 2's robot blocked as worried waiting rather than
+/// anger; a row of a later version is refused as an unknown version until
+/// 3D supports it.
 pub const SMALL_ROBOTS_VERSION: u32 = 1;
 
 /// The versions of [`SMALL_ROBOTS`] the stage draws in 3D, each with the
 /// 3D robot version that draws it. This is the one list of them, so a
-/// later version that changes only colours joins by an entry here.
-const ROBOT_VERSIONS: [(u32, RobotVersion); 2] = [(1, RobotVersion::V1), (2, RobotVersion::V2)];
+/// later version that changes only colours or a mood joins by an entry
+/// here.
+const ROBOT_VERSIONS: [(u32, RobotVersion); 3] = [
+    (1, RobotVersion::V1),
+    (2, RobotVersion::V2),
+    (3, RobotVersion::V3),
+];
 
 /// The Wild creatures, a creature type the stage draws in 3D: the shipped
 /// 2D type of that name, which `cortexkit-avatar` draws in 2D.
 pub const WILD: &str = "creature.wild";
 
 /// The versions of [`WILD`] the stage draws in 3D, each with the 2D
-/// generation that draws it: version 3, and version 4, the same creature in
-/// the colours bit 0 of byte 16,002 picks. This is the one list of them, so
-/// a later Wild version that changes only colours joins by an entry here.
-/// Rows at Wild versions 1 and 2, whose creatures are not mirror-symmetric,
-/// are refused as unknown versions, and the host keeps their 2D picture.
-const WILD_GENERATIONS: [(u32, Generation); 2] = [(3, Generation::V3), (4, Generation::V4)];
+/// generation that draws it: version 3; version 4, the same creature in the
+/// colours bit 0 of byte 16,002 picks; and version 5, version 4's creature
+/// blocked as worried waiting rather than anger. This is the one list of
+/// them, so a later Wild version that changes only colours or a mood joins
+/// by an entry here. Rows at Wild versions 1 and 2, whose creatures are not
+/// mirror-symmetric, are refused as unknown versions, and the host keeps
+/// their 2D picture.
+const WILD_GENERATIONS: [(u32, Generation); 3] = [
+    (3, Generation::V3),
+    (4, Generation::V4),
+    (5, Generation::V5),
+];
 
 /// The Wild++ creatures, a creature type the stage draws in 3D: the shipped
 /// 2D type of that name, which `cortexkit-avatar` draws in 2D.
 pub const WILD_PLUS: &str = "creature.wild-plus";
 
 /// The versions of [`WILD_PLUS`] the stage draws in 3D, each with the 2D
-/// version whose layout the 3D creature is built from: version 1, and
-/// version 2, the same creature in the colours bit 0 of byte 16,002 picks.
-/// This is the one list of them.
-const WILD_PLUS_VERSIONS: [(u32, WildPlusVersion); 2] =
-    [(1, WildPlusVersion::V1), (2, WildPlusVersion::V2)];
+/// version whose layout the 3D creature is built from: version 1; version
+/// 2, the same creature in the colours bit 0 of byte 16,002 picks; and
+/// version 3, version 2's creature blocked as worried waiting rather than
+/// anger. This is the one list of them.
+const WILD_PLUS_VERSIONS: [(u32, WildPlusVersion); 3] = [
+    (1, WildPlusVersion::V1),
+    (2, WildPlusVersion::V2),
+    (3, WildPlusVersion::V3),
+];
 
 /// The Pixel critters, a creature type the stage draws in 3D: the shipped
 /// 2D type of that name, which `cortexkit-avatar` draws in 2D.
 pub const PIXEL_CRITTERS: &str = "creature.pixel-critters";
 
 /// The versions of [`PIXEL_CRITTERS`] the stage draws in 3D, each with the
-/// version whose grid the 3D critter is built from: version 1, and version
-/// 2, the same critter in the colours bit 0 of byte 16,002 picks. This is
-/// the one list of them.
-const PIXEL_CRITTERS_VERSIONS: [(u32, PixelVersion); 2] =
-    [(1, PixelVersion::V1), (2, PixelVersion::V2)];
+/// version whose grid the 3D critter is built from: version 1; version 2,
+/// the same critter in the colours bit 0 of byte 16,002 picks; and version
+/// 3, version 2's critter blocked as worried waiting rather than anger.
+/// This is the one list of them.
+const PIXEL_CRITTERS_VERSIONS: [(u32, PixelVersion); 3] = [
+    (1, PixelVersion::V1),
+    (2, PixelVersion::V2),
+    (3, PixelVersion::V3),
+];
 
 /// The Sprouts, a creature type the stage draws in 3D: the shipped 2D type
 /// of that name, which `cortexkit-avatar` draws in 2D.
 pub const SPROUTS: &str = "creature.sprouts";
 
 /// The versions of [`SPROUTS`] the stage draws in 3D, each with the 2D
-/// version whose layout the 3D creature is built from: version 1, and
-/// version 2, the same creature in the colours bit 0 of byte 16,002 picks,
-/// whose Waiting face keeps its resting mouth. This is the one list of
-/// them.
-const SPROUTS_VERSIONS: [(u32, SproutsVersion); 2] =
-    [(1, SproutsVersion::V1), (2, SproutsVersion::V2)];
+/// version whose layout the 3D creature is built from: version 1; version
+/// 2, the same creature in the colours bit 0 of byte 16,002 picks, whose
+/// Waiting face keeps its resting mouth; and version 3, version 2's
+/// creature blocked as worried waiting rather than anger. This is the one
+/// list of them.
+const SPROUTS_VERSIONS: [(u32, SproutsVersion); 3] = [
+    (1, SproutsVersion::V1),
+    (2, SproutsVersion::V2),
+    (3, SproutsVersion::V3),
+];
 
 /// The Knitted toys, a creature type the stage draws in 3D: the shipped 2D
 /// type of that name, which `cortexkit-avatar` draws in 2D.
 pub const KNITTED_TOYS: &str = "creature.knitted-toys";
 
 /// The versions of [`KNITTED_TOYS`] the stage draws in 3D, each with the
-/// 2D version whose layout the 3D toy is built from: version 1, and
-/// version 2, the same toy in the colours bit 0 of byte 16,002 picks. This
-/// is the one list of them.
-const KNITTED_TOYS_VERSIONS: [(u32, KnittedToysVersion); 2] =
-    [(1, KnittedToysVersion::V1), (2, KnittedToysVersion::V2)];
+/// 2D version whose layout the 3D toy is built from: version 1; version 2,
+/// the same toy in the colours bit 0 of byte 16,002 picks; and version 3,
+/// version 2's toy blocked as worried waiting rather than anger. This is
+/// the one list of them.
+const KNITTED_TOYS_VERSIONS: [(u32, KnittedToysVersion); 3] = [
+    (1, KnittedToysVersion::V1),
+    (2, KnittedToysVersion::V2),
+    (3, KnittedToysVersion::V3),
+];
 
 // Every type stores genomes of one length, so one genome type holds any.
 const _: () = assert!(avatar_svg::wild::GENOME_LEN == GENOME_LEN);
@@ -232,10 +260,9 @@ pub enum SkipReason {
     /// and genome.
     UnknownType,
     /// The type is known but the stage does not draw this version of it:
-    /// any but versions 1 and 2 of the small robots, any but versions 3
-    /// and 4 of the Wild creatures, and any but versions 1 and 2 of the
-    /// Wild++ creatures, the Pixel critters, the Sprouts and the Knitted
-    /// toys.
+    /// any but versions 3 to 5 of the Wild creatures, and any but versions
+    /// 1 to 3 of the small robots, the Wild++ creatures, the Pixel critters,
+    /// the Sprouts and the Knitted toys.
     UnknownVersion,
     /// The genome is not [`GENOME_LEN`] (16,384) bytes long.
     GenomeLength,
@@ -355,17 +382,19 @@ mod tests {
         for (avatar_type, at) in [
             (
                 WILD_PLUS,
-                (
+                [
                     Kind::WildPlus(WildPlusVersion::V1),
                     Kind::WildPlus(WildPlusVersion::V2),
-                ),
+                    Kind::WildPlus(WildPlusVersion::V3),
+                ],
             ),
             (
                 PIXEL_CRITTERS,
-                (
+                [
                     Kind::PixelCritters(PixelVersion::V1),
                     Kind::PixelCritters(PixelVersion::V2),
-                ),
+                    Kind::PixelCritters(PixelVersion::V3),
+                ],
             ),
         ] {
             let mut row = CreatureSpec {
@@ -376,7 +405,7 @@ mod tests {
             };
             assert_eq!(refusal(&row), Some(SkipReason::UnknownType));
             row.avatar_type = avatar_type.into();
-            for version in [0, 3, 4] {
+            for version in [0, 4, 5] {
                 row.avatar_version = version;
                 assert_eq!(
                     refusal(&row),
@@ -384,20 +413,21 @@ mod tests {
                     "{avatar_type} {version}"
                 );
             }
-            for version in [1, 2] {
+            for version in [1, 2, 3] {
                 row.avatar_version = version;
                 assert_eq!(refusal(&row), Some(SkipReason::GenomeLength));
             }
             row.genome.push(1);
-            for version in [1, 2] {
+            for version in [1, 2, 3] {
                 row.avatar_version = version;
                 assert_eq!(refusal(&row), None, "{avatar_type} {version}");
             }
             row.genome.push(1);
             assert_eq!(refusal(&row), Some(SkipReason::GenomeLength));
-            assert_eq!(kind(avatar_type, 1), Some(at.0));
-            assert_eq!(kind(avatar_type, 2), Some(at.1));
-            assert_eq!(kind(avatar_type, 3), None);
+            for (version, at) in (1..).zip(at) {
+                assert_eq!(kind(avatar_type, version), Some(at));
+            }
+            assert_eq!(kind(avatar_type, 4), None);
         }
         let built = |row: CreatureSpec| {
             let cast = check(&[row]);
@@ -419,17 +449,19 @@ mod tests {
         for (avatar_type, at) in [
             (
                 SPROUTS,
-                (
+                [
                     Kind::Sprouts(SproutsVersion::V1),
                     Kind::Sprouts(SproutsVersion::V2),
-                ),
+                    Kind::Sprouts(SproutsVersion::V3),
+                ],
             ),
             (
                 KNITTED_TOYS,
-                (
+                [
                     Kind::KnittedToys(KnittedToysVersion::V1),
                     Kind::KnittedToys(KnittedToysVersion::V2),
-                ),
+                    Kind::KnittedToys(KnittedToysVersion::V3),
+                ],
             ),
         ] {
             let mut row = CreatureSpec {
@@ -440,7 +472,7 @@ mod tests {
             };
             assert_eq!(refusal(&row), Some(SkipReason::UnknownType));
             row.avatar_type = avatar_type.into();
-            for version in [0, 3, 4] {
+            for version in [0, 4, 5] {
                 row.avatar_version = version;
                 assert_eq!(
                     refusal(&row),
@@ -448,20 +480,21 @@ mod tests {
                     "{avatar_type} {version}"
                 );
             }
-            for version in [1, 2] {
+            for version in [1, 2, 3] {
                 row.avatar_version = version;
                 assert_eq!(refusal(&row), Some(SkipReason::GenomeLength));
             }
             row.genome.push(1);
-            for version in [1, 2] {
+            for version in [1, 2, 3] {
                 row.avatar_version = version;
                 assert_eq!(refusal(&row), None, "{avatar_type} {version}");
             }
             row.genome.push(1);
             assert_eq!(refusal(&row), Some(SkipReason::GenomeLength));
-            assert_eq!(kind(avatar_type, 1), Some(at.0));
-            assert_eq!(kind(avatar_type, 2), Some(at.1));
-            assert_eq!(kind(avatar_type, 3), None);
+            for (version, at) in (1..).zip(at) {
+                assert_eq!(kind(avatar_type, version), Some(at));
+            }
+            assert_eq!(kind(avatar_type, 4), None);
         }
         let built = |row: CreatureSpec| {
             let cast = check(&[row]);
@@ -484,7 +517,7 @@ mod tests {
         assert_eq!(refusal(&row), Some(SkipReason::UnknownVersion));
         row.avatar_version = 2;
         assert_eq!(refusal(&row), Some(SkipReason::UnknownVersion));
-        row.avatar_version = 5;
+        row.avatar_version = 6;
         assert_eq!(refusal(&row), Some(SkipReason::UnknownVersion));
         row.avatar_version = 3;
         assert_eq!(refusal(&row), Some(SkipReason::GenomeLength));
@@ -492,8 +525,12 @@ mod tests {
         assert_eq!(refusal(&row), None);
         row.avatar_version = 4;
         assert_eq!(refusal(&row), None);
+        row.avatar_version = 5;
+        assert_eq!(refusal(&row), None);
         assert_eq!(kind(WILD, 3), Some(Kind::Wild(Generation::V3)));
         assert_eq!(kind(WILD, 4), Some(Kind::Wild(Generation::V4)));
+        assert_eq!(kind(WILD, 5), Some(Kind::Wild(Generation::V5)));
+        assert_eq!(kind(WILD, 6), None);
     }
 
     #[test]
@@ -512,6 +549,8 @@ mod tests {
         row.avatar_version = 2;
         assert_eq!(refusal(&row), None);
         row.avatar_version = 3;
+        assert_eq!(refusal(&row), None);
+        row.avatar_version = 4;
         assert_eq!(refusal(&row), Some(SkipReason::UnknownVersion));
     }
 
@@ -531,7 +570,7 @@ mod tests {
     #[test]
     fn each_key_keeps_its_first_valid_row_and_reports_the_other_once() {
         let mut bad = robot("a", 2);
-        bad.avatar_version = 3;
+        bad.avatar_version = 4;
 
         // A valid row, then a duplicate.
         let cast = check(&[robot("a", 1), robot("a", 2)]);
@@ -576,8 +615,12 @@ mod tests {
             kind(SMALL_ROBOTS, 2),
             Some(Kind::SmallRobot(RobotVersion::V2))
         );
+        assert_eq!(
+            kind(SMALL_ROBOTS, 3),
+            Some(Kind::SmallRobot(RobotVersion::V3))
+        );
         assert_eq!(kind(WILD, SMALL_ROBOTS_VERSION), None);
-        assert_eq!(kind(SMALL_ROBOTS, 3), None);
+        assert_eq!(kind(SMALL_ROBOTS, 4), None);
         assert_eq!(kind("creature.drawn-heads", 1), None);
     }
 

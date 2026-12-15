@@ -15,7 +15,7 @@
 
 use avatar_3d::model::{BuildOptions, Model};
 use avatar_3d::motion::{pose_bytes, Actor, Reaction, StatusLoop, REACTIONS, STATUS_LOOPS};
-use avatar_3d::robot::build_with;
+use avatar_3d::robot::{build_at, build_with, Version};
 use avatar_small_robots::{mood_name, Mood, MOODS};
 use sha2::{Digest, Sha256};
 
@@ -34,7 +34,8 @@ pub const LATE: f64 = 2.5;
 pub const POSE_PINS: &str = "robots-3d/poses.tsv";
 /// The header comment of the pose pins file.
 pub const POSE_HEADER: &str =
-    "# Pose digests of the 3D small robots' motion scripts. Written only by\n\
+    "# Pose digests of the 3D small robots' motion scripts: the corpus genomes at version 1 in \
+every mood, then at version 3 in the Blocked mood. Written only by\n\
 # `cargo run -p cortexkit-avatar-3d --example robot_pins -- --write`.";
 
 /// One motion script.
@@ -166,11 +167,15 @@ pub fn pose_digest(actor: &Actor, t: f64) -> String {
 }
 
 /// The pose pins file's lines: one labelled SHA-256 for every corpus
-/// genome, mood, script and pinned time.
+/// genome, mood, script and pinned time at version 1, then for every corpus
+/// genome, script and pinned time in the Blocked mood at version 3, the one
+/// mood whose posture version 3 changes, labelled
+/// `pose/<id>/V3/blocked/...`.
 pub fn pose_lines() -> Vec<String> {
+    let corpus = cases::corpus();
     let mut lines = Vec::new();
-    for (id, genome) in cases::corpus() {
-        let robot = build_with(&genome, BuildOptions::untextured());
+    for (id, genome) in &corpus {
+        let robot = build_with(genome, BuildOptions::untextured());
         for mood in MOODS {
             for script in scripts() {
                 let actor = script.actor(&robot, mood);
@@ -182,6 +187,20 @@ pub fn pose_lines() -> Vec<String> {
                         pose_digest(&actor, t)
                     ));
                 }
+            }
+        }
+    }
+    for (id, genome) in &corpus {
+        let robot = build_at(genome, Version::V3, BuildOptions::untextured());
+        for script in scripts() {
+            let actor = script.actor(&robot, Mood::Blocked);
+            for (label, t) in script.pinned(&robot) {
+                lines.push(format!(
+                    "pose/{id}/V3/{}/{}/{label}\t{}",
+                    mood_name(Mood::Blocked),
+                    script.name(),
+                    pose_digest(&actor, t)
+                ));
             }
         }
     }

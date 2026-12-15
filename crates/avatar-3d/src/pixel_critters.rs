@@ -1,7 +1,7 @@
 //! Pixel critters in 3D: the shipped 2D type `creature.pixel-critters`
 //! built as a crisp voxel toy whose front view is its sprite, from the grid
 //! view of the row's own version and colour scheme
-//! ([`avatar_pixel_critters::Creature::grid`]), at versions 1 and 2.
+//! ([`avatar_pixel_critters::Creature::grid`]), at versions 1 to 3.
 //!
 //! A 3D Pixel critter is the same individual as its 2D sprite: its cells,
 //! parts, colours and faces all come from the grid, and the 3D adds only
@@ -9,7 +9,9 @@
 //! which the 2D type never reads. Version 2 with bit 0 of byte 16,002 clear
 //! draws what version 1 draws, so it builds the same model; with the bit
 //! set the grid is the TOG scheme's, whose palette may also change which
-//! cells are filled, the eye mounts and the face footprint.
+//! cells are filled, the eye mounts and the face footprint. Version 3 is
+//! version 2's critter with its Blocked face and pose as worried waiting,
+//! so it builds version 2's model and differs only in that mood.
 //!
 //! # Space and units
 //!
@@ -107,7 +109,7 @@ pub use place::MASS_CAP;
 pub use rig::{HandKind, HANDS};
 pub use textures::{CANVAS_CELLS, TALK_STEP};
 
-use avatar_pixel_critters::{decode, decode_v2, Creature, Grid, PartKind, Side, GENOME_LEN};
+use avatar_pixel_critters::{decode, decode_v2, decode_v3, Creature, Grid, PartKind, Side, GENOME_LEN};
 use avatar_svg::wild::Scheme;
 use avatar_svg::Mood;
 
@@ -123,6 +125,9 @@ pub enum Version {
     V1,
     /// Version 2: the colours bit 0 of byte 16,002 picks.
     V2,
+    /// Version 3: version 2's critter, with Blocked drawn as worried
+    /// waiting rather than anger: its face and its pose.
+    V3,
 }
 
 /// The creature `genome` describes at `version`.
@@ -130,6 +135,7 @@ pub fn creature(genome: &[u8; GENOME_LEN], version: Version) -> Creature {
     match version {
         Version::V1 => decode(genome),
         Version::V2 => decode_v2(genome),
+        Version::V3 => decode_v3(genome),
     }
 }
 
@@ -139,7 +145,7 @@ pub fn creature(genome: &[u8; GENOME_LEN], version: Version) -> Creature {
 pub struct PixelCrittersExtension {
     /// The version the critter is drawn at.
     pub version: Version,
-    /// Whether it is drawn in the TOG colours (version 2 with bit 0 of
+    /// Whether it is drawn in the TOG colours (version 2 or 3 with bit 0 of
     /// byte 16,002 set).
     pub tog: bool,
     /// Whether its body is one lobe, which carries the face.
@@ -374,7 +380,7 @@ pub fn build_with(genome: &[u8; GENOME_LEN], version: Version, options: BuildOpt
     check_texture_px(options.texture_px);
     let creature = creature(genome, version);
     let shape = Shape::new(&creature, genome);
-    let tog = version == Version::V2 && Scheme::of_genome(genome) == Scheme::Tog;
+    let tog = version != Version::V1 && Scheme::of_genome(genome) == Scheme::Tog;
     let model = rig::build(
         &shape,
         &creature.genes.temper,

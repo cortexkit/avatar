@@ -63,13 +63,21 @@ pub const POSE_PINS: &str = "pixel-critters-3d/poses.tsv";
 
 /// The pose pins file's comment lines.
 pub const POSE_HEADER: &str = "# Pose digests of the Pixel critters corpus rows at version 1, \
-built without textures, in every mood and motion script\n# \
+built without textures, in every mood and motion script, then of the corpus rows at \
+version 3 in the Blocked mood alone\n# \
 (crates/avatar-3d/examples/shared/scripts.rs) at its pinned times. Written only by \
 `cargo run -p cortexkit-avatar-3d --example pixel_critters_pins -- --write`.";
 
 /// Whether a pinned case's poses are pinned too: a corpus row at version 1.
 pub fn posed(label: &str) -> bool {
     label.starts_with("corpus/") && label.ends_with("/V1")
+}
+
+/// Whether a pinned case's Blocked poses are pinned too: a corpus row at
+/// version 3, which draws Blocked as worried waiting rather than anger and
+/// differs from version 2 in no other mood.
+pub fn blocked_posed(label: &str) -> bool {
+    label.starts_with("corpus/") && label.ends_with("/V3")
 }
 
 /// How many probe genomes, from seed 0, an eye fixture is looked for in.
@@ -160,11 +168,7 @@ pub fn cases() -> Vec<Case> {
         let version = match columns[2].trim() {
             "1" => Version::V1,
             "2" => Version::V2,
-            // Version 3 changes only the 2D Blocked face. The 3D creatures
-            // are built and pinned at versions 1 and 2 until the 3D stage
-            // draws version 3 (the version lists in avatar-3d-stage's
-            // spec.rs).
-            "3" => continue,
+            "3" => Version::V3,
             v => panic!("unknown version {v}"),
         };
         let label = format!("corpus/{id}/{version:?}");

@@ -112,6 +112,7 @@ fn report_the_body_ramp_against_the_identity_colour() {
         let number = match case.version {
             Version::V1 => 1,
             Version::V2 => 2,
+            Version::V3 => 3,
         };
         let identity =
             avatar::identity_colour(&case.genome[..], avatar_pixel_critters::TYPE, number)

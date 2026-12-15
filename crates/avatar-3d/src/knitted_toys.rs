@@ -1,6 +1,6 @@
 //! Knitted toys in 3D: the shipped 2D type `creature.knitted-toys` built as
 //! a [`Model`] from its layout ([`avatar_knitted_toys::layout::Layout`]),
-//! at versions 1 and 2.
+//! at versions 1 to 3.
 //!
 //! A 3D toy is the same individual as its 2D drawing: a crocheted plush
 //! with the 2D toy's plan, pieces, sewn-on parts, yarns, felt and face. It
@@ -9,6 +9,9 @@
 //! depth bytes 6144 to 6164 ([`Depth`]), which the 2D type never reads.
 //! Version 2 with bit 0 of byte 16,002 clear draws what version 1 draws,
 //! so it builds the same model; with the bit set its colours change.
+//! Version 3 is version 2's toy with its Blocked face drawn as worried
+//! waiting rather than anger, and a calmer Blocked posture to match
+//! (`knitted_toys/moods.rs`).
 //!
 //! # Space and units
 //!
@@ -251,8 +254,8 @@ pub struct KnittedToysExtension {
     /// The version the toy is drawn at.
     pub version: Version,
     /// Whether it is drawn in the curated-palette (TOG) colours
-    /// ([`avatar_svg::wild::Scheme::Tog`]: version 2 with bit 0 of byte
-    /// 16,002 set).
+    /// ([`avatar_svg::wild::Scheme::Tog`]: version 2 or 3 with bit 0 of
+    /// byte 16,002 set).
     pub tog: bool,
     /// One piece, or a head stacked on a body.
     pub plan: Plan,
@@ -359,8 +362,9 @@ pub fn build_detail(
     Ok(model.with_picture_source(PictureSource::new(move || {
         let tree = match version {
             Version::V1 => avatar_knitted_toys::render_tree(&genome, Mood::Neutral, None),
-            // Version 2, the one other version the 3D type draws.
-            _ => avatar_knitted_toys::render_tree_v2(&genome, Mood::Neutral, None),
+            Version::V2 => avatar_knitted_toys::render_tree_v2(&genome, Mood::Neutral, None),
+            // Version 3, the one other version the 3D type draws.
+            _ => avatar_knitted_toys::render_tree_v3(&genome, Mood::Neutral, None),
         };
         Picture::from_tree(&tree, SCALE, [axis, ground])
     })))

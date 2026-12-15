@@ -10,7 +10,10 @@
 //! and the scale on `body`, keeping its volume. The roll is halved, since a
 //! sideways roll lifts the far edges of a wide base. Over it the head
 //! turns by [`MOOD_HEAD`], ears droop or prick by [`MOOD_EARS`] and side
-//! limbs hang or lift by [`MOOD_SIDES`].
+//! limbs hang or lift by [`MOOD_SIDES`]. Version 5 draws Blocked as
+//! worried waiting rather than anger, and takes a posture of its own for
+//! it ([`BLOCKED_WAITS_POSTURE`]): a slight sag, the head turned a little
+//! aside, the limbs close to rest.
 //!
 //! # Gain and caps
 //!
@@ -76,6 +79,20 @@ pub const POSTURES: [(Mood, f64, f64, f64); 7] = [
     (Mood::Sad, 8.0, 0.0, 0.92),
     (Mood::Sleepy, 6.0, 6.0, 0.94),
 ];
+
+/// Version 5's Blocked posture, in [`POSTURES`]' terms. Version 5 draws
+/// Blocked as worried waiting rather than anger, so the creature only sags
+/// a little, where earlier versions slump forward.
+pub const BLOCKED_WAITS_POSTURE: (f64, f64, f64) = (2.0, 0.0, 0.97);
+
+/// Version 5's Blocked head turn, in [`MOOD_HEAD`]'s terms: a small nod,
+/// and a turn toward the viewer's right, where its 2D face glances.
+pub const BLOCKED_WAITS_HEAD: V3 = [2.0, 5.0, 0.0];
+
+/// Version 5's Blocked ear and side-limb turns, in [`MOOD_EARS`]' and
+/// [`MOOD_SIDES`]' terms: the ears droop a little less, and the side
+/// limbs hang a little, close to rest.
+pub const BLOCKED_WAITS_LIMBS: (f64, f64) = (-4.0, -3.0);
 
 /// Each mood's head turn in degrees about x, y and z.
 pub const MOOD_HEAD: [(Mood, V3); 6] = [
@@ -214,6 +231,10 @@ pub(super) struct Rig<'a> {
     pub lobes: Vec<RigLobe>,
     pub face: bool,
     pub talks: bool,
+    /// Whether Blocked is worried waiting rather than anger, as version 5
+    /// draws it: its posture is then [`BLOCKED_WAITS_POSTURE`],
+    /// [`BLOCKED_WAITS_HEAD`] and [`BLOCKED_WAITS_LIMBS`].
+    pub blocked_waits: bool,
 }
 
 impl Rig<'_> {
@@ -326,10 +347,16 @@ fn turn(bone: usize, degrees: V3) -> BoneOffset {
 fn mood_pose(rig: &Rig, author: &clips::Author, mood: Mood) -> MoodPose {
     let g = rig.gain();
     let t = rig.trunk;
-    let &(_, pitch, roll, sy) = POSTURES
-        .iter()
-        .find(|p| p.0 == mood)
-        .expect("every mood has a posture");
+    let waits = rig.blocked_waits && mood == Mood::Blocked;
+    let (pitch, roll, sy) = if waits {
+        BLOCKED_WAITS_POSTURE
+    } else {
+        let &(_, pitch, roll, sy) = POSTURES
+            .iter()
+            .find(|p| p.0 == mood)
+            .expect("every mood has a posture");
+        (pitch, roll, sy)
+    };
     let mut offsets = Vec::new();
     if pitch != 0.0 || roll != 0.0 {
         let half = [pitch * g / 2.0, 0.0, roll * 0.5 * g / 2.0];
@@ -345,15 +372,25 @@ fn mood_pose(rig: &Rig, author: &clips::Author, mood: Mood) -> MoodPose {
             scale: [across, sy - 1.0, across],
         });
     }
-    if let Some((_, h)) = MOOD_HEAD.iter().find(|h| h.0 == mood) {
+    let head = if waits {
+        Some(BLOCKED_WAITS_HEAD)
+    } else {
+        MOOD_HEAD.iter().find(|h| h.0 == mood).map(|h| h.1)
+    };
+    if let Some(h) = head {
         offsets.push(turn(t.head, [h[0] * g, h[1] * g, h[2] * 0.5 * g]));
     }
     let limb_angle = |table: &[(Mood, f64)]| table.iter().find(|e| e.0 == mood).map(|e| e.1);
-    for (kind, table) in [
-        (LimbKind::Ear, &MOOD_EARS[..]),
-        (LimbKind::Side, &MOOD_SIDES[..]),
+    for (kind, table, waiting) in [
+        (LimbKind::Ear, &MOOD_EARS[..], BLOCKED_WAITS_LIMBS.0),
+        (LimbKind::Side, &MOOD_SIDES[..], BLOCKED_WAITS_LIMBS.1),
     ] {
-        let Some(a) = limb_angle(table) else { continue };
+        let angle = if waits {
+            Some(waiting)
+        } else {
+            limb_angle(table)
+        };
+        let Some(a) = angle else { continue };
         for l in rig.limbs.iter().filter(|l| l.kind == kind) {
             for (bone, v) in author.root_turn(l, [0.0, 0.0, a * sign(l.side)]) {
                 offsets.push(turn(bone, v));

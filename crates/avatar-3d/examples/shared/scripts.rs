@@ -210,9 +210,36 @@ pub fn pose_digest(actor: &Actor, t: f64) -> String {
 /// The pose pins' lines for the labelled models: one labelled SHA-256 for
 /// every model, mood, script and pinned time.
 pub fn pose_lines<'a>(models: impl IntoIterator<Item = (&'a str, &'a Model)>) -> Vec<String> {
+    mood_pose_lines(models, &MOODS)
+}
+
+/// The pose pins' lines for the labelled models: every mood of each model
+/// whose label `all` picks, then the Blocked mood alone of each model whose
+/// label `blocked` picks, for a version that differs from the one before in
+/// its Blocked mood alone.
+pub fn pose_pins(
+    built: &[(&str, &Model)],
+    all: fn(&str) -> bool,
+    blocked: fn(&str) -> bool,
+) -> Vec<String> {
+    let mut lines = pose_lines(built.iter().copied().filter(|(l, _)| all(l)));
+    lines.extend(mood_pose_lines(
+        built.iter().copied().filter(|(l, _)| blocked(l)),
+        &[Mood::Blocked],
+    ));
+    lines
+}
+
+/// The pose pins' lines for the labelled models in `moods` only: one
+/// labelled SHA-256 for every model, mood of `moods`, script and pinned
+/// time, as [`pose_lines`] writes them.
+pub fn mood_pose_lines<'a>(
+    models: impl IntoIterator<Item = (&'a str, &'a Model)>,
+    moods: &[Mood],
+) -> Vec<String> {
     let mut lines = Vec::new();
     for (label, model) in models {
-        for mood in MOODS {
+        for &mood in moods {
             for script in scripts() {
                 let actor = script.actor(model, mood);
                 for (time, t) in script.pinned(model) {

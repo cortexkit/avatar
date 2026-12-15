@@ -171,6 +171,11 @@ pub enum Version {
     /// it is 1 ([`avatar_small_robots::decode_v2`]).
     /// Its meshes, skeleton, motion and texture bindings are version 1's.
     V2,
+    /// Version 3: version 2's robot, blocked as worried waiting rather than
+    /// anger ([`avatar_small_robots::decode_v3`]). Its meshes, skeleton and
+    /// texture bindings are version 2's, and so is every mood but Blocked,
+    /// whose face, lights and pose are version 3's.
+    V3,
 }
 
 impl Version {
@@ -180,6 +185,7 @@ impl Version {
         match version {
             1 => Some(Self::V1),
             2 => Some(Self::V2),
+            3 => Some(Self::V3),
             _ => None,
         }
     }
@@ -189,6 +195,7 @@ impl Version {
         match self {
             Self::V1 => avatar_small_robots::decode(genome),
             Self::V2 => avatar_small_robots::decode_v2(genome),
+            Self::V3 => avatar_small_robots::decode_v3(genome),
         }
     }
 }

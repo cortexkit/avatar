@@ -1,6 +1,6 @@
 //! Sprouts in 3D: the shipped 2D type `creature.sprouts` built as a
 //! [`Model`] from its layout ([`avatar_sprouts::layout::Layout`]), at
-//! versions 1 and 2.
+//! versions 1 to 3.
 //!
 //! A 3D Sprout is the same individual as its 2D drawing. Its body outline,
 //! its shoots and organs, its roots, its coat, its colours, its face and its
@@ -9,7 +9,9 @@
 //! read from the genome's depth bytes 6144 to 6167 ([`Depth`]), which the
 //! 2D type never reads. Version 2 with bit 0 of byte 16,002 clear draws
 //! what version 1 draws, so it builds the same model but for its Waiting
-//! face; with the bit set its colours change.
+//! face; with the bit set its colours change. Version 3 is version 2's
+//! Sprout with its Blocked face and pose drawn as worried waiting rather
+//! than anger.
 //!
 //! # Space and units
 //!
@@ -318,8 +320,8 @@ pub struct SproutsExtension {
     /// The version the creature is drawn at.
     pub version: Version,
     /// Whether it is drawn in the curated-palette (TOG) colours
-    /// ([`avatar_svg::wild::Scheme::Tog`]: version 2 with bit 0 of byte
-    /// 16,002 set).
+    /// ([`avatar_svg::wild::Scheme::Tog`]: version 2 or 3 with bit 0 of
+    /// byte 16,002 set).
     pub tog: bool,
     /// Its body kind, one of [`avatar_sprouts::BODY_KINDS`].
     pub kind: &'static str,
@@ -401,8 +403,9 @@ pub fn build_with(
     Ok(model.with_picture_source(PictureSource::new(move || {
         let tree = match version {
             Version::V1 => avatar_sprouts::render_tree(&genome, Mood::Neutral),
-            // Version 2, the one other version the 3D type draws.
-            _ => avatar_sprouts::render_tree_v2(&genome, Mood::Neutral),
+            Version::V2 => avatar_sprouts::render_tree_v2(&genome, Mood::Neutral),
+            // Version 3, the one other version the 3D type draws.
+            _ => avatar_sprouts::render_tree_v3(&genome, Mood::Neutral),
         };
         Picture::from_tree(&tree, SCALE, [axis, ground])
     })))

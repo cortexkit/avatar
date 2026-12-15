@@ -14,7 +14,7 @@ use avatar_wild_plus::layout::Geometry;
 use avatar_wild_plus::{Layout, Version};
 
 use crate::pinned::{self, committed, POSE_PINS};
-use crate::scripts::{pose_lines, scripts, Script};
+use crate::scripts::{pose_pins, scripts, Script};
 use crate::support::{cases, models};
 
 /// The eyes show shut from this blink on, as a renderer draws them.
@@ -143,24 +143,25 @@ fn held(model: &Model, mood: Mood) -> Pose {
     Actor::new(model, mood).without_idle().evaluate(0.0)
 }
 
-/// Every Wild++ corpus row at version 1 has the pose digests committed in
+/// Every Wild++ corpus row at version 1, and every one at version 3 in the
+/// Blocked mood, has the pose digests committed in
 /// `vectors/wild-plus-3d/poses.tsv`.
 #[test]
 fn the_poses_match_the_pins() {
     let built: Vec<(&str, &Model)> = cases()
         .iter()
         .zip(models())
-        .filter(|(c, _)| pinned::posed(&c.label))
+        .filter(|(c, _)| pinned::posed(&c.label) || pinned::blocked_posed(&c.label))
         .map(|(c, m)| (c.label.as_str(), m))
         .collect();
     let posed: Vec<String> = pinned::cases()
         .into_iter()
         .map(|c| c.0)
-        .filter(|l| pinned::posed(l))
+        .filter(|l| pinned::posed(l) || pinned::blocked_posed(l))
         .collect();
     let labels: Vec<String> = built.iter().map(|(l, _)| l.to_string()).collect();
     assert_eq!(labels, posed, "the tests and the pins pose the same rows");
-    let lines = pose_lines(built);
+    let lines = pose_pins(&built, pinned::posed, pinned::blocked_posed);
     let want = committed(POSE_PINS);
     assert_eq!(lines.len(), want.len(), "the pose inventory differs");
     for (got, want) in lines.iter().zip(&want) {

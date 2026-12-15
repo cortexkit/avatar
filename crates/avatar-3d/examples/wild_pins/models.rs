@@ -37,7 +37,12 @@ pub fn genomes() -> Vec<(String, Box<[u8; GENOME_LEN]>)> {
 
 /// A genome's untextured model at version 3.
 pub fn model(genome: &[u8; GENOME_LEN]) -> Model {
-    wild::build_with(genome, Generation::V3, BuildOptions::untextured())
+    model_at(genome, Generation::V3)
+}
+
+/// A genome's untextured model at `generation`.
+pub fn model_at(genome: &[u8; GENOME_LEN], generation: Generation) -> Model {
+    wild::build_with(genome, generation, BuildOptions::untextured())
         .expect("every pinned genome builds")
 }
 

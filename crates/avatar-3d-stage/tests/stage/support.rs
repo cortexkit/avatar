@@ -59,8 +59,8 @@ pub fn robot(genome: &[u8]) -> Model {
 
 /// The untextured creature a genome builds as `avatar_type` at
 /// `avatar_version`, built once per type, version and genome: a small
-/// robot at version 1 or 2, a Wild creature at version 3 or 4, or a Wild++
-/// creature, a Pixel critter, a Sprout or a Knitted toy at version 1 or 2.
+/// robot at version 1 to 3, a Wild creature at version 3 to 5, or a Wild++
+/// creature, a Pixel critter, a Sprout or a Knitted toy at version 1 to 3.
 pub fn model(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Model {
     (*cached(avatar_type, avatar_version, genome)).clone()
 }
@@ -88,45 +88,46 @@ pub fn fresh(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Model {
     match (avatar_type, avatar_version) {
         (SMALL_ROBOTS, SMALL_ROBOTS_VERSION) => build_with(genome, untextured),
         (SMALL_ROBOTS, 2) => build_at(genome, Version::V2, untextured),
-        (WILD, 3 | 4) => {
-            let generation = if avatar_version == 3 {
-                Generation::V3
-            } else {
-                Generation::V4
+        (SMALL_ROBOTS, 3) => build_at(genome, Version::V3, untextured),
+        (WILD, 3..=5) => {
+            let generation = match avatar_version {
+                3 => Generation::V3,
+                4 => Generation::V4,
+                _ => Generation::V5,
             };
             avatar_3d::wild::build_with(genome, generation, untextured)
                 .expect("the Wild creature builds")
         }
-        (WILD_PLUS, 1 | 2) => {
-            let version = if avatar_version == 1 {
-                avatar_wild_plus::Version::V1
-            } else {
-                avatar_wild_plus::Version::V2
+        (WILD_PLUS, 1..=3) => {
+            let version = match avatar_version {
+                1 => avatar_wild_plus::Version::V1,
+                2 => avatar_wild_plus::Version::V2,
+                _ => avatar_wild_plus::Version::V3,
             };
             avatar_3d::wild_plus::build_with(genome, version, untextured)
                 .expect("the Wild++ creature builds")
         }
-        (PIXEL_CRITTERS, 1 | 2) => {
-            let version = if avatar_version == 1 {
-                avatar_3d::pixel_critters::Version::V1
-            } else {
-                avatar_3d::pixel_critters::Version::V2
+        (PIXEL_CRITTERS, 1..=3) => {
+            let version = match avatar_version {
+                1 => avatar_3d::pixel_critters::Version::V1,
+                2 => avatar_3d::pixel_critters::Version::V2,
+                _ => avatar_3d::pixel_critters::Version::V3,
             };
             avatar_3d::pixel_critters::build_with(genome, version, untextured)
         }
-        (SPROUTS, 1 | 2) => {
-            let version = if avatar_version == 1 {
-                avatar_sprouts::Version::V1
-            } else {
-                avatar_sprouts::Version::V2
+        (SPROUTS, 1..=3) => {
+            let version = match avatar_version {
+                1 => avatar_sprouts::Version::V1,
+                2 => avatar_sprouts::Version::V2,
+                _ => avatar_sprouts::Version::V3,
             };
             avatar_3d::sprouts::build_with(genome, version, untextured).expect("the Sprout builds")
         }
-        (KNITTED_TOYS, 1 | 2) => {
-            let version = if avatar_version == 1 {
-                avatar_knitted_toys::layout::Version::V1
-            } else {
-                avatar_knitted_toys::layout::Version::V2
+        (KNITTED_TOYS, 1..=3) => {
+            let version = match avatar_version {
+                1 => avatar_knitted_toys::layout::Version::V1,
+                2 => avatar_knitted_toys::layout::Version::V2,
+                _ => avatar_knitted_toys::layout::Version::V3,
             };
             avatar_3d::knitted_toys::build_with(genome, version, untextured)
                 .expect("the Knitted toy builds")

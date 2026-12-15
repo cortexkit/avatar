@@ -13,7 +13,7 @@ use avatar_svg::wild::math::atan2;
 use avatar_svg::wild::probe_genome;
 
 use crate::pinned::{self, committed, POSE_PINS};
-use crate::scripts::{pose_lines, scripts, Script, MOOD_CHANGE_AT};
+use crate::scripts::{pose_pins, scripts, Script, MOOD_CHANGE_AT};
 use crate::support::{cases, models, shapes, step};
 
 /// The eyes show shut from this blink on, as a renderer draws them.
@@ -152,24 +152,25 @@ fn trunk(shape: &Shape, bottom: i32) -> (f64, f64) {
     (f64::from(bottom - top), f64::from(widest))
 }
 
-/// Every Pixel critters corpus row at version 1 has the pose digests
-/// committed in `vectors/pixel-critters-3d/poses.tsv`.
+/// Every Pixel critters corpus row at version 1, and every one at version 3
+/// in the Blocked mood, has the pose digests committed in
+/// `vectors/pixel-critters-3d/poses.tsv`.
 #[test]
 fn the_poses_match_the_pins() {
     let built: Vec<(&str, &Model)> = cases()
         .iter()
         .zip(models())
-        .filter(|(c, _)| pinned::posed(&c.label))
+        .filter(|(c, _)| pinned::posed(&c.label) || pinned::blocked_posed(&c.label))
         .map(|(c, m)| (c.label.as_str(), m))
         .collect();
     let posed: Vec<String> = pinned::cases()
         .into_iter()
         .map(|c| c.0)
-        .filter(|l| pinned::posed(l))
+        .filter(|l| pinned::posed(l) || pinned::blocked_posed(l))
         .collect();
     let labels: Vec<String> = built.iter().map(|(l, _)| l.to_string()).collect();
     assert_eq!(labels, posed, "the tests and the pins pose the same rows");
-    let lines = pose_lines(built);
+    let lines = pose_pins(&built, pinned::posed, pinned::blocked_posed);
     let want = committed(POSE_PINS);
     assert_eq!(lines.len(), want.len(), "the pose inventory differs");
     for (got, want) in lines.iter().zip(&want) {

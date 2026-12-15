@@ -15,7 +15,7 @@
 //! angular reach beyond half its saddle radius.
 
 use avatar_svg::wild::layout::{Limb, Side};
-use avatar_svg::wild::{math, Layout, GENOME_LEN};
+use avatar_svg::wild::{math, Generation, Layout, GENOME_LEN};
 
 use super::body::Tube;
 use super::depth::Depth;
@@ -470,6 +470,7 @@ pub(super) fn build(
         lobes: rig_lobes,
         face: layout.placement().is_some(),
         talks: layout.placement().is_some() && layout.talking_steps() > 0,
+        blocked_waits: layout.generation() == Generation::V5,
     };
     let motion = motion(&rig);
     let grounded = vec![0];
