@@ -691,11 +691,12 @@ fn arm_mask(ctx: &Ctx, car: Car) -> Mask {
             let end = pts[pts.len() - 1];
             m.stroke(&pts, |_, _| 3);
             // The pincer: a disc with a notch cut from its outer side. It
-            // shuts when the creature is blocked.
+            // shuts when the creature is blocked, except at version 3,
+            // whose Blocked waits rather than clenches.
             let x0 = end.0;
             let y0 = (g - d + 1).min(end.1 - (d >> 1));
             m.disc(x0, y0, d);
-            if ctx.mood != avatar_svg::Mood::Blocked {
+            if ctx.mood != avatar_svg::Mood::Blocked || ctx.blocked_waits {
                 if car == Car::Up {
                     m.unput(x0 + (d >> 1), y0);
                     m.unput(x0 + (d >> 1), y0 + 1);

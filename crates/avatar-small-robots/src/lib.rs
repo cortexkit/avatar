@@ -28,9 +28,12 @@
 //! colours: today's (0), or the TOG colours (1) that `avatar_svg::wild::tog`
 //! describes, with the hull painted the body colour from the classic
 //! creature's palette table and the cheeks made from it. And a waiting robot
-//! keeps its resting mouth where version 1 opens it in a small o.
+//! keeps its resting mouth where version 1 opens it in a small o. Version 3
+//! ([`render_tree_v3`]) draws what version 2 draws in every mood but
+//! Blocked, which reads as worried waiting rather than anger.
 //! [`decode`], and the [`layout::Layout`] built from what it returns,
-//! describe the version 1 robot; [`decode_v2`] describes the version 2 one.
+//! describe the version 1 robot; [`decode_v2`] describes the version 2 one
+//! and [`decode_v3`] the version 3 one.
 //! A stored row names its version, and each version keeps drawing what it
 //! drew when it shipped.
 //!
@@ -148,11 +151,23 @@ pub fn decode(genome: &[u8; GENOME_LEN]) -> Creature {
 /// [`Creature::render_tree`] is the tree [`render_tree_v2`] draws, so a 3D
 /// build of version 2 reads its parts and colours from it.
 pub fn decode_v2(genome: &[u8; GENOME_LEN]) -> Creature {
-    let tog = match Scheme::of_genome(genome) {
+    decode_in(genome, picked_tog(genome), Version::V2)
+}
+
+/// Builds the robot a stored genome describes as version 3 draws it: the
+/// robot [`decode_v2`] builds, blocked as worried waiting rather than anger
+/// ([`render_tree_v3`] describes it). Its [`Creature::render_tree`] is the
+/// tree [`render_tree_v3`] draws.
+pub fn decode_v3(genome: &[u8; GENOME_LEN]) -> Creature {
+    decode_in(genome, picked_tog(genome), Version::V3)
+}
+
+/// The TOG colours bit 0 of byte 16,002 picks, or `None` for today's.
+fn picked_tog(genome: &[u8; GENOME_LEN]) -> Option<TogColour> {
+    match Scheme::of_genome(genome) {
         Scheme::Today => None,
         Scheme::Tog => Some(TogColour::from_hue_bytes(genome[161], genome[162])),
-    };
-    decode_in(genome, tog, Version::V2)
+    }
 }
 
 /// Builds the robot a stored genome describes, painted in the TOG colours
@@ -228,4 +243,20 @@ pub fn render_tree(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>
 /// for [`render_tree`].
 pub fn render_tree_v2(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
     decode_v2(genome).render_tree(mood, detail_px)
+}
+
+/// Draws the robot a stored genome describes in `mood` as version 3 draws
+/// it: version 2's tree in every mood but Blocked, at every detail size and
+/// in the same colours.
+///
+/// Versions 1 and 2 draw Blocked as anger: knit brows, chevron or glaring
+/// eyes, a zigzag or grimace, clenched fists or a shrug, red error lights
+/// with rays, an anger mark and steam. Version 3 draws it as worried
+/// waiting: lids lowered about a third with their outer ends a little
+/// lower, brows raised at their inner ends, milder than Sad's, a small flat
+/// mouth, eyes glancing aside, arms at rest, amber lights and no mark,
+/// steam or rays, on a robot that sags a little. The arguments mean what
+/// they mean for [`render_tree`].
+pub fn render_tree_v3(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
+    decode_v3(genome).render_tree(mood, detail_px)
 }

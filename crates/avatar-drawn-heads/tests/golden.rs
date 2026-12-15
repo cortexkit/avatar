@@ -1,13 +1,14 @@
 //! The committed golden corpus of `creature.drawn-heads` in
 //! `vectors/drawn-heads/`.
 //!
-//! `corpus.tsv` lists the genomes, moods and versions of the 42 trees, each
+//! `corpus.tsv` lists the genomes, moods and versions of the 54 trees, each
 //! genome read from the committed `vectors/wild/<id>.hex`. Version 1 draws
 //! twelve wild genomes in neutral and all seven moods of the first; version
 //! 2 draws, in neutral, each of those twelve genomes followed by its derived
-//! genome `<id>-flip`. A version 1 tree is named `<id>__<mood>`, and a later
-//! version adds the version, as in `<id>__v2__<mood>`. For each tree the
-//! directory holds its canonical JSON (`tree/`) and its generic SVG
+//! genome `<id>-flip`; version 3 draws the twelve genomes in Blocked, the
+//! one mood it draws differently. A version 1 tree is named `<id>__<mood>`,
+//! and a later version adds the version, as in `<id>__v2__<mood>`. For each
+//! tree the directory holds its canonical JSON (`tree/`) and its generic SVG
 //! (`tree-svg/`), and `manifest.json` pins each file's size and BLAKE3 hash.
 //! This test checks that the directory holds exactly those files and that
 //! each equals what the generator draws today.
@@ -20,7 +21,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use avatar_drawn_heads::{
-    mood_name, render_tree, render_tree_v2, CREATURE_TYPE, GENOME_LEN, MOODS,
+    mood_name, render_tree, render_tree_v2, render_tree_v3, CREATURE_TYPE, GENOME_LEN, MOODS,
 };
 use avatar_svg::{serialize_tree, serialize_tree_json, Mood, RenderTree};
 
@@ -56,6 +57,7 @@ impl Row {
         match self.version {
             1 => render_tree(genome, mood, None),
             2 => render_tree_v2(genome, mood, None),
+            3 => render_tree_v3(genome, mood, None),
             version => panic!("{CREATURE_TYPE} has no version {version}"),
         }
     }
@@ -86,7 +88,8 @@ fn corpus() -> Vec<Row> {
                 version: match version {
                     "1" => 1,
                     "2" => 2,
-                    other => panic!("{CREATURE_TYPE} has versions 1 and 2, not {other:?}"),
+                    "3" => 3,
+                    other => panic!("{CREATURE_TYPE} has versions 1 to 3, not {other:?}"),
                 },
             }
         })
@@ -187,9 +190,10 @@ fn golden_corpus_matches_the_committed_vectors() {
             .collect();
         assert_eq!(
             wanted.len(),
-            42,
+            54,
             "at version 1, twelve genomes in neutral plus six more moods of one; at version 2, \
-             the twelve genomes and the genome derived from each, in neutral"
+             the twelve genomes and the genome derived from each, in neutral; at version 3, \
+             the twelve genomes in Blocked"
         );
         assert_eq!(
             names_in(&root.join(dir)),
@@ -212,7 +216,8 @@ const SCHEME_BIT_BYTE: usize = 16_002;
 /// The version 2 rows draw, in neutral, each reference genome (a version 1
 /// row of `vectors/wild/corpus.tsv`) followed by its derived genome
 /// `<id>-flip`, which differs from it only in bit 0 of byte 16,002. The
-/// version 1 rows draw the reference genomes only.
+/// version 1 rows draw the reference genomes only, and the version 3 rows
+/// draw each of them in Blocked.
 #[test]
 fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
     let wild = fs::read_to_string(vectors().join("wild").join("corpus.tsv"))
@@ -231,7 +236,11 @@ fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
     assert_eq!(references.len(), 12, "twelve reference genomes");
 
     let rows = corpus();
-    assert_eq!(rows.len(), 36, "12 rows at version 1 and 24 at version 2");
+    assert_eq!(
+        rows.len(),
+        48,
+        "12 rows at version 1, 24 at version 2 and 12 at version 3"
+    );
     let version_1: Vec<&str> = rows
         .iter()
         .filter(|row| row.version == 1)
@@ -252,6 +261,18 @@ fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
         expected
             .iter()
             .map(|id| (id.as_str(), &[Mood::Neutral][..]))
+            .collect::<Vec<_>>()
+    );
+    let version_3: Vec<(&str, &[Mood])> = rows
+        .iter()
+        .filter(|row| row.version == 3)
+        .map(|row| (row.project_id.as_str(), row.moods.as_slice()))
+        .collect();
+    assert_eq!(
+        version_3,
+        references
+            .iter()
+            .map(|id| (id.as_str(), &[Mood::Blocked][..]))
             .collect::<Vec<_>>()
     );
 

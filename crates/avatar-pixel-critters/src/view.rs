@@ -439,6 +439,7 @@ impl Grid {
             genes: creature.genes.clone(),
             palette: creature.palette.clone(),
             bytes: creature.bytes.clone(),
+            blocked_waits: creature.blocked_waits,
             pose: ctx.pose,
             lim: ctx.lim,
             layout: ctx.l,
@@ -619,7 +620,8 @@ impl Grid {
                 .filter(|&p| painted[m][p] && !footprint[p])
                 .count()
         });
-        let poses = std::array::from_fn(|m| eased_pose(MOODS[m], fit.eases[m]));
+        let poses =
+            std::array::from_fn(|m| eased_pose(MOODS[m], fit.eases[m], creature.blocked_waits));
         Grid {
             cells,
             parts,
@@ -747,6 +749,7 @@ struct Neutral {
     genes: Genes,
     palette: Palette,
     bytes: Vec<u8>,
+    blocked_waits: bool,
     pose: Pose,
     lim: Lim,
     layout: Layout,
@@ -783,6 +786,7 @@ impl Neutral {
             p: &self.palette,
             bytes: &self.bytes,
             mood,
+            blocked_waits: self.blocked_waits,
             pose: self.pose,
             lim: self.lim,
             l: self.layout.clone(),

@@ -37,8 +37,10 @@
 //! exactly what version 1 draws, except that bit 0 of byte 16,002 picks the
 //! colours: today's (0), or the TOG colours (1) that `avatar_svg::wild::tog`
 //! describes, with the body taken from the classic creature's palette
-//! table. A stored row names its version, and each version keeps drawing
-//! what it drew when it shipped.
+//! table. Version 3 ([`render_tree_v3`]) draws what version 2 draws in
+//! every mood but Blocked, which reads as worried waiting rather than anger.
+//! A stored row names its version, and each version keeps drawing what it
+//! drew when it shipped.
 
 mod anatomy;
 mod body;
@@ -160,12 +162,28 @@ pub fn render_tree_v2(bytes: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u3
     render::render(&built(bytes, Version::V2), mood)
 }
 
+/// Draws one genome in one mood as version 3 draws it: version 2's tree in
+/// every mood but Blocked, in the same colours.
+///
+/// Versions 1 and 2 draw Blocked as anger: knit brows, lids tilted down
+/// toward the nose, a grimace and a fume over the head. Version 3 draws it
+/// as worried waiting: brows whose inner ends rise, a little less than
+/// Sad's, lids lowered about a third and tilted down toward the outside, a
+/// small flat mouth, eyes glancing aside, and no fume. The posture is
+/// version 2's. The arguments mean what they mean for [`render_tree`].
+pub fn render_tree_v3(bytes: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
+    let _ = detail_px;
+    render::render(&built(bytes, Version::V3), mood)
+}
+
 /// The creature `version` builds from `bytes`: version 1 in today's
-/// colours, version 2 in the colours bit 0 of byte 16,002 picks.
+/// colours, later versions in the colours bit 0 of byte 16,002 picks.
 fn built(bytes: &[u8; GENOME_LEN], version: Version) -> creature::Built {
     let tog = match (version, Scheme::of_genome(bytes)) {
-        (Version::V1, _) | (Version::V2, Scheme::Today) => None,
-        (Version::V2, Scheme::Tog) => Some(TogColour::from_hue_bytes(bytes[161], bytes[162])),
+        (Version::V1, _) | (Version::V2 | Version::V3, Scheme::Today) => None,
+        (Version::V2 | Version::V3, Scheme::Tog) => {
+            Some(TogColour::from_hue_bytes(bytes[161], bytes[162]))
+        }
     };
     creature::creature(bytes, tog, version)
 }

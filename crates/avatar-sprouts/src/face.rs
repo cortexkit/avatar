@@ -843,6 +843,7 @@ pub(crate) fn face_groups(c: &Creature, m: &Mood, how: FaceDraw) -> FaceGroups {
                 "pressed"
             }
         }
+        MouthMood::Flat => "pressed",
         MouthMood::Grin => {
             if open || !t.smile_eyes {
                 "bigopen"

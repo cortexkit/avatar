@@ -230,6 +230,10 @@ pub struct Toy {
     /// Row height and stitch width in toy units.
     pub rh: f64,
     pub sw: f64,
+    /// Whether the Blocked face is drawn as worried waiting, as version 3
+    /// draws it, rather than as anger. Nothing else reads it: the pieces,
+    /// parts, poses and fit are the same either way.
+    pub blocked_waits: bool,
 }
 
 impl Toy {
@@ -377,6 +381,7 @@ fn build_pieces(t: Traits, pal: Palette) -> Toy {
         fit: Fit::default(),
         rh: 0.0,
         sw: 0.0,
+        blocked_waits: false,
     };
     g.add_rig("root", None, [0.0, 0.0]);
     let head_pivot = g.neck.unwrap_or([0.0, g.body.y_bot]);

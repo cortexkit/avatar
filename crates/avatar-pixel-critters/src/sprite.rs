@@ -174,7 +174,7 @@ pub struct Pose {
     pub look: Option<(i32, i32)>,
 }
 
-pub(crate) fn pose_of(mood: Mood) -> Pose {
+pub(crate) fn pose_of(mood: Mood, blocked_waits: bool) -> Pose {
     let rest = Pose {
         stretch: 0,
         widen: 0,
@@ -207,6 +207,12 @@ pub(crate) fn pose_of(mood: Mood) -> Pose {
             ears: Car::Cocked,
             arms: Car::One,
             tail: Car::Flick,
+            ..rest
+        },
+        // Version 3's Blocked waits, standing at rest with its arms
+        // hanging, where the others puff up with arms crossed.
+        Mood::Blocked if blocked_waits => Pose {
+            arms: Car::Limp,
             ..rest
         },
         Mood::Blocked => Pose {
@@ -518,6 +524,9 @@ pub(crate) struct Memo<'a> {
     pub(crate) genes: &'a Genes,
     pub(crate) palette: &'a Palette,
     pub(crate) bytes: &'a [u8],
+    /// Whether Blocked is drawn as worried waiting (version 3) rather than
+    /// as anger.
+    pub(crate) blocked_waits: bool,
     pub(crate) f0: Option<Face>,
     pub(crate) l0: Option<Layout>,
     pub(crate) marks0: Vec<Marking>,
@@ -531,6 +540,8 @@ pub(crate) struct Ctx<'a> {
     pub(crate) p: &'a Palette,
     pub(crate) bytes: &'a [u8],
     pub(crate) mood: Mood,
+    /// As [`Memo::blocked_waits`].
+    pub(crate) blocked_waits: bool,
     pub(crate) pose: Pose,
     pub(crate) lim: Lim,
     pub(crate) l: Layout,
@@ -663,9 +674,10 @@ fn shift_part(p: &mut Part, dx: i32) {
 
 /// The pose a mood takes with the fit's `ease` bits applied: 1 puts arms,
 /// wings and tail back at rest; 2 gives up the stretch, the hop and the
-/// spread; 4 rests the ears and the head.
-pub(crate) fn eased_pose(mood: Mood, ease: u32) -> Pose {
-    let mut pose = pose_of(mood);
+/// spread; 4 rests the ears and the head. `blocked_waits` picks version
+/// 3's Blocked pose.
+pub(crate) fn eased_pose(mood: Mood, ease: u32, blocked_waits: bool) -> Pose {
+    let mut pose = pose_of(mood, blocked_waits);
     if ease & 1 != 0 {
         pose.arms = Car::Rest;
         pose.wings = Car::Rest;
@@ -693,12 +705,13 @@ pub(crate) fn build_sprite<'a>(
     win: Option<Win>,
     ease: u32,
 ) -> Built<'a> {
-    let pose = eased_pose(mood, ease);
+    let pose = eased_pose(mood, ease, memo.blocked_waits);
     let mut ctx = Ctx {
         g: memo.genes,
         p: memo.palette,
         bytes: memo.bytes,
         mood,
+        blocked_waits: memo.blocked_waits,
         pose,
         lim,
         l: layout(memo.genes, &pose, &lim),

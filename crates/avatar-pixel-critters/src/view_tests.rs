@@ -82,19 +82,23 @@ fn moods_take_their_eased_pose_and_faces_need_no_mood_drawn_first() {
             let fit = fit::fit(&mut memo, None);
             let mood = MOODS.into_iter().find(|&m| {
                 let k = mood_index(m);
-                fit.shifts[k] != (0, 0) && eased_pose(m, fit.eases[k]) != pose_of(m)
+                fit.shifts[k] != (0, 0) && eased_pose(m, fit.eases[k], false) != pose_of(m, false)
             })?;
             Some((seed, creature, mood))
         })
         .expect("a seeded critter's fit eases and shifts a mood");
     let grid = creature.grid();
-    assert_ne!(grid.pose(mood), pose_of(mood), "seed {seed} {mood:?}");
+    assert_ne!(
+        grid.pose(mood),
+        pose_of(mood, false),
+        "seed {seed} {mood:?}"
+    );
     for m in MOODS {
         let mut memo = creature.memo();
         let alone = fit::fit(&mut memo, Some(m));
         assert_eq!(
             grid.pose(m),
-            eased_pose(m, alone.eases[mood_index(m)]),
+            eased_pose(m, alone.eases[mood_index(m)], false),
             "seed {seed} {m:?}"
         );
     }

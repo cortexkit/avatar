@@ -158,7 +158,8 @@ mod tests {
     /// what version 3 makes symmetric; at version 4, neutral for each of the
     /// twelve version 1 genomes and for its derived genome, `<id>-flip`,
     /// which differs only in the bit that picks the colour scheme, so each
-    /// pair shows one creature in today's colours and in the TOG colours.
+    /// pair shows one creature in today's colours and in the TOG colours; at
+    /// version 5, Blocked for each of the twelve version 1 genomes.
     /// Their gradient paint, masked gradients and path fill rules must
     /// survive decoding in Swift and TypeScript, even though classic trees
     /// do not exercise those primitives.

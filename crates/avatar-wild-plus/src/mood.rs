@@ -122,7 +122,8 @@ pub fn spec(mood: Mood) -> MoodSpec {
 
 /// The version of `creature.wild-plus` a creature is drawn at. Version 2
 /// draws in the colours bit 0 of byte 16,002 picks, and differs from
-/// version 1 in one mood's face as well.
+/// version 1 in one mood's face as well. Version 3 differs from version 2
+/// in the Blocked face alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Version {
@@ -131,16 +132,36 @@ pub enum Version {
     /// Version 2: a waiting creature keeps its own resting mouth, the one
     /// the neutral mood draws, because the o read as a startled "Oh!".
     V2,
+    /// Version 3: a blocked creature looks worried and waits, where
+    /// versions 1 and 2 draw it angry, with knit brows, a grimace and a
+    /// fume over its head.
+    V3,
 }
 
-/// What `mood` does at `version`: [`spec`]'s table, except that version 2
-/// waits with the creature's own mouth. Its eyes, brows and posture are
-/// version 1's.
+/// What `mood` does at `version`: [`spec`]'s table, except that versions 2
+/// and 3 wait with the creature's own mouth, and version 3 draws Blocked as
+/// worried waiting. Waiting's eyes, brows and posture are version 1's.
+///
+/// Version 3's Blocked lowers the lids about a third, tilted down toward
+/// the outside where version 2's tilt toward the nose, raises the brows'
+/// inner ends (brow kind 5, a milder worry than Sad's), presses the mouth
+/// flat (kind 4) where version 2 grimaces, glances aside, and draws no
+/// fume. Its posture is version 2's: the limbs droop a little and the body
+/// sags.
 pub fn spec_at(mood: Mood, version: Version) -> MoodSpec {
     let spec = spec(mood);
     match (mood, version) {
-        (Mood::Waiting, Version::V2) => MoodSpec {
+        (Mood::Waiting, Version::V2 | Version::V3) => MoodSpec {
             mouth: None,
+            ..spec
+        },
+        (Mood::Blocked, Version::V3) => MoodSpec {
+            lid: 0.32,
+            ang: -5.0,
+            brows: 5,
+            mouth: Some(4),
+            adj: "",
+            gaze: [0.45, 0.1],
             ..spec
         },
         _ => spec,

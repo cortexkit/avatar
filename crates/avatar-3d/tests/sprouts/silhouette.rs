@@ -125,6 +125,7 @@ fn the_front_view_matches_the_2d_silhouette() {
         let mut tree = match case.version {
             Version::V1 => avatar_sprouts::render_tree(&case.genome, Mood::Neutral),
             Version::V2 => avatar_sprouts::render_tree_v2(&case.genome, Mood::Neutral),
+            Version::V3 => avatar_sprouts::render_tree_v3(&case.genome, Mood::Neutral),
         };
         tree.primitives
             .retain(|p| p.role != Some(Role::GroundShadow));

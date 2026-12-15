@@ -16,7 +16,7 @@ use crate::limits::{
     limit_held, limit_reach,
 };
 use crate::maths::{clamp, max, min, r3, rot, DEG, V};
-use crate::mood::{build_temper, mood_of, Mood, Temper, Version, MOODS, NEUTRAL};
+use crate::mood::{build_temper, mood_of, Mood, Temper, Version, BLOCKED, MOODS, NEUTRAL};
 use crate::organs::{
     build_lobes, build_organs, lobe_quads, lobe_shapes, organ_parts, Has, Lobes, Organs,
 };
@@ -251,15 +251,32 @@ fn build(
 /// fruit or a bunch sat too close beside the head. The creature is drawn in
 /// the TOG colours `tog` when it is set, and in today's colours when it is
 /// `None`, with the moods of `version`.
+///
+/// Version 3 differs from version 2 only in how it draws Blocked. Some of a
+/// build's choices look at every mood, such as how large a held flower may
+/// grow and the one fit all seven moods share, so a version 3 creature is
+/// built with version 2's moods and only its Blocked pose is then made
+/// again with version 3's. Every other mood is then drawn exactly as
+/// version 2 draws it.
 pub(crate) fn creature(
     bytes: &[u8; GENOME_LEN],
     tog: Option<TogColour>,
     version: Version,
 ) -> Creature {
+    let built_at = match version {
+        Version::V3 => Version::V2,
+        Version::V1 | Version::V2 => version,
+    };
     let mut plain = Plain::default();
     loop {
-        match build(bytes, plain, tog, version) {
-            Ok(c) => return c,
+        match build(bytes, plain, tog, built_at) {
+            Ok(mut c) => {
+                if version != built_at {
+                    c.version = version;
+                    c.poses[BLOCKED] = pose_of(&c, BLOCKED);
+                }
+                return c;
+            }
             Err(Again::Shy) => plain.shy = true,
             // The single leaves are a new pair: the flower at its tip is
             // judged afresh.

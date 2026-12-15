@@ -451,11 +451,20 @@ fn fit(c: &Robot) -> Fit {
 /// of `version`. If some mood reaches past the frame, whatever reaches
 /// furthest (the antennae, or the arms) is made a tenth shorter and
 /// everything is plugged in again.
+///
+/// Version 3 differs from version 2 only in how it draws Blocked. The trims
+/// and the fit look at every mood, so a version 3 robot is built with
+/// version 2's moods, and only then takes version 3's Blocked mood and
+/// pose: every other mood is drawn exactly as version 2 draws it.
 pub(crate) fn creature(
     bytes: &[u8; crate::GENOME_LEN],
     tog: Option<TogColour>,
     version: Version,
 ) -> Robot {
+    let built_at = match version {
+        Version::V3 => Version::V2,
+        Version::V1 | Version::V2 => version,
+    };
     let r = Reader::new(bytes);
     let p = crate::kit::build_palette(&r, tog);
     let core = crate::body::build_core(&r);
@@ -463,7 +472,7 @@ pub(crate) fn creature(
     let mut trim_arms = 1.0;
     let mut pass = 0;
     let mut c = loop {
-        let c = Robot::assemble(&r, &core, &p, trim_top, trim_arms, version);
+        let c = Robot::assemble(&r, &core, &p, trim_top, trim_arms, built_at);
         let (top, arms) = if pass < 9 {
             overreach(&c)
         } else {
@@ -484,6 +493,19 @@ pub(crate) fn creature(
         pass += 1;
     };
     c.fit = fit(&c);
+    if version != built_at {
+        let blocked = mood_index(Mood::Blocked);
+        let temper = c.temper.expect("an assembled robot has a temper");
+        c.moods[blocked] = mood_of(
+            &c.f,
+            &temper,
+            c.gear.hover,
+            c.arms.rest,
+            Mood::Blocked,
+            version,
+        );
+        c.poses[blocked] = pose_of(&c, &c.moods[blocked]);
+    }
     c
 }
 

@@ -22,6 +22,9 @@ pub(crate) enum Brows {
 pub(crate) enum MouthMood {
     Rest,
     Pressed,
+    /// Pressed shut, without the tongue [`MouthMood::Pressed`] sticks out
+    /// on a sprout whose temper works with it: version 3's Blocked.
+    Flat,
     Grin,
     O,
     Grit,
@@ -67,6 +70,14 @@ const fn base(index: usize) -> Base {
     ];
     TABLE[index]
 }
+
+/// Version 3's Blocked row: stuck and waiting rather than angry. Beside
+/// version 2's Blocked it barely spreads or bristles, sags a little, half
+/// opens its flowers, lowers the lids about a third with their outer ends
+/// lower, worries its brows, presses its mouth flat and glances aside. The
+/// mouth is pressed shut even on a sprout that works with its tongue out.
+#[rustfmt::skip]
+const BLOCKED_V3: Base = Base { droop: 0.1, spread: 1.1, fold: 0.05, bloom: 0.3, bristle: 1.2, lean: 0.0, tilt: 0.0, shift: 0.0, lift: 0.97, sx: 1.03, sy: 0.98, lid: 0.32, lid_a: -5.0, squint: 0.0, eye: 1.0, brows: Brows::Worry, mouth: MouthMood::Flat, gaze: [0.45, 0.1] };
 
 /// How one creature carries its moods: no two wilt, lean or smile alike.
 #[derive(Clone, Copy, Debug)]
@@ -141,6 +152,10 @@ pub enum Version {
     /// Version 2: a waiting sprout keeps its own resting mouth, the one the
     /// neutral mood draws, because the o read as a startled "Oh!".
     V2,
+    /// Version 3: version 2's sprout, except that Blocked reads as waiting
+    /// on something rather than anger (`BLOCKED_V3`): no gritted teeth, knit
+    /// brows or bristling.
+    V3,
 }
 
 /// The mood `index` for a creature with this temper, body and roots, drawn
@@ -154,7 +169,11 @@ pub(crate) fn mood_of(
     lift: f64,
     version: Version,
 ) -> Mood {
-    let b = base(index);
+    let b = if index == BLOCKED && version == Version::V3 {
+        BLOCKED_V3
+    } else {
+        base(index)
+    };
     let droop = if b.droop > 0.0 {
         b.droop * t.wilt
     } else {
@@ -194,7 +213,7 @@ pub(crate) fn mood_of(
         squint: b.squint,
         eye: b.eye,
         brows: b.brows,
-        mouth: if index == WAITING && version == Version::V2 {
+        mouth: if index == WAITING && version != Version::V1 {
             MouthMood::Rest
         } else {
             b.mouth

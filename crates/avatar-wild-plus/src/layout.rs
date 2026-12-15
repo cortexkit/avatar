@@ -555,11 +555,11 @@ impl fmt::Debug for Layout {
 impl Layout {
     /// The layout of the creature `bytes` decodes to at `version`, in the
     /// colours that version draws it in: version 1 in today's colours,
-    /// version 2 in the scheme bit 0 of byte 16,002 picks.
+    /// later versions in the scheme bit 0 of byte 16,002 picks.
     pub fn from_genome(bytes: &[u8; GENOME_LEN], version: Version) -> Self {
         let scheme = match version {
             Version::V1 => Scheme::Today,
-            Version::V2 => Scheme::of_genome(bytes),
+            Version::V2 | Version::V3 => Scheme::of_genome(bytes),
         };
         Self::of(crate::built(bytes, version), scheme)
     }
@@ -768,14 +768,24 @@ impl Layout {
 
     /// The union of the ink bounds of every face drawing in this colour
     /// scheme: every mood, talking opening and blink state, with the moods
-    /// of both versions. The versions differ only in one mood's mouth, so
-    /// the box depends on the colour scheme alone, and version 1 and
-    /// version 2 in today's colours share it.
+    /// of versions 1 and 2, and of version 3 too in a version 3 layout.
+    /// Versions 1 and 2 differ only in one mood's mouth, so their box
+    /// depends on the colour scheme alone, and version 1 and version 2 in
+    /// today's colours share it. Version 3's box holds version 2's.
     fn measure_face_box(&self) -> Option<Bounds> {
+        let versions: &[Version] = match self.version {
+            Version::V1 | Version::V2 => &[Version::V1, Version::V2],
+            Version::V3 => &[Version::V1, Version::V2, Version::V3],
+        };
         let mut boxes = Vec::new();
         for mood in MOODS {
-            for version in [Version::V1, Version::V2] {
-                if version == Version::V2 && spec_at(mood, version) == spec_at(mood, Version::V1) {
+            for (index, &version) in versions.iter().enumerate() {
+                // A version that draws this mood as an earlier one does
+                // adds nothing.
+                if versions[..index]
+                    .iter()
+                    .any(|&earlier| spec_at(mood, earlier) == spec_at(mood, version))
+                {
                     continue;
                 }
                 for opening in 0..=self.talking_steps() {

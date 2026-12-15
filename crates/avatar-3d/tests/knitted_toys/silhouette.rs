@@ -147,6 +147,9 @@ fn the_front_view_matches_the_2d_silhouette() {
             Version::V2 => {
                 avatar_knitted_toys::render_tree_v2(&case.genome, Mood::Neutral, Some(DETAIL))
             }
+            Version::V3 => {
+                avatar_knitted_toys::render_tree_v3(&case.genome, Mood::Neutral, Some(DETAIL))
+            }
         };
         tree.primitives
             .retain(|p| p.role != Some(Role::GroundShadow));

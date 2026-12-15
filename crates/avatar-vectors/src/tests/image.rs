@@ -67,6 +67,20 @@ const NEWER_TYPES_AT_VERSION_2: [&str; 6] = [
     SMALL_ROBOTS,
     DRAWN_HEADS,
 ];
+/// The version of each type that draws Blocked as worried waiting: wild 5,
+/// and 3 for each newer type.
+const BLOCKED_WAITS_VERSIONS: [(&str, u32); 7] = [
+    (WILD, 5),
+    (WILD_PLUS, 3),
+    (SPROUTS, 3),
+    (PIXEL_CRITTERS, 3),
+    (KNITTED_TOYS, 3),
+    (SMALL_ROBOTS, 3),
+    (DRAWN_HEADS, 3),
+];
+/// How many of each type's reference genomes have a golden Blocked image at
+/// the version in [`BLOCKED_WAITS_VERSIONS`]: the first in corpus order.
+const BLOCKED_IMAGE_GENOMES: usize = 4;
 const MINT_COMMAND: &str = "UPDATE_IMAGE_GOLDEN=1 cargo test -p avatar-vectors tests::image::mint_images -- --exact --nocapture --ignored";
 
 /// One image in the golden matrix.
@@ -126,7 +140,17 @@ impl Cell {
     /// the wild genome the corpus row names. The type's trees are named as
     /// wild's are: no version infix at version 1, `__v<N>__` after it.
     fn newer_type(avatar_type: &'static str, row: &WildVector, options: ImageOptions) -> Self {
-        let mood = Mood::Neutral;
+        Self::newer_type_in(avatar_type, row, Mood::Neutral, options)
+    }
+
+    /// A newer type's image of one genome from its corpus in `mood`, as
+    /// [`Cell::newer_type`] describes.
+    fn newer_type_in(
+        avatar_type: &'static str,
+        row: &WildVector,
+        mood: Mood,
+        options: ImageOptions,
+    ) -> Self {
         Self {
             avatar_type,
             genome: row.project_id.clone(),
@@ -383,6 +407,36 @@ fn matrix() -> Vec<Cell> {
         }
     }
 
+    // The Blocked mood at the version of each type that draws it as worried
+    // waiting, appended after every earlier cell, one type after another,
+    // wild first: the first four of the type's corpus rows at that version,
+    // each of which commits its Blocked tree, at one size.
+    for (avatar_type, version) in BLOCKED_WAITS_VERSIONS {
+        let rows = if avatar_type == WILD {
+            frozen_vectors()
+        } else {
+            newer_type_corpus(avatar_type)
+        };
+        let rows = rows
+            .into_iter()
+            .filter(|row| row.version == version)
+            .take(BLOCKED_IMAGE_GENOMES)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows.len(),
+            BLOCKED_IMAGE_GENOMES,
+            "the {avatar_type} corpus commits Blocked trees at version {version}"
+        );
+        for row in &rows {
+            assert!(row.moods.iter().any(|mood| mood == "blocked"));
+            cells.push(if avatar_type == WILD {
+                Cell::wild(row, Mood::Blocked, CASE_SIZE_PX, default)
+            } else {
+                Cell::newer_type_in(avatar_type, row, Mood::Blocked, default)
+            });
+        }
+    }
+
     // A key listed twice, such as version 2 neutral with the default
     // options, keeps its first place only.
     let mut seen = BTreeSet::new();
@@ -626,7 +680,9 @@ fn image_manifest_lists_the_matrix_and_the_directory_holds_exactly_it() {
     // Wild: 12 genomes at 3 sizes, 7 moods, 3 more option combinations, and
     // one genome at versions 2 and 3; then 1 classic; then for each newer
     // type 12 genomes and 3 more option combinations; then 12 wild genomes
-    // at version 4; then 12 genomes for each newer type at version 2.
+    // at version 4; then 12 genomes for each newer type at version 2; then
+    // 4 Blocked images for each type at the version that draws Blocked as
+    // worried waiting.
     assert_eq!(
         cells.len(),
         36 + 7
@@ -636,6 +692,7 @@ fn image_manifest_lists_the_matrix_and_the_directory_holds_exactly_it() {
             + NEWER_TYPES.len() * (12 + 3)
             + 12
             + NEWER_TYPES_AT_VERSION_2.len() * 12
+            + BLOCKED_WAITS_VERSIONS.len() * BLOCKED_IMAGE_GENOMES
     );
     let keys = cells
         .iter()
@@ -697,9 +754,9 @@ struct CommittedManifest {
 }
 
 /// Adding images never drops or changes an earlier one. Every image the
-/// manifest listed before drawn heads version 2's images were added is still
-/// listed under the key its file name spells out, and its file is still in
-/// `vectors/image`.
+/// manifest listed before the Blocked images of wild version 5 and the six
+/// newer types' version 3 were added is still listed under the key its file
+/// name spells out, and its file is still in `vectors/image`.
 #[test]
 fn every_earlier_image_keeps_its_key_and_file() {
     if update_golden_enabled() {
@@ -714,8 +771,8 @@ fn every_earlier_image_keeps_its_key_and_file() {
         .collect::<Vec<_>>();
     assert_eq!(
         earlier.len(),
-        211,
-        "the manifest listed 211 images before drawn heads version 2's"
+        223,
+        "the manifest listed 223 images before the worried Blocked images"
     );
     for file in earlier {
         let entry = manifest

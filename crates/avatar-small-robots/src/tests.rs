@@ -1,12 +1,14 @@
 //! The committed golden corpus in `vectors/small-robots/`, and checks that
 //! hold for every robot.
 //!
-//! The corpus is the 42 trees `corpus.tsv` lists, each genome read from the
+//! The corpus is the 54 trees `corpus.tsv` lists, each genome read from the
 //! committed `vectors/wild/<id>.hex` and drawn at its row's version. Version
 //! 1 draws twelve genomes in neutral and one of them in all seven moods;
 //! version 2 draws, in neutral, each of those twelve genomes followed by its
-//! derived genome `<id>-flip`. A version 1 tree is named `<id>__<mood>`, and
-//! a later version adds the version, as in `<id>__v2__<mood>`.
+//! derived genome `<id>-flip`; version 3 draws the twelve genomes in
+//! Blocked, the one mood it draws differently. A version 1 tree is named
+//! `<id>__<mood>`, and a later version adds the version, as in
+//! `<id>__v2__<mood>`.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -14,7 +16,9 @@ use std::path::{Path, PathBuf};
 
 use avatar_svg::{serialize_tree, serialize_tree_json, RenderTree, Role, Shape};
 
-use crate::{decode, mood_name, render_tree, render_tree_v2, Mood, GENOME_LEN, MOODS};
+use crate::{
+    decode, mood_name, render_tree, render_tree_v2, render_tree_v3, Mood, GENOME_LEN, MOODS,
+};
 
 const TYPE: &str = "creature.small-robots";
 
@@ -50,6 +54,7 @@ impl Case {
         match self.version {
             1 => render_tree(genome, self.mood, None),
             2 => render_tree_v2(genome, self.mood, None),
+            3 => render_tree_v3(genome, self.mood, None),
             version => panic!("{TYPE} has no version {version}"),
         }
     }
@@ -71,7 +76,8 @@ fn corpus() -> Vec<Case> {
         let version = match version {
             "1" => 1,
             "2" => 2,
-            other => panic!("{TYPE} has versions 1 and 2, not {other:?}"),
+            "3" => 3,
+            other => panic!("{TYPE} has versions 1 to 3, not {other:?}"),
         };
         for mood in moods.split(',') {
             let mood = MOODS
@@ -224,9 +230,10 @@ fn golden_corpus_matches() {
     assert_eq!(entry_names(&root().join("tree-svg")), svgs);
     assert_eq!(
         trees.len(),
-        42,
+        54,
         "at version 1, twelve genomes in neutral plus six more moods of one; at version 2, \
-         the twelve genomes and the genome derived from each, in neutral"
+         the twelve genomes and the genome derived from each, in neutral; at version 3, the \
+         twelve genomes in Blocked"
     );
 }
 
@@ -236,7 +243,8 @@ const SCHEME_BIT_BYTE: usize = 16_002;
 /// The version 2 rows draw, in neutral, each reference genome (a version 1
 /// row of `vectors/wild/corpus.tsv`) followed by its derived genome
 /// `<id>-flip`, which differs from it only in bit 0 of byte 16,002. The
-/// version 1 rows draw the reference genomes only.
+/// version 1 rows draw the reference genomes only, and the version 3 rows
+/// draw each of them in Blocked.
 #[test]
 fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
     let wild = fs::read_to_string(vectors().join("wild").join("corpus.tsv"))
@@ -259,7 +267,10 @@ fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
         .lines()
         .filter(|line| !line.starts_with('#') && !line.is_empty())
         .count();
-    assert_eq!(row_count, 36, "12 rows at version 1 and 24 at version 2");
+    assert_eq!(
+        row_count, 48,
+        "12 rows at version 1, 24 at version 2 and 12 at version 3"
+    );
 
     let cases = corpus();
     let version_1: Vec<&str> = cases
@@ -282,6 +293,18 @@ fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
         expected
             .iter()
             .map(|id| (id.as_str(), Mood::Neutral))
+            .collect::<Vec<_>>()
+    );
+    let version_3: Vec<(&str, Mood)> = cases
+        .iter()
+        .filter(|case| case.version == 3)
+        .map(|case| (case.project_id.as_str(), case.mood))
+        .collect();
+    assert_eq!(
+        version_3,
+        references
+            .iter()
+            .map(|id| (id.as_str(), Mood::Blocked))
             .collect::<Vec<_>>()
     );
 

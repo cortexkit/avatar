@@ -29,9 +29,11 @@
 //! colours: today's (0), or the TOG colours (1) that `avatar_svg::wild::tog`
 //! describes, with the body colour from the classic creature's palette
 //! table worn as skin or as hair. And a head whose temper waits with a
-//! small round o keeps its resting mouth instead. [`decode`] describes the
-//! version 1 head. A stored row names its version, and each version keeps
-//! drawing what it drew when it shipped.
+//! small round o keeps its resting mouth instead. Version 3
+//! ([`render_tree_v3`]) draws what version 2 draws in every mood but
+//! Blocked, which reads as worried waiting rather than anger. [`decode`]
+//! describes the version 1 head. A stored row names its version, and each
+//! version keeps drawing what it drew when it shipped.
 
 mod beard;
 mod creature;
@@ -95,15 +97,37 @@ pub fn render_tree(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>
 /// tilt. The other three are drawn as version 1 draws them. The arguments
 /// mean what they mean for [`render_tree`].
 pub fn render_tree_v2(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
+    render_at(genome, mood, detail_px, Version::V2)
+}
+
+/// Draws one genome in one mood as version 3 draws it: version 2's tree in
+/// every mood but Blocked, at every detail size and in the same colours.
+///
+/// Versions 1 and 2 draw Blocked as anger: knit brows pinched together,
+/// lids slanting down to the nose, a grimace, a zigzag or a hard frown, a
+/// flushed face, an anger mark and steam. Version 3 draws it as worried
+/// waiting: lids lowered about a third with their outer ends a little
+/// lower, brows raised at their inner ends, milder than Sad's, eyes
+/// glancing aside and a small flat mouth, with no mark, steam or flush. The
+/// head is held as version 2 holds it. The arguments mean what they mean
+/// for [`render_tree`].
+pub fn render_tree_v3(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
+    render_at(genome, mood, detail_px, Version::V3)
+}
+
+/// Draws one genome in one mood at version 2 or later, in the colours bit 0
+/// of byte 16,002 picks.
+fn render_at(
+    genome: &[u8; GENOME_LEN],
+    mood: Mood,
+    detail_px: Option<u32>,
+    version: Version,
+) -> RenderTree {
     let tog = match Scheme::of_genome(genome) {
         Scheme::Today => None,
         Scheme::Tog => Some(TogColour::from_hue_bytes(genome[161], genome[162])),
     };
-    render::render(
-        &creature::decode_in(genome, tog, Version::V2),
-        mood,
-        detail_px,
-    )
+    render::render(&creature::decode_in(genome, tog, version), mood, detail_px)
 }
 
 impl Creature {

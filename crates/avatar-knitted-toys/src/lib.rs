@@ -28,8 +28,10 @@
 //! what version 1 draws, except that bit 0 of byte 16,002 picks the
 //! colours: today's (0), or the TOG colours (1) that `avatar_svg::wild::tog`
 //! describes, with the main yarn dyed the body colour from the classic
-//! creature's palette table. A stored row names its version, and each
-//! version keeps drawing what it drew when it shipped.
+//! creature's palette table. Version 3 ([`render_tree_v3`]) draws what
+//! version 2 draws in every mood but Blocked, which reads as worried waiting
+//! rather than anger. A stored row names its version, and each version
+//! keeps drawing what it drew when it shipped.
 //!
 //! The small irregularities of the handwork (a stitch pulled a little off
 //! its column, the tufts of a pompom) come from fixed hashes of each part's
@@ -98,7 +100,7 @@ fn mood_index(mood: Mood) -> usize {
 /// size below 40 px. `None` draws what the toy shows at 256 px, and so does
 /// `Some(0)`.
 pub fn render_tree(genome: &[u8; 16_384], mood: Mood, detail_px: Option<u32>) -> RenderTree {
-    draw_toy(decode(genome), mood, detail_px)
+    draw_toy(decode(genome), mood, detail_px, false)
 }
 
 /// Draws a genome's toy in one mood as version 2 draws it: exactly the toy
@@ -113,16 +115,46 @@ pub fn render_tree(genome: &[u8; 16_384], mood: Mood, detail_px: Option<u32>) ->
 /// describes the rules). No other bit of bytes 16,000 to 16,002 changes the
 /// tree. The arguments mean what they mean for [`render_tree`].
 pub fn render_tree_v2(genome: &[u8; 16_384], mood: Mood, detail_px: Option<u32>) -> RenderTree {
-    let tog = match Scheme::of_genome(genome) {
-        Scheme::Today => None,
-        Scheme::Tog => Some(TogColour::from_hue_bytes(genome[161], genome[162])),
-    };
-    draw_toy(decode::decode_in(genome, tog), mood, detail_px)
+    draw_toy(
+        decode::decode_in(genome, picked_tog(genome)),
+        mood,
+        detail_px,
+        false,
+    )
 }
 
-/// Builds and draws a toy from its traits, as [`render_tree`] documents.
-fn draw_toy(traits: Traits, mood: Mood, detail_px: Option<u32>) -> RenderTree {
-    let toy = build::build(traits);
+/// Draws a genome's toy in one mood as version 3 draws it: version 2's tree
+/// in every mood but Blocked, in the same colours.
+///
+/// Versions 1 and 2 draw Blocked as anger: lids slanting down to the nose,
+/// knit brows, gritted felt teeth or a zigzag mouth, red felt cheeks and an
+/// anger mark stitched beside the head. Version 3 draws it as worried
+/// waiting: lids lowered about a third with their outer ends a little
+/// lower, brows whose inner ends rise, a small flat stitched mouth, felt
+/// eyes glancing aside, the toy's own cheeks and no mark. The pose is
+/// version 2's. The arguments mean what they mean for [`render_tree`].
+pub fn render_tree_v3(genome: &[u8; 16_384], mood: Mood, detail_px: Option<u32>) -> RenderTree {
+    draw_toy(
+        decode::decode_in(genome, picked_tog(genome)),
+        mood,
+        detail_px,
+        true,
+    )
+}
+
+/// The TOG colours bit 0 of byte 16,002 picks, or `None` for today's.
+fn picked_tog(genome: &[u8; 16_384]) -> Option<TogColour> {
+    match Scheme::of_genome(genome) {
+        Scheme::Today => None,
+        Scheme::Tog => Some(TogColour::from_hue_bytes(genome[161], genome[162])),
+    }
+}
+
+/// Builds and draws a toy from its traits, as [`render_tree`] documents,
+/// drawing Blocked as worried waiting when `blocked_waits` is set.
+fn draw_toy(traits: Traits, mood: Mood, detail_px: Option<u32>, blocked_waits: bool) -> RenderTree {
+    let mut toy = build::build(traits);
+    toy.blocked_waits = blocked_waits;
     // A drawing 0 pixels wide has no pixel to size lines by: a screen pixel
     // would be infinitely many frame units, which overflows when a length
     // is stored. It is drawn at full detail instead, as `None` is.

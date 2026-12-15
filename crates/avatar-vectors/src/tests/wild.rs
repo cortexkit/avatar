@@ -12,6 +12,8 @@ const GENOME_LEN: usize = 16_384;
 // genome pinned at version 3, and once at version 2 to compare, is added.
 // The version 4 rows draw the twelve version 1 genomes again, each beside a
 // genome derived from it that picks the other colour scheme (see `derive`).
+// The version 5 rows draw the twelve version 1 genomes in Blocked, the one
+// mood version 5 draws differently.
 const FROZEN_CORPUS: &str = include_str!("../../../../vectors/wild/corpus.tsv");
 
 /// The wild reference corpus. Each vector records the `creature.wild`
@@ -39,8 +41,8 @@ pub(super) struct WildVector {
 impl WildVector {
     /// Whether this row is at version 1, 2 or 3. Those rows draw the 13
     /// reference genomes. Version 4 rows also draw a derived genome for each
-    /// version 1 genome, so a reader written for the reference genomes skips
-    /// them.
+    /// version 1 genome, and version 5 rows draw the version 1 genomes again,
+    /// so a reader written for the reference genomes skips them.
     pub(super) fn before_version_4(&self) -> bool {
         self.version <= 3
     }
@@ -152,6 +154,32 @@ fn wild_version_4_rows_pair_each_reference_genome_with_its_derived_genome() {
     println!("{set} of the 12 reference genomes have bit 0 of byte 16,002 set");
 }
 
+/// The version 5 rows draw each reference genome, and no derived genome, in
+/// Blocked alone: the one mood version 5 draws differently from version 4.
+#[test]
+fn wild_version_5_rows_draw_each_reference_genome_blocked() {
+    let corpus = frozen_vectors();
+    let references = corpus
+        .iter()
+        .filter(|row| row.version == 1)
+        .map(|row| row.project_id.as_str())
+        .collect::<Vec<_>>();
+    let version_5 = corpus
+        .iter()
+        .filter(|row| row.version == 5)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        version_5
+            .iter()
+            .map(|row| row.project_id.as_str())
+            .collect::<Vec<_>>(),
+        references
+    );
+    for row in &version_5 {
+        assert_eq!(row.moods, ["blocked"], "{}", row.project_id);
+    }
+}
+
 #[test]
 fn every_wild_tree_has_exactly_one_ground_shadow_role() {
     fn assert_shadow(tree: &avatar_svg::RenderTree, name: &str) {
@@ -187,7 +215,7 @@ fn every_wild_tree_has_exactly_one_ground_shadow_role() {
     for &(name, _, _) in WILD_TREE_FIXTURES {
         assert_shadow(&read_tree_fixture(name), name);
     }
-    assert_eq!(count, 273);
+    assert_eq!(count, 357);
     println!(
         "verified ground_shadow on {count} generated trees and {} saved trees",
         WILD_TREE_FIXTURES.len()
@@ -225,8 +253,8 @@ fn wild_trees_match_shipped_renderer() {
     }
     assert_eq!(
         (rendered_pairs, golden_pairs),
-        (273, 57),
-        "the frozen corpus requires thirty-nine rows (twelve genomes at version 1, two at version 2, one at version 3, and at version 4 the twelve version 1 genomes and their twelve derived genomes), each rendered in seven moods, and fifty-seven golden pairs"
+        (357, 69),
+        "the frozen corpus requires fifty-one rows (twelve genomes at version 1, two at version 2, one at version 3, at version 4 the twelve version 1 genomes and their twelve derived genomes, and at version 5 the twelve version 1 genomes), each rendered in seven moods, and sixty-nine golden pairs"
     );
     println!(
         "rendered {rendered_pairs} wild corpus/mood pairs; compared {golden_pairs} golden pairs"

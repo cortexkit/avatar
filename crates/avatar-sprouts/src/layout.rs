@@ -88,7 +88,7 @@ use crate::creature::{body_tf, creature, shoot_side, Creature};
 use crate::face::{face_groups, talk_depth, FaceDraw, FaceMark, TALK_STEPS};
 use crate::geometry::{group, smooth_axis, Node, Pt};
 use crate::maths::{r3, rot, DEG};
-use crate::mood::{mood_of, MOODS, NEUTRAL, WAITING};
+use crate::mood::{mood_of, BLOCKED, MOODS, NEUTRAL, WAITING};
 use crate::organs::lobe_parts;
 use crate::reader::GENOME_LEN;
 use crate::render::{draw_nodes, draw_skin, posed_ops};
@@ -232,11 +232,11 @@ impl fmt::Debug for Layout {
 impl Layout {
     /// The layout of the creature `bytes` decodes to at `version`, in the
     /// colours that version draws it in: version 1 in today's colours,
-    /// version 2 in the scheme bit 0 of byte 16,002 picks.
+    /// versions 2 and 3 in the scheme bit 0 of byte 16,002 picks.
     pub fn from_genome(bytes: &[u8; GENOME_LEN], version: Version) -> Self {
         let (scheme, tog) = match version {
             Version::V1 => (Scheme::Today, None),
-            Version::V2 => match Scheme::of_genome(bytes) {
+            Version::V2 | Version::V3 => match Scheme::of_genome(bytes) {
                 Scheme::Today => (Scheme::Today, None),
                 Scheme::Tog => (
                     Scheme::Tog,
@@ -586,11 +586,11 @@ impl Layout {
         canvas_tree(draw_skin(&self.c, &self.rest_ops, false))
     }
 
-    /// The box every face drawing lies in, over every mood of either
-    /// version, every talking opening and both blink states: each
-    /// primitive's control points, grown by its stroke's reach (half its
-    /// width, four times that at a miter join). `None` for a face that draws
-    /// nothing.
+    /// The box every face drawing lies in, over every mood of this version
+    /// and version 1's and 2's (version 3's box holds version 2's), every
+    /// talking opening and both blink states: each primitive's control
+    /// points, grown by its stroke's reach (half its width, four times that
+    /// at a miter join). `None` for a face that draws nothing.
     pub fn face_box(&self) -> Option<Bounds> {
         self.face_box
     }
@@ -598,14 +598,19 @@ impl Layout {
     fn measure_face_box(&self) -> Option<Bounds> {
         let c = &*self.c;
         let mut moods: Vec<crate::mood::Mood> = (0..MOODS.len()).map(|i| c.poses[i].mood).collect();
-        // The other version's waiting mouth.
-        let other = match self.version {
-            Version::V1 => Version::V2,
-            Version::V2 => Version::V1,
-        };
-        moods.push(mood_of(
-            WAITING, &c.t, c.b.bottom, c.b.w, c.b.h, c.rt.lift, other,
-        ));
+        let mood_at =
+            |index, version| mood_of(index, &c.t, c.b.bottom, c.b.w, c.b.h, c.rt.lift, version);
+        match self.version {
+            // The other version's waiting mouth.
+            Version::V1 => moods.push(mood_at(WAITING, Version::V2)),
+            Version::V2 => moods.push(mood_at(WAITING, Version::V1)),
+            // Version 1's waiting mouth and version 2's Blocked face, so
+            // that version 3's box holds version 2's.
+            Version::V3 => {
+                moods.push(mood_at(WAITING, Version::V1));
+                moods.push(mood_at(BLOCKED, Version::V2));
+            }
+        }
         let mut all: Option<Bounds> = None;
         for m in &moods {
             for opening in 0..=self.talking_steps() {

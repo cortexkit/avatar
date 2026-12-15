@@ -805,6 +805,9 @@ enum Lid {
     Focus,
     Angry,
     Sad,
+    /// Lowered about a third of the eye, a row lower at its outer column:
+    /// version 3's Blocked, waiting.
+    Low,
 }
 
 impl From<LidGene> for Lid {
@@ -830,6 +833,10 @@ enum Brow {
     Cocked,
     Angry,
     Sad,
+    /// Worried: two rows above the eye, its inner end a row higher, or the
+    /// middle of a single eye's brow a row higher than its ends. Version
+    /// 3's Blocked.
+    Worried,
 }
 
 impl From<BrowGene> for Brow {
@@ -928,6 +935,15 @@ pub(crate) fn face_spec(ctx: &Ctx) -> Spec {
             s.mouth = Form::Side;
             s.mark = Some(MoodMark::Dots);
         }
+        Mood::Blocked if ctx.blocked_waits => {
+            // Stuck and waiting: lids lowered, brows following them so that
+            // their inner ends sit higher, a small flat mouth, and a glance
+            // aside. No mark, and none of the anger faces.
+            s.lid = Lid::Low;
+            s.brow = Brow::Worried;
+            s.mouth = Form::FlatSmall;
+            s.gaze = (t.side, 0);
+        }
         Mood::Blocked => {
             s.mark = Some(MoodMark::Anger);
             if t.blocked == BlockedFace::Squeeze {
@@ -1016,6 +1032,15 @@ fn lid_cuts(lid: Lid, rest: Lid, w: i32, h: i32, inner: i32, lashed: bool, keep:
                 Lid::Sad => {
                     c = (if rest == Lid::Stern { 0 } else { c })
                         .max(slant((h - 1).min(2), w - 1 - from_inner(i)));
+                }
+                Lid::Low => {
+                    // A stern resting lid slants toward the nose, which
+                    // reads as anger, so it gives way as under Sad's lid.
+                    // An eye on the axis has no outer side, and its lid
+                    // lies level.
+                    let third = ((h + 1) / 3).min(0.max(h - 2));
+                    let outer = i32::from(w >= 3 && inner != 0 && from_inner(i) == w - 1);
+                    c = (if rest == Lid::Stern { 0 } else { c }).max(third + outer);
                 }
                 _ => {}
             }
@@ -1803,6 +1828,17 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
             for k in 0..w {
                 brow_cells.push((col(k), cut_at(k) - 2));
             }
+        } else if brow == Brow::Worried {
+            // k counts from the inner side; on an eye on the axis the inner
+            // side is the middle.
+            for k in 0..w {
+                let inner = if e.side == 0 {
+                    (2 * k - (w - 1)).abs() <= 1
+                } else {
+                    2 * k < w
+                };
+                brow_cells.push((col(k), least - 2 - i32::from(inner)));
+            }
         } else if brow == Brow::Cocked {
             let raised = e.side == t.side || e.side == 0;
             for k in i32::from(!raised)..w {
@@ -1836,8 +1872,12 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
     // A brow is left off when less than half of it finds skin. The brows a
     // face wears at rest, and lowers when it works, are a pair: when one is
     // left off, so is the other.
-    let paired =
-        |b: &BrowCells| matches!(b.kind, Brow::Thin | Brow::Thick | Brow::Short | Brow::Low);
+    let paired = |b: &BrowCells| {
+        matches!(
+            b.kind,
+            Brow::Thin | Brow::Thick | Brow::Short | Brow::Low | Brow::Worried
+        )
+    };
     let unpaired = brows.iter().any(|b| paired(b) && b.sparse);
     for b in &brows {
         let keep = b.kind == Brow::Angry || if paired(b) { !unpaired } else { !b.sparse };

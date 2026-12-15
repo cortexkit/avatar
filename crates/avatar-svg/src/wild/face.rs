@@ -547,6 +547,21 @@ pub fn eyes_inked(
     primitives
 }
 
+/// Moves the pupils of `eyes`, as [`eyes_inked`] drew them, by `dx` and
+/// `dy` canvas units, with their highlights, so the eyes look aside. The
+/// whites, sclera backings and built-in lids stay where they are. Eye kinds
+/// without a pupil, such as closed arcs, are left unchanged.
+pub(crate) fn glance(eyes: &mut [Primitive], dx: f64, dy: f64) {
+    for primitive in eyes {
+        if primitive.label == "wild-eye-pupil" || primitive.label == "wild-eye-highlight" {
+            render::prepend_transform(
+                std::slice::from_mut(primitive),
+                &[render::translate(dx, dy)],
+            );
+        }
+    }
+}
+
 pub fn mouth_inked(
     kind: MouthKind,
     bp: &BodyParams,

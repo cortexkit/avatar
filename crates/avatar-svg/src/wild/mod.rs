@@ -35,6 +35,8 @@ mod layout_tests;
 mod version_3_tests;
 #[cfg(test)]
 mod version_4_tests;
+#[cfg(test)]
+mod version_5_tests;
 
 /// Which shipped generation of the wild generator draws a creature.
 ///
@@ -86,6 +88,13 @@ pub enum Generation {
     /// changes what it draws. And the Waiting mood keeps the creature's own
     /// resting mouth instead of a small o ([`mood::spec_at`]).
     V4,
+    /// `creature.wild` version 5. Identical to version 4 except in the
+    /// Blocked mood, which version 4 draws as anger: lids tilted down toward
+    /// the nose under knit brows. Version 5 draws it as worried waiting
+    /// instead: lids lowered about a third and tilted slightly down toward
+    /// the outside, mildly worried brows, the same small pressed mouth, and
+    /// pupils glancing aside ([`mood::spec_at`], [`mood::gaze_at`]).
+    V5,
 }
 
 impl Generation {
@@ -110,7 +119,7 @@ pub fn render_tree(
 ) -> RenderTree {
     let creature = match generation {
         Generation::V1 | Generation::V2 | Generation::V3 => decode_genome(bytes),
-        Generation::V4 => decode_genome_in(bytes, Scheme::of_genome(bytes)),
+        Generation::V4 | Generation::V5 => decode_genome_in(bytes, Scheme::of_genome(bytes)),
     };
     RenderTree {
         canvas: 240,
@@ -391,7 +400,9 @@ pub fn face_placement(
 ) -> Option<FacePlacement> {
     match generation {
         Generation::V1 | Generation::V2 => place_face(outline, mouth_w, mouth_d),
-        Generation::V3 | Generation::V4 => place_face_on_axis(outline, mouth_w, mouth_d, axis_x),
+        Generation::V3 | Generation::V4 | Generation::V5 => {
+            place_face_on_axis(outline, mouth_w, mouth_d, axis_x)
+        }
     }
 }
 
@@ -574,7 +585,9 @@ impl Scene {
         let dom = c.dom;
         let raw = match generation {
             Generation::V1 | Generation::V2 => wild::build_raw(&c.wb, dom),
-            Generation::V3 | Generation::V4 => wild::build_raw_symmetric(&c.wb, dom),
+            Generation::V3 | Generation::V4 | Generation::V5 => {
+                wild::build_raw_symmetric(&c.wb, dom)
+            }
         };
         let mean_r = c.wb.spokes.iter().map(|s| s.r).sum::<f64>() / c.wb.spokes.len() as f64;
         let ext_outlines: Vec<(usize, Vec<(f64, f64)>)> = c
@@ -1034,6 +1047,10 @@ pub(crate) fn face_features(
             st.eye_wonk,
         )
     };
+    let (gaze_x, gaze_y) = mood::gaze_at(m, generation);
+    if gaze_x != 0.0 || gaze_y != 0.0 {
+        face::glance(&mut eyes, gaze_x * f.r, gaze_y * f.r);
+    }
     // Per-creature eye shape, bounded so the invariants still hold:
     // both axis factors are <= 1, so an eye can only shrink inside the
     // placed radius that clearance and separation were proved against.
@@ -1078,7 +1095,7 @@ pub(crate) fn face_features(
     // Version 1 shipped without it and must keep drawing that way.
     let overlay_transform = match generation {
         Generation::V1 => None,
-        Generation::V2 | Generation::V3 | Generation::V4 => eye_transform.as_ref(),
+        Generation::V2 | Generation::V3 | Generation::V4 | Generation::V5 => eye_transform.as_ref(),
     };
     for (x, side) in [(f.lx, -1.0), (f.rx, 1.0)] {
         // Overlays land on the radius the archetype actually DREW,
@@ -1201,7 +1218,9 @@ fn merged_silhouette(
 ) -> Option<Vec<(f64, f64)>> {
     match generation {
         Generation::V1 | Generation::V2 => Some(merge::merged_outline(shapes, bbox, weld, 130)),
-        Generation::V3 | Generation::V4 => merge::merged_outline_mirrored(shapes, bbox, weld, 130),
+        Generation::V3 | Generation::V4 | Generation::V5 => {
+            merge::merged_outline_mirrored(shapes, bbox, weld, 130)
+        }
     }
 }
 

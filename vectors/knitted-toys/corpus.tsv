@@ -1,4 +1,4 @@
-# project_id	moods	version (version 1: neutral for all, seven moods for the first row; version 2: neutral for each version 1 creature and for its derived genome <project_id>-flip, which differs only in bit 0 of byte 16,002, so each pair draws one creature in both colour schemes; each genome is read from vectors/wild/<project_id>.hex)
+# project_id	moods	version (version 1: neutral for all, seven moods for the first row; version 2: neutral for each version 1 creature and for its derived genome <project_id>-flip, which differs only in bit 0 of byte 16,002, so each pair draws one creature in both colour schemes; version 3: blocked for each version 1 creature, where version 3 draws Blocked as worried waiting; each genome is read from vectors/wild/<project_id>.hex)
 wild-port-0005	neutral,working,happy,waiting,blocked,sad,sleepy	1
 wild-port-0031	neutral	1
 wild-port-0009	neutral	1
@@ -35,3 +35,15 @@ wild-port-0002	neutral	2
 wild-port-0002-flip	neutral	2
 wild-port-0007	neutral	2
 wild-port-0007-flip	neutral	2
+wild-port-0005	blocked	3
+wild-port-0031	blocked	3
+wild-port-0009	blocked	3
+wild-port-0022	blocked	3
+wild-port-0077	blocked	3
+wild-port-0043	blocked	3
+wild-port-0016	blocked	3
+wild-port-0021	blocked	3
+wild-port-0000	blocked	3
+wild-port-0001	blocked	3
+wild-port-0002	blocked	3
+wild-port-0007	blocked	3

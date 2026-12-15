@@ -71,6 +71,10 @@ pub fn corpus() -> Vec<(String, Version, Box<[u8; GENOME_LEN]>)> {
         let version = match columns[2].trim() {
             "1" => Version::V1,
             "2" => Version::V2,
+            // Version 3 changes only the 2D Blocked face. The 3D creatures
+            // are built and pinned at versions 1 and 2 until the stage
+            // admits version 3.
+            "3" => continue,
             v => panic!("unknown version {v}"),
         };
         if out.iter().any(|(seen, v, _)| seen == id && *v == version) {

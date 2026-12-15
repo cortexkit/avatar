@@ -327,6 +327,11 @@ pub(crate) enum Version {
     /// mood draws, because the o read as a startled "Oh!". A robot whose
     /// temper picks the arc still draws the arc.
     V2,
+    /// Version 3: version 2's robot, except that a blocked robot looks
+    /// worried and waits where versions 1 and 2 show it angry, with knit
+    /// brows, chevron or glaring eyes, clenched fists, red error lights, an
+    /// anger mark and steam.
+    V3,
 }
 
 pub(crate) fn mood_of(
@@ -510,7 +515,7 @@ pub(crate) fn mood_of(
             });
             m.mouth = if t.work_mouth {
                 mouth(Some(Form::Arc), 0.0, 0.0, 0.5)
-            } else if version == Version::V2 {
+            } else if version != Version::V1 {
                 // The resting mouth set above: the small o version 1 draws
                 // read as a startled "Oh!".
                 m.mouth
@@ -542,6 +547,28 @@ pub(crate) fn mood_of(
             m.needle = -0.2;
             m.mark = Some(Mark::Dots);
             m.mark_side = -s;
+        }
+        Mood::Blocked if version == Version::V3 => {
+            // Stuck, waiting on something: a slight sag, lids lowered about
+            // a third with their outer ends a little lower, worried brows
+            // milder than Sad's, a small flat mouth and a glance aside. The
+            // arms stay at rest, the lights show amber rather than red, and
+            // there is no mark, steam, rays or puff.
+            m.lift = -4.0;
+            m.drop = 2.0;
+            m.eye = EyeSpec {
+                upper: 0.32,
+                slant: -0.15,
+                look: [t.wait_side * 0.45, 0.1],
+                ..OPEN
+            };
+            m.brows = brow(-0.25, 0.5);
+            m.mouth = mouth(Some(Form::Arc), 0.0, 0.0, 0.5);
+            m.ant = -0.3;
+            m.status = S::Warn;
+            m.leds = [S::Warn, S::Off, S::Off, S::Off];
+            m.needle = 0.4;
+            m.thrust = 0.8;
         }
         Mood::Blocked => {
             m.lift = -4.0;

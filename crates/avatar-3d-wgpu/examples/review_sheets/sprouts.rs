@@ -263,6 +263,7 @@ impl Creature {
         let tree = match self.version {
             Version::V1 => avatar_sprouts::render_tree(&self.genome, self.mood),
             Version::V2 => avatar_sprouts::render_tree_v2(&self.genome, self.mood),
+            Version::V3 => avatar_sprouts::render_tree_v3(&self.genome, self.mood),
         };
         let raster = rasterize_tree(&tree, edge, &ImageOptions::default())
             .unwrap_or_else(|e| panic!("draw {} in 2D: {e:?}", self.label));

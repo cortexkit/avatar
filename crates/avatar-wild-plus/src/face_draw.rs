@@ -71,12 +71,14 @@ pub struct FaceOut {
 }
 
 /// Brow shapes by kind, in eye radii: how far the inner and outer ends sit
-/// below the brow line, and how far the whole brow is lifted.
+/// below the brow line, and how far the whole brow is lifted. Kind 5 is a
+/// milder worry than kind 4's, drawn only by version 3's Blocked.
 fn brows(kind: usize) -> [f64; 3] {
     match kind {
         1 => [0.1, 0.0, 0.0],
         2 => [-0.15, -0.05, -0.5],
         3 => [0.55, -0.15, 0.1],
+        5 => [-0.48, 0.12, -0.12],
         _ => [-0.55, 0.15, 0.0],
     }
 }
@@ -426,6 +428,13 @@ pub fn face_prims_with(c: &Built, mood: Mood, how: FaceDraw) -> FaceOut {
             let cmds = match drawn {
                 Mood::Happy => vec![Cmd::M(-1.05, 0.3), Cmd::Q(0.0, -1.25, 1.05, 0.3)],
                 Mood::Working => vec![Cmd::M(-1.0, 0.05), Cmd::Q(0.0, -0.45, 1.0, 0.05)],
+                // Version 3 waits: a nearly flat line whose outer end sits
+                // a little lower, a milder Sad. The others glare, the inner
+                // end lower.
+                Mood::Blocked if how.version == Version::V3 => vec![
+                    Cmd::M(-1.0, 0.05 + 0.12 * inner),
+                    Cmd::L(1.0, 0.05 - 0.12 * inner),
+                ],
                 Mood::Blocked => vec![
                     Cmd::M(-1.0, -0.05 - 0.3 * inner),
                     Cmd::L(1.0, -0.05 + 0.3 * inner),

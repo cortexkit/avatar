@@ -315,7 +315,7 @@ fn tallest_group(built: &Built) -> &'static str {
 
 /// A happy creature leaves the ground: one row, or two if it is the hopping kind.
 fn hop_of(memo: &Memo, mood: Mood) -> i32 {
-    let hop = pose_of(mood).hop;
+    let hop = pose_of(mood, memo.blocked_waits).hop;
     if hop != 0 {
         hop + i32::from(memo.genes.temper.hop)
     } else {
@@ -408,7 +408,9 @@ pub(crate) fn fit(memo: &mut Memo, only: Option<Mood>) -> Fit {
                     if !(fits || ease == 7) {
                         continue;
                     }
-                    if mood != Mood::Blocked {
+                    // Version 3's Blocked draws no anger mark, so it needs
+                    // no room for one.
+                    if mood != Mood::Blocked || memo.blocked_waits {
                         shifts[k] = (dx, dy);
                         eases[k] = ease;
                         break;

@@ -108,6 +108,9 @@ fn lids(mood: &str) -> Option<[f64; 2]> {
         "working" => Some([0.46, -0.06]),
         "waiting" => Some([0.12, 0.0]),
         "blocked" => Some([0.42, -0.44]),
+        // Version 3's Blocked: lowered about a third, the outer end a
+        // little lower, a milder Sad.
+        "stuck" => Some([0.33, 0.16]),
         "sad" => Some([0.36, 0.42]),
         _ => None,
     }
@@ -236,7 +239,7 @@ pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
     let t = &g.t;
     let ek = &t.eyes;
     let pal = &g.pal;
-    let mood = c.mood_name();
+    let mood = c.face_mood();
     // A happy toy shuts its eyes in arches, or keeps them open above a
     // raised lower lid, by its own gene. Sleep shuts them in hanging curves.
     let beaming = mood == "happy" && t.temper.happy == "open";
@@ -320,9 +323,12 @@ pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
         );
         lid_r = wr * 1.16;
         dome_r = r * 0.6;
-        // A waiting toy with felt eyes looks up and aside.
+        // A waiting toy with felt eyes looks up and aside; a stuck one
+        // glances aside to the other side, barely lowered.
         let off = if mood == "waiting" {
             [-t.mood_side * 0.36, -0.3]
+        } else if mood == "stuck" {
+            [t.mood_side * 0.36, 0.1]
         } else {
             match ek.look {
                 Some("out") => [side * 0.38, 0.16],
@@ -545,6 +551,8 @@ fn brows(mood: &str) -> [f64; 3] {
         "working" => [0.3, 0.24, 0.04],
         "happy" => [-0.3, -0.06, 0.45],
         "blocked" => [0.3, 0.54, -0.06],
+        // Worried: the inner end higher, a little less steep than Sad's.
+        "stuck" => [-0.1, -0.36, 0.12],
         "sad" => [-0.12, -0.46, 0.12],
         "sleepy" => [0.2, -0.06, 0.14],
         _ => [0.0, 0.04, 0.2],
@@ -555,7 +563,7 @@ fn draw_brows(c: &mut Ctx) {
     let g = c.g;
     let f = g.face();
     let b = &g.t.brows;
-    let mood = c.mood_name();
+    let mood = c.face_mood();
     let pal = &g.pal;
     let has = b.rest != "none";
     // Eyes on stalks or bumps have no brow over them.
@@ -724,7 +732,7 @@ fn draw_mouth(c: &mut Ctx) {
     let f = g.face();
     let mo = f.mouth;
     let pal = &g.pal;
-    let mood = c.mood_name();
+    let mood = c.face_mood();
     let (y, w) = (mo.y, mo.w);
     let col = if pal.dark {
         pal.thread
@@ -760,7 +768,7 @@ fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
     let mo = g.face().mouth;
     let t = &g.t;
     let pal = &g.pal;
-    let mood = c.mood_name();
+    let mood = c.face_mood();
     let (y, w) = (mo.y, mo.w);
     let side = t.mood_side;
     let white = pal.felt.white;
@@ -959,6 +967,8 @@ fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
                 thread(c, &pts, tw * 1.05, col, "mouth-line");
             }
         }
+        // A small mouth pressed flat while the toy waits.
+        "stuck" => thread(c, &[[-w * 0.36, y], [w * 0.36, y]], tw, col, "mouth-line"),
         "sad" => {
             if t.temper.sad == "frown" {
                 let arc = quad(
@@ -1084,7 +1094,7 @@ fn draw_cheeks(c: &mut Ctx) {
     let g = c.g;
     let f = g.face();
     let pal = &g.pal;
-    let mood = c.mood_name();
+    let mood = c.face_mood();
     let Some(ck) = f.cheeks else {
         return;
     };
@@ -1201,7 +1211,7 @@ fn mark_size(c: &Ctx) -> f64 {
 /// with a shine. It is drawn on the face, so the layout's face layer
 /// carries it, unlike the other mood marks. Nothing in other moods.
 pub fn draw_tear(c: &mut Ctx) {
-    if c.mood_name() != "sad" {
+    if c.face_mood() != "sad" {
         return;
     }
     let g = c.g;
@@ -1239,7 +1249,7 @@ pub fn draw_tear(c: &mut Ctx) {
 /// French knots. They are sized for icons too.
 pub fn draw_marks(c: &mut Ctx) {
     let g = c.g;
-    let mood = c.mood_name();
+    let mood = c.face_mood();
     if mood == "neutral" {
         return;
     }
@@ -1347,6 +1357,8 @@ pub fn draw_marks(c: &mut Ctx) {
             }
         }
         "sad" => draw_tear(c),
+        // Version 3's Blocked draws no mark.
+        "stuck" => {}
         _ => {
             let z = |ctr: Pt, hh: f64| {
                 [

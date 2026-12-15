@@ -89,6 +89,9 @@ pub enum Version {
     V1,
     /// [`crate::render_tree_v2`]: the colours bit 0 of byte 16,002 picks.
     V2,
+    /// [`crate::render_tree_v3`]: version 2's toy, drawing Blocked as
+    /// worried waiting rather than anger.
+    V3,
 }
 
 /// Which side of the toy's axis something lies on, as the viewer sees it:
@@ -1125,11 +1128,11 @@ impl std::fmt::Debug for Layout {
 impl Layout {
     /// The layout of the toy `bytes` decodes to at `version`, in the
     /// colours that version draws it in: version 1 in today's colours,
-    /// version 2 in the scheme bit 0 of byte 16,002 picks.
+    /// later versions in the scheme bit 0 of byte 16,002 picks.
     pub fn from_genome(bytes: &[u8; 16_384], version: Version) -> Self {
         let (traits, scheme) = match version {
             Version::V1 => (decode(bytes), Scheme::Today),
-            Version::V2 => {
+            Version::V2 | Version::V3 => {
                 let scheme = Scheme::of_genome(bytes);
                 let tog = match scheme {
                     Scheme::Today => None,
@@ -1138,7 +1141,9 @@ impl Layout {
                 (decode_in(bytes, tog), scheme)
             }
         };
-        Self::of(build(traits), version, scheme)
+        let mut toy = build(traits);
+        toy.blocked_waits = version == Version::V3;
+        Self::of(toy, version, scheme)
     }
 
     fn of(g: Toy, version: Version, scheme: Scheme) -> Self {

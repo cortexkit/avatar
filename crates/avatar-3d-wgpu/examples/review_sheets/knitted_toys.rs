@@ -224,6 +224,7 @@ impl Toy {
         let tree = match self.version {
             Version::V1 => avatar_knitted_toys::render_tree(&self.genome, self.mood, None),
             Version::V2 => avatar_knitted_toys::render_tree_v2(&self.genome, self.mood, None),
+            Version::V3 => avatar_knitted_toys::render_tree_v3(&self.genome, self.mood, None),
         };
         let raster = rasterize_tree(&tree, edge, &ImageOptions::default())
             .unwrap_or_else(|e| panic!("draw {} in 2D: {e:?}", self.label));

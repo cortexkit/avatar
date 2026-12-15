@@ -46,6 +46,10 @@ pub enum Brows {
     Knit,
     /// Angled inward-UP: worry/grief.
     Worry,
+    /// Angled inward-up like [`Brows::Worry`], a little less steep and
+    /// raised a little: fretting while stuck on something, milder than
+    /// grief. Only version 5 draws it, in Blocked.
+    Fret,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -161,19 +165,47 @@ pub fn spec(m: Mood) -> MoodSpec {
 /// Waiting keeps the creature's own resting mouth, the one the neutral mood
 /// draws, in place of the small o, which read as a startled "Oh!". Its eyes
 /// and raised brows are unchanged.
+///
+/// Version 5 draws version 4's layers in every mood but Blocked, which it
+/// draws as worried waiting instead of anger: the lids lowered about a
+/// third and tilted slightly down toward the outside rather than toward the
+/// nose, [`Brows::Fret`] in place of the knit brows, and the same small
+/// pressed mouth. Its eyes also glance aside ([`gaze_at`]).
 pub fn spec_at(m: Mood, generation: Generation) -> MoodSpec {
     let spec = spec(m);
-    let waits_with_resting_mouth = match generation {
-        Generation::V1 | Generation::V2 | Generation::V3 => false,
-        Generation::V4 => true,
+    let (waits_with_resting_mouth, blocked_frets) = match generation {
+        Generation::V1 | Generation::V2 | Generation::V3 => (false, false),
+        Generation::V4 => (true, false),
+        Generation::V5 => (true, true),
     };
     if m == Mood::Waiting && waits_with_resting_mouth {
         MoodSpec {
             mouth: MouthMood::Keep,
             ..spec
         }
+    } else if m == Mood::Blocked && blocked_frets {
+        MoodSpec {
+            lid: 0.32,
+            lid_angle: -5.0,
+            eye_scale: 1.0,
+            squint: 0.0,
+            brows: Brows::Fret,
+            mouth: MouthMood::Pressed,
+            adjunct: Adjunct::None,
+        }
     } else {
         spec
+    }
+}
+
+/// How far `generation` moves the pupils aside in mood `m`, as fractions of
+/// the eye's radius: right, then down. Only version 5's Blocked moves them,
+/// glancing aside and a little down at whatever the creature waits on; every
+/// other mood and version looks straight ahead.
+pub fn gaze_at(m: Mood, generation: Generation) -> (f64, f64) {
+    match generation {
+        Generation::V5 if m == Mood::Blocked => (0.22, 0.06),
+        _ => (0.0, 0.0),
     }
 }
 
@@ -276,6 +308,7 @@ pub fn brow(kind: Brows, x: f64, y: f64, r: f64, side: f64, ink: &str) -> Vec<Pr
         Brows::Raised => (-0.15 * r, -0.05 * r, -r * 0.5),
         Brows::Knit => (0.55 * r, -0.15 * r, 0.1 * r),
         Brows::Worry => (-0.55 * r, 0.15 * r, 0.0),
+        Brows::Fret => (-0.48 * r, 0.12 * r, -0.12 * r),
     };
     let (x_inner, x_outer) = (x - side * w, x + side * w);
     vec![render::stroked(

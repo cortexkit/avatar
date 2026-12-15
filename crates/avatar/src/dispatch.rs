@@ -71,43 +71,43 @@ static TYPES: [TypeInfo; 7] = [
     TypeInfo {
         wire: WILD,
         current_version: 4,
-        versions: &[1, 2, 3, 4],
+        versions: &[1, 2, 3, 4, 5],
         label: "Wild",
     },
     TypeInfo {
         wire: WILD_PLUS,
         current_version: 2,
-        versions: &[1, 2],
+        versions: &[1, 2, 3],
         label: "Wild++",
     },
     TypeInfo {
         wire: SPROUTS,
         current_version: 2,
-        versions: &[1, 2],
+        versions: &[1, 2, 3],
         label: "Sprouts",
     },
     TypeInfo {
         wire: PIXEL_CRITTERS,
         current_version: 2,
-        versions: &[1, 2],
+        versions: &[1, 2, 3],
         label: "Pixel critters",
     },
     TypeInfo {
         wire: KNITTED_TOYS,
         current_version: 2,
-        versions: &[1, 2],
+        versions: &[1, 2, 3],
         label: "Knitted toys",
     },
     TypeInfo {
         wire: SMALL_ROBOTS,
         current_version: 2,
-        versions: &[1, 2],
+        versions: &[1, 2, 3],
         label: "Small robots",
     },
     TypeInfo {
         wire: DRAWN_HEADS,
         current_version: 2,
-        versions: &[1, 2],
+        versions: &[1, 2, 3],
         label: "Drawn heads",
     },
 ];
@@ -327,18 +327,22 @@ pub fn render_image(
 /// that `creature.wild` draws, decoded from the palette bytes all seven
 /// types share.
 ///
-/// Wild version 4 returns the colour it fills its body with, in the colours
-/// bit 0 of byte 16,002 picks: today's colours when the bit is 0, so the
-/// same colour as versions 1 to 3, and the TOG colours when it is 1. The six
-/// newer types at version 2 return the same colour as wild version 4.
+/// Wild versions 4 and 5 return the colour they fill the body with, in the
+/// colours bit 0 of byte 16,002 picks: today's colours when the bit is 0, so
+/// the same colour as versions 1 to 3, and the TOG colours when it is 1. The
+/// six newer types at versions 2 and 3 return the same colour as wild
+/// version 4. Version 5 of wild and version 3 of the newer types change only
+/// how the Blocked mood is drawn, so they keep the previous version's
+/// colour.
 ///
 /// The result is therefore the same whichever type the row names within one
 /// scheme generation: wild at versions 1 to 3 with the six newer types at
-/// version 1, or wild version 4 with the six newer types at version 2. So a
-/// creature keeps its colour when its type changes within a generation,
-/// even where the newer type softens or quantizes that colour when drawing
-/// it. A change from one generation to the other keeps the colour when bit
-/// 0 of byte 16,002 is 0, and may change it when the bit is 1.
+/// version 1, or wild versions 4 and 5 with the six newer types at versions
+/// 2 and 3. So a creature keeps its colour when its type changes within a
+/// generation, even where the newer type softens or quantizes that colour
+/// when drawing it. A change from one generation to the other keeps the
+/// colour when bit 0 of byte 16,002 is 0, and may change it when the bit is
+/// 1.
 ///
 /// Classic returns its body's base colour: the palette's primary colour,
 /// which fills the body's first, outlined layer. The shading drawn over it
@@ -523,16 +527,22 @@ enum Route<'a> {
     Wild(&'a [u8; wild::GENOME_LEN], Generation),
     WildPlusV1(&'a [u8; WILD_GENOME_BYTES]),
     WildPlusV2(&'a [u8; WILD_GENOME_BYTES]),
+    WildPlusV3(&'a [u8; WILD_GENOME_BYTES]),
     SproutsV1(&'a [u8; WILD_GENOME_BYTES]),
     SproutsV2(&'a [u8; WILD_GENOME_BYTES]),
+    SproutsV3(&'a [u8; WILD_GENOME_BYTES]),
     PixelCrittersV1(&'a [u8; WILD_GENOME_BYTES]),
     PixelCrittersV2(&'a [u8; WILD_GENOME_BYTES]),
+    PixelCrittersV3(&'a [u8; WILD_GENOME_BYTES]),
     KnittedToysV1(&'a [u8; WILD_GENOME_BYTES]),
     KnittedToysV2(&'a [u8; WILD_GENOME_BYTES]),
+    KnittedToysV3(&'a [u8; WILD_GENOME_BYTES]),
     SmallRobotsV1(&'a [u8; WILD_GENOME_BYTES]),
     SmallRobotsV2(&'a [u8; WILD_GENOME_BYTES]),
+    SmallRobotsV3(&'a [u8; WILD_GENOME_BYTES]),
     DrawnHeadsV1(&'a [u8; WILD_GENOME_BYTES]),
     DrawnHeadsV2(&'a [u8; WILD_GENOME_BYTES]),
+    DrawnHeadsV3(&'a [u8; WILD_GENOME_BYTES]),
 }
 
 /// Accepts or refuses a stored row, checking type, then version, then the
@@ -561,27 +571,31 @@ fn route<'a>(
             // Keep every shipped arm when adding a newer one. Stored rows
             // render at their named generation, so version 1 keeps drawing
             // its off-eye mood lids, version 2 its lopsided faces and
-            // bodies, and version 3 today's colours whatever byte 16,002
-            // holds and the small o mouth in Waiting, for the rows that
-            // still store them.
+            // bodies, version 3 today's colours whatever byte 16,002 holds
+            // and the small o mouth in Waiting, and version 4 its angry
+            // Blocked face, for the rows that still store them.
             1 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V1)),
             2 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V2)),
             3 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V3)),
             4 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V4)),
+            5 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V5)),
             requested => Err(DispatchError::UnsupportedVersion {
                 avatar_type: avatar_type.to_owned(),
                 requested,
             }),
         },
-        // Each of these types has shipped two generations. A fix to how one
+        // Each of these types has shipped three generations. A fix to how one
         // draws is a new version with its own arm beside the shipped ones,
-        // never an edit to the generator they call.
+        // never an edit to the generator they call. Version 3 of each draws
+        // version 2's creature with Blocked as worried waiting rather than
+        // anger.
         WILD_PLUS => match version {
             // Version 2 draws version 1's creature in the colours bit 0 of
             // byte 16,002 picks, waiting with its resting mouth instead of a
             // small o; version 1 keeps today's colours and the o.
             1 => Ok(Route::WildPlusV1(genome_layout(genome_bytes)?)),
             2 => Ok(Route::WildPlusV2(genome_layout(genome_bytes)?)),
+            3 => Ok(Route::WildPlusV3(genome_layout(genome_bytes)?)),
             requested => Err(unsupported_version(avatar_type, requested)),
         },
         SPROUTS => match version {
@@ -590,6 +604,7 @@ fn route<'a>(
             // small o; version 1 keeps today's colours and the o.
             1 => Ok(Route::SproutsV1(genome_layout(genome_bytes)?)),
             2 => Ok(Route::SproutsV2(genome_layout(genome_bytes)?)),
+            3 => Ok(Route::SproutsV3(genome_layout(genome_bytes)?)),
             requested => Err(unsupported_version(avatar_type, requested)),
         },
         PIXEL_CRITTERS => match version {
@@ -597,6 +612,7 @@ fn route<'a>(
             // byte 16,002 picks; version 1 keeps today's colours.
             1 => Ok(Route::PixelCrittersV1(genome_layout(genome_bytes)?)),
             2 => Ok(Route::PixelCrittersV2(genome_layout(genome_bytes)?)),
+            3 => Ok(Route::PixelCrittersV3(genome_layout(genome_bytes)?)),
             requested => Err(unsupported_version(avatar_type, requested)),
         },
         KNITTED_TOYS => match version {
@@ -604,6 +620,7 @@ fn route<'a>(
             // 16,002 picks; version 1 keeps today's colours.
             1 => Ok(Route::KnittedToysV1(genome_layout(genome_bytes)?)),
             2 => Ok(Route::KnittedToysV2(genome_layout(genome_bytes)?)),
+            3 => Ok(Route::KnittedToysV3(genome_layout(genome_bytes)?)),
             requested => Err(unsupported_version(avatar_type, requested)),
         },
         SMALL_ROBOTS => match version {
@@ -612,6 +629,7 @@ fn route<'a>(
             // opens a small o; version 1 keeps today's colours and the o.
             1 => Ok(Route::SmallRobotsV1(genome_layout(genome_bytes)?)),
             2 => Ok(Route::SmallRobotsV2(genome_layout(genome_bytes)?)),
+            3 => Ok(Route::SmallRobotsV3(genome_layout(genome_bytes)?)),
             requested => Err(unsupported_version(avatar_type, requested)),
         },
         DRAWN_HEADS => match version {
@@ -620,6 +638,7 @@ fn route<'a>(
             // opens a small o; version 1 keeps today's colours and the o.
             1 => Ok(Route::DrawnHeadsV1(genome_layout(genome_bytes)?)),
             2 => Ok(Route::DrawnHeadsV2(genome_layout(genome_bytes)?)),
+            3 => Ok(Route::DrawnHeadsV3(genome_layout(genome_bytes)?)),
             requested => Err(unsupported_version(avatar_type, requested)),
         },
         requested => Err(DispatchError::UnsupportedType {
@@ -658,15 +677,21 @@ impl Route<'_> {
             Self::Wild(bytes, generation) => Ok(wild::render_tree(bytes, mood, generation)),
             Self::WildPlusV1(bytes) => Ok(avatar_wild_plus::render_tree(bytes, mood, detail_px)),
             Self::WildPlusV2(bytes) => Ok(avatar_wild_plus::render_tree_v2(bytes, mood, detail_px)),
+            Self::WildPlusV3(bytes) => Ok(avatar_wild_plus::render_tree_v3(bytes, mood, detail_px)),
             Self::SproutsV1(bytes) => Ok(avatar_sprouts::render_tree(bytes, mood)),
             Self::SproutsV2(bytes) => Ok(avatar_sprouts::render_tree_v2(bytes, mood)),
+            Self::SproutsV3(bytes) => Ok(avatar_sprouts::render_tree_v3(bytes, mood)),
             Self::PixelCrittersV1(bytes) => Ok(avatar_pixel_critters::render_tree(bytes, mood)),
             Self::PixelCrittersV2(bytes) => Ok(avatar_pixel_critters::render_tree_v2(bytes, mood)),
+            Self::PixelCrittersV3(bytes) => Ok(avatar_pixel_critters::render_tree_v3(bytes, mood)),
             Self::KnittedToysV1(bytes) => {
                 Ok(avatar_knitted_toys::render_tree(bytes, mood, detail_px))
             }
             Self::KnittedToysV2(bytes) => {
                 Ok(avatar_knitted_toys::render_tree_v2(bytes, mood, detail_px))
+            }
+            Self::KnittedToysV3(bytes) => {
+                Ok(avatar_knitted_toys::render_tree_v3(bytes, mood, detail_px))
             }
             Self::SmallRobotsV1(bytes) => {
                 Ok(avatar_small_robots::render_tree(bytes, mood, detail_px))
@@ -674,11 +699,17 @@ impl Route<'_> {
             Self::SmallRobotsV2(bytes) => {
                 Ok(avatar_small_robots::render_tree_v2(bytes, mood, detail_px))
             }
+            Self::SmallRobotsV3(bytes) => {
+                Ok(avatar_small_robots::render_tree_v3(bytes, mood, detail_px))
+            }
             Self::DrawnHeadsV1(bytes) => {
                 Ok(avatar_drawn_heads::render_tree(bytes, mood, detail_px))
             }
             Self::DrawnHeadsV2(bytes) => {
                 Ok(avatar_drawn_heads::render_tree_v2(bytes, mood, detail_px))
+            }
+            Self::DrawnHeadsV3(bytes) => {
+                Ok(avatar_drawn_heads::render_tree_v3(bytes, mood, detail_px))
             }
         }
     }
@@ -687,20 +718,26 @@ impl Route<'_> {
     fn identity_colour(self) -> Rgb {
         match self {
             Self::ClassicV2(bytes) => decode(&Genome::from_bytes(*bytes)).palette.primary,
-            Self::Wild(bytes, Generation::V4)
-            | Self::WildPlusV2(bytes)
-            | Self::SproutsV2(bytes)
-            | Self::PixelCrittersV2(bytes)
-            | Self::KnittedToysV2(bytes)
-            | Self::SmallRobotsV2(bytes)
-            | Self::DrawnHeadsV2(bytes) => body_colour_in(bytes, wild::Scheme::of_genome(bytes)),
-            Self::Wild(bytes, _)
+            Self::Wild(bytes, Generation::V1 | Generation::V2 | Generation::V3)
             | Self::WildPlusV1(bytes)
             | Self::SproutsV1(bytes)
             | Self::PixelCrittersV1(bytes)
             | Self::KnittedToysV1(bytes)
             | Self::SmallRobotsV1(bytes)
             | Self::DrawnHeadsV1(bytes) => wild_body_colour(bytes),
+            Self::Wild(bytes, _)
+            | Self::WildPlusV2(bytes)
+            | Self::WildPlusV3(bytes)
+            | Self::SproutsV2(bytes)
+            | Self::SproutsV3(bytes)
+            | Self::PixelCrittersV2(bytes)
+            | Self::PixelCrittersV3(bytes)
+            | Self::KnittedToysV2(bytes)
+            | Self::KnittedToysV3(bytes)
+            | Self::SmallRobotsV2(bytes)
+            | Self::SmallRobotsV3(bytes)
+            | Self::DrawnHeadsV2(bytes)
+            | Self::DrawnHeadsV3(bytes) => body_colour_in(bytes, wild::Scheme::of_genome(bytes)),
         }
     }
 
@@ -735,16 +772,22 @@ impl Route<'_> {
             Self::Wild(bytes, _)
             | Self::WildPlusV1(bytes)
             | Self::WildPlusV2(bytes)
+            | Self::WildPlusV3(bytes)
             | Self::SproutsV1(bytes)
             | Self::SproutsV2(bytes)
+            | Self::SproutsV3(bytes)
             | Self::PixelCrittersV1(bytes)
             | Self::PixelCrittersV2(bytes)
+            | Self::PixelCrittersV3(bytes)
             | Self::KnittedToysV1(bytes)
             | Self::KnittedToysV2(bytes)
+            | Self::KnittedToysV3(bytes)
             | Self::SmallRobotsV1(bytes)
             | Self::SmallRobotsV2(bytes)
+            | Self::SmallRobotsV3(bytes)
             | Self::DrawnHeadsV1(bytes)
-            | Self::DrawnHeadsV2(bytes) => bytes,
+            | Self::DrawnHeadsV2(bytes)
+            | Self::DrawnHeadsV3(bytes) => bytes,
         };
         Some((bytes[16_000], bytes[16_001]))
     }
@@ -868,8 +911,8 @@ mod tests {
 
     #[test]
     fn wild_dispatch_renders_every_mood_on_its_own_canvas() {
-        // Version 4 takes its colours from bit 0 of byte 16,002, so the
-        // genome is drawn with that bit clear and with it set.
+        // Version 4 takes its colours from bit 0 of byte 16,002, as version
+        // 5 does, so the genome is drawn with that bit clear and with it set.
         let mut tog = wild::probe_genome(0);
         tog[16_002] |= 1;
         let mut today = tog;
@@ -880,6 +923,7 @@ mod tests {
                 (2, Generation::V2),
                 (3, Generation::V3),
                 (4, Generation::V4),
+                (5, Generation::V5),
             ] {
                 for mood in wild::mood::ALL {
                     let tree = render_tree_for_bytes(&bytes, WILD, version, mood).unwrap();
@@ -905,6 +949,7 @@ mod tests {
                 (2, Generation::V2),
                 (3, Generation::V3),
                 (4, Generation::V4),
+                (5, Generation::V5),
             ] {
                 assert!(
                     matches!(
@@ -922,6 +967,11 @@ mod tests {
         let v4 = |bytes: &[u8]| render_tree_for_bytes(bytes, WILD, 4, Mood::Neutral);
         assert_eq!(v4(&today), v3(&today));
         assert_ne!(v4(&tog), v3(&tog));
+        // Version 5 draws version 4's tree in every mood but Blocked, so
+        // dispatch reaches version 5's Blocked face.
+        let at = |version, mood| render_tree_for_bytes(&tog, WILD, version, mood);
+        assert_eq!(at(5, Mood::Neutral), at(4, Mood::Neutral));
+        assert_ne!(at(5, Mood::Blocked), at(4, Mood::Blocked));
     }
 
     #[test]
@@ -934,7 +984,7 @@ mod tests {
                     requested: "creature.unknown".into()
                 })
             );
-            for version in [0, 5, u32::MAX] {
+            for version in [0, 6, u32::MAX] {
                 assert_eq!(
                     render_tree_for_bytes(&bytes, WILD, version, Mood::Neutral),
                     Err(DispatchError::UnsupportedVersion {
@@ -944,7 +994,7 @@ mod tests {
                 );
             }
             if length != wild::GENOME_LEN {
-                for version in [1, 2, 3, 4] {
+                for version in [1, 2, 3, 4, 5] {
                     assert_eq!(
                         render_tree_for_bytes(&bytes, WILD, version, Mood::Neutral),
                         Err(DispatchError::GenomeLength {
@@ -1094,7 +1144,7 @@ mod tests {
                 );
             }
             for (avatar_type, _) in new_types() {
-                for version in [0, 3, 4, u32::MAX] {
+                for version in [0, 4, 5, u32::MAX] {
                     assert_eq!(
                         render_tree_for_bytes(&bytes, avatar_type, version, Mood::Neutral),
                         Err(DispatchError::UnsupportedVersion {
@@ -1171,6 +1221,87 @@ mod tests {
                 }),
                 "{length} bytes"
             );
+        }
+    }
+
+    /// The six types registered at version 3, each with the generator that
+    /// version must call.
+    fn new_types_v3() -> [(&'static str, Generator); 6] {
+        [
+            (WILD_PLUS, avatar_wild_plus::render_tree_v3),
+            (SPROUTS, |bytes, mood, _| {
+                avatar_sprouts::render_tree_v3(bytes, mood)
+            }),
+            (PIXEL_CRITTERS, |bytes, mood, _| {
+                avatar_pixel_critters::render_tree_v3(bytes, mood)
+            }),
+            (KNITTED_TOYS, avatar_knitted_toys::render_tree_v3),
+            (SMALL_ROBOTS, avatar_small_robots::render_tree_v3),
+            (DRAWN_HEADS, avatar_drawn_heads::render_tree_v3),
+        ]
+    }
+
+    /// Version 3 of each newer type goes to its own generator at every size.
+    /// It draws version 2's tree in every mood but Blocked, and its colours
+    /// (identity, background and their dark forms) are version 2's in both
+    /// colour schemes. The row is checked for its genome length as the
+    /// earlier versions are.
+    #[test]
+    fn new_types_version_3_routes_to_its_own_generator() {
+        let mut tog = wild::probe_genome(0);
+        tog[16_002] |= 1;
+        let mut today = tog;
+        today[16_002] &= !1;
+        for (avatar_type, generator) in new_types_v3() {
+            for bytes in [today, tog] {
+                for detail_px in [0, 48, 256] {
+                    assert_eq!(
+                        render_tree_for_bytes_at(&bytes, avatar_type, 3, Mood::Blocked, detail_px),
+                        Ok(generator(
+                            &bytes,
+                            Mood::Blocked,
+                            (detail_px != 0).then_some(detail_px)
+                        )),
+                        "{avatar_type} at {detail_px} px"
+                    );
+                }
+                let at = |version, mood| render_tree_for_bytes(&bytes, avatar_type, version, mood);
+                assert_eq!(at(3, Mood::Neutral), at(2, Mood::Neutral), "{avatar_type}");
+                assert_ne!(at(3, Mood::Blocked), at(2, Mood::Blocked), "{avatar_type}");
+                for colour in [
+                    identity_colour,
+                    background_colour,
+                    identity_colour_dark,
+                    background_colour_dark,
+                ] {
+                    assert_eq!(
+                        colour(&bytes, avatar_type, 3),
+                        colour(&bytes, avatar_type, 2),
+                        "{avatar_type}"
+                    );
+                }
+            }
+            for length in [0, 1_024, 16_383, 16_385] {
+                assert_eq!(
+                    render_tree_for_bytes(&vec![0; length], avatar_type, 3, Mood::Neutral),
+                    Err(DispatchError::GenomeLength {
+                        expected: WILD_GENOME_BYTES,
+                        actual: length
+                    }),
+                    "{avatar_type}, {length} bytes"
+                );
+            }
+        }
+        // Wild version 5's colours are version 4's.
+        for bytes in [today, tog] {
+            for colour in [
+                identity_colour,
+                background_colour,
+                identity_colour_dark,
+                background_colour_dark,
+            ] {
+                assert_eq!(colour(&bytes, WILD, 5), colour(&bytes, WILD, 4));
+            }
         }
     }
 
@@ -1736,13 +1867,13 @@ mod tests {
         assert_eq!(
             listed,
             [
-                (WILD, "Wild", 4, &[1, 2, 3, 4][..]),
-                (WILD_PLUS, "Wild++", 2, &[1, 2][..]),
-                (SPROUTS, "Sprouts", 2, &[1, 2][..]),
-                (PIXEL_CRITTERS, "Pixel critters", 2, &[1, 2][..]),
-                (KNITTED_TOYS, "Knitted toys", 2, &[1, 2][..]),
-                (SMALL_ROBOTS, "Small robots", 2, &[1, 2][..]),
-                (DRAWN_HEADS, "Drawn heads", 2, &[1, 2][..]),
+                (WILD, "Wild", 4, &[1, 2, 3, 4, 5][..]),
+                (WILD_PLUS, "Wild++", 2, &[1, 2, 3][..]),
+                (SPROUTS, "Sprouts", 2, &[1, 2, 3][..]),
+                (PIXEL_CRITTERS, "Pixel critters", 2, &[1, 2, 3][..]),
+                (KNITTED_TOYS, "Knitted toys", 2, &[1, 2, 3][..]),
+                (SMALL_ROBOTS, "Small robots", 2, &[1, 2, 3][..]),
+                (DRAWN_HEADS, "Drawn heads", 2, &[1, 2, 3][..]),
             ]
         );
     }

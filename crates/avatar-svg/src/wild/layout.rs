@@ -319,22 +319,25 @@ pub struct Layout {
 
 impl Layout {
     /// The layout of the creature `bytes` decodes to, at `generation`, in
-    /// the colours that generation draws it in: version 4 decodes in the
-    /// scheme the genome picks, as [`super::render_tree`] does.
+    /// the colours that generation draws it in: versions 4 and 5 decode in
+    /// the scheme the genome picks, as [`super::render_tree`] does.
     pub fn from_genome(
         bytes: &[u8; GENOME_LEN],
         generation: Generation,
     ) -> Result<Self, LayoutError> {
         let creature = match generation {
-            Generation::V4 => super::decode_genome_in(bytes, super::Scheme::of_genome(bytes)),
+            Generation::V4 | Generation::V5 => {
+                super::decode_genome_in(bytes, super::Scheme::of_genome(bytes))
+            }
             Generation::V1 | Generation::V2 | Generation::V3 => super::decode_genome(bytes),
         };
         Self::new(&creature, generation)
     }
 
     /// The layout of `c` at `generation`, or an error for a generation
-    /// without one: versions 3 and 4 have a layout, and version 4 differs
-    /// from version 3 only in the colours `c` was decoded in.
+    /// without one: versions 3 to 5 have a layout, version 4 differs from
+    /// version 3 only in the colours `c` was decoded in, and version 5 from
+    /// version 4 only in the Blocked face.
     pub fn new(c: &Creature, generation: Generation) -> Result<Self, LayoutError> {
         Self::build(c, generation, true)
     }
@@ -354,7 +357,7 @@ impl Layout {
             Generation::V1 | Generation::V2 => {
                 return Err(LayoutError::UnsupportedGeneration(generation))
             }
-            Generation::V3 | Generation::V4 => {}
+            Generation::V3 | Generation::V4 | Generation::V5 => {}
         }
         let cx = AXIS_X;
         let colors = creature_colors(c);

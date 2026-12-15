@@ -39,8 +39,10 @@
 //! exactly what version 1 draws, except that bit 0 of byte 16,002 picks the
 //! colours: today's (0), or the TOG colours (1) that `avatar_svg::wild::tog`
 //! describes, with the body taken from the classic creature's palette
-//! table. A stored row names its version, and each version keeps drawing
-//! what it drew when it shipped.
+//! table. Version 3 ([`render_tree_v3`]) draws what version 2 draws in
+//! every mood but Blocked, which reads as worried waiting rather than anger.
+//! A stored row names its version, and each version keeps drawing what it
+//! drew when it shipped.
 //!
 //! # The grid view
 //!
@@ -48,7 +50,8 @@
 //! neutral sprite, with the part each cell belongs to, every part's whole
 //! mask, each mood's pose and each mood's face drawn on its own ([`Grid`]):
 //! what a 3D creature is built from. It changes nothing the trees draw.
-//! [`decode_v2`] reads the creature version 2 draws, for its grid.
+//! [`decode_v2`] reads the creature version 2 draws, for its grid, and
+//! [`decode_v3`] the creature version 3 draws.
 //!
 //! ```
 //! use avatar_pixel_critters::{render_tree, GENOME_LEN};
@@ -105,6 +108,9 @@ pub struct Creature {
     pub genes: Genes,
     pub palette: Palette,
     bytes: Vec<u8>,
+    /// Whether Blocked is drawn as worried waiting, as version 3 draws it,
+    /// rather than as anger.
+    blocked_waits: bool,
 }
 
 /// How the neutral sprite draws its eyes and mouth, which a small or dark
@@ -123,23 +129,35 @@ pub struct DrawnFace {
 /// Reads a genome's genes and colours, as version 1 draws them: in today's
 /// colours, whatever bytes 16,000 to 16,002 hold.
 pub fn decode(genome: &[u8; GENOME_LEN]) -> Creature {
-    decode_in(genome, None)
+    decode_in(genome, None, false)
 }
 
 /// Reads a genome's genes and colours, as version 2 draws them: in the
 /// colours bit 0 of byte 16,002 picks ([`render_tree_v2`] describes them).
 /// With the bit clear the creature is the one [`decode`] reads.
 pub fn decode_v2(genome: &[u8; GENOME_LEN]) -> Creature {
-    let tog = match Scheme::of_genome(genome) {
+    decode_in(genome, picked_tog(genome), false)
+}
+
+/// Reads a genome's genes and colours, as version 3 draws them: the
+/// creature [`decode_v2`] reads, drawing Blocked as worried waiting
+/// ([`render_tree_v3`] describes it).
+pub fn decode_v3(genome: &[u8; GENOME_LEN]) -> Creature {
+    decode_in(genome, picked_tog(genome), true)
+}
+
+/// The TOG colours bit 0 of byte 16,002 picks, or `None` for today's.
+fn picked_tog(genome: &[u8; GENOME_LEN]) -> Option<TogColour> {
+    match Scheme::of_genome(genome) {
         Scheme::Today => None,
         Scheme::Tog => Some(TogColour::from_hue_bytes(genome[161], genome[162])),
-    };
-    decode_in(genome, tog)
+    }
 }
 
 /// Reads a genome's genes and colours, with the palette built round the TOG
-/// colours `tog` when it is set and round today's colours when it is `None`.
-fn decode_in(genome: &[u8; GENOME_LEN], tog: Option<TogColour>) -> Creature {
+/// colours `tog` when it is set and round today's colours when it is `None`,
+/// drawing Blocked as worried waiting when `blocked_waits` is set.
+fn decode_in(genome: &[u8; GENOME_LEN], tog: Option<TogColour>, blocked_waits: bool) -> Creature {
     let mut reader = genes::Reader::new(genome);
     let palette = palette::build_palette(&mut reader, tog);
     let genes = genes::read_genes(&mut reader);
@@ -147,6 +165,7 @@ fn decode_in(genome: &[u8; GENOME_LEN], tog: Option<TogColour>) -> Creature {
         genes,
         palette,
         bytes: genome.to_vec(),
+        blocked_waits,
     }
 }
 
@@ -156,6 +175,7 @@ impl Creature {
             genes: &self.genes,
             palette: &self.palette,
             bytes: &self.bytes,
+            blocked_waits: self.blocked_waits,
             f0: None,
             l0: None,
             marks0: Vec::new(),
@@ -215,4 +235,20 @@ pub fn render_tree(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
 /// what they mean for [`render_tree`].
 pub fn render_tree_v2(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
     decode_v2(genome).render_tree(mood)
+}
+
+/// Draws a stored genome in one mood as version 3 draws it: version 2's
+/// tree in every mood but Blocked, in the same colours.
+///
+/// Versions 1 and 2 draw Blocked as anger: an anger mark beside the head,
+/// lids and brows slanting down to the nose, gritted teeth, a pout, a frown
+/// or squeezed eyes, a body puffed a column wider, arms crossed, ears laid
+/// back, a bristling tail and spread wings. Version 3 draws it as worried
+/// waiting: lids lowered about a third and a row lower at the outside,
+/// brows that follow them so their inner ends sit higher, a small flat
+/// mouth, eyes glancing aside, no mark, and the creature standing at rest
+/// with its arms hanging. The arguments mean what they mean for
+/// [`render_tree`].
+pub fn render_tree_v3(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
+    decode_v3(genome).render_tree(mood)
 }

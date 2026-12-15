@@ -60,17 +60,19 @@ struct Row {
 
 impl Row {
     fn name(&self) -> String {
-        format!(
-            "{} v{}",
-            self.id,
-            if self.version == Version::V1 { 1 } else { 2 }
-        )
+        let version = match self.version {
+            Version::V1 => 1,
+            Version::V2 => 2,
+            Version::V3 => 3,
+        };
+        format!("{} v{version}", self.id)
     }
 
     fn tree(&self, mood: Mood) -> RenderTree {
         match self.version {
             Version::V1 => render_tree(&self.genome, mood),
             Version::V2 => render_tree_v2(&self.genome, mood),
+            Version::V3 => avatar_sprouts::render_tree_v3(&self.genome, mood),
         }
     }
 
@@ -95,6 +97,7 @@ fn corpus() -> Vec<Row> {
                 version: match version {
                     "1" => Version::V1,
                     "2" => Version::V2,
+                    "3" => Version::V3,
                     other => panic!("corpus version {other}"),
                 },
                 genome: read_genome(id),
@@ -103,8 +106,8 @@ fn corpus() -> Vec<Row> {
         .collect();
     assert_eq!(
         rows.len(),
-        36,
-        "twelve version 1 rows and 24 version 2 rows"
+        48,
+        "twelve version 1 rows, 24 version 2 rows and twelve version 3 rows"
     );
     rows
 }

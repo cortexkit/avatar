@@ -1,10 +1,12 @@
 //! The committed golden corpus in `vectors/sprouts/`.
 //!
-//! The corpus is the 42 trees `vectors/sprouts/corpus.tsv` names: each genome
+//! The corpus is the 54 trees `vectors/sprouts/corpus.tsv` names: each genome
 //! is read from the committed `vectors/wild/<id>.hex` and drawn at its row's
 //! version in the listed moods. Version 1 draws twelve genomes in neutral and
 //! one of them in six more moods; version 2 draws, in neutral, each of those
-//! twelve genomes followed by its derived genome `<id>-flip`. Version 1 trees
+//! twelve genomes followed by its derived genome `<id>-flip`; version 3
+//! draws the twelve genomes in Blocked, the one mood it draws differently.
+//! Version 1 trees
 //! are named `<id>__<mood>`, and later versions add the version, as in
 //! `<id>__v2__<mood>`. `manifest.json`, `tree/<name>.json` and
 //! `tree-svg/<name>.svg` are written by the ignored `mint` test:
@@ -23,7 +25,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use avatar_sprouts::{render_tree, render_tree_v2, GENOME_LEN, TYPE};
+use avatar_sprouts::{render_tree, render_tree_v2, render_tree_v3, GENOME_LEN, TYPE};
 use avatar_svg::{serialize_tree, serialize_tree_json, Effect, Mood, Primitive, Role};
 
 const CORPUS: &str = include_str!("../../../vectors/sprouts/corpus.tsv");
@@ -265,6 +267,7 @@ impl Row {
         match self.version {
             1 => render_tree(genome, mood),
             2 => render_tree_v2(genome, mood),
+            3 => render_tree_v3(genome, mood),
             version => panic!("creature.sprouts has no version {version}"),
         }
     }
@@ -415,9 +418,10 @@ fn corpus_matches_committed_files() {
     let trees = trees();
     assert_eq!(
         trees.len(),
-        42,
+        54,
         "at version 1, twelve genomes in neutral plus six more moods of one; at version 2, \
-         the twelve genomes and the genome derived from each, in neutral"
+         the twelve genomes and the genome derived from each, in neutral; at version 3, the \
+         twelve genomes in Blocked"
     );
     let names: BTreeSet<String> = trees.iter().map(|(name, _)| name.clone()).collect();
     let pinned: BTreeSet<String> = TREE_PINS
@@ -472,7 +476,8 @@ const SCHEME_BIT_BYTE: usize = 16_002;
 /// The version 2 rows draw, in neutral, each reference genome (a version 1
 /// row of `vectors/wild/corpus.tsv`) followed by its derived genome
 /// `<id>-flip`, which differs from it only in bit 0 of byte 16,002. The
-/// version 1 rows draw the reference genomes only.
+/// version 1 rows draw the reference genomes only, and the version 3 rows
+/// draw each of them in Blocked.
 #[test]
 fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
     let path = vectors_root().join("wild").join("corpus.tsv");
@@ -512,7 +517,22 @@ fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
     for row in &version_2 {
         assert_eq!(row.moods, ["neutral"], "{}", row.project_id);
     }
-    assert_eq!(rows.len(), 36, "12 rows at version 1 and 24 at version 2");
+    let version_3: Vec<&Row> = rows.iter().filter(|row| row.version == 3).collect();
+    assert_eq!(
+        version_3
+            .iter()
+            .map(|row| row.project_id.clone())
+            .collect::<Vec<_>>(),
+        references
+    );
+    for row in &version_3 {
+        assert_eq!(row.moods, ["blocked"], "{}", row.project_id);
+    }
+    assert_eq!(
+        rows.len(),
+        48,
+        "12 rows at version 1, 24 at version 2 and 12 at version 3"
+    );
 
     for id in &references {
         let reference = genome(id);

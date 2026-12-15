@@ -35,8 +35,10 @@
 //! colours: today's (0), or the TOG colours (1) that `avatar_svg::wild::tog`
 //! describes, with the body taken from the classic creature's palette
 //! table. And a waiting sprout keeps its own resting mouth where version 1
-//! opens it in a small o. A stored row names its version, and each version
-//! keeps drawing what it drew when it shipped.
+//! opens it in a small o. Version 3 ([`render_tree_v3`]) draws what version
+//! 2 draws in every mood but Blocked, which reads as stuck and waiting on
+//! something rather than as anger. A stored row names its version, and each
+//! version keeps drawing what it drew when it shipped.
 
 mod body;
 mod creature;
@@ -92,11 +94,30 @@ pub fn render_tree(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
 /// the neutral mood, with Waiting's eyes, brows and posture. The arguments
 /// mean what they mean for [`render_tree`].
 pub fn render_tree_v2(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
+    render_at(genome, mood, Version::V2)
+}
+
+/// Draws a genome in one mood as version 3 draws it: version 2's tree in
+/// every mood but Blocked, in the same colours.
+///
+/// Versions 1 and 2 draw Blocked as anger: knit brows, gritted teeth, lids
+/// tilted down toward the nose, and a plant that spreads and bristles.
+/// Version 3 draws it as waiting on something: worried brows, the lids
+/// lowered about a third and tilted down toward the outside, a small flat
+/// pressed mouth, eyes glancing aside, and a calm plant that sags a little.
+/// The arguments mean what they mean for [`render_tree`].
+pub fn render_tree_v3(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
+    render_at(genome, mood, Version::V3)
+}
+
+/// Draws a genome in one mood at version 2 or later, in the colours bit 0
+/// of byte 16,002 picks.
+fn render_at(genome: &[u8; GENOME_LEN], mood: Mood, version: Version) -> RenderTree {
     let tog = match Scheme::of_genome(genome) {
         Scheme::Today => None,
         Scheme::Tog => Some(TogColour::from_hue_bytes(genome[161], genome[162])),
     };
-    let creature = creature::creature(genome, tog, Version::V2);
+    let creature = creature::creature(genome, tog, version);
     render::render(&creature, mood_index(mood))
 }
 

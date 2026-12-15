@@ -46,6 +46,17 @@ impl Ctx<'_> {
         MOODS[self.mood]
     }
 
+    /// The mood the face is drawn in: the mood's own name, except that a
+    /// toy drawing Blocked as worried waiting ([`Toy::blocked_waits`], as
+    /// version 3 does) draws the face it calls `stuck`. The pose is the
+    /// mood's own either way.
+    pub fn face_mood(&self) -> &'static str {
+        match self.mood_name() {
+            "blocked" if self.g.blocked_waits => "stuck",
+            mood => mood,
+        }
+    }
+
     /// Draws what `f` draws inside a group with these transform operations.
     pub fn group(&mut self, ops: Vec<TransformOp>, f: impl FnOnce(&mut Self)) {
         let depth = self.out.enter(ops);

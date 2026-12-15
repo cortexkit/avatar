@@ -46,6 +46,7 @@ impl Case {
         match self.version {
             Version::V1 => render_tree(&self.genome, mood, None),
             Version::V2 => render_tree_v2(&self.genome, mood, None),
+            Version::V3 => crate::render_tree_v3(&self.genome, mood, None),
         }
     }
 

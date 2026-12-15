@@ -155,6 +155,7 @@ impl Case {
         match self.version {
             Version::V1 => render_tree(&self.genome, mood, Some(detail)),
             Version::V2 => render_tree_v2(&self.genome, mood, Some(detail)),
+            Version::V3 => avatar_knitted_toys::render_tree_v3(&self.genome, mood, Some(detail)),
         }
     }
 
@@ -197,10 +198,11 @@ fn cases() -> Vec<Case> {
         cases.push(Case {
             name: format!("{id} v{version}"),
             genome: genome(id),
-            version: if version == "1" {
-                Version::V1
-            } else {
-                Version::V2
+            version: match version {
+                "1" => Version::V1,
+                "2" => Version::V2,
+                "3" => Version::V3,
+                other => panic!("corpus.tsv version {other}"),
             },
         });
     }

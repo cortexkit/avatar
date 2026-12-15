@@ -168,6 +168,11 @@ pub(crate) enum Version {
     /// mood draws, because the o read as a startled "Oh!". The other three
     /// waiting mouths are closed already and stay as version 1 draws them.
     V2,
+    /// Version 3: version 2's head, except that a blocked head looks
+    /// worried and waits where versions 1 and 2 show it angry, with knit
+    /// brows, glaring lids, a grimace, a flushed face, an anger mark and
+    /// steam.
+    V3,
 }
 
 /// The head's pose in `mood` at `version`.
@@ -374,7 +379,7 @@ pub fn pose_of(t: &Temper, e: &Eyes, mm: &Mouth, trim: f64, mood: Mood, version:
                 },
                 // Version 2 keeps the resting mouth set above in place of
                 // the small o, which read as a startled "Oh!".
-                1 if version == Version::V2 => p.mouth,
+                1 if version != Version::V1 => p.mouth,
                 1 => MouthPose {
                     form: MouthForm::O,
                     open: 0.12,
@@ -399,6 +404,39 @@ pub fn pose_of(t: &Temper, e: &Eyes, mm: &Mouth, trim: f64, mood: Mood, version:
             };
             p.mark = Some(MarkKind::Dots);
             p.mark_side = way;
+        }
+        Mood::Blocked if version == Version::V3 => {
+            // Stuck, waiting on something. The head sits as versions 1 and
+            // 2 hold it, a little lowered, so the fit over the moods does not
+            // change. The lids come down about a third, their outer ends a
+            // little lower, the eyes glance aside, the brows rise at their
+            // inner ends, milder than Sad's, and the mouth is a small flat
+            // line. No mark, steam or flush.
+            p.head = [0.0, 4.0, sd * 1.5 * k];
+            p.nod = (0.0, 1.5);
+            let ey = EyePose {
+                open: e.rest * 0.7,
+                slant: -0.25,
+                look: (t.look * 0.5, 0.1),
+                ..eye
+            };
+            p.eye_l = ey;
+            p.eye_r = ey;
+            let br = BrowPose {
+                raise: 1.2,
+                tilt: -0.24,
+                bow: -0.02,
+                ..brow
+            };
+            p.brow_l = br;
+            p.brow_r = br;
+            p.mouth = MouthPose {
+                c: -0.04,
+                w: 0.5,
+                skew: still,
+                plain: true,
+                ..line
+            };
         }
         Mood::Blocked => {
             p.head = [0.0, 4.0, sd * 1.5 * k];
