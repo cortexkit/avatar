@@ -239,10 +239,10 @@ fn rows_are_refused_in_the_order_identity_colour_refuses_them() {
     // A short genome of a known type is refused for its version first, then
     // for its length.
     assert_eq!(
-        background_colour(&[0x5a; 16_000], WILD, 5),
+        background_colour(&[0x5a; 16_000], WILD, 6),
         Err(DispatchError::UnsupportedVersion {
             avatar_type: WILD.to_owned(),
-            requested: 5
+            requested: 6
         })
     );
     assert_eq!(

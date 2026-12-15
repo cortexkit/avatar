@@ -751,7 +751,7 @@ pub struct MoodMark {
 }
 
 /// Every mood mark the drawing draws. The tear is sewn under an eye; the
-/// rest stand beside the head.
+/// rest stand beside the head. Version 3 draws Blocked with no anger mark.
 pub const MOOD_MARKS: [MoodMark; 6] = [
     MoodMark {
         mood: Mood::Working,

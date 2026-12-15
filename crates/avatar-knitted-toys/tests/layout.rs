@@ -533,7 +533,9 @@ fn the_face_layer_posed_is_the_drawn_face_ink() {
 }
 
 /// Every mood mark is either in the face layer or in no layer, as
-/// `MOOD_MARKS` lists it, and each is drawn by some case.
+/// `MOOD_MARKS` lists it, and each is drawn by some case. Version 3 draws
+/// Blocked as waiting rather than anger, so its Blocked toy draws no anger
+/// mark, in its tree or in any layer.
 #[test]
 fn mood_marks_are_in_the_face_layer_only_where_listed() {
     let drawn = std::sync::Mutex::new(BTreeSet::new());
@@ -543,15 +545,18 @@ fn mood_marks_are_in_the_face_layer_only_where_listed() {
             let at = format!("{} {:?} {}", case.name, mark.mood, mark.class);
             let tree = case.tree(mark.mood, 256);
             let in_tree = tree.primitives.iter().any(|p| p.label == mark.class);
-            assert!(in_tree, "{at}: the mood draws its mark");
-            drawn.lock().expect("lock").insert(mark.class);
+            let drawn_here = !(case.version == Version::V3 && mark.mood == Mood::Blocked);
+            assert_eq!(in_tree, drawn_here, "{at}: the mood draws its mark");
+            if in_tree {
+                drawn.lock().expect("lock").insert(mark.class);
+            }
             for opening in 0..=layout.talking_steps() {
                 for blinking in [false, true] {
                     let face = layout
                         .face_layer(mark.mood, 256, opening, blinking)
                         .expect("a face layer");
                     let in_face = face.primitives.iter().any(|p| p.label == mark.class);
-                    assert_eq!(in_face, mark.in_face_layer, "{at}");
+                    assert_eq!(in_face, mark.in_face_layer && drawn_here, "{at}");
                 }
             }
         }

@@ -589,9 +589,10 @@ fn mouth_ink(tree: &RenderTree) -> f64 {
 
 /// The corpus creatures whose mouth cannot open for talking, by row: a
 /// pumpkin whose face fills its body down to the bottom.
-const MUTE: [&str; 3] = [
+const MUTE: [&str; 4] = [
     "wild-port-0077 v1",
     "wild-port-0077 v2",
+    "wild-port-0077 v3",
     "wild-port-0077-flip v2",
 ];
 

@@ -203,10 +203,10 @@ fn the_dark_calls_refuse_the_rows_the_light_calls_refuse() {
     // A short genome of a known type is refused for its version first, then
     // for its length.
     assert_eq!(
-        background_colour_dark(&[0x5a; 16_000], WILD, 5),
+        background_colour_dark(&[0x5a; 16_000], WILD, 6),
         Err(DispatchError::UnsupportedVersion {
             avatar_type: WILD.to_owned(),
-            requested: 5
+            requested: 6
         })
     );
     assert_eq!(
