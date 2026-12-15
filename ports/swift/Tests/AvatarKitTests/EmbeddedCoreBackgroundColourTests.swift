@@ -138,7 +138,7 @@ final class EmbeddedCoreBackgroundColourTests: XCTestCase {
         let short = [UInt8](repeating: 0x5a, count: 16_000)
         let cases: [(String, UInt32, CoreRenderError)] = [
             ("creature.unknown", 4, .unsupportedType),
-            ("creature.wild", 5, .unsupportedVersion),
+            ("creature.wild", 6, .unsupportedVersion),
             ("creature.wild", 4, .genomeLength),
             ("creature.drawn-heads", 2, .genomeLength),
         ]
