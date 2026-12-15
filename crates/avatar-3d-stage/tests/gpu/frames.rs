@@ -1,4 +1,5 @@
-//! The reference frames in `vectors/robots-3d-frames/`: small robots drawn
+//! The reference frames in `vectors/robots-3d-frames/`: small robots
+//! (`creature.small-robots` version 1, and version 3 in Blocked) drawn
 //! through the stage into a host's texture on lavapipe, Mesa's software
 //! Vulkan driver, for a desktop app's Linux tests to compare its own frames
 //! with.
@@ -63,6 +64,10 @@ enum Moment {
     /// The robot in the Working mood playing the Working status loop, both
     /// set before the first frame, at stage time 1.8 s.
     Working,
+    /// The robot at version [`BLOCKED_VERSION`], which draws the Blocked
+    /// mood as worried waiting rather than anger, in the Blocked mood with
+    /// no status loop, set before the first frame, at stage time 1.8 s.
+    Blocked,
 }
 
 impl Moment {
@@ -70,9 +75,14 @@ impl Moment {
         match self {
             Self::Neutral => "neutral",
             Self::Working => "working",
+            Self::Blocked => "blocked",
         }
     }
 }
+
+/// The version the `blocked` frames draw their robot at: the first that
+/// draws the Blocked mood as worried waiting rather than anger.
+const BLOCKED_VERSION: u32 = 3;
 
 /// The tolerance a frame drawn elsewhere is held to: at most
 /// [`TOLERANCE_PERCENT`] per cent of its pixels may have a channel more
@@ -87,7 +97,7 @@ const TOLERANCE_PERCENT: f64 = 0.5;
 fn shots() -> Vec<(&'static str, Moment, u32)> {
     let mut shots = Vec::new();
     for genome in GENOMES {
-        for moment in [Moment::Neutral, Moment::Working] {
+        for moment in [Moment::Neutral, Moment::Working, Moment::Blocked] {
             for size in SIZES {
                 shots.push((genome, moment, size));
             }
@@ -165,17 +175,23 @@ fn draw(
     )
     .expect("a format the stage draws into");
     let stage = inline_stage(renderer, size, size);
-    stage.set_creatures(&[CreatureSpec::small_robot(genome, genome_bytes(genome))]);
+    let mut row = CreatureSpec::small_robot(genome, genome_bytes(genome));
+    if moment == Moment::Blocked {
+        row.avatar_version = BLOCKED_VERSION;
+    }
+    stage.set_creatures(&[row]);
     stage.set_view(StageView::Stage {
         key: genome.to_owned(),
     });
-    if moment == Moment::Working {
-        stage.set_state(genome, Mood::Working, Some(StatusLoop::Working));
+    match moment {
+        Moment::Neutral => {}
+        Moment::Working => stage.set_state(genome, Mood::Working, Some(StatusLoop::Working)),
+        Moment::Blocked => stage.set_state(genome, Mood::Blocked, None),
     }
     let texture = host_texture(device, FORMAT, (size, size), DRAWN_AND_READ);
     let calls = match moment {
         Moment::Neutral => 1,
-        Moment::Working => WORKING_CALLS,
+        Moment::Working | Moment::Blocked => WORKING_CALLS,
     };
     for i in 0..calls {
         let t = START + f64::from(i) * STEP;
@@ -274,7 +290,8 @@ fn readme(adapter: &wgpu::AdapterInfo) -> String {
          \n\
          The genome is the wild reference genome of the same name in `vectors/wild/`, drawn as \
          `creature.small-robots` version 1 (`CreatureSpec::small_robot`) under its own name as \
-         the key. Each frame is drawn by a stage of its own, made with \
+         the key, and the `blocked` frames at version {BLOCKED_VERSION}, which draws the \
+         Blocked mood as worried waiting rather than anger. Each frame is drawn by a stage of its own, made with \
          `WgpuRenderer::texture_with_device` for `Rgba8UnormSrgb` over `Background::Transparent` \
          and `Stage::new` at the frame's size, scale 1, with `StageOptions {{ build: \
          BuildMode::Inline, build_threads: 1 }}`, then given `set_creatures` with the one robot \
@@ -286,6 +303,9 @@ fn readme(adapter: &wgpu::AdapterInfo) -> String {
          render call, then {WORKING_CALLS} calls at target times {START:.1} + {STEP}·i for \
          i = 0 to {last}; the last, at stage time 1.8 s, is the frame. The loop has faded in by \
          then, and is half way through its 1.2 s cycle.\n\
+         - `blocked`: `set_state(key, Mood::Blocked, None)` before any render call, then the \
+         same {WORKING_CALLS} calls; the last, at stage time 1.8 s, is the frame. The mood has \
+         blended in by then.\n\
          \n\
          The texture was then copied out. `render_to_image` with `Alpha::Premultiplied` on the \
          same device gives the same bytes.\n\
@@ -299,7 +319,7 @@ fn readme(adapter: &wgpu::AdapterInfo) -> String {
          than {levels}/255 off.\n\
          \n\
          Measured on these frames, as the share of a frame's pixels with a channel more than N \
-         levels off, worst frame of the eight:\n\
+         levels off, worst frame of the twelve:\n\
          \n\
          | Drawn on | N = 0 | 1 | 2 | 4 | 8 | 16 | 32 | 64 |\n\
          |---|---|---|---|---|---|---|---|---|\n\

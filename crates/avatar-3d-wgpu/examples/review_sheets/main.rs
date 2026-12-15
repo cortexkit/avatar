@@ -35,6 +35,9 @@
 //!                                knitted-stacked,knitted-close,knitted-probe-3,
 //!                                knitted-strips]
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
+//!     --blocked DIR [--only blocked-small-robots,blocked-wild,blocked-wild-plus,
+//!                           blocked-pixel-critters,blocked-sprouts,blocked-knitted-toys]
+//! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
 //!     --picture-fit DIR [--only picture-fit-small-robots,picture-fit-wild,
 //!                               picture-fit-wild-plus,picture-fit-pixel-critters,
 //!                               picture-fit-sprouts,picture-fit-knitted-toys,
@@ -57,9 +60,11 @@
 //! `--pixel-critters` the 3D Pixel critters' (see the `pixel_critters`
 //! module), with `--sprouts` the 3D Sprouts' (see the `sprouts` module),
 //! with `--knitted-toys` the 3D Knitted toys' (see the `knitted_toys`
-//! module), and with `--picture-fit` each type fitted to its own 2D
-//! picture, as the stage fits a creature shown alone to the square its
-//! picture sits in (see the `picture_fit` module).
+//! module), with `--blocked` each type in the Blocked mood before and
+//! after the version that draws it as worried waiting rather than anger
+//! (see the `blocked` module), and with `--picture-fit` each type fitted to
+//! its own 2D picture, as the stage fits a creature shown alone to the
+//! square its picture sits in (see the `picture_fit` module).
 //!
 //! The sheets:
 //!
@@ -84,6 +89,7 @@
 //! posture and the face exactly, never a passing blink or glance.
 //! Single-robot frames are 288 px square.
 
+mod blocked;
 mod desk;
 mod film;
 mod knit_plaza;
@@ -130,6 +136,7 @@ usage: review_sheets --out DIR [--only random,random-509,moods,reactions,views,p
        review_sheets --pixel-critters DIR [--only pixel-critters-random-a,...]
        review_sheets --sprouts DIR [--only sprouts-random-a,...]
        review_sheets --knitted-toys DIR [--only knitted-random-a,...]
+       review_sheets --blocked DIR [--only blocked-wild,...]
        review_sheets --picture-fit DIR [--only picture-fit-small-robots,...]";
 /// What `--help` prints after the usage: every option, one per line.
 const OPTIONS: &str = "\
@@ -147,6 +154,7 @@ options:
   --sprouts DIR draw the 3D Sprouts' sheets into DIR
   --knitted-toys DIR
                 draw the 3D Knitted toys' sheets into DIR
+  --blocked DIR draw each type in the Blocked mood before and after it waits rather than glares, into DIR
   --picture-fit DIR
                 draw each type fitted to its 2D picture, and the robots' paint colours, into DIR
   --only NAMES  draw only the named sheets or films, separated by commas
@@ -436,6 +444,7 @@ fn main() -> ExitCode {
     let mut sprouts_dir: Option<PathBuf> = None;
     let mut knitted_dir: Option<PathBuf> = None;
     let mut picture_fit_dir: Option<PathBuf> = None;
+    let mut blocked_dir: Option<PathBuf> = None;
     let mut only: Option<Vec<String>> = None;
     let mut numbers = false;
     let mut knit_numbers = false;
@@ -459,6 +468,7 @@ fn main() -> ExitCode {
             "--sprouts" => sprouts_dir = args.next().map(PathBuf::from),
             "--knitted-toys" => knitted_dir = args.next().map(PathBuf::from),
             "--picture-fit" => picture_fit_dir = args.next().map(PathBuf::from),
+            "--blocked" => blocked_dir = args.next().map(PathBuf::from),
             "--only" => {
                 only = args
                     .next()
@@ -491,6 +501,15 @@ fn main() -> ExitCode {
     let wanted = |name: &str| only.as_ref().is_none_or(|o| o.iter().any(|s| s == name));
     if let Some(dir) = film {
         return match film::run(&dir, &wanted) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("review_sheets: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let Some(dir) = blocked_dir {
+        return match blocked::run(&dir, &wanted) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("review_sheets: {e}");

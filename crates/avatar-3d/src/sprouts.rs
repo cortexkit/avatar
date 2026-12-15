@@ -11,7 +11,8 @@
 //! what version 1 draws, so it builds the same model but for its Waiting
 //! face; with the bit set its colours change. Version 3 is version 2's
 //! Sprout with its Blocked face and pose drawn as worried waiting rather
-//! than anger.
+//! than anger; the region flattened under the face covers every mood's
+//! face, so the new Blocked face can change the body's front.
 //!
 //! # Space and units
 //!

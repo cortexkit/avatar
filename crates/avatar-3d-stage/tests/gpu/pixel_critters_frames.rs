@@ -1,5 +1,6 @@
 //! The reference frames in `vectors/pixel-critters-3d-frames/`: Pixel
-//! critters (`creature.pixel-critters` version 1) drawn through the stage
+//! critters (`creature.pixel-critters` version 1, and version 3 in Blocked)
+//! drawn through the stage
 //! into a host's texture on lavapipe, Mesa's software Vulkan driver, for a
 //! desktop app's Linux tests to compare its own frames with. They are made
 //! and checked as the small robots' frames are (see the `frames` and
@@ -35,13 +36,15 @@ use avatar_3d_stage::{CreatureSpec, PIXEL_CRITTERS};
 use crate::species_frames::FrameSet;
 
 /// The Pixel critters frames. Version 1 is the type's own colours; version
-/// 2 with bit 0 of the genome's byte 16,002 clear draws the same critter.
+/// 2 with bit 0 of the genome's byte 16,002 clear draws the same critter,
+/// and version 3 draws version 2's critter, blocked as worried waiting.
 const PIXEL_CRITTERS_FRAMES: FrameSet = FrameSet {
     creatures: "Pixel critters",
     creature: "critter",
     folder: "pixel-critters-3d-frames",
     avatar_type: PIXEL_CRITTERS,
     version: 1,
+    blocked_version: 3,
     spec_name: "CreatureSpec::pixel_critter",
     spec: |key, genome, version| CreatureSpec::pixel_critter(key, genome, version),
     // Drawn on an Apple M5 Max through Metal, the worst of the frames had
@@ -51,7 +54,7 @@ const PIXEL_CRITTERS_FRAMES: FrameSet = FrameSet {
     // vectors/robots-3d-frames/ does theirs.
     tolerance_percent: 0.03,
     metal_row:
-        "| Apple M5 Max, Metal | 1.785% | 0.008% | 0.008% | 0.008% | 0.008% | 0.008% | 0.005% \
+        "| Apple M5 Max, Metal | 1.785% | 0.014% | 0.008% | 0.008% | 0.008% | 0.008% | 0.005% \
                 | 0.005% |",
     tolerance_note: "Nearly every pixel the Apple GPU drew differently is one level off; the \
                      tolerance allows about three and a half times the share it had more than 4 \

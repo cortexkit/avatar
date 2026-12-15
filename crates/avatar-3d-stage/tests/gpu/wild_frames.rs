@@ -1,5 +1,5 @@
 //! The reference frames in `vectors/wild-3d-frames/`: Wild creatures
-//! (`creature.wild` version 3) drawn through the stage into a host's
+//! (`creature.wild` version 3, and version 5 in Blocked) drawn through the stage into a host's
 //! texture on lavapipe, Mesa's software Vulkan driver, for a desktop app's
 //! Linux tests to compare its own frames with. They are made and checked as
 //! the small robots' frames in `vectors/robots-3d-frames/` are (see the
@@ -69,6 +69,10 @@ enum Moment {
     /// The creature in the Working mood playing the Working status loop,
     /// both set before the first frame, at stage time 1.8 s.
     Working,
+    /// The creature at version [`BLOCKED_VERSION`], which draws the Blocked
+    /// mood as worried waiting rather than anger, in the Blocked mood with
+    /// no status loop, set before the first frame, at stage time 1.8 s.
+    Blocked,
 }
 
 impl Moment {
@@ -76,14 +80,19 @@ impl Moment {
         match self {
             Self::Neutral => "neutral",
             Self::Working => "working",
+            Self::Blocked => "blocked",
         }
     }
 }
 
+/// The version the `blocked` frames draw their creature at: the first that
+/// draws the Blocked mood as worried waiting rather than anger.
+const BLOCKED_VERSION: u32 = 5;
+
 /// The tolerance a frame drawn elsewhere is held to: at most
 /// [`TOLERANCE_PERCENT`] per cent of its pixels may have a channel more
 /// than [`TOLERANCE_LEVELS`] levels (of 255) from the reference. Drawn on
-/// an Apple M5 Max through Metal, the worst of the frames had 0.779% of
+/// an Apple M5 Max through Metal, the worst of the frames had 0.781% of
 /// its pixels more than 4 levels off; the tolerance allows about three
 /// and a half times that, as the small robots' frames' tolerance does
 /// theirs.
@@ -94,13 +103,13 @@ const TOLERANCE_PERCENT: f64 = 2.75;
 /// the share of the worst frame's pixels with a channel more than N levels
 /// off, measured with `compare_wild_frames_with_this_adapter`.
 const METAL_ROW: &str =
-    "| Apple M5 Max, Metal | 6.746% | 1.576% | 1.202% | 0.779% | 0.442% | 0.239% | 0.122% | 0.027% |";
+    "| Apple M5 Max, Metal | 6.746% | 1.576% | 1.202% | 0.781% | 0.505% | 0.258% | 0.122% | 0.027% |";
 
 /// Every frame: each genome, at each moment, at each size.
 fn shots() -> Vec<(&'static str, Moment, u32)> {
     let mut shots = Vec::new();
     for genome in GENOMES {
-        for moment in [Moment::Neutral, Moment::Working] {
+        for moment in [Moment::Neutral, Moment::Working, Moment::Blocked] {
             for size in SIZES {
                 shots.push((genome, moment, size));
             }
@@ -149,17 +158,23 @@ fn draw(
     )
     .expect("a format the stage draws into");
     let stage = inline_stage(renderer, size, size);
-    stage.set_creatures(&[CreatureSpec::wild(genome, genome_bytes(genome), VERSION)]);
+    let version = match moment {
+        Moment::Blocked => BLOCKED_VERSION,
+        Moment::Neutral | Moment::Working => VERSION,
+    };
+    stage.set_creatures(&[CreatureSpec::wild(genome, genome_bytes(genome), version)]);
     stage.set_view(StageView::Stage {
         key: genome.to_owned(),
     });
-    if moment == Moment::Working {
-        stage.set_state(genome, Mood::Working, Some(StatusLoop::Working));
+    match moment {
+        Moment::Neutral => {}
+        Moment::Working => stage.set_state(genome, Mood::Working, Some(StatusLoop::Working)),
+        Moment::Blocked => stage.set_state(genome, Mood::Blocked, None),
     }
     let texture = host_texture(device, FORMAT, (size, size), DRAWN_AND_READ);
     let calls = match moment {
         Moment::Neutral => 1,
-        Moment::Working => WORKING_CALLS,
+        Moment::Working | Moment::Blocked => WORKING_CALLS,
     };
     for i in 0..calls {
         let t = START + f64::from(i) * STEP;
@@ -205,7 +220,9 @@ fn readme(adapter: &wgpu::AdapterInfo) -> String {
          \n\
          The genome is the wild reference genome of the same name in `vectors/wild/`, drawn as \
          `creature.wild` version {VERSION} (`CreatureSpec::wild`) under its own name as the \
-         key, whatever version its corpus row pins. Each frame is drawn by a stage of its own, \
+         key, whatever version its corpus row pins, and the `blocked` frames at version \
+         {BLOCKED_VERSION}, which draws the Blocked mood as worried waiting rather than anger. \
+         Each frame is drawn by a stage of its own, \
          made with `WgpuRenderer::texture_with_device` for `Rgba8UnormSrgb` over \
          `Background::Transparent` and `Stage::new` at the frame's size, scale 1, with \
          `StageOptions {{ build: BuildMode::Inline, build_threads: 1 }}`, then given \
@@ -218,6 +235,9 @@ fn readme(adapter: &wgpu::AdapterInfo) -> String {
          render call, then {WORKING_CALLS} calls at target times {START:.1} + {STEP}·i for \
          i = 0 to {last}; the last, at stage time 1.8 s, is the frame. The loop has faded in by \
          then.\n\
+         - `blocked`: `set_state(key, Mood::Blocked, None)` before any render call, then the \
+         same {WORKING_CALLS} calls; the last, at stage time 1.8 s, is the frame. The mood has \
+         blended in by then.\n\
          \n\
          The texture was then copied out.\n\
          \n\
@@ -230,7 +250,7 @@ fn readme(adapter: &wgpu::AdapterInfo) -> String {
          than {levels}/255 off.\n\
          \n\
          Measured on these frames, as the share of a frame's pixels with a channel more than N \
-         levels off, worst frame of the eight:\n\
+         levels off, worst frame of the twelve:\n\
          \n\
          | Drawn on | N = 0 | 1 | 2 | 4 | 8 | 16 | 32 | 64 |\n\
          |---|---|---|---|---|---|---|---|---|\n\

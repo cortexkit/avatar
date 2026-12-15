@@ -7,7 +7,9 @@
 use std::collections::BTreeMap;
 
 use avatar_3d::pixel_critters::{self, extension, Version};
-use avatar_pixel_critters::{render_tree, render_tree_v2, render_tree_v3, CellRole, PartKind, Side};
+use avatar_pixel_critters::{
+    render_tree, render_tree_v2, render_tree_v3, CellRole, PartKind, Side,
+};
 use avatar_svg::Mood;
 
 use crate::support::{cases, models, shapes};

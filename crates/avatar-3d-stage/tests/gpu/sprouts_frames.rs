@@ -1,5 +1,6 @@
 //! The reference frames in `vectors/sprouts-3d-frames/`: Sprouts
-//! (`creature.sprouts` version 1) drawn through the stage into a host's
+//! (`creature.sprouts` version 1, and version 3 in Blocked) drawn through
+//! the stage into a host's
 //! texture on lavapipe, Mesa's software Vulkan driver, for a desktop app's
 //! Linux tests to compare its own frames with. They are made and checked as
 //! the small robots' frames are (see the `frames` and `species_frames`
@@ -36,13 +37,15 @@ use crate::species_frames::FrameSet;
 
 /// The Sprouts frames. Version 1 is the type's own colours; version 2 with
 /// bit 0 of the genome's byte 16,002 clear draws the same Sprout but for its
-/// Waiting face, which no frame here shows.
+/// Waiting face, which no frame here shows, and version 3 draws version 2's
+/// Sprout, blocked as worried waiting.
 const SPROUTS_FRAMES: FrameSet = FrameSet {
     creatures: "Sprouts",
     creature: "Sprout",
     folder: "sprouts-3d-frames",
     avatar_type: SPROUTS,
     version: 1,
+    blocked_version: 3,
     spec_name: "CreatureSpec::sprout",
     spec: |key, genome, version| CreatureSpec::sprout(key, genome, version),
     // Drawn on an Apple M5 Max through Metal, the worst of the frames had

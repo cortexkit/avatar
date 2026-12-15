@@ -6,19 +6,24 @@ Reference frames of two small robots drawn by the 3D stage on lavapipe, Mesa's s
 - `wild-port-0005-neutral-320.png`
 - `wild-port-0005-working-192.png`
 - `wild-port-0005-working-320.png`
+- `wild-port-0005-blocked-192.png`
+- `wild-port-0005-blocked-320.png`
 - `wild-port-0031-neutral-192.png`
 - `wild-port-0031-neutral-320.png`
 - `wild-port-0031-working-192.png`
 - `wild-port-0031-working-320.png`
+- `wild-port-0031-blocked-192.png`
+- `wild-port-0031-blocked-320.png`
 
 Each is RGBA, 8 bits a channel, sRGB, rows top first, on a transparent background, with its colour **premultiplied** by alpha (`encode(c)·a`), as the stage stores it in a host's texture. PNG readers take PNG colour to be straight, so compare the bytes; do not composite them as a PNG.
 
 ## How each was made
 
-The genome is the wild reference genome of the same name in `vectors/wild/`, drawn as `creature.small-robots` version 1 (`CreatureSpec::small_robot`) under its own name as the key. Each frame is drawn by a stage of its own, made with `WgpuRenderer::texture_with_device` for `Rgba8UnormSrgb` over `Background::Transparent` and `Stage::new` at the frame's size, scale 1, with `StageOptions { build: BuildMode::Inline, build_threads: 1 }`, then given `set_creatures` with the one robot and `set_view(StageView::Stage { key })` before any render call. The robot is drawn from the first frame.
+The genome is the wild reference genome of the same name in `vectors/wild/`, drawn as `creature.small-robots` version 1 (`CreatureSpec::small_robot`) under its own name as the key, and the `blocked` frames at version 3, which draws the Blocked mood as worried waiting rather than anger. Each frame is drawn by a stage of its own, made with `WgpuRenderer::texture_with_device` for `Rgba8UnormSrgb` over `Background::Transparent` and `Stage::new` at the frame's size, scale 1, with `StageOptions { build: BuildMode::Inline, build_threads: 1 }`, then given `set_creatures` with the one robot and `set_view(StageView::Stage { key })` before any render call. The robot is drawn from the first frame.
 
 - `neutral`: one call, `render_to_texture(100.0, ..)`, which is stage time 0.
 - `working`: `set_state(key, Mood::Working, Some(StatusLoop::Working))` before any render call, then 10 calls at target times 100.0 + 0.2·i for i = 0 to 9; the last, at stage time 1.8 s, is the frame. The loop has faded in by then, and is half way through its 1.2 s cycle.
+- `blocked`: `set_state(key, Mood::Blocked, None)` before any render call, then the same 10 calls; the last, at stage time 1.8 s, is the frame. The mood has blended in by then.
 
 The texture was then copied out. `render_to_image` with `Alpha::Premultiplied` on the same device gives the same bytes.
 
@@ -28,7 +33,7 @@ Drawn on llvmpipe (LLVM 19.1.7, 256 bits): driver llvmpipe, Mesa 25.0.7-2+deb13u
 
 A frame drawn elsewhere matches one of these when **at most 0.5% of its pixels have any channel more than 4/255 off**; every other pixel has no channel more than 4/255 off.
 
-Measured on these frames, as the share of a frame's pixels with a channel more than N levels off, worst frame of the eight:
+Measured on these frames, as the share of a frame's pixels with a channel more than N levels off, worst frame of the twelve:
 
 | Drawn on | N = 0 | 1 | 2 | 4 | 8 | 16 | 32 | 64 |
 |---|---|---|---|---|---|---|---|---|

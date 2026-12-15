@@ -64,8 +64,11 @@ fn main() -> ExitCode {
     };
     let mesh_lines = pins::mesh_lines(built());
     let model_lines = pins::model_lines(built());
-    let pose_lines =
-        scripts::pose_pins(&built().collect::<Vec<_>>(), pins::posed, pins::blocked_posed);
+    let pose_lines = scripts::pose_pins(
+        &built().collect::<Vec<_>>(),
+        pins::posed,
+        pins::blocked_posed,
+    );
     for line in mesh_lines.iter().chain(&model_lines).chain(&pose_lines) {
         println!("{line}");
     }

@@ -28,9 +28,9 @@ const GENOMES: [&str; 2] = ["wild-port-0005", "wild-port-0031"];
 /// The frames' edges in pixels; every frame is square, at scale 1.
 const SIZES: [u32; 2] = [192, 320];
 
-// The README counts the frames, each genome at both moments and both sizes,
-// in words: eight.
-const _: () = assert!(GENOMES.len() * 2 * SIZES.len() == 8);
+// The README counts the frames, each genome at all three moments and both
+// sizes, in words: twelve.
+const _: () = assert!(GENOMES.len() * 3 * SIZES.len() == 12);
 
 /// The format of the texture each frame is drawn into.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -65,6 +65,11 @@ enum Moment {
     /// The creature in the Working mood playing the Working status loop,
     /// both set before the first frame, at stage time 1.8 s.
     Working,
+    /// The creature at the set's [`FrameSet::blocked_version`], which draws
+    /// the Blocked mood as worried waiting rather than anger, in the Blocked
+    /// mood with no status loop, set before the first frame, at stage time
+    /// 1.8 s.
+    Blocked,
 }
 
 impl Moment {
@@ -72,6 +77,7 @@ impl Moment {
         match self {
             Self::Neutral => "neutral",
             Self::Working => "working",
+            Self::Blocked => "blocked",
         }
     }
 }
@@ -88,8 +94,13 @@ pub struct FrameSet {
     pub folder: &'static str,
     /// The stored type every creature is drawn as.
     pub avatar_type: &'static str,
-    /// The stored version every creature is drawn at.
+    /// The stored version every creature is drawn at, but in the `blocked`
+    /// frames.
     pub version: u32,
+    /// The stored version the `blocked` frames draw every creature at: the
+    /// first that draws the Blocked mood as worried waiting rather than
+    /// anger.
+    pub blocked_version: u32,
     /// The `CreatureSpec` constructor, as the README names it.
     pub spec_name: &'static str,
     /// The same constructor: key, genome and version.
@@ -115,7 +126,7 @@ impl FrameSet {
     fn shots() -> Vec<(&'static str, Moment, u32)> {
         let mut shots = Vec::new();
         for genome in GENOMES {
-            for moment in [Moment::Neutral, Moment::Working] {
+            for moment in [Moment::Neutral, Moment::Working, Moment::Blocked] {
                 for size in SIZES {
                     shots.push((genome, moment, size));
                 }
@@ -165,19 +176,25 @@ impl FrameSet {
         )
         .expect("a format the stage draws into");
         let stage = inline_stage(renderer, size, size);
-        let row = (self.spec)(genome, Self::genome_bytes(genome), self.version);
+        let version = match moment {
+            Moment::Blocked => self.blocked_version,
+            Moment::Neutral | Moment::Working => self.version,
+        };
+        let row = (self.spec)(genome, Self::genome_bytes(genome), version);
         assert_eq!(row.avatar_type, self.avatar_type, "{}", self.spec_name);
         stage.set_creatures(&[row]);
         stage.set_view(StageView::Stage {
             key: genome.to_owned(),
         });
-        if moment == Moment::Working {
-            stage.set_state(genome, Mood::Working, Some(StatusLoop::Working));
+        match moment {
+            Moment::Neutral => {}
+            Moment::Working => stage.set_state(genome, Mood::Working, Some(StatusLoop::Working)),
+            Moment::Blocked => stage.set_state(genome, Mood::Blocked, None),
         }
         let texture = host_texture(device, FORMAT, (size, size), DRAWN_AND_READ);
         let calls = match moment {
             Moment::Neutral => 1,
-            Moment::Working => WORKING_CALLS,
+            Moment::Working | Moment::Blocked => WORKING_CALLS,
         };
         for i in 0..calls {
             let t = START + f64::from(i) * STEP;
@@ -231,7 +248,9 @@ impl FrameSet {
              \n\
              The genome is the wild reference genome of the same name in `vectors/wild/`, drawn \
              as `{avatar_type}` version {version} (`{spec_name}`) under its own name as the key, \
-             whatever version its corpus row pins. Each frame is drawn by a stage of its own, \
+             whatever version its corpus row pins, and the `blocked` frames at version \
+             {blocked_version}, which draws the Blocked mood as worried waiting rather than \
+             anger. Each frame is drawn by a stage of its own, \
              made with `WgpuRenderer::texture_with_device` for `Rgba8UnormSrgb` over \
              `Background::Transparent` and `Stage::new` at the frame's size, scale 1, with \
              `StageOptions {{ build: BuildMode::Inline, build_threads: 1 }}`, then given \
@@ -244,6 +263,9 @@ impl FrameSet {
              render call, then {WORKING_CALLS} calls at target times {START:.1} + {STEP}·i for \
              i = 0 to {last}; the last, at stage time 1.8 s, is the frame. The loop has faded in \
              by then.\n\
+             - `blocked`: `set_state(key, Mood::Blocked, None)` before any render call, then the \
+             same {WORKING_CALLS} calls; the last, at stage time 1.8 s, is the frame. The mood \
+             has blended in by then.\n\
              \n\
              The texture was then copied out.\n\
              \n\
@@ -256,7 +278,7 @@ impl FrameSet {
              channel more than {levels}/255 off.\n\
              \n\
              Measured on these frames, as the share of a frame's pixels with a channel more than \
-             N levels off, worst frame of the eight:\n\
+             N levels off, worst frame of the twelve:\n\
              \n\
              | Drawn on | N = 0 |{columns}\n\
              |{rule}---|\n\
@@ -284,6 +306,7 @@ impl FrameSet {
             creature = self.creature,
             avatar_type = self.avatar_type,
             version = self.version,
+            blocked_version = self.blocked_version,
             spec_name = self.spec_name,
             last = WORKING_CALLS - 1,
             name = adapter.name,

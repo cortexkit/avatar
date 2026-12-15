@@ -1,5 +1,5 @@
 //! The reference frames in `vectors/wild-plus-3d-frames/`: Wild++ creatures
-//! (`creature.wild-plus` version 1) drawn through the stage into a host's
+//! (`creature.wild-plus` version 1, and version 3 in Blocked) drawn through the stage into a host's
 //! texture on lavapipe, Mesa's software Vulkan driver, for a desktop app's
 //! Linux tests to compare its own frames with. They are made and checked as
 //! the small robots' frames are (see the `frames` and `species_frames`
@@ -35,13 +35,15 @@ use avatar_3d_stage::{CreatureSpec, WILD_PLUS};
 use crate::species_frames::FrameSet;
 
 /// The Wild++ frames. Version 1 is the type's own colours; version 2 with
-/// bit 0 of the genome's byte 16,002 clear draws the same creature.
+/// bit 0 of the genome's byte 16,002 clear draws the same creature, and
+/// version 3 draws version 2's creature, blocked as worried waiting.
 const WILD_PLUS_FRAMES: FrameSet = FrameSet {
     creatures: "Wild++ creatures",
     creature: "creature",
     folder: "wild-plus-3d-frames",
     avatar_type: WILD_PLUS,
     version: 1,
+    blocked_version: 3,
     spec_name: "CreatureSpec::wild_plus",
     spec: |key, genome, version| CreatureSpec::wild_plus(key, genome, version),
     // Drawn on an Apple M5 Max through Metal, the worst of the frames had
@@ -50,7 +52,7 @@ const WILD_PLUS_FRAMES: FrameSet = FrameSet {
     // robots' frames in vectors/robots-3d-frames/ does theirs.
     tolerance_percent: 3.25,
     metal_row:
-        "| Apple M5 Max, Metal | 5.648% | 1.953% | 1.451% | 0.911% | 0.483% | 0.179% | 0.068% \
+        "| Apple M5 Max, Metal | 6.242% | 1.953% | 1.451% | 0.911% | 0.483% | 0.179% | 0.068% \
                 | 0.005% |",
     tolerance_note: "Most pixels a GPU draws differently are a level or two off; the \
                      tolerance allows about three and a half times the share the Apple GPU had \

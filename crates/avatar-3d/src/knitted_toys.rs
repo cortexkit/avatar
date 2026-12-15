@@ -11,7 +11,8 @@
 //! so it builds the same model; with the bit set its colours change.
 //! Version 3 is version 2's toy with its Blocked face drawn as worried
 //! waiting rather than anger, and a calmer Blocked posture to match
-//! (`knitted_toys/moods.rs`).
+//! (`knitted_toys/moods.rs`); the face piece's front is flattened under
+//! every mood's face ink, so the new Blocked face can change it.
 //!
 //! # Space and units
 //!

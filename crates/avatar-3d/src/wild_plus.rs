@@ -12,7 +12,8 @@
 //! colours change, and so may its face box where the face's backing
 //! follows the darker or lighter skin. Version 3 is version 2's creature
 //! with its Blocked face drawn as worried waiting rather than anger; its
-//! face box holds that face too.
+//! face box holds that face too, so the front flattened under the face can
+//! differ from version 2's.
 //!
 //! # Space and units
 //!
