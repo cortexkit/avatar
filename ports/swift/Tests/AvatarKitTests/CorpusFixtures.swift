@@ -91,6 +91,18 @@ let wildTreeFixtureNames: Set<String> = [
     "wild-port-0002-flip__v4__neutral.json",
     "wild-port-0007__v4__neutral.json",
     "wild-port-0007-flip__v4__neutral.json",
+    "wild-port-0005__v5__blocked.json",
+    "wild-port-0031__v5__blocked.json",
+    "wild-port-0009__v5__blocked.json",
+    "wild-port-0022__v5__blocked.json",
+    "wild-port-0077__v5__blocked.json",
+    "wild-port-0043__v5__blocked.json",
+    "wild-port-0016__v5__blocked.json",
+    "wild-port-0021__v5__blocked.json",
+    "wild-port-0000__v5__blocked.json",
+    "wild-port-0001__v5__blocked.json",
+    "wild-port-0002__v5__blocked.json",
+    "wild-port-0007__v5__blocked.json",
 ]
 
 func loadManifest() throws -> (root: URL, vectors: [ManifestVector]) {

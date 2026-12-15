@@ -25,9 +25,10 @@ The rows are, in this order:
 - The 12 wild reference genomes in `vectors/wild/`, each followed by its
   derived genome `<id>-flip`. A derived genome differs from its reference
   genome only in bit 0 of byte 16,002, the bit that picks the colours of
-  `creature.wild` at 4 and the six newer types at 2. Each genome is listed,
-  with no overrides, once for every type and version `avatar::types` lists:
-  `creature.wild` at 1 to 4 and the six newer types at 1 and 2.
+  `creature.wild` at 4 and 5 and the six newer types at 2 and 3. Each genome
+  is listed, with no overrides, once for every type and version
+  `avatar::types` lists: `creature.wild` at 1 to 5 and the six newer types
+  at 1 to 3.
 - The first reference genome and its derived genome again, at every type and
   version, each with seven pairs of values written into bytes 16,000 and
   16,001. Between them the pairs pick each background: the identity colour's
@@ -38,8 +39,9 @@ The rows are, in this order:
 The identity colour, and so the background, of a genome with the same bytes
 16,000 and 16,001 is the same for every type and version within one of two
 groups: `creature.wild` at 1 to 3 with the six newer types at 1, and
-`creature.wild` at 4 with the six newer types at 2. The two groups share the
-colour when bit 0 of byte 16,002 is 0, and may differ when it is 1.
+`creature.wild` at 4 and 5 with the six newer types at 2 and 3. The two
+groups share the colour when bit 0 of byte 16,002 is 0, and may differ when
+it is 1.
 
 Classic has no background, so no row names `creature.classic`:
 `avatar::background_colour` refuses it as an unsupported type.

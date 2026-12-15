@@ -18,11 +18,11 @@ final class EmbeddedCoreDarkColourTests: XCTestCase {
             from: Data(contentsOf: root.appendingPathComponent("dark-colours/pairs.json"))
         ).pairs
         // The rows of `background-colour/pairs.json` (the 12 wild reference
-        // genomes and their 12 derived genomes under each of the 16 types and
+        // genomes and their 12 derived genomes under each of the 23 types and
         // versions the core lists, then the first two again with seven pairs
         // of values written into bytes 16,000 and 16,001), then the 22
         // classic genomes.
-        XCTAssertEqual(pairs.count, 24 * 16 + 2 * 7 * 16 + 22)
+        XCTAssertEqual(pairs.count, 24 * 23 + 2 * 7 * 23 + 22)
 
         var genomes: [String: [UInt8]] = [:]
         var darkIdentities: Set<[UInt8]> = []

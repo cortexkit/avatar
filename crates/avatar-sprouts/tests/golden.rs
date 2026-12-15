@@ -243,6 +243,66 @@ const TREE_PINS: &[(&str, usize, &str)] = &[
         168033,
         "c026cedea196d5a4ac980f12231fe8b075e682893bfc7215cdd5b42d2a48567a",
     ),
+    (
+        "wild-port-0005__v3__blocked.json",
+        92899,
+        "05731a0aa09ac2e7156a2c9b4e767170a2d806a7624521c2fd709e3197923cda",
+    ),
+    (
+        "wild-port-0031__v3__blocked.json",
+        141348,
+        "8ab9d855a60ec5e63abc01025cc43ca85f80715a94bffa2c3b310fe2a9a6ef56",
+    ),
+    (
+        "wild-port-0009__v3__blocked.json",
+        79929,
+        "a1d0dc58723c6abb653f520c6facfbd3ca9745624a81bdf891dda915e08724f1",
+    ),
+    (
+        "wild-port-0022__v3__blocked.json",
+        182688,
+        "dc27bfdafa0261829d6a92e206c249ca878d67be9589a5d779b8c44f27be32ca",
+    ),
+    (
+        "wild-port-0077__v3__blocked.json",
+        86104,
+        "65c2d510e8c2f57ba615ba0af0e32b061ce3b2ef339ebc36fbd23acf8ee6a6e4",
+    ),
+    (
+        "wild-port-0043__v3__blocked.json",
+        46431,
+        "17b77a19fa8fd3e524f4f700488c0474386709ee73ec114809b2b2895372ca3c",
+    ),
+    (
+        "wild-port-0016__v3__blocked.json",
+        98059,
+        "411d5223b85e148cc4eb85475007434ba14ae189a39d46b7725b66597d0800ff",
+    ),
+    (
+        "wild-port-0021__v3__blocked.json",
+        34461,
+        "6b6fec0ac8b0021711b7c2905d5d582c3ca990e59c55d5db9ae812de2ec90b5e",
+    ),
+    (
+        "wild-port-0000__v3__blocked.json",
+        108180,
+        "0733dcebff5dba4379ec9b2f2834d67cd4b5d2f80ed0ed34740536e199c4f1b1",
+    ),
+    (
+        "wild-port-0001__v3__blocked.json",
+        105463,
+        "3d4b03b8dab6ad9a91b7be5b5715880f643474075c7f23b3be0c3f110c147816",
+    ),
+    (
+        "wild-port-0002__v3__blocked.json",
+        86251,
+        "39780b3354ac8cbc0f495a2931b2e1cbe066b019d63b6e85baf33e03c8f20bc3",
+    ),
+    (
+        "wild-port-0007__v3__blocked.json",
+        178422,
+        "33bda7bafc1c45d531157624945c719a083c31c41085ba0ff9442056fec25497",
+    ),
 ];
 
 struct Row {

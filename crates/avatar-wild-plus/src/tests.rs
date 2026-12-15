@@ -224,6 +224,66 @@ const TREE_PINS: &[(&str, usize, &str)] = &[
         698099,
         "928be8435d5f7a05969bf6294624ba5bc3307297e5164b7b68ddcbf9c42d5a09",
     ),
+    (
+        "wild-port-0005__v3__blocked",
+        498053,
+        "50915f503ac604a6d58fe0af163936a7027e748fb2c69ffc55e58c3e326d24f5",
+    ),
+    (
+        "wild-port-0031__v3__blocked",
+        321887,
+        "7df321d417c4b14f386b3bdc302a34af27e473ce4d1b940fa7ddbc03b152c75b",
+    ),
+    (
+        "wild-port-0009__v3__blocked",
+        212142,
+        "6f841052482d18f601097a9391ec2a63dfcbb7e0fa3f245a27dc5037ea90510d",
+    ),
+    (
+        "wild-port-0022__v3__blocked",
+        524574,
+        "0187de3111ca939567824a4d821a67b529f102f08e78d3598217e58b8ed9df6f",
+    ),
+    (
+        "wild-port-0077__v3__blocked",
+        600974,
+        "75afa65aeb8194efd245046412791af245ed08db62ff8821e903f5ca242fb92c",
+    ),
+    (
+        "wild-port-0043__v3__blocked",
+        161517,
+        "6823d48d7e71f3295dabda2272d490ffa5d5b9761daa3db828d873c8b23c316e",
+    ),
+    (
+        "wild-port-0016__v3__blocked",
+        120776,
+        "76b0e8874e533322378ea1ee6a7f4053d47677445ba3a92ea8b46e7d51f683bd",
+    ),
+    (
+        "wild-port-0021__v3__blocked",
+        466629,
+        "efe44a344ed13ac861eed9a23224a89ec6a4d06c3bcfbee6392de241d3feab9b",
+    ),
+    (
+        "wild-port-0000__v3__blocked",
+        161328,
+        "a1e6478d358289880406d9b4733f0c3eb331dd60327976968bd47c15b66d8c08",
+    ),
+    (
+        "wild-port-0001__v3__blocked",
+        248362,
+        "efec183dad94e16c9e7f30b8583b94f33f30e52b5f144990e5b6592feca82695",
+    ),
+    (
+        "wild-port-0002__v3__blocked",
+        213172,
+        "36298805bfd5be9c6e89d02d43953e64775fbc20715ab3517801a74884ccd116",
+    ),
+    (
+        "wild-port-0007__v3__blocked",
+        714944,
+        "655724a8c2ef028e3a57f7db2633973a25e403be0b9cc8e6de6d74496e510534",
+    ),
 ];
 
 const MOODS: [(Mood, &str); 7] = [

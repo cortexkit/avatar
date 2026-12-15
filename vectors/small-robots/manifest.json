@@ -402,6 +402,126 @@
       "tree_blake3": "5049a979717776d798b44103cc082c59de5e1f01abd7cbc5c37b00b88b9056a8",
       "tree_bytes": 49552,
       "version": 2
+    },
+    {
+      "mood": "blocked",
+      "name": "wild-port-0005__v3__blocked",
+      "project_id": "wild-port-0005",
+      "svg_blake3": "4b6ad33c637d7db8934d0c69ea81ae08647ba37ef9c550aed40f95e5cb43fc7f",
+      "svg_bytes": 20489,
+      "tree_blake3": "79fe7066d003afd06044ca7d1dfc22247885a66611a01a1cf12aec2be27dc06b",
+      "tree_bytes": 43334,
+      "version": 3
+    },
+    {
+      "mood": "blocked",
+      "name": "wild-port-0031__v3__blocked",
+      "project_id": "wild-port-0031",
+      "svg_blake3": "f5fc5248d5938deaa056e61c907a9cdb6000829277b2843dc99c054829015b43",
+      "svg_bytes": 21711,
+      "tree_blake3": "bd82d5e3d7a9e6f946f86fe829ebf377f3fb060f80383eb220ce1ab71abb89a6",
+      "tree_bytes": 46754,
+      "version": 3
+    },
+    {
+      "mood": "blocked",
+      "name": "wild-port-0009__v3__blocked",
+      "project_id": "wild-port-0009",
+      "svg_blake3": "8100246615514cf948c7271d686e8f27f551566c8b3565d71c9e063f5eb39407",
+      "svg_bytes": 21843,
+      "tree_blake3": "f189df4ddb496f68faa9c96bdff134a17fcb460bdfcb94c053176ffd81f4b9f3",
+      "tree_bytes": 44656,
+      "version": 3
+    },
+    {
+      "mood": "blocked",
+      "name": "wild-port-0022__v3__blocked",
+      "project_id": "wild-port-0022",
+      "svg_blake3": "100708ba62a5ac6ab788f8ed1b0f70c6c94f40093dc7af9abb31fb031a2814b3",
+      "svg_bytes": 22572,
+      "tree_blake3": "c687e8350433c8043b1f6c213c8f7503cad0beb06a678edecbc04a7d05def0ef",
+      "tree_bytes": 49772,
+      "version": 3
+    },
+    {
+      "mood": "blocked",
+      "name": "wild-port-0077__v3__blocked",
+      "project_id": "wild-port-0077",
+      "svg_blake3": "fe78d694656fe98afa4dee6d256d387ac4967e06504e81ad6b313685e1ab8465",
+      "svg_bytes": 24326,
+      "tree_blake3": "c6336699745e8488b1183f1e73b0290927884090c0d26819ddd1f7b991eaf5b0",
+      "tree_bytes": 49562,
+      "version": 3
+    },
+    {
+      "mood": "blocked",
+      "name": "wild-port-0043__v3__blocked",
+      "project_id": "wild-port-0043",
+      "svg_blake3": "a23e35c54fc659666c828d8d0812fede8e1443b776d632d638e1a977a520065a",
+      "svg_bytes": 20171,
+      "tree_blake3": "a88a99bc8530739eecbfcab509a15ecd0ecb97693af212f0c355b016412fab6c",
+      "tree_bytes": 41599,
+      "version": 3
+    },
+    {
+      "mood": "blocked",
+      "name": "wild-port-0016__v3__blocked",
+      "project_id": "wild-port-0016",
+      "svg_blake3": "b6daed991f3cb60ce4e6699f781b260ac02c9e5c19fc78db69d13a0dbc47785f",
+      "svg_bytes": 27844,
+      "tree_blake3": "7ade764563d5818f1ada64e4b5b22b800c687fbd5848beea23865c37216a0eec",
+      "tree_bytes": 58084,
+      "version": 3
+    },
+    {
+      "mood": "blocked",
+      "name": "wild-port-0021__v3__blocked",
+      "project_id": "wild-port-0021",
+      "svg_blake3": "962f68f4721595a8cb56bb0e1a6a75311f8661b008bfc0eb8b0065216ea4dcca",
+      "svg_bytes": 26042,
+      "tree_blake3": "55d79513d0c4f5361648d941fa9ba9f3d2651586a2604f71e9767094c0830f5c",
+      "tree_bytes": 56402,
+      "version": 3
+    },
+    {
+      "mood": "blocked",
+      "name": "wild-port-0000__v3__blocked",
+      "project_id": "wild-port-0000",
+      "svg_blake3": "4b7684261e95f04d4f2dead4895904ebfef4f068911769719e439b8c6be1b55c",
+      "svg_bytes": 19895,
+      "tree_blake3": "e07bdaec4ad5ecd3c7d99826a8c54f0d6bd559c2a8824bdae41594558b2e9d47",
+      "tree_bytes": 44163,
+      "version": 3
+    },
+    {
+      "mood": "blocked",
+      "name": "wild-port-0001__v3__blocked",
+      "project_id": "wild-port-0001",
+      "svg_blake3": "1ac1b81cef9d55e067af6b306f1bf41f367df8cd55ddbeff86c8b73c916dff06",
+      "svg_bytes": 23494,
+      "tree_blake3": "5120447df3ddfc825c1bef188f39e46cbe6e8f001515f0ce084f73c6a0d11b2f",
+      "tree_bytes": 48136,
+      "version": 3
+    },
+    {
+      "mood": "blocked",
+      "name": "wild-port-0002__v3__blocked",
+      "project_id": "wild-port-0002",
+      "svg_blake3": "99b6175f6b380090ee3cbfda592e760cd7fdba6c43065a1119fae3ae5c099f3a",
+      "svg_bytes": 19307,
+      "tree_blake3": "ea9d42c17009dd944fdfeecdca41afe758a68f8aa54ff55c4632627ba33e8c5a",
+      "tree_bytes": 41039,
+      "version": 3
+    },
+    {
+      "mood": "blocked",
+      "name": "wild-port-0007__v3__blocked",
+      "project_id": "wild-port-0007",
+      "svg_blake3": "2b515660bf9dd867da8b3df1dbd9202033ee049db6c104c36c16c107dc660467",
+      "svg_bytes": 23011,
+      "tree_blake3": "913716836faf17eb9cf2536605929836f533869ab127764ab2506e20304cf6e3",
+      "tree_bytes": 49629,
+      "version": 3
     }
   ],
   "type": "creature.small-robots",

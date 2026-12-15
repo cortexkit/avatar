@@ -8,23 +8,23 @@ final class EmbeddedCoreTypeCatalogueTests: XCTestCase {
     /// to the same entries in the same order.
     private let rustTypes = [
         AvatarTypeInfo(
-            wire: "creature.wild", label: "Wild", currentVersion: 4, versions: [1, 2, 3, 4]),
+            wire: "creature.wild", label: "Wild", currentVersion: 4, versions: [1, 2, 3, 4, 5]),
         AvatarTypeInfo(
-            wire: "creature.wild-plus", label: "Wild++", currentVersion: 2, versions: [1, 2]),
+            wire: "creature.wild-plus", label: "Wild++", currentVersion: 2, versions: [1, 2, 3]),
         AvatarTypeInfo(
-            wire: "creature.sprouts", label: "Sprouts", currentVersion: 2, versions: [1, 2]),
+            wire: "creature.sprouts", label: "Sprouts", currentVersion: 2, versions: [1, 2, 3]),
         AvatarTypeInfo(
             wire: "creature.pixel-critters", label: "Pixel critters", currentVersion: 2,
-            versions: [1, 2]),
+            versions: [1, 2, 3]),
         AvatarTypeInfo(
             wire: "creature.knitted-toys", label: "Knitted toys", currentVersion: 2,
-            versions: [1, 2]),
+            versions: [1, 2, 3]),
         AvatarTypeInfo(
             wire: "creature.small-robots", label: "Small robots", currentVersion: 2,
-            versions: [1, 2]),
+            versions: [1, 2, 3]),
         AvatarTypeInfo(
             wire: "creature.drawn-heads", label: "Drawn heads", currentVersion: 2,
-            versions: [1, 2]),
+            versions: [1, 2, 3]),
     ]
 
     func testTheCoreListsTheRustTypesInOrder() {

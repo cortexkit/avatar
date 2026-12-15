@@ -3,7 +3,7 @@
   "version": 1,
   "genome_bytes": 16384,
   "genomes": "vectors/wild/<project_id>.hex",
-  "producer_sha": "c6a7d6d967071da43991a7e493747adddcc1f624",
+  "producer_sha": "c76bfb7d11a09d887a0a76e3717e3aa12e8b119b",
   "trees": [
     {"name": "wild-port-0005__neutral", "json_bytes": 19960, "json_blake3": "5739a77675578e57ee194453b1c9985209f78eee702e0e9eee3ecf6f4da6ff93", "svg_bytes": 6864, "svg_blake3": "0582b9397eb8201f3dd518425fa2760da90b45c163ab6ee3247ed93a328f1085"},
     {"name": "wild-port-0005__working", "json_bytes": 22149, "json_blake3": "6609577051bfccc458b4a3fb08d4bab15eb132734b054fb34fbc5729118355c5", "svg_bytes": 7603, "svg_blake3": "78f826e8c4044ea93caba71b18a61e499667760f0ce8dda5c883029ed97e6ef5"},
@@ -46,6 +46,18 @@
     {"name": "wild-port-0002__v2__neutral", "version": 2, "json_bytes": 19032, "json_blake3": "a31b112ea3e85b3cb386c09c4064bc813780620463ee50fd22e8a5cbeb4304fd", "svg_bytes": 6568, "svg_blake3": "e7924c9b10529134b3fa7c46dd08992f6af54568da48973d8264c535b38e5bec"},
     {"name": "wild-port-0002-flip__v2__neutral", "version": 2, "json_bytes": 19118, "json_blake3": "4317a68df5b898c232eba17e55f9944cd2290f6b4da9ca6c300e55f46d0f8097", "svg_bytes": 6568, "svg_blake3": "fecf4aae6fe9c162a05225cc5fbf1257676535601482864fbbda7810dda64d10"},
     {"name": "wild-port-0007__v2__neutral", "version": 2, "json_bytes": 20163, "json_blake3": "12ccad83ac49c7ecf46f0dcd88613fc7f05f5b3cd81defbc677a369741893537", "svg_bytes": 6886, "svg_blake3": "0e2a5881bdce4951fd660b93e145168d5b6b8efda94f988532e9b10f0d7b4769"},
-    {"name": "wild-port-0007-flip__v2__neutral", "version": 2, "json_bytes": 20113, "json_blake3": "386be23694b7ab560abde9c89dfc8b6e5a93e840279c1f88d7b2057bc3e93619", "svg_bytes": 6886, "svg_blake3": "5f9da830b2a41c00060bfcb349ce2d69e52984175bac4d83595a30f17f12d70a"}
+    {"name": "wild-port-0007-flip__v2__neutral", "version": 2, "json_bytes": 20113, "json_blake3": "386be23694b7ab560abde9c89dfc8b6e5a93e840279c1f88d7b2057bc3e93619", "svg_bytes": 6886, "svg_blake3": "5f9da830b2a41c00060bfcb349ce2d69e52984175bac4d83595a30f17f12d70a"},
+    {"name": "wild-port-0005__v3__blocked", "version": 3, "json_bytes": 19958, "json_blake3": "ebf43a7e3a062258ec8cf3f99bf55c924be68859599cff0674bbda3458e4a77c", "svg_bytes": 6860, "svg_blake3": "e364c0eb451271ed5b96844bea4448aa1bbbbcb60e4434fbdf6f36464e0f6490"},
+    {"name": "wild-port-0031__v3__blocked", "version": 3, "json_bytes": 24124, "json_blake3": "0f34810a3ae625519e27c0a080f824beba44d06ee9cfc980878386cc4fa5dd71", "svg_bytes": 8270, "svg_blake3": "22e5abe5a7ffdc0c017264c16dff5a423b3dec3ea662f421d3eff5a3f5c7d978"},
+    {"name": "wild-port-0009__v3__blocked", "version": 3, "json_bytes": 22377, "json_blake3": "d4d1ecda41a39de518bfd6669da93938343442ed647d5018ac38bf18e4334409", "svg_bytes": 7635, "svg_blake3": "0366b5eeb504f5b79db8a9b016c3cf086c06d8d5056f1ae4ef1fd663d5601882"},
+    {"name": "wild-port-0022__v3__blocked", "version": 3, "json_bytes": 20393, "json_blake3": "1f1cd0a70c8bd3db1093ab53b7998357610562b91ac5765fb645614f4b2a8d1d", "svg_bytes": 6970, "svg_blake3": "4ba77cecb81e94e4f5521e73f6d4413af07c13c1a19e6e283a0e866013d1d831"},
+    {"name": "wild-port-0077__v3__blocked", "version": 3, "json_bytes": 12655, "json_blake3": "a2a5acef4fefc04053d2ba9382edae03b21fdf432ff9786aae09b8b0f1885055", "svg_bytes": 4361, "svg_blake3": "bc9fafb4c4bd3f3c3363c9558cebf79574c0124f05e575034b85c5c3dae2d740"},
+    {"name": "wild-port-0043__v3__blocked", "version": 3, "json_bytes": 19880, "json_blake3": "9acb4de9cbec8b5716cc6b8c5dcc39cf2d89eafa880744918ad03d3061170f2f", "svg_bytes": 6801, "svg_blake3": "df737eba746abe981c373b767de78759a75108c6aabfc2bf8e1e7288684b2698"},
+    {"name": "wild-port-0016__v3__blocked", "version": 3, "json_bytes": 19015, "json_blake3": "7e9951ee9a2bc269849d0a8863c468e5b5304d5e8d167ab525c39089ab5c4ff6", "svg_bytes": 6530, "svg_blake3": "599e36f5e42a488ffaabcafe89245674cab20fcc7cb32f4aea9452491985a0be"},
+    {"name": "wild-port-0021__v3__blocked", "version": 3, "json_bytes": 24534, "json_blake3": "54332a3b11a877e130b4cb9f9957728e284573304158dce1d12618da837ffe8b", "svg_bytes": 8364, "svg_blake3": "52959f8d6d9d142c853f7e2f1d3b4d993b46ac4cdd2f74189e5485772e9c77a3"},
+    {"name": "wild-port-0000__v3__blocked", "version": 3, "json_bytes": 18173, "json_blake3": "105a2b0db75e6689f0dd80b183a6086cf49bff743c243b463248e0ffd79abf57", "svg_bytes": 6201, "svg_blake3": "af3cb91721600541dbc03235cc78d69b708389402fea7a7007699d64fc4fe613"},
+    {"name": "wild-port-0001__v3__blocked", "version": 3, "json_bytes": 21622, "json_blake3": "67573f6beed99e7c637c50c6a34935e65b2d1adce14f0c010a86c144994c7759", "svg_bytes": 7379, "svg_blake3": "50cf3f2318d4044a5a9db5817714c2503214394bb44f30bd9d05b263172e08d2"},
+    {"name": "wild-port-0002__v3__blocked", "version": 3, "json_bytes": 19673, "json_blake3": "118daa8f68dc7d0d2c1764efba7694e597185dac01bd45984c3f19d191bb84ea", "svg_bytes": 6789, "svg_blake3": "345120249023cfb659e2cea97e06c70130486bd46f30fd7112e479b5bf1cca5d"},
+    {"name": "wild-port-0007__v3__blocked", "version": 3, "json_bytes": 18844, "json_blake3": "87cad1d2626920a1695099cc69964bf1b2d7053ba0e78b9357bde00669959346", "svg_bytes": 6441, "svg_blake3": "a8d09765519ac4c9b9a3611147b4a4eda97b772be07ac3845793d6368c21e62c"}
   ]
 }

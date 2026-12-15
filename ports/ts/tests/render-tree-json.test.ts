@@ -23,6 +23,18 @@ test("wild corpus carries version 2 trees beside version 1", () => {
   }
 });
 
+test("wild corpus carries version 5 Blocked trees for every reference genome", () => {
+  // Version 5 draws only the Blocked mood differently from version 4, so its
+  // trees are the twelve reference genomes in Blocked.
+  const references = [
+    "0005", "0031", "0009", "0022", "0077", "0043", "0016", "0021", "0000", "0001", "0002", "0007",
+  ];
+  for (const id of references) {
+    expect(treeFiles).toContain(`wild-port-${id}__v5__blocked.json`);
+  }
+  expect(treeFiles.filter((file) => file.includes("__v5__"))).toHaveLength(references.length);
+});
+
 function assertBytesEqual(name: string, actual: Uint8Array, expected: Uint8Array): void {
   const commonLength = Math.min(actual.length, expected.length);
   let offset = 0;

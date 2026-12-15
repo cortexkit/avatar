@@ -18,19 +18,20 @@ use std::{collections::BTreeSet, fs, path::Path};
 
 /// Each type with the number of corpus rows and trees its corpus list,
 /// `vectors/<stem>/corpus.tsv`, must hold. Wild pins 12 genomes at version
-/// 1, two rows at version 2, one at version 3, and at version 4 the 12
-/// version 1 genomes and the genome derived from each; each newer type pins
-/// 12 genomes at version 1, one of them in all seven moods, and each also
-/// adds at version 2 the 12 genomes and the genome derived from each, in
-/// neutral.
+/// 1, two rows at version 2, one at version 3, at version 4 the 12 version 1
+/// genomes and the genome derived from each, and at version 5 the 12
+/// version 1 genomes in Blocked; each newer type pins 12 genomes at version
+/// 1, one of them in all seven moods, adds at version 2 the 12 genomes and
+/// the genome derived from each, in neutral, and at version 3 the 12
+/// genomes in Blocked.
 const TYPES: [(&str, usize, usize); 7] = [
-    (WILD, 39, 57),
-    (WILD_PLUS, 36, 42),
-    (SPROUTS, 36, 42),
-    (PIXEL_CRITTERS, 36, 42),
-    (KNITTED_TOYS, 36, 42),
-    (SMALL_ROBOTS, 36, 42),
-    (DRAWN_HEADS, 36, 42),
+    (WILD, 51, 69),
+    (WILD_PLUS, 48, 54),
+    (SPROUTS, 48, 54),
+    (PIXEL_CRITTERS, 48, 54),
+    (KNITTED_TOYS, 48, 54),
+    (SMALL_ROBOTS, 48, 54),
+    (DRAWN_HEADS, 48, 54),
 ];
 
 fn main() {
