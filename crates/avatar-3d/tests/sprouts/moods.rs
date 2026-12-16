@@ -62,7 +62,7 @@ const RESIDUALS: &[(&str, Mood, usize, usize, &str)] = &[
 
 /// Front-view IoU floors below [`IOU`] for single organs at one version
 /// only, by corpus genome (either scheme), version, mood, shoot and organ,
-/// each the IoU measured when it was listed, rounded down to three places.
+/// each the measured IoU, rounded down to three places.
 /// Every other version of the genome keeps [`IOU`].
 ///
 /// - The two daisies of `wild-port-0007` in version 3's Blocked. Version 3

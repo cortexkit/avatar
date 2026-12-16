@@ -54,7 +54,7 @@ const SPROUTS_FRAMES: FrameSet = FrameSet {
     // robots' frames in vectors/robots-3d-frames/ does theirs.
     tolerance_percent: 2.0,
     metal_row:
-        "| Apple M5 Max, Metal | 5.941% | 1.275% | 0.903% | 0.553% | 0.258% | 0.062% | 0.008% \
+        "| Apple M5 Max, Metal | 6.432% | 1.275% | 0.903% | 0.553% | 0.258% | 0.090% | 0.008% \
                 | 0% |",
     tolerance_note: "Most pixels a GPU draws differently are a level or two off; the \
                      tolerance allows about three and a half times the share the Apple GPU had \

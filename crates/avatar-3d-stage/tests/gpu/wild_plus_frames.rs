@@ -52,7 +52,7 @@ const WILD_PLUS_FRAMES: FrameSet = FrameSet {
     // robots' frames in vectors/robots-3d-frames/ does theirs.
     tolerance_percent: 3.25,
     metal_row:
-        "| Apple M5 Max, Metal | 6.242% | 1.953% | 1.451% | 0.911% | 0.483% | 0.179% | 0.068% \
+        "| Apple M5 Max, Metal | 6.502% | 1.953% | 1.451% | 0.911% | 0.483% | 0.179% | 0.068% \
                 | 0.005% |",
     tolerance_note: "Most pixels a GPU draws differently are a level or two off; the \
                      tolerance allows about three and a half times the share the Apple GPU had \
