@@ -914,6 +914,8 @@ pub(super) fn build(
         postures,
         follow,
         talks: layout.talks(),
+        blocked_waits: (layout.version() == avatar_knitted_toys::layout::Version::V3)
+            .then(|| avatar_knitted_toys::decode(genome).mood_side),
     });
     let grounded: Vec<usize> = model_parts
         .iter()

@@ -20,6 +20,12 @@
 //! other, each [`BIG`] px square, so its two half-open daisies can be
 //! compared by eye.
 //!
+//! Each type also has two film strips (`blocked-<type>-films` selects
+//! them): `blocked-<type>-reaction`, eight frames of the blocked reaction,
+//! and `blocked-<type>-loop`, eight frames of one cycle of the blocked
+//! loop, for two corpus genomes at the earlier and the later version (see
+//! `films`).
+//!
 //! The types and their versions are small robots 2 and 3, Wild 4 and 5,
 //! and Wild++, Pixel critters, Sprouts and Knitted toys 2 and 3. Each
 //! genome is a corpus row of the later version, read from
@@ -32,7 +38,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use avatar_3d::model::{BuildOptions, Model};
-use avatar_3d::motion::Actor;
+use avatar_3d::motion::{Actor, Reaction, StatusLoop};
 use avatar_3d::{knitted_toys, pixel_critters, robot, sprouts, wild, wild_plus};
 use avatar_3d_wgpu::view::View;
 use avatar_3d_wgpu::{Background, Item, Renderer, Scene};
@@ -374,8 +380,102 @@ fn daisies(renderer: &Renderer, dir: &Path) -> Result<(), String> {
     write(dir, "blocked-sprouts-daisies", &sheet, &tsv)
 }
 
+/// The edge of a film strip's frame.
+const FILM_EDGE: u32 = 224;
+
+/// The view films are drawn from: straight in front and a little above,
+/// so a head turn shows as the face moving toward the side it turns to,
+/// beside the face's own glance.
+const FILM_VIEW: (&str, f64, f64) = ("film", 0.0, 8.0);
+
+/// How many corpus genomes each type's films show.
+const FILM_GENOMES: usize = 2;
+
+/// The share of the stage camera's field of view the films keep.
+const FILM_ZOOM: f64 = 0.75;
+
+/// The times, in seconds after the blocked reaction starts, of its film's
+/// frames: through both of the angry clip's stomps and its shake, its
+/// peak at 0.46 s (0.42 s for a robot), and the slump or sigh after.
+const REACTION_TIMES: [f64; 8] = [0.12, 0.24, 0.36, 0.46, 0.7, 0.95, 1.25, 1.5];
+
+/// The times, in seconds into one cycle of the 2.8 s blocked loop, of its
+/// film's frames: the angry loop shakes from 1.6 s to 2.2 s, the waiting
+/// one glances aside from 0.4 s to 2.4 s.
+const LOOP_TIMES: [f64; 8] = [0.0, 0.6, 1.1, 1.6, 1.75, 1.9, 2.05, 2.4];
+
+/// Where the films' loop cycle starts: two whole cycles after the loop is
+/// set, so it has long faded in.
+const LOOP_START: f64 = 5.6;
+
+/// Draws `kind`'s two film sheets into `dir`: `blocked-<type>-reaction`,
+/// the blocked reaction played from the Blocked mood, and
+/// `blocked-<type>-loop`, one cycle of the blocked loop in the Blocked
+/// mood. Each has a row per genome and version, the earlier version above
+/// the later, and a column per time ([`REACTION_TIMES`], [`LOOP_TIMES`]),
+/// with the idle off, seen from [`FILM_VIEW`].
+fn films(renderer: &Renderer, dir: &Path, kind: &Kind) -> Result<(), String> {
+    let [before, after] = kind.versions;
+    let ids: Vec<String> = corpus_ids(kind.corpus, after)?
+        .into_iter()
+        .take(FILM_GENOMES)
+        .collect();
+    for (clip, times) in [("reaction", REACTION_TIMES), ("loop", LOOP_TIMES)] {
+        let rows = (ids.len() * 2) as u32;
+        let mut sheet = Sheet::grid(times.len() as u32, rows, FILM_EDGE, FILM_EDGE);
+        let mut tsv = String::from("cell\tgenome\tversion\tclip\ttime\n");
+        for (g, id) in ids.iter().enumerate() {
+            let genome = genome(id)?;
+            for (v, version) in [before, after].into_iter().enumerate() {
+                let model = (kind.build)(&genome, version);
+                let gpu = renderer.upload(&model);
+                let mut actor = Actor::new(&model, Mood::Blocked).without_idle();
+                if clip == "reaction" {
+                    actor.play(0.0, Reaction::Blocked);
+                } else {
+                    actor.set_loop(0.0, Some(StatusLoop::Blocked));
+                }
+                let mut view = View::from(&model.camera()).orbit(FILM_VIEW.1, FILM_VIEW.2);
+                // The stage camera leaves room for every reaction; the
+                // blocked clips move little, so the films look closer.
+                view.fov_y_degrees *= FILM_ZOOM;
+                let row = g * 2 + v;
+                for (column, &t) in times.iter().enumerate() {
+                    let at = if clip == "loop" { LOOP_START + t } else { t };
+                    let pose = actor.evaluate(at);
+                    let image = renderer
+                        .render(&Scene {
+                            view,
+                            width: FILM_EDGE,
+                            height: FILM_EDGE,
+                            background: Background::Opaque(BACKGROUND),
+                            shadows: true,
+                            items: &[Item {
+                                robot: &model,
+                                gpu: &gpu,
+                                pose: &pose,
+                                offset: [0.0; 3],
+                                knit_detail_px: kind.knit_detail_px,
+                            }],
+                        })
+                        .map_err(|e| format!("render {}: {e}", kind.name))?;
+                    let (x, y) =
+                        Sheet::cell_origin(column as u32, row as u32, FILM_EDGE, FILM_EDGE);
+                    sheet.blit(&image, x, y);
+                    let cell = row * times.len() + column;
+                    sheet.label(&format!("{cell:02}"), i64::from(x) + 2, i64::from(y) + 2, 2);
+                    tsv.push_str(&format!("{cell:02}\t{id}\t{version}\t{clip}\t{t:.2}\n"));
+                }
+            }
+        }
+        write(dir, &format!("blocked-{}-{clip}", kind.name), &sheet, &tsv)?;
+    }
+    Ok(())
+}
+
 /// Draws the Blocked sheets of every type whose `blocked-<type>` name
-/// `wanted` accepts into `dir`, and the daisies' sheet when it accepts
+/// `wanted` accepts into `dir`, its films when it accepts
+/// `blocked-<type>-films`, and the daisies' sheet when it accepts
 /// `blocked-sprouts-daisies`.
 pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
@@ -383,6 +483,9 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
     for kind in &KINDS {
         if wanted(&format!("blocked-{}", kind.name)) {
             sheets(&renderer, dir, kind)?;
+        }
+        if wanted(&format!("blocked-{}-films", kind.name)) {
+            films(&renderer, dir, kind)?;
         }
     }
     if wanted("blocked-sprouts-daisies") {

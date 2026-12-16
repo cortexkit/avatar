@@ -12,7 +12,8 @@
 //! - hello: the head's turn toward the camera, held through the wave;
 //! - ask: the trunk's lean toward the viewer, held through the question;
 //! - done: the root's height, highest at the jump's apex;
-//! - blocked: the trunk's squash, deepest at the second stomp;
+//! - blocked: the trunk's squash, deepest at the second stomp, or at
+//!   version 5 deepest in the sigh;
 //! - poke: the startled blink.
 
 use avatar_svg::wild::layout::Side;
@@ -87,6 +88,11 @@ pub(in crate::wild) struct Author<'a> {
     hands: Vec<HandCandidate<HandKind>>,
     /// The side, ±1 in x, that leads the creature's one-sided gestures.
     lead: f64,
+    /// For version 5, which draws Blocked as worried waiting rather than
+    /// anger, the side, ±1 in x, its Blocked face glances to: the viewer's
+    /// right, +1, as `avatar_svg::wild::mood::gaze_at` moves the pupils.
+    /// `None` for the earlier versions.
+    blocked_waits: Option<f64>,
 }
 
 impl<'a> Author<'a> {
@@ -102,6 +108,7 @@ impl<'a> Author<'a> {
             limbs: &rig.limbs,
             hands: hand_candidates(&rig.limbs, &rig.lobes),
             lead,
+            blocked_waits: rig.blocked_waits.then_some(1.0),
         }
     }
 
@@ -481,8 +488,12 @@ impl<'a> Author<'a> {
     /// blocked: stuck and needs help. Two frustrated stomps with a "no"
     /// shake and the blocked face, then a small slump with ears and hands
     /// drooping and a sighing blink. The second stomp, at 0.46 s, squashes
-    /// deepest and is the peak.
+    /// deepest and is the peak. Version 5 sighs instead
+    /// ([`Self::blocked_waiting`]).
     fn blocked(&self) -> Clip {
+        if let Some(side) = self.blocked_waits {
+            return self.blocked_waiting(side);
+        }
         let mut tracks = vec![self.squash(&[
             (0.0, 0.0),
             (0.08, 0.03),
@@ -540,6 +551,81 @@ impl<'a> Author<'a> {
             sign: -1.0,
         });
         c
+    }
+
+    /// blocked, for version 5, which draws Blocked as worried waiting: a
+    /// sigh, with no stomp, hop or shake. A small breath in, then the trunk
+    /// sags gently with a small nod, deepest at 0.46 s, the peak, as the
+    /// angry clip's squash is; the ears and side limbs sink a little with
+    /// it; the head turns slowly toward `side` (±1 in x), where the face
+    /// glances, and back; the blocked face and the sighing blink. The
+    /// clip's length, envelope, peak and channel are the angry clip's.
+    fn blocked_waiting(&self, side: f64) -> Clip {
+        let mut tracks = vec![self.squash(&[
+            (0.0, 0.0),
+            (0.2, 0.012),
+            (0.46, -0.045),
+            (0.9, -0.03),
+            (1.45, -0.03),
+            (1.7, 0.0),
+        ])];
+        tracks.extend(self.trunk(&[
+            (0.0, Z),
+            (0.46, [2.0, 0.0, 0.0]),
+            (1.45, [2.0, 0.0, 0.0]),
+            (1.7, Z),
+        ]));
+        let aside = [3.0, 9.0 * side, 0.0];
+        tracks.push(self.head(&[
+            (0.0, Z),
+            (0.46, [3.0, 0.0, 0.0]),
+            (0.95, aside),
+            (1.25, aside),
+            (1.7, Z),
+        ]));
+        tracks.extend(self.ears(
+            &[
+                (0.0, 0.0, 0.0),
+                (0.46, -6.0, 0.0),
+                (1.45, -6.0, 0.0),
+                (1.7, 0.0, 0.0),
+            ],
+            Mode::Add,
+            &[],
+        ));
+        tracks.extend(self.sides(
+            &[(0.0, 0.0), (0.46, -5.0), (1.45, -5.0), (1.7, 0.0)],
+            Mode::Add,
+        ));
+        let mut c = Self::clip("blocked", 1.7, tracks, [0.15, 0.3]);
+        c.face = Some(Mood::Blocked);
+        c.blink = keys(&[(0.0, 0.0), (1.0, 0.0), (1.06, 0.7), (1.16, 0.0)]);
+        c.peak = Some(0.46);
+        c.channel = Some(Channel::Track {
+            track: 0,
+            component: 1,
+            sign: -1.0,
+        });
+        c
+    }
+
+    /// The blocked loop's tracks for version 5, over 2.8 s: a held slight
+    /// sag that breathes, and a slow glance toward `side` (±1 in x), where
+    /// the face glances, and back; no shake.
+    fn blocked_waiting_loop(&self, side: f64) -> Vec<Track> {
+        let mut tracks = vec![self.squash(&[(0.0, -0.025), (1.4, -0.035), (2.8, -0.025)])];
+        tracks.extend(self.trunk(&[(0.0, [2.0, 0.0, 0.0]), (2.8, [2.0, 0.0, 0.0])]));
+        let aside = [0.0, 8.0 * side, 0.0];
+        tracks.push(self.head(&[
+            (0.0, Z),
+            (0.4, Z),
+            (1.1, aside),
+            (1.7, aside),
+            (2.4, Z),
+            (2.8, Z),
+        ]));
+        tracks.extend(self.ears(&[(0.0, -4.0, 0.0), (2.8, -4.0, 0.0)], Mode::Add, &[]));
+        tracks
     }
 
     /// poke: the answer to a click. Squeezed shut and squashed by the
@@ -671,24 +757,30 @@ impl<'a> Author<'a> {
             Mode::Add,
             &[],
         ));
-        // blocked: slumped, with a short frustrated shake each cycle.
-        let mut blocked = vec![self.squash(&[
-            (0.0, -0.04),
-            (1.6, -0.04),
-            (1.75, -0.08),
-            (2.2, -0.04),
-            (2.8, -0.04),
-        ])];
-        blocked.extend(self.trunk(&[
-            (0.0, [5.0, 0.0, 0.0]),
-            (1.6, [5.0, 0.0, 0.0]),
-            (1.75, [5.0, 8.0, 0.0]),
-            (1.9, [5.0, -8.0, 0.0]),
-            (2.05, [5.0, 6.0, 0.0]),
-            (2.2, [5.0, 0.0, 0.0]),
-            (2.8, [5.0, 0.0, 0.0]),
-        ]));
-        blocked.extend(self.ears(&[(0.0, -12.0, 0.0), (2.8, -12.0, 0.0)], Mode::Add, &[]));
+        // blocked: slumped, with a short frustrated shake each cycle; at
+        // version 5 a held slight sag with a slow glance instead.
+        let blocked = if let Some(side) = self.blocked_waits {
+            self.blocked_waiting_loop(side)
+        } else {
+            let mut blocked = vec![self.squash(&[
+                (0.0, -0.04),
+                (1.6, -0.04),
+                (1.75, -0.08),
+                (2.2, -0.04),
+                (2.8, -0.04),
+            ])];
+            blocked.extend(self.trunk(&[
+                (0.0, [5.0, 0.0, 0.0]),
+                (1.6, [5.0, 0.0, 0.0]),
+                (1.75, [5.0, 8.0, 0.0]),
+                (1.9, [5.0, -8.0, 0.0]),
+                (2.05, [5.0, 6.0, 0.0]),
+                (2.2, [5.0, 0.0, 0.0]),
+                (2.8, [5.0, 0.0, 0.0]),
+            ]));
+            blocked.extend(self.ears(&[(0.0, -12.0, 0.0), (2.8, -12.0, 0.0)], Mode::Add, &[]));
+            blocked
+        };
         // sleepy: slow deep breaths and a drooping nod, lowest at 3.2 s,
         // which the asleep pose holds.
         let mut sleepy = vec![self.squash(&[(0.0, 0.0), (2.3, 0.03), (4.6, 0.0)])];

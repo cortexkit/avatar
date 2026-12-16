@@ -24,9 +24,21 @@ const GRIP_CLOSE: f64 = 0.3;
 /// The degrees a gauge needle turns per unit of the 2D needle setting.
 const NEEDLE_DEGREES: f64 = 62.0;
 
-/// Builds the motion data from the finished skeleton.
-pub(super) fn motion(b: &Builder, genome: &[u8; GENOME_LEN], bones: &[Bone]) -> Motion {
-    let r = Rigging::new(b, genome, bones);
+/// The genome byte, and the bit in it, whose set bit has a robot that
+/// draws Blocked as worried waiting glance toward +x, the viewer's right,
+/// and whose clear bit toward −x: the 2D's temper (`wait_side` in
+/// `avatar-small-robots`' `mood.rs`), which no public call gives.
+const WAIT_SIDE: (usize, u32) = (1116, 6);
+
+/// Builds the motion data from the finished skeleton. `blocked_waits` is
+/// whether the robot's version draws Blocked as worried waiting.
+pub(super) fn motion(
+    b: &Builder,
+    genome: &[u8; GENOME_LEN],
+    blocked_waits: bool,
+    bones: &[Bone],
+) -> Motion {
+    let r = Rigging::new(b, genome, blocked_waits, bones);
     let moods = MOODS.iter().map(|&m| r.mood_pose(b, m)).collect();
     let (reactions, loops) = r.clips();
     Motion {
@@ -65,6 +77,11 @@ struct Rigging<'a> {
     chassis_top: f64,
     hand: f64,
     stub: bool,
+    /// For a version that draws Blocked as worried waiting rather than
+    /// anger, the side, ±1 in x, its Blocked face glances to; `None` for
+    /// the earlier versions. With it the blocked reaction is a sigh and the
+    /// blocked loop a held sag with a slow glance.
+    blocked_waits: Option<f64>,
 }
 
 /// The XYZ Euler angles, in radians, of the shoulder and elbow turns that
@@ -137,7 +154,7 @@ fn ty(t: f64, y: f64) -> (f64, V3) {
 const Z: V3 = [0.0; 3];
 
 impl<'a> Rigging<'a> {
-    fn new(b: &Builder, genome: &[u8; GENOME_LEN], bones: &'a [Bone]) -> Self {
+    fn new(b: &Builder, genome: &[u8; GENOME_LEN], blocked_waits: bool, bones: &'a [Bone]) -> Self {
         let find = |name: &str| {
             bones
                 .iter()
@@ -216,6 +233,14 @@ impl<'a> Rigging<'a> {
             chassis_top,
             hand,
             stub,
+            blocked_waits: blocked_waits.then(|| {
+                let (byte, bit) = WAIT_SIDE;
+                if genome[byte] >> bit & 1 == 1 {
+                    1.0
+                } else {
+                    -1.0
+                }
+            }),
         }
     }
 
@@ -750,8 +775,11 @@ impl<'a> Rigging<'a> {
         // blocked: two frustrated stomps with fists pumped down and the head
         // shaking "no", then a small slump with the antennae drooping. Its
         // channel is the body's squash, deepest at each stomp; the second,
-        // at 0.42 s, is the peak.
-        {
+        // at 0.42 s, is the peak. A version that draws Blocked as worried
+        // waiting sighs instead (`blocked_waiting`).
+        if let Some(side) = self.blocked_waits {
+            reactions.push(self.blocked_waiting(side));
+        } else {
             let rise = [
                 ty(0.0, 0.0),
                 ty(0.08, 0.03 * h),
@@ -929,6 +957,133 @@ impl<'a> Rigging<'a> {
         (reactions, self.loops(lead))
     }
 
+    /// blocked, for a version that draws Blocked as worried waiting: a
+    /// sigh, with no stomp, hop, fists or shake. A small breath in, then
+    /// the body sags gently with a small nod, its squash deepest at 0.42 s,
+    /// the peak, as the angry clip's is; the antennae droop a little with
+    /// it; the head turns slowly toward `side` (±1 in x), where the face
+    /// glances, and back; the arms keep the mood's rest; the sighing blink.
+    /// The clip's length, envelope, peak and channel, the body's squash, are
+    /// the angry clip's.
+    fn blocked_waiting(&self, side: f64) -> Clip {
+        let (h, body) = (self.height, self.body);
+        let mut tracks = vec![
+            track(
+                body,
+                TrackPath::Scale,
+                Mode::Add,
+                &[
+                    sq(0.0, 0.0),
+                    sq(0.2, 0.008),
+                    sq(0.42, -0.035),
+                    sq(0.9, -0.022),
+                    sq(1.4, -0.022),
+                    sq(1.7, 0.0),
+                ],
+            ),
+            self.head_turn(&[
+                (0.0, Z),
+                (0.42, [4.0, 0.0, 0.0]),
+                (0.9, [4.0, 10.0 * side, 0.0]),
+                (1.2, [4.0, 10.0 * side, 0.0]),
+                (1.7, Z),
+            ]),
+            track(
+                body,
+                TrackPath::Translation,
+                Mode::Add,
+                &[
+                    ty(0.0, 0.0),
+                    ty(0.42, -0.012 * h),
+                    ty(1.4, -0.012 * h),
+                    ty(1.7, 0.0),
+                ],
+            ),
+            track(
+                body,
+                TrackPath::Rotation,
+                Mode::Add,
+                &[
+                    (0.0, Z),
+                    (0.42, [2.0, 0.0, 0.0]),
+                    (1.4, [2.0, 0.0, 0.0]),
+                    (1.7, Z),
+                ],
+            ),
+        ];
+        tracks.extend(self.ant(&[(0.0, 0.0), (0.42, -6.0), (1.4, -6.0), (1.7, 0.0)]));
+        let mut c = Self::clip("blocked", 1.7, tracks, [0.15, 0.35]);
+        c.blink = keys(&[(0.0, 0.0), (1.05, 0.0), (1.11, 0.7), (1.21, 0.0)]);
+        c.peak = Some(0.42);
+        c.channel = Some(Channel::Track {
+            track: 0,
+            component: 1,
+            sign: -1.0,
+        });
+        c
+    }
+
+    /// The angry blocked loop's tracks over 2.8 s: slumped, the head down
+    /// with a short shake each cycle, the antennae drooping.
+    fn blocked_loop(&self) -> Vec<Track> {
+        let (h, body) = (self.height, self.body);
+        let mut tracks = vec![
+            self.head_turn(&[
+                (0.0, [6.0, 0.0, 0.0]),
+                (1.6, [6.0, 0.0, 0.0]),
+                (1.75, [6.0, 12.0, 0.0]),
+                (1.9, [6.0, -12.0, 0.0]),
+                (2.05, [6.0, 9.0, 0.0]),
+                (2.2, [6.0, 0.0, 0.0]),
+                (2.8, [6.0, 0.0, 0.0]),
+            ]),
+            track(
+                body,
+                TrackPath::Translation,
+                Mode::Add,
+                &[ty(0.0, -0.01 * h), ty(2.8, -0.01 * h)],
+            ),
+        ];
+        tracks.extend(self.ant(&[
+            (0.0, -8.0),
+            (1.6, -8.0),
+            (1.8, -2.0),
+            (2.2, -8.0),
+            (2.8, -8.0),
+        ]));
+        tracks
+    }
+
+    /// The blocked loop's tracks for a version that draws Blocked as
+    /// worried waiting, over 2.8 s: a held slight sag that breathes, a slow
+    /// glance toward `side` (±1 in x), where the face glances, and back,
+    /// and the antennae drooping a little; no shake.
+    fn blocked_waiting_loop(&self, side: f64) -> Vec<Track> {
+        let (h, body) = (self.height, self.body);
+        let mut tracks = vec![
+            self.head_turn(&[
+                (0.0, [3.0, 0.0, 0.0]),
+                (0.4, [3.0, 0.0, 0.0]),
+                (1.1, [3.0, 10.0 * side, 0.0]),
+                (1.7, [3.0, 10.0 * side, 0.0]),
+                (2.4, [3.0, 0.0, 0.0]),
+                (2.8, [3.0, 0.0, 0.0]),
+            ]),
+            track(
+                body,
+                TrackPath::Translation,
+                Mode::Add,
+                &[
+                    ty(0.0, -0.006 * h),
+                    ty(1.4, -0.009 * h),
+                    ty(2.8, -0.006 * h),
+                ],
+            ),
+        ];
+        tracks.extend(self.ant(&[(0.0, -4.0), (2.8, -4.0)]));
+        tracks
+    }
+
     /// The four status loops.
     fn loops(&self, lead: Option<&ArmRig>) -> Vec<Clip> {
         let h = self.height;
@@ -1021,31 +1176,13 @@ impl<'a> Rigging<'a> {
         let waiting = looping("loop.waiting", 4.0, tracks);
 
         // blocked: slumped, the head down with a short shake each cycle,
-        // the antennae drooping.
-        let mut tracks = vec![
-            self.head_turn(&[
-                (0.0, [6.0, 0.0, 0.0]),
-                (1.6, [6.0, 0.0, 0.0]),
-                (1.75, [6.0, 12.0, 0.0]),
-                (1.9, [6.0, -12.0, 0.0]),
-                (2.05, [6.0, 9.0, 0.0]),
-                (2.2, [6.0, 0.0, 0.0]),
-                (2.8, [6.0, 0.0, 0.0]),
-            ]),
-            track(
-                body,
-                TrackPath::Translation,
-                Mode::Add,
-                &[ty(0.0, -0.01 * h), ty(2.8, -0.01 * h)],
-            ),
-        ];
-        tracks.extend(self.ant(&[
-            (0.0, -8.0),
-            (1.6, -8.0),
-            (1.8, -2.0),
-            (2.2, -8.0),
-            (2.8, -8.0),
-        ]));
+        // the antennae drooping; for a version that draws Blocked as
+        // worried waiting, a held slight sag with a slow glance instead.
+        let tracks = if let Some(side) = self.blocked_waits {
+            self.blocked_waiting_loop(side)
+        } else {
+            self.blocked_loop()
+        };
         let blocked = looping("loop.blocked", 2.8, tracks);
 
         // sleepy: slow deep breaths and a drooping nod.

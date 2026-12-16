@@ -396,6 +396,7 @@ pub(super) fn build(
         moving: rig_parts,
         hands,
         face: face_part.is_some(),
+        blocked_waits: (version == Version::V3).then(|| f64::from(temper.side.signum())),
     });
     let grounded = model_parts
         .iter()

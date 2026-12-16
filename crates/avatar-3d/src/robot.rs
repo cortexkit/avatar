@@ -219,7 +219,12 @@ pub fn build_with(genome: &[u8; GENOME_LEN], options: BuildOptions) -> Model {
 /// As [`build_with`].
 pub fn build_at(genome: &[u8; GENOME_LEN], version: Version, options: BuildOptions) -> Model {
     check_texture_px(options.texture_px);
-    let model = build::robot(&version.decode(genome), genome, options);
+    let model = build::robot(
+        &version.decode(genome),
+        genome,
+        version == Version::V3,
+        options,
+    );
     let genome = Box::new(*genome);
     model.with_picture_source(PictureSource::new(move || {
         picture(&version.decode(&genome).render_tree(Mood::Neutral, None))

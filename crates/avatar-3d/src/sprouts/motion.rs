@@ -80,6 +80,10 @@ pub(super) struct Rig<'a> {
     pub breeze: Vec<IdleExtra>,
     pub face: bool,
     pub talks: bool,
+    /// For version 3, which draws Blocked as worried waiting rather than
+    /// anger, the side, ±1 in x, its Blocked face glances to, the sign of its Blocked gaze;
+    /// `None` for the earlier versions ([`Gestures::blocked_waits`]).
+    pub blocked_waits: Option<f64>,
 }
 
 /// The motion of the creature `rig` describes; see the module
@@ -119,6 +123,7 @@ pub(super) fn motion(rig: &Rig) -> Motion {
         lead: params.lead,
         limbs: &limbs,
         hands,
+        blocked_waits: rig.blocked_waits,
     };
     let moods = MOODS
         .iter()

@@ -121,6 +121,10 @@ pub(super) struct Rig<'a> {
     pub postures: [Posture; 7],
     pub face: bool,
     pub talks: bool,
+    /// For version 3, which draws Blocked as worried waiting rather than
+    /// anger, the side, ±1 in x, its Blocked face glances to: the 2D temper's side;
+    /// `None` for the earlier versions ([`Gestures::blocked_waits`]).
+    pub blocked_waits: Option<f64>,
 }
 
 /// The posture of a mood from the 2D posture values: squash across and
@@ -208,6 +212,7 @@ pub(super) fn motion(rig: &Rig) -> Motion {
         lead: params.lead,
         limbs: &limbs,
         hands: rig.hands,
+        blocked_waits: rig.blocked_waits,
     };
     let moods = MOODS
         .iter()

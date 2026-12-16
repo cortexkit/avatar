@@ -81,6 +81,10 @@ pub(super) struct Rig<'a> {
     /// The idle's sway and follow-through on the soft parts.
     pub follow: Vec<IdleExtra>,
     pub talks: bool,
+    /// For version 3, which draws Blocked as worried waiting rather than
+    /// anger, the side, ±1 in x, its Blocked face glances to: the toy's mood side (`Traits::mood_side`);
+    /// `None` for the earlier versions ([`Gestures::blocked_waits`]).
+    pub blocked_waits: Option<f64>,
 }
 
 /// The motion of the toy `rig` describes; see the module documentation.
@@ -127,6 +131,7 @@ pub(super) fn motion(rig: &Rig) -> Motion {
         lead: params.lead,
         limbs: &limbs,
         hands,
+        blocked_waits: rig.blocked_waits,
     };
     let moods = MOODS
         .iter()

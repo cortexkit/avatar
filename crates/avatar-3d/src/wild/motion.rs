@@ -233,7 +233,9 @@ pub(super) struct Rig<'a> {
     pub talks: bool,
     /// Whether Blocked is worried waiting rather than anger, as version 5
     /// draws it: its posture is then [`BLOCKED_WAITS_POSTURE`],
-    /// [`BLOCKED_WAITS_HEAD`] and [`BLOCKED_WAITS_LIMBS`].
+    /// [`BLOCKED_WAITS_HEAD`] and [`BLOCKED_WAITS_LIMBS`], its blocked
+    /// reaction a sigh and its blocked loop a held sag with a slow glance
+    /// (`clips.rs`).
     pub blocked_waits: bool,
 }
 

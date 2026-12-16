@@ -813,6 +813,9 @@ pub(super) fn build(
         postures,
         face: face_drawn,
         talks: face_drawn && layout.talking_steps() > 0,
+        // The 2D's version 3 Blocked gaze is its temper's side times 0.45.
+        blocked_waits: (layout.version() == avatar_wild_plus::Version::V3)
+            .then(|| layout.temper().side),
     });
     let grounded = parts
         .iter()

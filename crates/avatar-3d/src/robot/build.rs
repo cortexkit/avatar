@@ -134,10 +134,13 @@ impl<'a> Builder<'a> {
 }
 
 /// Builds a robot from `creature`, the 2D robot `genome` describes at the
-/// version asked for; see [`super::build_at`].
+/// version asked for; see [`super::build_at`]. `blocked_waits` is whether
+/// that version draws Blocked as worried waiting rather than anger, which
+/// changes the blocked reaction and loop.
 pub(super) fn robot(
     creature: &Creature,
     genome: &[u8; GENOME_LEN],
+    blocked_waits: bool,
     options: BuildOptions,
 ) -> Model {
     let layout = Layout::new(creature);
@@ -167,7 +170,7 @@ pub(super) fn robot(
     let anchors = skeleton::anchors(&b);
     let textures = textures::build(&b, options);
     let bones = skeleton::finish(&b.bones);
-    let motion = rigging::motion(&b, genome, &bones);
+    let motion = rigging::motion(&b, genome, blocked_waits, &bones);
     let status = b.mats.table();
     let stand_ins = super::solids::take_stand_ins();
     let mut parts = b.parts;

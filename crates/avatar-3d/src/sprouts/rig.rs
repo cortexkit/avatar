@@ -871,6 +871,13 @@ pub(super) fn build(
         breeze,
         face: canvas.is_some(),
         talks: canvas.is_some() && layout.talks(),
+        blocked_waits: (layout.version() == avatar_sprouts::layout::Version::V3).then(|| {
+            if layout.pose(Mood::Blocked).gaze.0 < 0.0 {
+                -1.0
+            } else {
+                1.0
+            }
+        }),
     });
     let grounded = parts
         .iter()
