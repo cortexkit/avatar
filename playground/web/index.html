@@ -826,9 +826,10 @@ function squintOverlay(x, y, r, sq, bodyFill, outline) {
 function drawBrow(kind, x, y, r, side, ink) {
   if (!kind) return "";
   const by = y - r*1.7, w = r*0.95;
-  // Kind 5 is the Rust generator's Brows::Fret, which only Wild version 5
-  // draws (in Blocked). The lab draws version 1's moods, so nothing here
-  // asks for it; it is listed so the two brow tables stay the same.
+  // Kind 5 is the Rust generator's fretting brow (fret_brow), which only
+  // Wild version 5 draws (in Blocked). The lab draws version 1's moods, so
+  // nothing here asks for it; it is listed so the two brow tables stay the
+  // same.
   const cfg = { 1: [0.1, 0, 0], 2: [-0.15, -0.05, -0.5], 3: [0.55, -0.15, 0.1], 4: [-0.55, 0.15, 0], 5: [-0.48, 0.12, -0.12] }[kind];
   const [innerDy, outerDy, lift] = [cfg[0]*r, cfg[1]*r, cfg[2]*r];
   return `<line x1='${x - side*w}' y1='${by+innerDy+lift}' x2='${x + side*w}' y2='${by+outerDy+lift}' stroke='${ink}' stroke-width='3.2' stroke-linecap='round'/>`;

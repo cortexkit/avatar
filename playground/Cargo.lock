@@ -59,7 +59,7 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar-svg"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "cortexkit-avatar-phenotype",
  "cortexkit-avatar-tables",

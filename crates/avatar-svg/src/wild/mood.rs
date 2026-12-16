@@ -46,10 +46,6 @@ pub enum Brows {
     Knit,
     /// Angled inward-UP: worry/grief.
     Worry,
-    /// Angled inward-up like [`Brows::Worry`], a little less steep and
-    /// raised a little: fretting while stuck on something, milder than
-    /// grief. Only version 5 draws it, in Blocked.
-    Fret,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -169,8 +165,12 @@ pub fn spec(m: Mood) -> MoodSpec {
 /// Version 5 draws version 4's layers in every mood but Blocked, which it
 /// draws as worried waiting instead of anger: the lids lowered about a
 /// third and tilted slightly down toward the outside rather than toward the
-/// nose, [`Brows::Fret`] in place of the knit brows, and the same small
-/// pressed mouth. Its eyes also glance aside ([`gaze_at`]).
+/// nose, worried brows in place of the knit brows, and the same small
+/// pressed mouth. Its eyes also glance aside ([`gaze_at`]). Those brows are
+/// a milder shape than [`Brows::Worry`]'s, a little less steep and raised a
+/// little: fretting while stuck rather than grief. The returned spec names
+/// them [`Brows::Worry`], the nearest public kind, and the generator draws
+/// the milder shape itself, so adding it changes no public type.
 pub fn spec_at(m: Mood, generation: Generation) -> MoodSpec {
     let spec = spec(m);
     let (waits_with_resting_mouth, blocked_frets) = match generation {
@@ -189,7 +189,7 @@ pub fn spec_at(m: Mood, generation: Generation) -> MoodSpec {
             lid_angle: -5.0,
             eye_scale: 1.0,
             squint: 0.0,
-            brows: Brows::Fret,
+            brows: Brows::Worry,
             mouth: MouthMood::Pressed,
             adjunct: Adjunct::None,
         }
@@ -300,16 +300,42 @@ pub fn squint_overlay(
 
 /// Brow strokes; `side` is -1 left, +1 right.
 pub fn brow(kind: Brows, x: f64, y: f64, r: f64, side: f64, ink: &str) -> Vec<Primitive> {
-    let by = y - r * 1.7;
-    let w = r * 0.95;
-    let (inner_dy, outer_dy, lift) = match kind {
+    let offsets = match kind {
         Brows::None => return Vec::new(),
         Brows::Focus => (0.1 * r, 0.0, 0.0),
         Brows::Raised => (-0.15 * r, -0.05 * r, -r * 0.5),
         Brows::Knit => (0.55 * r, -0.15 * r, 0.1 * r),
         Brows::Worry => (-0.55 * r, 0.15 * r, 0.0),
-        Brows::Fret => (-0.48 * r, 0.12 * r, -0.12 * r),
     };
+    brow_stroke(offsets, x, y, r, side, ink)
+}
+
+/// Whether `generation` draws mood `m`'s brows as the fretting shape
+/// ([`fret_brow`]) rather than as the kind its spec names. Only version 5's
+/// Blocked does.
+pub(crate) fn frets(m: Mood, generation: Generation) -> bool {
+    matches!(generation, Generation::V5) && m == Mood::Blocked
+}
+
+/// Version 5's Blocked brows: angled inward-up like [`Brows::Worry`], a
+/// little less steep and raised a little, so the creature reads as fretting
+/// while it waits rather than grieving. `side` is -1 left, +1 right.
+pub(crate) fn fret_brow(x: f64, y: f64, r: f64, side: f64, ink: &str) -> Vec<Primitive> {
+    brow_stroke((-0.48 * r, 0.12 * r, -0.12 * r), x, y, r, side, ink)
+}
+
+/// One brow stroke from its inner and outer ends' offsets and the lift of
+/// both, in canvas units below the brow line.
+fn brow_stroke(
+    (inner_dy, outer_dy, lift): (f64, f64, f64),
+    x: f64,
+    y: f64,
+    r: f64,
+    side: f64,
+    ink: &str,
+) -> Vec<Primitive> {
+    let by = y - r * 1.7;
+    let w = r * 0.95;
     let (x_inner, x_outer) = (x - side * w, x + side * w);
     vec![render::stroked(
         render::path(

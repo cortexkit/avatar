@@ -1148,7 +1148,11 @@ pub(crate) fn face_features(
         } else {
             spec.brows
         };
-        let mut brows = mood::brow(brows, x, f.y, f.r, side, &colors.ink);
+        let mut brows = if mood::frets(m, generation) {
+            mood::fret_brow(x, f.y, f.r, side, &colors.ink)
+        } else {
+            mood::brow(brows, x, f.y, f.r, side, &colors.ink)
+        };
         append_mask(&mut brows, body_mask);
         primitives.extend(brows);
     }
