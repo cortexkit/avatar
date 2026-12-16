@@ -36,7 +36,8 @@
 //!                                knitted-strips]
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
 //!     --blocked DIR [--only blocked-small-robots,blocked-wild,blocked-wild-plus,
-//!                           blocked-pixel-critters,blocked-sprouts,blocked-knitted-toys]
+//!                           blocked-pixel-critters,blocked-sprouts,blocked-knitted-toys,
+//!                           blocked-sprouts-daisies]
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
 //!     --picture-fit DIR [--only picture-fit-small-robots,picture-fit-wild,
 //!                               picture-fit-wild-plus,picture-fit-pixel-critters,

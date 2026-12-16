@@ -59,6 +59,37 @@ const RESIDUALS: &[(&str, Mood, usize, usize, &str)] = &[
     ("wild-port-0043", Mood::Sad, 0, 2, "IoU"),
     ("wild-port-0007", Mood::Waiting, 0, 4, "IoU"),
 ];
+
+/// Front-view IoU floors below [`IOU`] for single organs at one version
+/// only, by corpus genome (either scheme), version, mood, shoot and organ,
+/// each the IoU measured when it was listed, rounded down to three places.
+/// Every other version of the genome keeps [`IOU`].
+///
+/// - The two daisies of `wild-port-0007` in version 3's Blocked. Version 3
+///   draws Blocked as worried waiting and opens its flowers to bloom 0.3,
+///   where versions 1 and 2 close them almost to buds (bloom 0.08), which
+///   are not compared. The petal hinges follow a half-open daisy loosely,
+///   as they do this genome's daisy in Waiting (in [`RESIDUALS`]).
+const VERSION_FLOORS: &[(&str, Version, Mood, usize, usize, f64)] = &[
+    ("wild-port-0007", Version::V3, Mood::Blocked, 0, 4, 0.820),
+    ("wild-port-0007", Version::V3, Mood::Blocked, 1, 4, 0.585),
+];
+
+/// The least IoU the organ `organ` of shoot `shoot` of `case` may have in
+/// `mood`: its floor in [`VERSION_FLOORS`], else [`IOU`].
+fn iou_floor(case: &Case, mood: Mood, shoot: usize, organ: usize) -> f64 {
+    let id = case
+        .label
+        .trim_start_matches("corpus/")
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches("-flip");
+    VERSION_FLOORS
+        .iter()
+        .find(|f| (f.0, f.1, f.2, f.3, f.4) == (id, case.version, mood, shoot, organ))
+        .map_or(IOU, |f| f.5)
+}
 /// The raster's cell, in canvas units.
 const CELL: f64 = 0.2;
 
@@ -572,8 +603,12 @@ fn measure(case: &Case, model: &Model, layout: &Layout, mood: Mood, tally: &mut 
                 tally.bent += 1;
             }
             if !budded && !bent {
+                let floor = iou_floor(case, mood, si, oi);
+                if floor < IOU && v < IOU && v >= floor {
+                    tally.residuals += 1;
+                }
                 tally.check(
-                    v >= IOU,
+                    v >= floor,
                     "IoU",
                     format!("{what} {}: IoU {v:.3}", organ_kind(mo)),
                 );

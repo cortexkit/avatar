@@ -167,14 +167,15 @@ fn pose_digests_equal_the_pins() {
         "the pose label inventory differs from the pins"
     );
     // Every corpus genome, mood and script, at 0 and 2.5 s, and at a
-    // reaction's peak and end.
+    // reaction's peak and end; then every corpus genome and script again in
+    // the Blocked mood at version 3.
     let reacting = scripts::scripts()
         .iter()
         .filter(|s| s.reaction().is_some())
         .count();
     assert_eq!(
         lines.len(),
-        cases::corpus().len() * MOODS.len() * (2 * scripts::scripts().len() + 2 * reacting)
+        cases::corpus().len() * (MOODS.len() + 1) * (2 * scripts::scripts().len() + 2 * reacting)
     );
     for (got, want) in lines.iter().zip(&committed) {
         assert_eq!(

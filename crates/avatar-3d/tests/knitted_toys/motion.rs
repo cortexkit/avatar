@@ -7,7 +7,7 @@
 //! reaction's peak; and the hand chain's gestures, the no-hand body gesture
 //! included.
 
-use avatar_3d::knitted_toys::{self, extension, HandKind, ONE_PIECE_NOD, POSE3D, SCALE};
+use avatar_3d::knitted_toys::{self, extension, pose3d, HandKind, ONE_PIECE_NOD, SCALE};
 use avatar_3d::model::{BuildOptions, Model, Skin, TextureContent, NO_FACE};
 use avatar_3d::motion::math::{compose, q_from_euler, DEG};
 use avatar_3d::motion::{Actor, Channel, Mode, Pose, Reaction, TrackPath, REACTIONS};
@@ -112,7 +112,7 @@ fn each_mood_holds_the_2d_pose_values() {
             model.bone("body").unwrap(),
             model.bone("head").unwrap(),
         );
-        for (mi, mood) in MOODS.into_iter().enumerate() {
+        for mood in MOODS {
             let label = format!("{} {mood:?}", case.label);
             let pose = held(model, mood);
             assert!(
@@ -124,7 +124,7 @@ fn each_mood_holds_the_2d_pose_values() {
                     .joint_named(name)
                     .map(|j| layout.joints()[j].pose(mood))
             };
-            let [nod, _, _] = POSE3D[mi];
+            let [nod, _, _] = pose3d(mood, case.version);
             let (lean, (sx, sy), lift) =
                 joint("root").map_or((0.0, (1.0, 1.0), 0.0), |p| (p.turn, p.scale, -p.shift.1));
             let pitch = if stacked { 0.0 } else { ONE_PIECE_NOD * nod };

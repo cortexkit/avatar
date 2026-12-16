@@ -14,6 +14,12 @@
 //!   version in the seven moods in `MOODS` order, from the three-quarter
 //!   view in the first row and from the front in the second.
 //!
+//! A third sheet, `blocked-sprouts-daisies`, shows Sprout
+//! `wild-port-0007` in Blocked at version 3: its 2D picture, the 3D Sprout
+//! fitted to that picture facing front, and the two at 50% over each
+//! other, each [`BIG`] px square, so its two half-open daisies can be
+//! compared by eye.
+//!
 //! The types and their versions are small robots 2 and 3, Wild 4 and 5,
 //! and Wild++, Pixel critters, Sprouts and Knitted toys 2 and 3. Each
 //! genome is a corpus row of the later version, read from
@@ -33,11 +39,18 @@ use avatar_3d_wgpu::{Background, Item, Renderer, Scene};
 use avatar_small_robots::{mood_name, Mood, GENOME_LEN, MOODS};
 use avatar_svg::wild::Generation;
 
+use crate::picture_fit::{blend, fit};
 use crate::robots::BACKGROUND;
 use crate::sheet::Sheet;
 
 /// The edge of a frame.
 const EDGE: u32 = 288;
+
+/// The edge of a frame of the daisies' sheet.
+const BIG: u32 = 640;
+
+/// The Sprout whose half-open daisies the daisies' sheet shows.
+const DAISIES: &str = "wild-port-0007";
 
 /// The knit detail size a Knitted toy is drawn at, as its other sheets
 /// draw it.
@@ -288,8 +301,82 @@ fn sheets(renderer: &Renderer, dir: &Path, kind: &Kind) -> Result<(), String> {
     write(dir, &format!("blocked-{}-moods", kind.name), &sheet, &tsv)
 }
 
+/// Draws the daisies' sheet: [`DAISIES`] as a Sprout at version 3 in the
+/// Blocked mood, in 2D, in 3D fitted to its picture facing front, and the
+/// two blended.
+fn daisies(renderer: &Renderer, dir: &Path) -> Result<(), String> {
+    let genome = genome(DAISIES)?;
+    let tree = avatar_sprouts::render_tree_v3(&genome, Mood::Blocked);
+    let raster = avatar_raster::rasterize_tree(&tree, BIG, &avatar_raster::ImageOptions::default())
+        .map_err(|e| format!("draw {DAISIES} in 2D: {e:?}"))?;
+    let back = [BACKGROUND.r, BACKGROUND.g, BACKGROUND.b];
+    let mut pixels = Vec::with_capacity(raster.pixels.len());
+    for px in raster.pixels.as_chunks::<4>().0 {
+        // The raster is premultiplied: lay it over the background.
+        let uncovered = 255 - u32::from(px[3]);
+        for (c, b) in px[..3].iter().zip(back) {
+            let over = u32::from(*c) + (u32::from(b) * uncovered + 127) / 255;
+            pixels.push(over.min(255) as u8);
+        }
+        pixels.push(255);
+    }
+    let picture = avatar_3d_wgpu::Image {
+        width: BIG,
+        height: BIG,
+        pixels,
+    };
+    let model = sprouts_at(&genome, 3);
+    let square = avatar_3d::model::fit::Square {
+        x: 0.0,
+        y: 0.0,
+        edge: f64::from(BIG),
+    };
+    let fitted = fit(&model)
+        .fit(f64::from(BIG), f64::from(BIG), square, Some(BIG))
+        .ok_or_else(|| format!("{DAISIES} does not fit its picture"))?;
+    let gpu = renderer.upload(&model);
+    let pose = Actor::new(&model, Mood::Blocked)
+        .without_idle()
+        .evaluate(0.0);
+    let solid = renderer
+        .render(&Scene {
+            view: View::from(&fitted.camera()),
+            width: BIG,
+            height: BIG,
+            background: Background::Opaque(BACKGROUND),
+            shadows: true,
+            items: &[Item {
+                robot: &model,
+                gpu: &gpu,
+                pose: &pose,
+                offset: [0.0; 3],
+                knit_detail_px: 0.0,
+            }],
+        })
+        .map_err(|e| format!("render {DAISIES}: {e}"))?;
+    let both = blend(&picture, &solid);
+    let mut sheet = Sheet::grid(3, 1, BIG, BIG);
+    let mut tsv = String::from("cell\tgenome\tversion\tdrawing\tmood\n");
+    for (column, (image, drawing)) in [(&picture, "2D"), (&solid, "3D"), (&both, "blend")]
+        .into_iter()
+        .enumerate()
+    {
+        let (x, y) = Sheet::cell_origin(column as u32, 0, BIG, BIG);
+        sheet.blit(image, x, y);
+        sheet.label(
+            &format!("{column:02}"),
+            i64::from(x) + 2,
+            i64::from(y) + 2,
+            2,
+        );
+        tsv.push_str(&format!("{column:02}\t{DAISIES}\t3\t{drawing}\tblocked\n"));
+    }
+    write(dir, "blocked-sprouts-daisies", &sheet, &tsv)
+}
+
 /// Draws the Blocked sheets of every type whose `blocked-<type>` name
-/// `wanted` accepts into `dir`.
+/// `wanted` accepts into `dir`, and the daisies' sheet when it accepts
+/// `blocked-sprouts-daisies`.
 pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
     let renderer = Renderer::new().map_err(|e| e.to_string())?;
@@ -297,6 +384,9 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
         if wanted(&format!("blocked-{}", kind.name)) {
             sheets(&renderer, dir, kind)?;
         }
+    }
+    if wanted("blocked-sprouts-daisies") {
+        daisies(&renderer, dir)?;
     }
     Ok(())
 }

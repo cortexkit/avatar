@@ -129,7 +129,7 @@ fn tree(kind: &str, genome: &[u8; GENOME_LEN], size: u32) -> RenderTree {
 /// (`avatar_3d_stage::picture_fit`): facing front at the default pitch,
 /// its reach the reach box's corners and the box its ground shadow may
 /// cover.
-fn fit(model: &Model) -> PictureFit {
+pub(crate) fn fit(model: &Model) -> PictureFit {
     let pose = Actor::new(model, Mood::Neutral)
         .without_idle()
         .evaluate(0.0);
@@ -360,7 +360,7 @@ fn outline(image: &mut Image, square: Square) {
 }
 
 /// Each of two same-sized images at 50%.
-fn blend(a: &Image, b: &Image) -> Image {
+pub(crate) fn blend(a: &Image, b: &Image) -> Image {
     Image {
         width: a.width,
         height: a.height,

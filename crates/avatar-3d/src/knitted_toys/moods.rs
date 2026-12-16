@@ -60,6 +60,20 @@ pub const POSE3D: [[f64; 3]; 7] = [
 /// reaching forward.
 pub const BLOCKED_WAITS_POSE3D: [f64; 3] = [4.0, 6.0, 0.0];
 
+/// The turns out of the drawing's plane the 3D adds to `mood` at
+/// `version`, as [`POSE3D`] gives them: its row, but
+/// [`BLOCKED_WAITS_POSE3D`] for version 3's Blocked.
+pub fn pose3d(mood: Mood, version: Version) -> [f64; 3] {
+    if mood == Mood::Blocked && version == Version::V3 {
+        return BLOCKED_WAITS_POSE3D;
+    }
+    let index = MOODS
+        .iter()
+        .position(|&m| m == mood)
+        .expect("every mood is listed");
+    POSE3D[index]
+}
+
 /// The share of a mood's nod a one-piece toy pitches by.
 pub const ONE_PIECE_NOD: f64 = 0.45;
 
@@ -140,13 +154,8 @@ pub(super) fn postures(input: &Input) -> Vec<Posture> {
     };
     MOODS
         .iter()
-        .enumerate()
-        .map(|(mi, &mood)| {
-            let [nod, ear, arm] = if mood == Mood::Blocked && layout.version() == Version::V3 {
-                BLOCKED_WAITS_POSE3D
-            } else {
-                POSE3D[mi]
-            };
+        .map(|&mood| {
+            let [nod, ear, arm] = pose3d(mood, layout.version());
             let mut offsets = Vec::new();
             for part in input.parts.iter().filter(|p| !p.bones.is_empty()) {
                 let turned = matches!(
