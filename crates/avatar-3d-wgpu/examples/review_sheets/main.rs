@@ -43,6 +43,10 @@
 //!                               picture-fit-wild-plus,picture-fit-pixel-critters,
 //!                               picture-fit-sprouts,picture-fit-knitted-toys,
 //!                               picture-fit-robot-colours]
+//! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
+//!     --picture-pitch DIR [--only picture-pitch-small-robots,picture-pitch-wild,
+//!                                 picture-pitch-wild-plus,picture-pitch-pixel-critters,
+//!                                 picture-pitch-sprouts,picture-pitch-knitted-toys]
 //! ```
 //!
 //! With `--numbers` it draws no sheet and prints the first numbers of the
@@ -65,7 +69,10 @@
 //! after the version that draws it as worried waiting rather than anger
 //! (see the `blocked` module), and with `--picture-fit` each type fitted to
 //! its own 2D picture, as the stage fits a creature shown alone to the
-//! square its picture sits in (see the `picture_fit` module).
+//! square its picture sits in (see the `picture_fit` module), and with
+//! `--picture-pitch` each type fitted to its picture in a phone's view at
+//! several camera pitches, with where its face lands against the drawing's
+//! (see the `picture_pitch` module).
 //!
 //! The sheets:
 //!
@@ -97,6 +104,7 @@ mod knit_plaza;
 mod knitted_toys;
 mod numbers;
 mod picture_fit;
+mod picture_pitch;
 mod pixel_critters;
 #[path = "../shared/robots.rs"]
 mod robots;
@@ -138,7 +146,8 @@ usage: review_sheets --out DIR [--only random,random-509,moods,reactions,views,p
        review_sheets --sprouts DIR [--only sprouts-random-a,...]
        review_sheets --knitted-toys DIR [--only knitted-random-a,...]
        review_sheets --blocked DIR [--only blocked-wild,...]
-       review_sheets --picture-fit DIR [--only picture-fit-small-robots,...]";
+       review_sheets --picture-fit DIR [--only picture-fit-small-robots,...]
+       review_sheets --picture-pitch DIR [--only picture-pitch-small-robots,...]";
 /// What `--help` prints after the usage: every option, one per line.
 const OPTIONS: &str = "\
 options:
@@ -158,6 +167,8 @@ options:
   --blocked DIR draw each type in the Blocked mood before and after it waits rather than glares, into DIR
   --picture-fit DIR
                 draw each type fitted to its 2D picture, and the robots' paint colours, into DIR
+  --picture-pitch DIR
+                draw each type fitted to its 2D picture in a phone's view at several pitches, and where its face lands, into DIR
   --only NAMES  draw only the named sheets or films, separated by commas
   -h, --help    print this help and exit";
 
@@ -445,6 +456,7 @@ fn main() -> ExitCode {
     let mut sprouts_dir: Option<PathBuf> = None;
     let mut knitted_dir: Option<PathBuf> = None;
     let mut picture_fit_dir: Option<PathBuf> = None;
+    let mut picture_pitch_dir: Option<PathBuf> = None;
     let mut blocked_dir: Option<PathBuf> = None;
     let mut only: Option<Vec<String>> = None;
     let mut numbers = false;
@@ -469,6 +481,7 @@ fn main() -> ExitCode {
             "--sprouts" => sprouts_dir = args.next().map(PathBuf::from),
             "--knitted-toys" => knitted_dir = args.next().map(PathBuf::from),
             "--picture-fit" => picture_fit_dir = args.next().map(PathBuf::from),
+            "--picture-pitch" => picture_pitch_dir = args.next().map(PathBuf::from),
             "--blocked" => blocked_dir = args.next().map(PathBuf::from),
             "--only" => {
                 only = args
@@ -556,6 +569,15 @@ fn main() -> ExitCode {
     }
     if let Some(dir) = picture_fit_dir {
         return match picture_fit::run(&dir, &wanted) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("review_sheets: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let Some(dir) = picture_pitch_dir {
+        return match picture_pitch::run(&dir, &wanted) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("review_sheets: {e}");

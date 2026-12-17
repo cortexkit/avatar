@@ -130,6 +130,12 @@ fn tree(kind: &str, genome: &[u8; GENOME_LEN], size: u32) -> RenderTree {
 /// its reach the reach box's corners and the box its ground shadow may
 /// cover.
 pub(crate) fn fit(model: &Model) -> PictureFit {
+    fit_at(model, ELEVATION)
+}
+
+/// [`fit`] seen from `pitch` degrees above the floor instead of the
+/// default pitch.
+pub(crate) fn fit_at(model: &Model, pitch: f64) -> PictureFit {
     let pose = Actor::new(model, Mood::Neutral)
         .without_idle()
         .evaluate(0.0);
@@ -149,7 +155,7 @@ pub(crate) fn fit(model: &Model) -> PictureFit {
         [x[0], 0.0, z[1]],
         [x[1], 0.0, z[1]],
     ];
-    PictureFit::new(model, 0.0, ELEVATION, &corners).expect("every type has a picture")
+    PictureFit::new(model, 0.0, pitch, &corners).expect("every type has a picture")
 }
 
 /// The first `COLUMNS` corpus genomes, without the flipped twins.
