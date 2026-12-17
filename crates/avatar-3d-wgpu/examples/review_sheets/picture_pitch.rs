@@ -28,6 +28,13 @@
 //! genomes for each type, mood and pitch, with the share of the face's
 //! drop that the Working posture adds, and the heights of the 3D ground
 //! shadow's disc and of the 2D picture's ground shadow.
+//!
+//! `before-after.png` shows, for each type, the genome whose face drop at
+//! the first pitch is nearest the type's mean, in the Neutral mood: the 2D
+//! picture, the 3D frame at the first pitch (the stage's picture fit
+//! before it was made level) and at the last (level, as it fits now), with
+//! the 2D face's height dashed; `before-after.tsv` names each row's
+//! genome and its face's drop at both pitches.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -49,8 +56,8 @@ use crate::picture_fit::{blend, fit_at};
 use crate::robots::BACKGROUND;
 use crate::sheet::Sheet;
 
-/// The picture's square edge in points, as the phone's Fonso page shows
-/// it.
+/// The picture's square edge in points, as the phone app's page for one
+/// agent shows it.
 const SQUARE_PT: f64 = 288.0;
 
 /// Device pixels per point.
@@ -85,8 +92,10 @@ struct Kind {
     name: &'static str,
     version: u32,
     /// The view's room round the square, as shares of its edge: the
-    /// type's set measured facing front at 12 degrees (criterion B, sides
-    /// equal) in `.cortexkit/internal-docs/research/picture-margins/`.
+    /// type's set measured facing front at 12 degrees, with left equal to
+    /// right, which lets at most 2 of 2,000 genomes be drawn smaller than
+    /// their picture, in
+    /// `.cortexkit/internal-docs/research/picture-margins/`.
     margins: Margins,
     build: fn(&[u8; GENOME_LEN]) -> Model,
     tree: fn(&[u8; GENOME_LEN], Mood) -> RenderTree,
@@ -337,8 +346,11 @@ impl Measure {
     }
 }
 
+/// A genome with its corpus id.
+type Named = (String, Box<[u8; GENOME_LEN]>);
+
 /// The first `GENOMES` corpus genomes, without the flipped twins.
-fn corpus() -> Result<Vec<(String, Box<[u8; GENOME_LEN]>)>, String> {
+fn corpus() -> Result<Vec<Named>, String> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/wild");
     let mut names: Vec<String> = fs::read_dir(&dir)
         .map_err(|e| format!("read {}: {e}", dir.display()))?
@@ -496,12 +508,7 @@ fn mark(cell: &mut Image, square: Square, face_2d: [f64; 2], face_3d: Option<[f6
         put(cell, x0, y0 + i, GREY);
         put(cell, x0 + e - 1, y0 + i, GREY);
     }
-    let y = (face_2d[1] / k).round() as i64;
-    for x in 0..i64::from(cell.width) {
-        if x % 10 < 6 {
-            put(cell, x, y, RED);
-        }
-    }
+    dashed(cell, face_2d[1]);
     if let Some([fx, fy]) = face_3d {
         let (cx, cy) = ((fx / k).round() as i64, (fy / k).round() as i64);
         for d in -14..=14 {
@@ -513,6 +520,78 @@ fn mark(cell: &mut Image, square: Square, face_2d: [f64; 2], face_3d: Option<[f6
             put(cell, cx + 1, cy + d, BLUE);
         }
     }
+}
+
+/// Draws the 2D face's height, `y` in the full frame's pixels, as a dashed
+/// line across `cell`.
+fn dashed(cell: &mut Image, y: f64) {
+    let y = (y / f64::from(SHRINK)).round() as i64;
+    for x in 0..i64::from(cell.width) {
+        if x % 10 < 6 {
+            put(cell, x, y, RED);
+        }
+    }
+}
+
+/// Writes `before-after.png`, one row per type, its genome in `chosen`
+/// in the Neutral mood: the 2D picture, then the 3D frame at the first and
+/// at the last pitch, each cropped to the box round what the row's three
+/// frames draw (the dashed line aside) and centred in a cell as large as
+/// the largest such box, with the 2D face's height dashed; and
+/// `before-after.tsv`, naming each row's type and genome and its face's
+/// drop at both pitches.
+fn before_after(dir: &Path, chosen: &[(&str, String, [Image; 3], f64, f64)]) -> Result<(), String> {
+    const PAD: u32 = 16;
+    let back = [BACKGROUND.r, BACKGROUND.g, BACKGROUND.b, 255];
+    // Each row's crop: left, top, right and bottom, exclusive at the end.
+    let crops: Vec<[u32; 4]> = chosen
+        .iter()
+        .map(|(_, _, frames, _, _)| {
+            let mut b = [u32::MAX, u32::MAX, 0, 0];
+            for frame in frames {
+                for (i, px) in frame.pixels.as_chunks::<4>().0.iter().enumerate() {
+                    if px[..3] == back[..3] || px[..3] == RED {
+                        continue;
+                    }
+                    let (x, y) = (i as u32 % frame.width, i as u32 / frame.width);
+                    b = [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)];
+                }
+            }
+            let (w, h) = (frames[0].width, frames[0].height);
+            [
+                b[0].saturating_sub(PAD),
+                b[1].saturating_sub(PAD),
+                (b[2] + PAD).min(w),
+                (b[3] + PAD).min(h),
+            ]
+        })
+        .collect();
+    let cw = crops.iter().map(|c| c[2] - c[0]).max().unwrap_or(1);
+    let ch = crops.iter().map(|c| c[3] - c[1]).max().unwrap_or(1);
+    let mut sheet = Sheet::grid(3, chosen.len() as u32, cw, ch);
+    let mut tsv = String::from("row\ttype\tgenome\tdrop_before\tdrop_after\n");
+    for (row, ((kind, id, frames, before, after), crop)) in chosen.iter().zip(&crops).enumerate() {
+        let (w, h) = (crop[2] - crop[0], crop[3] - crop[1]);
+        let (x0, y0) = ((cw - w) / 2, (ch - h) / 2);
+        for (column, frame) in frames.iter().enumerate() {
+            let mut cell = Image {
+                width: cw,
+                height: ch,
+                pixels: back.repeat((cw * ch) as usize),
+            };
+            for y in 0..h {
+                let from = (((crop[1] + y) * frame.width + crop[0]) * 4) as usize;
+                let to = (((y0 + y) * cw + x0) * 4) as usize;
+                let n = (w * 4) as usize;
+                cell.pixels[to..to + n].copy_from_slice(&frame.pixels[from..from + n]);
+            }
+            let (x, y) = Sheet::cell_origin(column as u32, row as u32, cw, ch);
+            sheet.blit(&cell, x, y);
+        }
+        let _ = writeln!(tsv, "{row:02}\t{kind}\t{id}\t{before:.4}\t{after:.4}");
+    }
+    sheet.write_png(&dir.join("before-after.png"))?;
+    fs::write(dir.join("before-after.tsv"), tsv).map_err(|e| e.to_string())
 }
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -641,8 +720,17 @@ struct Creature {
     fits: Vec<PictureFit>,
 }
 
-/// One type's cells and measures for one genome and mood: the frames, in
-/// sheet column order, and the measure of each 3D frame.
+/// One genome and mood's cells: the frames in sheet column order, marked,
+/// the measure of each 3D frame, and the 2D picture and the 3D frames at
+/// the first and the last pitch unmarked, with the 2D face's height.
+struct Cells {
+    frames: Vec<Image>,
+    measures: Vec<Measure>,
+    clean: [Image; 3],
+    face_2d: [f64; 2],
+}
+
+/// One type's cells and measures for one genome and mood.
 fn cells(
     renderer: &Renderer,
     kind: &Kind,
@@ -650,7 +738,7 @@ fn cells(
     genome: &[u8; GENOME_LEN],
     c: &Creature,
     mood: Mood,
-) -> Result<(Vec<Image>, Vec<Measure>), String> {
+) -> Result<Cells, String> {
     let (w, h) = (phone.width, phone.height);
     let (cw, ch) = phone.cell();
     let pose = Actor::new(&c.model, mood).without_idle().evaluate(0.0);
@@ -734,6 +822,11 @@ fn cells(
     }
     let first = blend(&small_picture, &frames[1]);
     let last = blend(&small_picture, &frames[PITCHES.len()]);
+    let clean = [
+        small_picture.clone(),
+        frames[1].clone(),
+        frames[PITCHES.len()].clone(),
+    ];
     frames.push(first);
     frames.push(last);
     for (i, frame) in frames.iter_mut().enumerate() {
@@ -745,7 +838,12 @@ fn cells(
         };
         mark(frame, phone.square, face_2d, face_3d);
     }
-    Ok((frames, measures))
+    Ok(Cells {
+        frames,
+        measures,
+        clean,
+        face_2d,
+    })
 }
 
 /// The summary lines of one type: for each mood and pitch the face's
@@ -833,6 +931,7 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
     let genomes = corpus()?;
     let mut tsv = String::from(TSV_HEADER);
     let mut summary_tsv = String::from(SUMMARY_HEADER);
+    let mut chosen: Vec<(&str, String, [Image; 3], f64, f64)> = Vec::new();
     for kind in &KINDS {
         let name = format!("picture-pitch-{}", kind.name);
         if !wanted(&name) {
@@ -846,6 +945,9 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
             .map(|_| Sheet::grid(columns, GENOMES as u32, cw, ch))
             .collect();
         let mut measures = Vec::new();
+        // Each genome's neutral drop at the first pitch and its unmarked
+        // frames, for the before-and-after sheet.
+        let mut neutral: Vec<(f64, f64, [Image; 3], f64, String)> = Vec::new();
         for (row, (id, genome)) in genomes.iter().enumerate() {
             let model = (kind.build)(genome);
             let gpu = renderer.upload(&model);
@@ -857,7 +959,12 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
                 fits,
             };
             for (sheet, mood) in sheets.iter_mut().zip(MOODS) {
-                let (frames, these) = cells(&renderer, kind, &phone, genome, &creature, mood)?;
+                let Cells {
+                    frames,
+                    measures: these,
+                    clean,
+                    face_2d,
+                } = cells(&renderer, kind, &phone, genome, &creature, mood)?;
                 for (column, frame) in frames.iter().enumerate() {
                     let (x, y) = Sheet::cell_origin(column as u32, row as u32, cw, ch);
                     sheet.blit(frame, x, y);
@@ -868,6 +975,10 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
                         _ => format!("{:02}", PITCHES[PITCHES.len() - 1] as u32),
                     };
                     sheet.label(&label, i64::from(x) + 2, i64::from(y) + 2, 2);
+                }
+                if mood == Mood::Neutral {
+                    let last = these[PITCHES.len() - 1].drop();
+                    neutral.push((these[0].drop(), last, clean, face_2d[1], id.clone()));
                 }
                 measures.extend(these);
             }
@@ -884,6 +995,23 @@ pub fn run(dir: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<(), String> {
         let lines = summary(&measures);
         eprint!("{lines}");
         summary_tsv.push_str(&lines);
+        // The genome whose drop at the first pitch is nearest the type's
+        // mean stands for the type on the before-and-after sheet.
+        let mean = neutral.iter().map(|n| n.0).sum::<f64>() / neutral.len().max(1) as f64;
+        if let Some(i) = (0..neutral.len()).min_by(|&a, &b| {
+            (neutral[a].0 - mean)
+                .abs()
+                .total_cmp(&(neutral[b].0 - mean).abs())
+        }) {
+            let (before, after, mut clean, face_2d, id) = neutral.swap_remove(i);
+            for frame in &mut clean {
+                dashed(frame, face_2d);
+            }
+            chosen.push((kind.name, id, clean, before, after));
+        }
+    }
+    if !chosen.is_empty() {
+        before_after(dir, &chosen)?;
     }
     fs::write(dir.join("picture-pitch.tsv"), tsv).map_err(|e| e.to_string())?;
     fs::write(dir.join("picture-pitch-summary.tsv"), summary_tsv).map_err(|e| e.to_string())?;

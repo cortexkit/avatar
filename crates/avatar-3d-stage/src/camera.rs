@@ -131,9 +131,21 @@ pub type PictureMargins = Margins;
 /// its own yaw ([`own_yaw`]).
 const PICTURE_YAW: f64 = 0.0;
 
+/// The pitch in degrees a creature fitted to its picture is seen from:
+/// level, as its 2D picture is drawn, straight on rather than from above.
+/// From the stage camera's pitch, [`ELEVATION`], the creature that takes
+/// the picture's place would look down at the floor: its face would land
+/// lower than the drawing's, by about 4 to 8% of the drawing's height,
+/// and the top of its head would show where the drawing shows none.
+/// Level, its face lands within about 1% of the drawing's on average. The
+/// eye still stands at the height of the middle of the rest pose, above
+/// the floor, so the ground shadow shows as a thin ellipse. Without a
+/// picture the stage camera keeps [`ELEVATION`] and the host's orbit.
+const PICTURE_PITCH: f64 = 0.0;
+
 /// A creature shown alone fitted to its own 2D picture, as the stage fits
-/// it: [`PictureFit`] seen from straight on ([`PICTURE_YAW`]), as its
-/// picture faces, at the stage camera's pitch, [`ELEVATION`], with its
+/// it: [`PictureFit`] seen from straight on ([`PICTURE_YAW`]) and level
+/// ([`PICTURE_PITCH`]), as its picture is drawn, with its
 /// reach the corners of its reach box
 /// ([`Model::reach`]) and of the box its ground shadow may cover. That box
 /// is the shadow's rest disc ([`shadow`], under the neutral rest pose)
@@ -162,7 +174,7 @@ pub fn picture_fit(model: &Model) -> Option<PictureFit> {
         [x[0], 0.0, z[1]],
         [x[1], 0.0, z[1]],
     ];
-    PictureFit::new(model, PICTURE_YAW, ELEVATION, &corners)
+    PictureFit::new(model, PICTURE_YAW, PICTURE_PITCH, &corners)
 }
 
 /// The stage camera of a creature fitted to its picture shown in `square`

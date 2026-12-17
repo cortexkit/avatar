@@ -6,7 +6,7 @@
 //! has fitted it, and a view that leaves less room round the square than
 //! a creature's margins need shrinks the creature into it.
 
-use avatar_3d::model::camera::{frame_box, ELEVATION};
+use avatar_3d::model::camera::frame_box;
 use avatar_3d::model::fit::{rest_points, PictureFit, Square};
 use avatar_3d::model::Model;
 use avatar_3d::motion::Actor;
@@ -148,10 +148,11 @@ fn a_creature_fitted_to_its_picture_is_seen_from_straight_on_whatever_its_type()
         let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         d.map(|v| v / length)
     };
-    // The stage camera's direction from yaw 0 at its own pitch; the box it
-    // frames moves the eye along that direction only.
+    // The stage camera's direction from yaw 0 and pitch 0, straight on and
+    // level, as the picture is drawn; the box it frames moves the eye along
+    // that direction only.
     let straight = toward_eye(&View::from(&frame_box(
-        [-1.0; 3], [1.0; 3], 0.0, ELEVATION, 1.0, 1.0,
+        [-1.0; 3], [1.0; 3], 0.0, 0.0, 1.0, 1.0,
     )));
     let mut h = staged_harness();
     // A robot and a Wild creature: without a square each is seen from its

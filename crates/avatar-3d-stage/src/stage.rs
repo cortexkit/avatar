@@ -688,8 +688,10 @@ impl<R: Renderer> Stage<R> {
     /// square's edge in device pixels, rounded. With a square, the camera
     /// stands on the ray from the middle of the creature's rest pose
     /// straight in front of it, at yaw 0 whatever the creature's type, as
-    /// its 2D picture faces, and at
-    /// [`avatar_3d::model::camera::ELEVATION`], looking back along it,
+    /// its 2D picture faces, and level (pitch 0), as the picture is drawn,
+    /// rather than at [`avatar_3d::model::camera::ELEVATION`] from above,
+    /// so the creature's face lands where the drawing's is and the top of
+    /// its head does not show; it looks back along that ray,
     /// keeps the field of view, and stands at the distance where the
     /// creature's neutral rest pose, its vertices with no shadow, takes the
     /// height of its drawing's ink box (everything the neutral drawing

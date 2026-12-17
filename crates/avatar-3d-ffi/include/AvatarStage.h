@@ -698,8 +698,9 @@ int32_t avatar_stage_zoom(AvatarStageHandle *stage, double zoom);
  * creature's row in the neutral mood, taken as drawn at the square's edge
  * in device pixels, rounded. With a square, the camera stands on the ray
  * from the middle of the creature's rest pose straight in front of it, at
- * yaw 0 whatever the creature's type, as the 2D picture faces, and pitch
- * 12, looking back along it, at
+ * yaw 0 whatever the creature's type, as the 2D picture faces, and level,
+ * pitch 0, as the picture is drawn (so the face lands where the drawing's
+ * is and the top of the head does not show), looking back along it, at
  * the stage's field of view, at the distance where the neutral rest pose
  * (its vertices, no shadow) takes the height of the drawing's ink box
  * (everything the neutral drawing paints but its ground shadow) mapped

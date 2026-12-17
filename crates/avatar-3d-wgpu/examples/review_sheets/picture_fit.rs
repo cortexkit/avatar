@@ -27,7 +27,7 @@
 use std::fs;
 use std::path::Path;
 
-use avatar_3d::model::camera::{posed, ELEVATION};
+use avatar_3d::model::camera::posed;
 use avatar_3d::model::fit::{Margins, PictureFit, Square};
 use avatar_3d::model::{BuildOptions, Model, MoodSet, NO_FACE};
 use avatar_3d::motion::{Actor, Pose, REACTIONS};
@@ -126,15 +126,14 @@ fn tree(kind: &str, genome: &[u8; GENOME_LEN], size: u32) -> RenderTree {
 }
 
 /// The creature's fit to its picture as the stage works it out
-/// (`avatar_3d_stage::picture_fit`): facing front at the default pitch,
-/// its reach the reach box's corners and the box its ground shadow may
-/// cover.
+/// (`avatar_3d_stage::picture_fit`): facing front and level, as the
+/// picture is drawn, its reach the reach box's corners and the box its
+/// ground shadow may cover.
 pub(crate) fn fit(model: &Model) -> PictureFit {
-    fit_at(model, ELEVATION)
+    fit_at(model, 0.0)
 }
 
-/// [`fit`] seen from `pitch` degrees above the floor instead of the
-/// default pitch.
+/// [`fit`] seen from `pitch` degrees above the floor instead of level.
 pub(crate) fn fit_at(model: &Model, pitch: f64) -> PictureFit {
     let pose = Actor::new(model, Mood::Neutral)
         .without_idle()

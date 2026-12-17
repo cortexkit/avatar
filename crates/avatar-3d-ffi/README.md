@@ -213,7 +213,9 @@ the status.
   `avatar_stage_set_picture` with an `AvatarPictureSquare` (the square's
   top-left corner and edge in view points) then fits the creature shown
   alone to its picture: from straight in front (yaw 0, whatever its type,
-  as the 2D picture faces) at pitch 12, its neutral
+  as the 2D picture faces) and level (pitch 0, as the picture is drawn,
+  so the face lands where the drawing's is and the top of the head does
+  not show), its neutral
   rest pose takes the height, the bottom and the horizontal centre of the
   picture's ink (everything the drawing paints but its ground shadow) in
   the square, the camera keeping its field of view and placing the square
