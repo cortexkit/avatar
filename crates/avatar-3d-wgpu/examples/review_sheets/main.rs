@@ -71,8 +71,8 @@
 //! its own 2D picture, as the stage fits a creature shown alone to the
 //! square its picture sits in (see the `picture_fit` module), and with
 //! `--picture-pitch` each type fitted to its picture in a phone's view at
-//! several camera pitches, with where its face lands against the drawing's
-//! (see the `picture_pitch` module).
+//! several camera pitches, showing where its face lands against the
+//! drawing's face (see the `picture_pitch` module).
 //!
 //! The sheets:
 //!
