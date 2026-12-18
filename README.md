@@ -321,31 +321,38 @@ const svg = serializeTree(tree); // the same bytes as Rust's serialize_tree
 | Type | Genome | Versions | Notes |
 | --- | --- | --- | --- |
 | `creature.classic` | 1,024 bytes | 2 | The TOG-derived creature. Integer and fixed-point arithmetic throughout. It has no background colour. |
-| `creature.wild` | 16,384 bytes | 1, 2, 3, 4 | The current design. Version 2 fixes mood lids and squints that version 1 draws beside eyes the creature's eye aspect has narrowed. Version 3 makes every body exactly mirror-symmetric and puts the face on the centre line, where versions 1 and 2 can draw a body lopsided with its face on one lobe. Version 4 draws what version 3 draws, in the colours bit 0 of genome byte 16,002 picks (see below). New avatars are written at version 3; versions 1, 2 and 4 still draw every record that stores them. |
-| `creature.wild-plus` | 16,384 bytes | 1, 2 | The wild body as the head, with more masses, limbs, a crest, a tail, a coat and a hide pattern (`crates/avatar-wild-plus`). |
-| `creature.sprouts` | 16,384 bytes | 1, 2 | Small plant creatures: a plant-organ body with a face, shoots grown from rules the genome writes, and roots (`crates/avatar-sprouts`). |
-| `creature.pixel-critters` | 16,384 bytes | 1, 2 | Pixel-art creatures on a 24 by 24 grid (`crates/avatar-pixel-critters`). |
-| `creature.knitted-toys` | 16,384 bytes | 1, 2 | Crocheted plush toys; less stitch detail at small sizes (`crates/avatar-knitted-toys`). |
-| `creature.small-robots` | 16,384 bytes | 1, 2 | Little machines with a hull, running gear, arms and tools; less detail at small sizes (`crates/avatar-small-robots`). |
-| `creature.drawn-heads` | 16,384 bytes | 1, 2 | Flat, front-facing heads drawn in ink; less detail at small sizes (`crates/avatar-drawn-heads`). |
+| `creature.wild` | 16,384 bytes | 1, 2, 3, 4, 5 | The current design. Version 2 fixes mood lids and squints that version 1 draws beside eyes the creature's eye aspect has narrowed. Version 3 makes every body exactly mirror-symmetric and puts the face on the centre line, where versions 1 and 2 can draw a body lopsided with its face on one lobe. Version 4 draws what version 3 draws, in the colours bit 0 of genome byte 16,002 picks (see below), with a closed Waiting mouth. Version 5 draws Blocked as worried waiting rather than anger. New avatars are written at version 5; versions 1 to 4 still draw every record that stores them. |
+| `creature.wild-plus` | 16,384 bytes | 1, 2, 3 | The wild body as the head, with more masses, limbs, a crest, a tail, a coat and a hide pattern (`crates/avatar-wild-plus`). |
+| `creature.sprouts` | 16,384 bytes | 1, 2, 3 | Small plant creatures: a plant-organ body with a face, shoots grown from rules the genome writes, and roots (`crates/avatar-sprouts`). |
+| `creature.pixel-critters` | 16,384 bytes | 1, 2, 3 | Pixel-art creatures on a 24 by 24 grid (`crates/avatar-pixel-critters`). |
+| `creature.knitted-toys` | 16,384 bytes | 1, 2, 3 | Crocheted plush toys; less stitch detail at small sizes (`crates/avatar-knitted-toys`). |
+| `creature.small-robots` | 16,384 bytes | 1, 2, 3 | Little machines with a hull, running gear, arms and tools; less detail at small sizes (`crates/avatar-small-robots`). |
+| `creature.drawn-heads` | 16,384 bytes | 1, 2, 3 | Flat, front-facing heads drawn in ink; less detail at small sizes (`crates/avatar-drawn-heads`). |
 
 The six newer types read the same stored genome as `creature.wild` and
 base their body colour on wild's, so only the type field selects the look.
 They are delivered as finished images (`avatar::render_image`, the C
 boundary's `avatar_render_image`, AvatarKit's `renderImageViaCore`), drawn
 at the size the image is shown at. New avatars of these types are written
-at version 1.
+at version 3.
 
-Wild version 4 and version 2 of each newer type change only the colours.
-Each draws exactly what the type's previous version draws (wild's version
-3, the newer type's version 1), in the colours bit 0 of genome byte 16,002
-picks. When the bit is 0 they are today's colours, so the drawing is the
-previous version's byte for byte. When it is 1 they are the TOG colours:
+Wild version 4 and version 2 of each newer type change the colours, and
+close the Waiting mouth. Each draws exactly what the type's previous version
+draws (wild's version 3, the newer type's version 1), in the colours bit 0
+of genome byte 16,002 picks, except that Waiting keeps the creature's own
+resting mouth instead of a small round one (Pixel critters and Knitted
+toys already did). When the bit is 0 they are today's colours, so in every
+other mood the drawing is the previous version's byte for byte. When it is 1 they are the TOG colours:
 the body colour comes from the classic creature's curated palette table,
 and the other colours follow from it and the wild colour recipe nearest
 it; each type's crate README says how that type wears them. No other bit
 of bytes 16,000 to 16,002 changes any drawing, and no version of wild or
 of the six newer types draws a background.
+
+Wild version 5 and version 3 of each newer type draw Blocked as worried
+waiting instead of anger: worried brows, lids lowered about a third and a
+small flat mouth. In every other mood each draws exactly what the type's
+previous version draws.
 
 Two calls give an avatar's colours without drawing it, and check the type,
 version and genome length as `render_tree_for_bytes` does:
