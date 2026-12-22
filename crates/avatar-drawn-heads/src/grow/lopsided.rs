@@ -15,7 +15,7 @@
 
 use super::Grow;
 use crate::genes::grown::LOPSIDED;
-use crate::geom::{hump, lerp, max, pt, step, Pt};
+use crate::geom::{box_of, edges_at, hump, lerp, max, min, pt, step, Pt};
 
 /// A head is lopsided when its gate byte is below this: 21 of 256, about one
 /// in twelve.
@@ -34,14 +34,69 @@ pub enum FormKind {
 
 const KINDS: [FormKind; 3] = [FormKind::Lean, FormKind::Bulge, FormKind::Rise];
 
-/// The most each form dares, as a share of the head's half-width: what a
-/// cartoonist would draw and no more. Lean is measured at the crown, and is
-/// half as much at the eyes.
+/// The most each form dares, as a share of the head's half-width: as much
+/// as a cartoonist would draw for the form to read at a glance, and no more.
+/// Lean is measured at the crown, and is a quarter as much at the eyes.
 fn greatest(kind: FormKind) -> f64 {
     match kind {
-        FormKind::Lean => 0.18,
-        FormKind::Bulge => 0.18,
-        FormKind::Rise => 0.18,
+        FormKind::Lean => 0.26,
+        FormKind::Bulge => 0.26,
+        FormKind::Rise => 0.26,
+    }
+}
+
+/// The least a lopsided outline strays from its own mirror image: see
+/// [`stray`]. A form that strays less is drawn stronger until it passes.
+pub const FLOOR: f64 = 0.07;
+
+/// How far a closed outline strays from being its own mirror image, as a
+/// person sees it: one less the share of it that its mirror image covers,
+/// measured along level lines from its top to its bottom. An outline that
+/// is only slanted reads as a head held at a tilt, not as a lopsided one,
+/// so the mirror is taken about the straight line that best follows the
+/// middles of the level lines, not about the upright axis.
+pub fn stray(poly: &[Pt]) -> f64 {
+    let b = box_of(poly);
+    let rows: Vec<(f64, f64, f64)> = (0..=48)
+        .map(|i| {
+            let y = lerp(b[1], b[3], lerp(0.01, 0.99, f64::from(i) / 48.0));
+            let (left, right) = edges_at(poly, y);
+            (y, left, right)
+        })
+        .collect();
+    // The straight line x = a + k y through the middles, each row weighed by its width.
+    let (mut sw, mut sy, mut sm, mut syy, mut sym) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for &(y, l, r) in &rows {
+        let w = r - l;
+        let m = (l + r) / 2.0;
+        sw += w;
+        sy += w * y;
+        sm += w * m;
+        syy += w * y * y;
+        sym += w * y * m;
+    }
+    if sw <= 0.0 {
+        return 0.0;
+    }
+    let var = syy - sy * sy / sw;
+    let k = if var > 1e-9 {
+        (sym - sy * sm / sw) / var
+    } else {
+        0.0
+    };
+    let a = (sm - k * sy) / sw;
+    let mut both = 0.0;
+    let mut either = 0.0;
+    for &(y, l, r) in &rows {
+        let (l, r) = (l - a - k * y, r - a - k * y);
+        let common = max(0.0, min(r, -l) - max(l, -r));
+        both += common;
+        either += 2.0 * (r - l) - common;
+    }
+    if either > 0.0 {
+        1.0 - both / either
+    } else {
+        0.0
     }
 }
 
@@ -98,6 +153,15 @@ impl Lopsided {
         Some(Self { forms, h, w })
     }
 
+    /// The same bend, every form `k` times as strong.
+    pub fn stronger(&self, k: f64) -> Self {
+        let mut s = self.clone();
+        for f in &mut s.forms {
+            f.amount *= k;
+        }
+        s
+    }
+
     /// Where the bend takes a point of the head, its hair or its beard.
     pub fn warp(&self, p: Pt) -> Pt {
         self.forms
@@ -117,9 +181,17 @@ impl Lopsided {
         let u = f.side * p.x / self.w;
         match f.kind {
             FormKind::Lean => {
-                // Nothing at the chin, all of it at the crown, and on at the
-                // same slope over the hair above it.
-                let r = max(t, 0.0);
+                // Nothing at the chin and all of it at the crown, more and
+                // more the higher up, and on at the same slope over the hair
+                // above it. The curve matters: a head slanted evenly from
+                // chin to crown reads as one held at a tilt.
+                let r = if t <= 0.0 {
+                    0.0
+                } else if t <= 1.0 {
+                    t * t
+                } else {
+                    1.0 + 2.0 * (t - 1.0)
+                };
                 pt(p.x + f.side * f.amount * r, p.y)
             }
             FormKind::Bulge => {
@@ -139,10 +211,11 @@ impl Lopsided {
             }
             FormKind::Rise => {
                 // Above the brows, one side of the skull, and the hair on it,
-                // stands higher; the far side stays.
+                // stands higher and a little wider: a raised shoulder, not a
+                // tilt of the whole top. The far side stays.
                 let from = lerp(0.56, 0.68, f.at);
-                let up = step(from, from + 0.32, t) * step(-0.6, 0.7, u);
-                pt(p.x, p.y - f.amount * up)
+                let up = step(from, from + 0.32, t) * step(-0.15, 0.75, u);
+                pt(p.x + f.side * 0.45 * f.amount * up, p.y - f.amount * up)
             }
         }
     }

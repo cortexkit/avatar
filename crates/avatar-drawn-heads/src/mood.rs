@@ -5,6 +5,7 @@ use crate::face::{BrowPose, Brows, EyePose, Eyes, Mouth, MouthForm, MouthPose, S
 use crate::genes::{dna, Genes};
 use crate::geom::{max, min, Op};
 use crate::head::Head;
+use crate::lines::GrownMarks;
 use avatar_svg::Mood;
 
 /// Lines, cheeks and a mole.
@@ -32,6 +33,9 @@ pub struct Marks {
     pub cheek: u32,
     /// Where a mole sits (0 to 2), or -1 for none.
     pub mole: i32,
+    /// From version 4 on, every line and spot, grown and placed when the
+    /// head is decoded.
+    pub(crate) grown: Option<GrownMarks>,
 }
 
 pub fn make_marks(

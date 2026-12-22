@@ -8,6 +8,9 @@ use crate::geom::{
     clamp, hump, hyp, inside_poly, lerp, max, min, mix, pt, sample, sharp, step, unit_of, Profile,
     Pt,
 };
+use crate::grow::beard::BeardGrow;
+use crate::grow::hair::grown_lock;
+use crate::grow::{fine, step_of, tune, Grow};
 use crate::hair::{lock_pts, Edge, Fill, HairStyle, Mass, PenStroke, Rim, Tone};
 use crate::head::{Ears, FaceLayout, Head};
 use crate::palette::Palette;
@@ -106,6 +109,9 @@ struct Builder<'a> {
     /// The head whose measures decide the moustache's and the patch's kind:
     /// this one, or the version 3 head a grown one is grown from.
     like: (&'a Head, &'a FaceLayout, &'a Mouth),
+    /// Version 4's genes for the facial hair, or `None` for version 3's.
+    grow: Option<BeardGrow>,
+    gr: Option<Grow<'a>>,
     bd: Beard,
 }
 
@@ -120,7 +126,8 @@ fn reversed(mut pts: Vec<Pt>) -> Vec<Pt> {
 
 impl Builder<'_> {
     fn long(&self) -> f64 {
-        self.g.unit(O, 5, 3)
+        let gr = self.gr.as_ref();
+        tune(gr, fine::BEARD_LONG, self.g.unit(O, 5, 3), step_of(3))
     }
     fn tuft_len(&self, i: usize) -> f64 {
         self.g.unit(O + 3 + (i % 8), 0, 3)
@@ -150,6 +157,15 @@ impl Builder<'_> {
         });
     }
 
+    /// A tuft from the root `ra`-`rb` to `tip`: the shape version 3 draws,
+    /// or at version 4 grown by tuft `i`'s own genes.
+    fn tuft(&self, i: usize, ra: Pt, rb: Pt, tip: Pt, belly: f64) -> Vec<Pt> {
+        match &self.grow {
+            None => lock_pts(ra, rb, tip, belly),
+            Some(gb) => grown_lock(ra, rb, tip, belly, gb.tuft(i)).0,
+        }
+    }
+
     /// A moustache: asked for, or present when its gene says so.
     fn tash(&mut self, need: bool) {
         let (hd, m, f, sz, yn) = (self.hd, self.m, self.f, self.sz, self.yn);
@@ -158,17 +174,32 @@ impl Builder<'_> {
         }
         let mut tk = TASH_KINDS[self.g.pick(O + 1, 0, &TASH_KINDS.map(|t| t.1))].0;
         let room = m.y - f.nose_y - 6.5;
-        let big = self.g.unit(O + 1, 3, 2);
+        let big = tune(
+            self.gr.as_ref(),
+            fine::BEARD_TASH,
+            self.g.unit(O + 1, 3, 2),
+            step_of(2),
+        );
         // A lip too short for a moustache with body takes a pencilled one.
         let (_, like_f, like_m) = self.like;
         if like_m.y - like_f.nose_y - 6.5 < 3.2 && tk != "pencil" {
             tk = "pencil";
         }
-        let mw = min(
+        let mut mw = min(
             min(m.w * lerp(0.9, 1.16, big) + 2.0, hd.hw(m.y - 4.0) - 8.0),
             hd.hw(m.y - 4.0) * 0.62,
         );
-        let th = clamp(lerp(4.6, 8.6, big) * sz, 3.0, max(3.0, room));
+        let mut th = clamp(lerp(4.6, 8.6, big) * sz, 3.0, max(3.0, room));
+        // A grown moustache is wider or narrower, thicker or thinner, and its
+        // tips reach further out and droop or turn up.
+        let (reach, droop) = match &self.grow {
+            None => (0.0, 0.0),
+            Some(gb) => {
+                mw = min(mw * gb.width, hd.hw(m.y - 4.0) - 6.0);
+                th = clamp(th * gb.thick, 3.0, max(3.0, room + 1.5));
+                (gb.tips * 3.5 * sz, gb.droop * 3.5 * sz)
+            }
+        };
         let yb = yn + th;
         self.bd.tash = tk;
         if tk == "pencil" {
@@ -177,7 +208,7 @@ impl Builder<'_> {
                     vec![
                         pt(s * 1.6, yn + 1.6),
                         pt(s * mw * 0.5, yn + 0.9),
-                        pt(s * mw, yn + 3.2),
+                        pt(s * (mw + reach), yn + 3.2 + droop),
                     ],
                     1.25 + big * 0.5,
                     Tone::Hair,
@@ -187,9 +218,9 @@ impl Builder<'_> {
         }
         // One shape: up to a dip under the nose, out to a tip at each side, and back along the lip.
         let tip = match tk {
-            "handlebar" => pt(mw + 6.5 * sz, yn - 2.5 * sz),
-            "walrus" => pt(mw + 3.0, m.y + 4.5),
-            _ => pt(mw + 1.5, min(yb + 2.5, m.y - 0.5)),
+            "handlebar" => pt(mw + 6.5 * sz + reach, yn - 2.5 * sz - droop),
+            "walrus" => pt(mw + 3.0 + reach, m.y + 4.5 + droop),
+            _ => pt(mw + 1.5 + reach, min(yb + 2.5, m.y - 0.5) + droop),
         };
         let half = match tk {
             "handlebar" => vec![
@@ -231,7 +262,7 @@ impl Builder<'_> {
     }
 }
 
-pub fn make_beard(g: &Genes, c: &BeardInputs, kind: BeardKind) -> Beard {
+pub fn make_beard(g: &Genes, c: &BeardInputs, kind: BeardKind, gr: Option<&Grow>) -> Beard {
     let hd = c.head;
     let m = c.mouth;
     let sz = hd.size;
@@ -244,6 +275,8 @@ pub fn make_beard(g: &Genes, c: &BeardInputs, kind: BeardKind) -> Beard {
         sz,
         yn,
         like: c.like.unwrap_or((hd, c.face, m)),
+        grow: gr.map(BeardGrow::read),
+        gr: gr.copied(),
         bd: Beard {
             kind,
             mass: Mass::default(),
@@ -293,10 +326,14 @@ pub fn make_beard(g: &Genes, c: &BeardInputs, kind: BeardKind) -> Beard {
                 // A grown patch keeps some length where its own mouth leaves
                 // less room than version 3's did.
                 let len = if len > 3.0 { len } else { 3.5 };
+                let (wide, longer) = b
+                    .grow
+                    .as_ref()
+                    .map_or((3.6, len), |gb| (3.6 * gb.goatee_w, len * gb.goatee_len));
                 let pts = lock_pts(
-                    pt(-3.6, m.y + 5.0),
-                    pt(3.6, m.y + 5.0),
-                    pt(b.tuft_lean(0) * 1.2, m.y + 5.0 + len),
+                    pt(-wide, m.y + 5.0),
+                    pt(wide, m.y + 5.0),
+                    pt(b.tuft_lean(0) * 1.2, m.y + 5.0 + longer),
                     0.12,
                 );
                 b.fill(pts, Edge::Thin);
@@ -306,8 +343,12 @@ pub fn make_beard(g: &Genes, c: &BeardInputs, kind: BeardKind) -> Beard {
         }
         BeardKind::Goatee => {
             // A beard on the chin alone, narrowing all the way down to a point a little below it.
-            let gw = min(min(m.w * 0.55 + 2.0, hd.hw(-6.0 * sz) * 0.78), 15.0 * sz);
-            let tip = lerp(1.5, 4.5, b.long()) * sz;
+            let mut gw = min(min(m.w * 0.55 + 2.0, hd.hw(-6.0 * sz) * 0.78), 15.0 * sz);
+            let mut tip = lerp(1.5, 4.5, b.long()) * sz;
+            if let Some(gb) = &b.grow {
+                gw = min(gw * gb.goatee_w, hd.hw(-6.0 * sz) * 0.86);
+                tip *= gb.goatee_len;
+            }
             let yt = m.y + 6.5;
             let side = [pt(gw * 0.72, yt + 2.6), pt(gw, lerp(yt, 0.0, 0.36))];
             let low = [
@@ -376,9 +417,16 @@ fn jaw_beard(b: &mut Builder, c: &BeardInputs) {
     let kind = b.bd.kind;
     let full = kind == BeardKind::Full;
     let ear_low = hd.angle_at(c.ears.yc + c.ears.eh * 0.42);
-    let v = lerp(2.4, 6.4, g.unit(O + 2, 0, 2)) * sz;
+    let grow = b.grow.clone();
+    let gr = b.gr.as_ref();
+    let v = lerp(
+        2.4,
+        6.4,
+        tune(gr, fine::BEARD_THICK, g.unit(O + 2, 0, 2), step_of(2)),
+    ) * sz;
+    let v = grow.as_ref().map_or(v, |gb| v * gb.full);
     let shape = g.raw(O + 2, 2, 2);
-    let cheek = g.unit(O + 2, 4, 2);
+    let cheek = tune(gr, fine::BEARD_CHEEK, g.unit(O + 2, 4, 2), step_of(2));
     let mut y_top = lerp(m.y * 0.5, m.y + 4.0, cheek);
     if full {
         while y_top < m.y * 0.3 && y_top - m.y < 0.5 * (hd.hw(y_top) - m.w - 3.0) {
@@ -405,7 +453,18 @@ fn jaw_beard(b: &mut Builder, c: &BeardInputs) {
             _ => 1.0 - step(20.0, 38.0, a),
         }
     };
-    let out = |deg: f64| 1.4 + v * step(a_top, a_top + 26.0, min(deg, 360.0 - deg)) + below(deg);
+    let out0 = |deg: f64| 1.4 + v * step(a_top, a_top + 26.0, min(deg, 360.0 - deg)) + below(deg);
+    // A grown beard's lower edge rises and falls by its own knots, more the
+    // further the beard stands out.
+    let edge_reach = 0.45 * v + 2.5 * sz + 0.12 * hang;
+    let out = |deg: f64| match &grow {
+        None => out0(deg),
+        Some(gb) => max(
+            1.0,
+            out0(deg)
+                + edge_reach * gb.edge_at(deg) * step(a_top, a_top + 30.0, min(deg, 360.0 - deg)),
+        ),
+    };
     let mut outer = Vec::new();
     // Where a beard that hangs below the chin ends, for the strands drawn in it.
     let mut ends: Option<(Side, Side, f64, [Pt; 3])> = None;
@@ -419,8 +478,13 @@ fn jaw_beard(b: &mut Builder, c: &BeardInputs) {
         // and ends in a point, a rounded tip, a fork or a long thin point.
         let a_c = [32.0, 40.0, 34.0, 25.0][shape as usize];
         let bow = [0.05, 0.14, 0.07, 0.02][shape as usize];
-        let tx = -b.tuft_lean(2) * 2.5 * sz;
-        let ty = out(180.0) + hang + lerp(5.0, 11.0, b.tuft_len(2)) * sz;
+        let mut tx = -b.tuft_lean(2) * 2.5 * sz;
+        let mut ty = out(180.0) + hang + lerp(5.0, 11.0, b.tuft_len(2)) * sz;
+        if let Some(gb) = &grow {
+            // The end swings to one side, and hangs lower or higher.
+            tx += (gb.edge_at(160.0) - gb.edge_at(200.0)) * 4.0 * sz;
+            ty += gb.edge_at(180.0) * 0.15 * hang;
+        }
         let fork = if shape == 2 {
             4.5 * sz + hang * 0.07
         } else {
@@ -431,7 +495,12 @@ fn jaw_beard(b: &mut Builder, c: &BeardInputs) {
             outer.push(hd.at(deg, out(deg)));
         }
         let side = |s: f64| {
-            let from = hd.at(180.0 - s * a_c, out(180.0 - a_c));
+            let at = if grow.is_some() {
+                180.0 - s * a_c
+            } else {
+                180.0 - a_c
+            };
+            let from = hd.at(180.0 - s * a_c, out(at));
             let to = pt(tx + s * fork, ty);
             Side {
                 s,
@@ -525,7 +594,8 @@ fn jaw_beard(b: &mut Builder, c: &BeardInputs) {
             let tip = side.at(t + 0.3);
             let n = unit_of(a, bb);
             let reach = (2.2 + 3.4 * b.tuft_len(gi)) * sz;
-            let pts = lock_pts(
+            let pts = b.tuft(
+                4 + i,
                 a,
                 bb,
                 pt(tip.x + s * n.1 * reach, tip.y - s * n.0 * reach),
@@ -557,7 +627,8 @@ fn jaw_beard(b: &mut Builder, c: &BeardInputs) {
         for i in 0..4 {
             let deg = 180.0 + (f64::from(i) - 1.5) * 24.0;
             let len = lerp(2.5, 6.0, b.tuft_len(i as usize)) * sz;
-            let pts = lock_pts(
+            let pts = b.tuft(
+                i as usize,
                 hd.at(deg - 7.0, out(deg - 7.0) - 2.0),
                 hd.at(deg + 7.0, out(deg + 7.0) - 2.0),
                 hd.at(deg + b.tuft_lean(i as usize) * 5.0, out(deg) + len),

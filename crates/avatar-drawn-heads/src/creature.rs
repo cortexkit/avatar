@@ -6,10 +6,17 @@ use avatar_svg::wild::GENOME_LEN;
 use avatar_svg::Mood;
 
 use crate::beard::{beard_kind_of, make_beard, Beard, BeardInputs};
-use crate::face::{make_brows, make_eyes, make_mouth, make_nose, Brows, Eyes, Mouth, Nose};
+use crate::face::{
+    make_brows, make_eyes, make_mouth, make_nose, nose_marks, Brows, Eyes, Mouth, Nose,
+};
 use crate::genes::Genes;
-use crate::geom::{box_of, clamp, join_box, lerp, matrix_of, min, pad_box, through, BoxF, Pt};
-use crate::grow::lopsided::Lopsided;
+use crate::geom::{
+    box_of, clamp, join_box, lerp, matrix_of, min, pad_box, sample, through, BoxF, Pt,
+};
+use crate::grow::ears::{grow_ears, grow_shapes};
+use crate::grow::face::NoseGrow;
+use crate::grow::lopsided::{stray, Lopsided, FLOOR};
+use crate::grow::marks::grow_marks;
 use crate::grow::Grow;
 use crate::hair::{make_hair, Hair, HairInputs};
 use crate::head::{
@@ -94,6 +101,7 @@ pub(crate) fn decode_in(
         let gr = Grow::new(bytes);
         let mut c = parts(&g, palette, Some(&gr), Some(&like));
         bend(&mut c, &gr);
+        c.marks.grown = Some(grow_marks(&gr, &c));
         c
     } else {
         parts(&g, palette, None, None)
@@ -122,17 +130,22 @@ pub(crate) fn decode_in(
 /// version 3 bases on measures.
 fn parts(g: &Genes, palette: Palette, gr: Option<&Grow>, like: Option<&Creature>) -> Creature {
     let head = make_head(g, palette.hair_style, gr);
-    let face = layout_face(g, &head);
-    let eyes = make_eyes(g, &head, &face);
-    let brows = make_brows(g, &eyes, head.size);
-    let nose = make_nose(g, head.size);
-    let mouth = make_mouth(g, &head, &face);
-    let mut ears = make_ears(g, &head, &face);
-    if gr.is_some() {
-        ears.grown = Some([ears.shape(&head, -1.0), ears.shape(&head, 1.0)]);
+    let face = layout_face(g, &head, gr);
+    let eyes = make_eyes(g, &head, &face, gr);
+    let brows = make_brows(g, &eyes, head.size, gr);
+    let mut nose = make_nose(g, head.size, gr);
+    if let Some(gr) = gr {
+        let marks = nose_marks(&nose, face.nose_y, eyes.y, eyes.bu);
+        nose.grown = Some(NoseGrow::read(gr, head.size).grow(marks, face.nose_y, nose.w));
+    }
+    let mouth = make_mouth(g, &head, &face, gr);
+    let mut ears = make_ears(g, &head, &face, gr);
+    if let Some(gr) = gr {
+        grow_ears(gr, &mut ears, &head);
+        ears.grown = Some(grow_shapes(gr, &ears, &head));
     }
     let style = palette.hair_style;
-    let neck = make_neck(g, &head, style);
+    let neck = make_neck(g, &head, style, gr);
     // Facial hair is chosen before the hair is built: sideburns stop short above a beard.
     let beard_kind = beard_kind_of(g, style);
     let hair = make_hair(
@@ -147,6 +160,7 @@ fn parts(g: &Genes, palette: Palette, gr: Option<&Grow>, like: Option<&Creature>
             beard_on_jaw: beard_kind.on_jaw(),
         },
         style,
+        gr,
     );
     let beard = make_beard(
         g,
@@ -159,6 +173,7 @@ fn parts(g: &Genes, palette: Palette, gr: Option<&Grow>, like: Option<&Creature>
             like: like.map(|l| (&l.head, &l.face, &l.mouth)),
         },
         beard_kind,
+        gr,
     );
     let marks = match like {
         Some(l) => l.marks.clone(),
@@ -209,9 +224,18 @@ fn reach_of(c: &Creature) -> Vec<Pt> {
 /// the face moves sideways to the middle of the head at its height. The
 /// neck stays where it is.
 fn bend(c: &mut Creature, gr: &Grow) {
-    let Some(lop) = Lopsided::read(gr, c.head.h, c.head.w) else {
+    let Some(mut lop) = Lopsided::read(gr, c.head.h, c.head.w) else {
         return;
     };
+    // A form too timid to see on the finished outline is drawn stronger, up
+    // to a little over twice as strong.
+    for _ in 0..7 {
+        let bent: Vec<Pt> = c.head.pts.iter().map(|&p| lop.warp(p)).collect();
+        if stray(&sample(&bent, true, 8)) >= FLOOR {
+            break;
+        }
+        lop = lop.stronger(1.12);
+    }
     let warp = |p: Pt| lop.warp(p);
     c.hair.front.map_pts(warp);
     c.hair.back.map_pts(warp);

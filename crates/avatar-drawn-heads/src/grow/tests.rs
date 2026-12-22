@@ -57,7 +57,10 @@ fn census(c: &Creature) -> String {
         c.beard.tash,
         c.beard.covers,
         c.neck.is_some(),
-        c.marks,
+        crate::mood::Marks {
+            grown: None,
+            ..c.marks.clone()
+        },
         c.temper,
     )
 }
@@ -111,6 +114,103 @@ fn a_lopsided_head_keeps_its_eyes_level_and_inside_it() {
         let n = pts.len();
         assert!((1..n).any(|i| (pts[i].x + pts[n - i].x).abs() > 0.5 || pts[i].y != pts[n - i].y));
     }
+}
+
+#[test]
+#[ignore]
+fn probe_stray() {
+    use crate::grow::lopsided::{stray, Lopsided};
+    use crate::grow::Grow;
+    let dir = std::env::var("PROBE_DIR").unwrap();
+    for i in 0..28 {
+        let hex = std::fs::read_to_string(format!("{dir}/{i}.hex")).unwrap();
+        let hex = hex.trim();
+        let mut g = Box::new([0u8; GENOME_LEN]);
+        for (j, b) in g.iter_mut().enumerate() {
+            *b = u8::from_str_radix(&hex[2 * j..2 * j + 2], 16).unwrap();
+        }
+        g[crate::genes::grown::LOPSIDED] = 255;
+        let c = v4(&g);
+        g[crate::genes::grown::LOPSIDED] = 0;
+        let lop = Lopsided::read(&Grow::new(&g), c.head.h, c.head.w).unwrap();
+        let m = |l: &Lopsided| {
+            let bent: Vec<_> = c.head.pts.iter().map(|&p| l.warp(p)).collect();
+            stray(&crate::geom::sample(&bent, true, 8))
+        };
+        println!(
+            "cell {i}: {:?} old {:.3} new {:.3}",
+            lop.forms.iter().map(|f| f.kind).collect::<Vec<_>>(),
+            m(&lop.stronger(18.0 / 26.0)),
+            m(&lop)
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn probe_twins() {
+    use avatar_raster::{rasterize_tree, Alpha, GroundShadow, ImageOptions};
+    let options = ImageOptions {
+        ground_shadow: GroundShadow::Drop,
+        alpha: Alpha::Premultiplied,
+    };
+    let n = 600;
+    let mut masks = Vec::new();
+    let mut names = Vec::new();
+    for index in 0..n as u64 {
+        let mut key = [0_u8; 32];
+        key[..8].copy_from_slice(&2u64.to_le_bytes());
+        key[8..16].copy_from_slice(&index.to_le_bytes());
+        let mut hasher = blake3::Hasher::new_keyed(&key);
+        hasher.update(b"avatar random_sheet genome");
+        let mut g = Box::new([0u8; GENOME_LEN]);
+        hasher.finalize_xof().fill(&mut g[..]);
+        let tree = crate::render_tree_v4(&g, Mood::Neutral, Some(48));
+        let img = rasterize_tree(&tree, 48, &options).unwrap();
+        let mask: Vec<bool> = img.pixels.chunks(4).map(|p| p[3] > 127).collect();
+        masks.push(mask);
+        let c = v4(&g);
+        names.push(format!(
+            "{} {} {} neck:{} lop:{}",
+            c.hair.style.name(),
+            c.head.kind,
+            c.beard.kind.name(),
+            c.neck.is_some(),
+            c.head.lopsided.is_some()
+        ));
+    }
+    let mut by_style = std::collections::BTreeMap::new();
+    for a in 0..n {
+        let mut best = (1.0, 0);
+        for b in 0..n {
+            if a == b {
+                continue;
+            }
+            let (mut both, mut either) = (0, 0);
+            for (x, y) in masks[a].iter().zip(&masks[b]) {
+                both += usize::from(*x && *y);
+                either += usize::from(*x || *y);
+            }
+            let d = 1.0 - both as f64 / either.max(1) as f64;
+            if d < best.0 {
+                best = (d, b);
+            }
+        }
+        let style = names[a].split(' ').next().unwrap().to_owned();
+        let e = by_style.entry(style).or_insert((0, 0));
+        e.1 += 1;
+        if best.0 < 0.1 {
+            e.0 += 1;
+            if std::env::var("PROBE_PAIRS").is_ok() {
+                println!(
+                    "{a} [{}] ~ {} [{}] {:.3}",
+                    names[a], best.1, names[best.1], best.0
+                );
+            }
+        }
+    }
+    let near: usize = by_style.values().map(|v: &(usize, usize)| v.0).sum();
+    println!("near twins {near} of {n}: {by_style:?}");
 }
 
 #[test]

@@ -46,6 +46,7 @@ mod geom;
 mod grow;
 mod hair;
 mod head;
+mod lines;
 mod mood;
 mod palette;
 mod render;

@@ -56,21 +56,22 @@ pub mod grown {
     /// length, its direction, two bends, its width at root and tip, and how
     /// it ends.
     pub const LOCKS: usize = 2304;
-    /// The rounds of curly hair and an afro: the size and the place of each.
+    /// The rounds of curly hair and an afro: the size and the place of each
+    /// of up to 48, two bytes each.
     pub const CURLS: usize = 2560;
     /// The beard: 9 knots along its lower edge, and the moustache's
     /// thickness, droop and tips.
-    pub const BEARD: usize = 2624;
+    pub const BEARD: usize = 2656;
     /// Eight tufts of beard, 8 bytes each, read as the locks are.
-    pub const TUFTS: usize = 2656;
+    pub const TUFTS: usize = 2688;
     /// The face: the nose's outline and the fine shape of the eyes, brows
     /// and mouth.
-    pub const FACE: usize = 2720;
+    pub const FACE: usize = 2752;
     /// Lines and marks: the course, length and place of each forehead line,
     /// fold, bag and freckle.
-    pub const MARKS: usize = 2784;
+    pub const MARKS: usize = 2816;
     /// The first byte past the last region.
-    pub const END: usize = 2880;
+    pub const END: usize = 2912;
 }
 
 /// The genome, read a few bits at a time.

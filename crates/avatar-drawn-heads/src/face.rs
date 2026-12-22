@@ -1,7 +1,8 @@
 //! Eyes, lids, brows, nose and mouth: what each one is, and its pose.
 
 use crate::genes::{dna, Genes};
-use crate::geom::{clamp, cos, lerp, max, min, pt, sin, Profile, Pt};
+use crate::geom::{clamp, cos, lerp, max, min, pt, sharp, sin, Profile, Pt};
+use crate::grow::{fine, step_of, tune, Grow};
 use crate::head::{FaceLayout, Head};
 use std::f64::consts::PI;
 
@@ -131,14 +132,25 @@ pub struct Eyes {
     pub odd_k: f64,
 }
 
-pub fn make_eyes(g: &Genes, hd: &Head, f: &FaceLayout) -> Eyes {
+pub fn make_eyes(g: &Genes, hd: &Head, f: &FaceLayout, gr: Option<&Grow>) -> Eyes {
     let o = dna::EYES;
     let k = EYE_KINDS[g.pick(o, 0, &EYE_KINDS.map(|k| k.w))];
-    let mut r = clamp(hd.hw(f.eye_y) * g.lin(o, 5, 3, 0.15, 0.25), 9.5, 17.0);
+    let size = tune(
+        gr,
+        fine::EYE_SIZE,
+        g.lin(o, 5, 3, 0.15, 0.25),
+        0.1 * step_of(3),
+    );
+    let mut r = clamp(hd.hw(f.eye_y) * size, 9.5, 17.0);
     let tall = if k.ink {
         1.0
     } else {
-        g.lin(o + 3, 5, 3, 0.86, 1.16)
+        tune(
+            gr,
+            fine::EYE_TALL,
+            g.lin(o + 3, 5, 3, 0.86, 1.16),
+            0.3 * step_of(3),
+        )
     };
     let mut a = k.a * r;
     let mut bu = k.bu * r * tall;
@@ -157,26 +169,37 @@ pub fn make_eyes(g: &Genes, hd: &Head, f: &FaceLayout) -> Eyes {
         r *= s;
     }
     let x = clamp(
-        room * g.lin(o + 1, 0, 3, 0.4, 0.62),
+        room * tune(
+            gr,
+            fine::EYE_APART,
+            g.lin(o + 1, 0, 3, 0.4, 0.62),
+            0.22 * step_of(3),
+        ),
         a + max(4.0, a * 0.34),
         room - a,
     );
     let rest = if k.rest != 0.0 {
         k.rest
     } else {
-        [1.0, 0.95, 0.86, 0.75][g.raw(o + 1, 3, 2) as usize]
+        let rest = [1.0, 0.95, 0.86, 0.75][g.raw(o + 1, 3, 2) as usize];
+        min(tune(gr, fine::EYE_LID, rest, 0.08), 1.0)
     };
-    let slant = g.signed(o + 1, 5, 2) * 0.16;
+    let slant = tune(gr, fine::EYE_SLANT, g.signed(o + 1, 5, 2), 2.0 * step_of(2)) * 0.16;
     let tilt = if k.ink {
         0.0
     } else {
-        g.signed(o + 2, 2, 2) * 0.1
+        tune(gr, fine::EYE_TILT, g.signed(o + 2, 2, 2), 2.0 * step_of(2)) * 0.1
     };
     let glint_side = g.side(o + 1, 7);
     let pupil_k = if k.ink {
         1.0
     } else {
-        g.lin(o + 2, 0, 2, 0.86, 1.16)
+        tune(
+            gr,
+            fine::EYE_PUPIL,
+            g.lin(o + 2, 0, 2, 0.86, 1.16),
+            0.3 * step_of(2),
+        )
     };
     let coloured = k.iris != 0.0 || (k.name != "slit" && g.flag(o + 2, 4));
     let iris = if !k.ink && !k.open && coloured {
@@ -497,14 +520,35 @@ pub struct Brows {
     pub y: f64,
 }
 
-pub fn make_brows(g: &Genes, e: &Eyes, size: f64) -> Brows {
+pub fn make_brows(g: &Genes, e: &Eyes, size: f64, gr: Option<&Grow>) -> Brows {
     let o = dna::BROWS;
     let k = BROW_KINDS[g.pick(o, 0, &BROW_KINDS.map(|k| k.wt))];
-    let w = lerp(k.w[0], k.w[1], g.unit(o, 4, 2)) * size;
-    let tilt = g.signed(o, 6, 2) * 0.11;
-    let gap = lerp(4.2, 9.5, g.unit(o + 1, 0, 2)) * size;
-    let half = max(e.a, e.r * 0.82) * k.len * g.lin(o + 1, 2, 2, 0.98, 1.36);
-    let bow = k.bow + g.lin(o + 1, 4, 2, 0.04, 0.24);
+    let w = lerp(
+        k.w[0],
+        k.w[1],
+        tune(gr, fine::BROW_WEIGHT, g.unit(o, 4, 2), step_of(2)),
+    ) * size;
+    let tilt = tune(gr, fine::BROW_TILT, g.signed(o, 6, 2), 2.0 * step_of(2)) * 0.11;
+    let gap = lerp(
+        4.2,
+        9.5,
+        tune(gr, fine::BROW_GAP, g.unit(o + 1, 0, 2), step_of(2)),
+    ) * size;
+    let half = max(e.a, e.r * 0.82)
+        * k.len
+        * tune(
+            gr,
+            fine::BROW_LENGTH,
+            g.lin(o + 1, 2, 2, 0.98, 1.36),
+            0.38 * step_of(2),
+        );
+    let bow = k.bow
+        + tune(
+            gr,
+            fine::BROW_BOW,
+            g.lin(o + 1, 4, 2, 0.04, 0.24),
+            0.2 * step_of(2),
+        );
     let odd = if g.flag(o + 1, 6) {
         g.side(o + 1, 7)
     } else {
@@ -575,24 +619,259 @@ pub struct Nose {
     pub high: f64,
     /// The size of its tip, for the kinds with a tip.
     pub tip: f64,
+    /// From version 4 on, the nose as it is drawn, grown within its kind and
+    /// worked out when the head is decoded.
+    pub(crate) grown: Option<Vec<NoseMark>>,
 }
 
-pub fn make_nose(g: &Genes, size: f64) -> Nose {
+/// One mark of a nose, in frame units; the pen's width is the drawing's.
+#[derive(Clone, Debug)]
+pub enum NoseMark {
+    /// A stroke of the pen through `pts`, `k` times the pen's width.
+    Stroke {
+        pts: Vec<Pt>,
+        k: f64,
+        press: Profile,
+    },
+    /// A dot of ink, never smaller than the pen; `fine` ones are left out of
+    /// the smallest drawings.
+    Dot { x: f64, y: f64, r: f64, fine: bool },
+    /// A filled shape with a line round it.
+    Blob { pts: Vec<Pt> },
+    /// A filled round with a line round it.
+    Button { x: f64, y: f64, r: f64 },
+}
+
+/// The marks of nose `n`, whose base is at height `yb`, on a face whose eyes
+/// are at height `ye` and rise `bu` above it.
+pub fn nose_marks(n: &Nose, yb: f64, ye: f64, bu: f64) -> Vec<NoseMark> {
+    let w = n.w;
+    let sd = n.side;
+    let span = yb - ye;
+    let stroke = |pts: Vec<Pt>, k: f64, press: Profile| NoseMark::Stroke { pts, k, press };
+    match n.kind {
+        "hook" => {
+            let yt = ye + span * lerp(0.1, 0.42, n.high);
+            vec![stroke(
+                vec![
+                    pt(-sd * w * 0.15, yt),
+                    pt(sd * w * 0.25, lerp(yt, yb, 0.55)),
+                    pt(sd * w * 0.95, yb - 2.5),
+                    pt(sd * w * 0.55, yb + 1.8),
+                    pt(-sd * w * 0.12, yb + 0.6),
+                ],
+                1.0,
+                Profile::Full,
+            )]
+        }
+        "long" => {
+            let yt = ye - bu * lerp(0.1, 0.5, n.high);
+            vec![stroke(
+                vec![
+                    pt(-sd * w * 0.1, yt),
+                    pt(sd * w * 0.08, lerp(yt, yb, 0.6)),
+                    pt(sd * w * 0.8, yb - 2.0),
+                    pt(sd * w * 0.42, yb + 2.0),
+                    pt(-sd * w * 0.28, yb + 0.5),
+                ],
+                1.0,
+                Profile::Full,
+            )]
+        }
+        "u" => vec![stroke(
+            vec![
+                pt(-w * 0.75, yb - 3.5),
+                pt(-w * 0.45, yb + 1.2),
+                pt(0.0, yb + 2.4),
+                pt(w * 0.45, yb + 1.2),
+                pt(w * 0.75, yb - 3.5),
+            ],
+            1.0,
+            Profile::Full,
+        )],
+        "dots" => vec![
+            NoseMark::Dot {
+                x: -w * 0.5,
+                y: yb,
+                r: 1.5 + n.tip * 0.9,
+                fine: false,
+            },
+            NoseMark::Dot {
+                x: w * 0.5,
+                y: yb,
+                r: 1.5 + n.tip * 0.9,
+                fine: false,
+            },
+        ],
+        "c" => vec![stroke(
+            vec![
+                pt(sd * w * 0.35, yb - 6.0 - 5.0 * n.high),
+                pt(sd * w * 0.98, yb - 3.0),
+                pt(sd * w * 0.3, yb + 1.6),
+            ],
+            1.0,
+            Profile::Leaf,
+        )],
+        "angle" => vec![stroke(
+            vec![
+                pt(-sd * w * 0.2, yb - span * lerp(0.42, 0.74, n.high)),
+                sharp(sd * w * 0.92, yb - 0.6),
+                pt(-sd * w * 0.5, yb + 0.6),
+            ],
+            1.0,
+            Profile::Leaf,
+        )],
+        "bulb" => {
+            let r = w * lerp(0.72, 0.98, n.tip);
+            let cy = yb - r * 0.5;
+            vec![NoseMark::Blob {
+                pts: vec![
+                    pt(0.0, cy - r * 0.84),
+                    pt(r * 0.72, cy - r * 0.56),
+                    pt(r, cy),
+                    pt(r * 0.7, cy + r * 0.62),
+                    pt(0.0, cy + r * 0.84),
+                    pt(-r * 0.7, cy + r * 0.62),
+                    pt(-r, cy),
+                    pt(-r * 0.72, cy - r * 0.56),
+                ],
+            }]
+        }
+        "wide" => vec![
+            stroke(
+                vec![
+                    pt(-w * 0.5, yb - 0.5),
+                    pt(0.0, yb + 2.6),
+                    pt(w * 0.5, yb - 0.5),
+                ],
+                1.0,
+                Profile::Full,
+            ),
+            stroke(
+                vec![
+                    pt(-w * 0.62, yb - 5.5),
+                    pt(-w * 1.05, yb - 1.5),
+                    pt(-w * 0.6, yb + 1.2),
+                ],
+                0.9,
+                Profile::Leaf,
+            ),
+            stroke(
+                vec![
+                    pt(w * 0.62, yb - 5.5),
+                    pt(w * 1.05, yb - 1.5),
+                    pt(w * 0.6, yb + 1.2),
+                ],
+                0.9,
+                Profile::Leaf,
+            ),
+        ],
+        "dash" => vec![stroke(
+            vec![
+                pt(sd * 0.6, yb - 5.5 - 3.0 * n.high),
+                pt(sd * 1.5, yb - 0.5),
+            ],
+            1.0,
+            Profile::Leaf,
+        )],
+        "potato" => {
+            let top = yb - span * lerp(0.5, 0.8, n.high);
+            vec![NoseMark::Blob {
+                pts: vec![
+                    pt(0.0, top),
+                    pt(w * 0.62, lerp(top, yb, 0.5)),
+                    pt(w, yb - 2.5),
+                    pt(w * 0.45, yb + 2.6),
+                    pt(-w * 0.45, yb + 2.6),
+                    pt(-w, yb - 2.5),
+                    pt(-w * 0.62, lerp(top, yb, 0.5)),
+                ],
+            }]
+        }
+        "v" => vec![stroke(
+            vec![
+                pt(-w * 0.56, yb - 4.2),
+                sharp(0.0, yb + 1.2),
+                pt(w * 0.56, yb - 4.2),
+            ],
+            1.0,
+            Profile::Leaf,
+        )],
+        "snub" => vec![
+            stroke(
+                vec![
+                    pt(-w * 0.62, yb + 0.6),
+                    pt(0.0, yb - 3.6),
+                    pt(w * 0.62, yb + 0.6),
+                ],
+                1.0,
+                Profile::Leaf,
+            ),
+            NoseMark::Dot {
+                x: -w * 0.3,
+                y: yb + 2.6,
+                r: 1.2,
+                fine: true,
+            },
+            NoseMark::Dot {
+                x: w * 0.3,
+                y: yb + 2.6,
+                r: 1.2,
+                fine: true,
+            },
+        ],
+        "button" => {
+            let r = w * lerp(0.36, 0.5, n.tip);
+            vec![NoseMark::Button {
+                x: 0.0,
+                y: yb - r * 0.4,
+                r,
+            }]
+        }
+        _ => vec![
+            stroke(
+                vec![
+                    pt(-w * 0.55, yb - 8.5),
+                    pt(-w * 0.96, yb - 4.0),
+                    pt(-w * 0.55, yb + 0.8),
+                ],
+                1.0,
+                Profile::Leaf,
+            ),
+            stroke(
+                vec![
+                    pt(w * 0.55, yb - 8.5),
+                    pt(w * 0.96, yb - 4.0),
+                    pt(w * 0.55, yb + 0.8),
+                ],
+                1.0,
+                Profile::Leaf,
+            ),
+        ],
+    }
+}
+
+pub fn make_nose(g: &Genes, size: f64, gr: Option<&Grow>) -> Nose {
     let o = dna::NOSE;
     let kind = NOSE_KINDS[g.pick(o, 0, &NOSE_KINDS.map(|k| k.1))].0;
-    let w = g.lin(o, 5, 3, 5.5, 12.5) * size;
+    let w = tune(
+        gr,
+        fine::NOSE_WIDTH,
+        g.lin(o, 5, 3, 5.5, 12.5),
+        7.0 * step_of(3),
+    ) * size;
     let side = if matches!(kind, "hook" | "long" | "c" | "angle" | "dash") {
         g.side(o + 1, 0)
     } else {
         0.0
     };
     let high = if matches!(kind, "hook" | "long" | "c" | "angle" | "dash" | "potato") {
-        g.unit(o + 1, 1, 2)
+        tune(gr, fine::NOSE_HIGH, g.unit(o + 1, 1, 2), step_of(2))
     } else {
         0.0
     };
     let tip = if matches!(kind, "dots" | "bulb" | "button") {
-        g.unit(o + 1, 3, 2)
+        tune(gr, fine::NOSE_TIP, g.unit(o + 1, 3, 2), step_of(2))
     } else {
         0.0
     };
@@ -602,6 +881,7 @@ pub fn make_nose(g: &Genes, size: f64) -> Nose {
         side,
         high,
         tip,
+        grown: None,
     }
 }
 
@@ -628,22 +908,34 @@ pub struct Mouth {
     pub full: f64,
 }
 
-pub fn make_mouth(g: &Genes, hd: &Head, f: &FaceLayout) -> Mouth {
+pub fn make_mouth(g: &Genes, hd: &Head, f: &FaceLayout, gr: Option<&Grow>) -> Mouth {
     let o = dna::MOUTH;
     let y = f.mouth_y;
     let kind = MOUTH_KINDS[g.pick(o, 0, &MOUTH_KINDS.map(|k| k.1))].0;
     let room = min(hd.hw(y), hd.hw(y + 5.0)) - 9.0;
+    let wide = tune(
+        gr,
+        fine::MOUTH_WIDTH,
+        g.lin(o, 4, 3, 0.26, 0.56),
+        0.3 * step_of(3),
+    );
     let w = clamp(
-        hd.hw(y) * g.lin(o, 4, 3, 0.26, 0.56) * if kind == "wide" { 1.2 } else { 1.0 },
+        hd.hw(y) * wide * if kind == "wide" { 1.2 } else { 1.0 },
         9.0,
         max(9.0, room),
     );
-    let curve = g.lin(o + 1, 0, 3, -0.3, 0.5);
-    let skew = (if kind == "smirk" { 0.5 } else { 0.0 }) + g.unit(o + 1, 3, 2) * 0.3;
+    let curve = tune(
+        gr,
+        fine::MOUTH_CURVE,
+        g.lin(o + 1, 0, 3, -0.3, 0.5),
+        0.8 * step_of(3),
+    );
+    let skew = (if kind == "smirk" { 0.5 } else { 0.0 })
+        + tune(gr, fine::MOUTH_SKEW, g.unit(o + 1, 3, 2), step_of(2)) * 0.3;
     let side = g.side(o, 7);
     let dimples = kind != "smirk" && g.flag(o + 1, 5);
     let full = if kind == "lips" {
-        g.unit(o + 1, 6, 2)
+        tune(gr, fine::MOUTH_FULL, g.unit(o + 1, 6, 2), step_of(2))
     } else {
         0.0
     };

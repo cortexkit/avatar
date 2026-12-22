@@ -3,9 +3,10 @@
 //!
 //! The kind keeps its six control heights (crown, cranium, cheek, jaw, chin
 //! and base), so a grown head is still recognisably oval, square or pear.
-//! Broad genes reach far, about 14% each way, and make heads differ at 48
-//! px: a wide brow, a narrow jaw, a long or a square chin. Knots reach about
-//! 6% of the half-width and make them differ at full size. The chin is one
+//! Broad genes reach far, about 20% each way, and make heads differ at 48
+//! px: a wide brow, a narrow jaw, a long or a square chin. Knots reach 5% of
+//! the half-width, so that they give the outline its own small turns at full
+//! size without denting it. The chin is one
 //! curve that runs from pointed through round to square, and now and then
 //! has a cleft.
 
@@ -18,7 +19,7 @@ pub const HEAVY: usize = SKULL + 9;
 /// The first of the twelve knots down the side.
 const KNOTS: usize = SKULL + 16;
 /// How far a knot moves the outline, as a share of the half-width.
-const KNOT_REACH: f64 = 0.065;
+const KNOT_REACH: f64 = 0.05;
 
 /// The skull's broad genes, each as the factor or shift it applies.
 pub struct Broad {
@@ -40,12 +41,12 @@ impl Broad {
     pub fn read(gr: &Grow) -> Self {
         let o = SKULL;
         Self {
-            cranium: 1.0 + 0.14 * gr.signed(o),
-            cheek: 1.0 + 0.14 * gr.signed(o + 1),
-            jaw: 1.0 + 0.14 * gr.signed(o + 2),
+            cranium: 1.0 + 0.2 * gr.signed(o),
+            cheek: 1.0 + 0.2 * gr.signed(o + 1),
+            jaw: 1.0 + 0.2 * gr.signed(o + 2),
             jaw_y: 0.07 * gr.signed(o + 3),
             chin_low: 0.3 * gr.signed(o + 4),
-            long: 1.0 + 0.12 * gr.signed(o + 5),
+            long: 1.0 + 0.22 * gr.signed(o + 5),
             chin: 1.0 + 0.25 * gr.signed(o + 6),
         }
     }

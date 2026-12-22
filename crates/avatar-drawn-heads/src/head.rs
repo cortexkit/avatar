@@ -1,5 +1,6 @@
 //! The head's outline, its neck, its ears and where the features sit.
 
+use crate::genes::grown::NECK;
 use crate::genes::{dna, Genes};
 use crate::geom::{
     clamp, curve, edges_at, half_width_at, lerp, max, min, pt, ray_hit, sample, sharp, up_dir,
@@ -294,20 +295,23 @@ pub struct Neck {
     pub len: f64,
     pub yt: f64,
     pub pts: Vec<Pt>,
+    /// The neck's width at its top, its middle and its foot, where the
+    /// shoulders begin, as factors of `w`: 0.95, 1 and 1.1 at version 3.
+    pub(crate) widths: [f64; 3],
 }
 
 impl Neck {
     /// The line down one side of the neck.
     pub fn side(&self, sd: f64) -> [Pt; 3] {
         [
-            pt(sd * self.w * 0.95, self.yt),
-            pt(sd * self.w, self.len * 0.4),
-            pt(sd * self.w * 1.1, self.len * 0.9),
+            pt(sd * self.w * self.widths[0], self.yt),
+            pt(sd * self.w * self.widths[1], self.len * 0.4),
+            pt(sd * self.w * self.widths[2], self.len * 0.9),
         ]
     }
 }
 
-pub fn make_neck(g: &Genes, hd: &Head, style: HairStyle) -> Option<Neck> {
+pub fn make_neck(g: &Genes, hd: &Head, style: HairStyle, gr: Option<&Grow>) -> Option<Neck> {
     let o = dna::NECK;
     // Hair that hangs below the chin hangs behind a neck; under a head with
     // none it would run on under the chin.
@@ -318,24 +322,50 @@ pub fn make_neck(g: &Genes, hd: &Head, style: HairStyle) -> Option<Neck> {
     if !hangs && g.pick(o, 0, &[1, 7]) == 0 {
         return None;
     }
-    let wide = g.unit(o, 3, 3);
-    let tall = g.unit(o, 6, 2);
-    let w = min(
+    let wide = tune(gr, NECK + 5, g.unit(o, 3, 3), step_of(3));
+    let tall = tune(gr, NECK + 6, g.unit(o, 6, 2), step_of(2));
+    let mut w = min(
         hd.hw(-hd.h * 0.1) * lerp(0.42, 0.7, wide),
         lerp(21.0, 33.0, wide) * hd.size,
     );
-    let len = lerp(11.0, 40.0, tall) * hd.size;
+    let mut len = lerp(11.0, 40.0, tall) * hd.size;
     let yt = -hd.h * 0.17;
+    // Top, middle and foot of the line down each side, and the flare where
+    // the shoulders begin.
+    let mut widths = [0.95, 1.0, 1.1];
+    let mut flare = 1.14;
+    if let Some(gr) = gr {
+        // From a thin stalk to as wide as the jaw. A stalk stays thick
+        // enough to hold the head: about a third as wide as the jaw at least.
+        let b = gr.signed(NECK);
+        let jaw = hd.hw(-hd.h * 0.1) * 0.9;
+        w = if b < 0.0 {
+            lerp(w, max(w * 0.55, jaw * 0.36), -b)
+        } else {
+            lerp(w, max(w, jaw), b)
+        };
+        widths[0] = 0.95 * lerp(0.85, 1.12, gr.unit(NECK + 1));
+        widths[1] = lerp(0.78, 1.15, gr.unit(NECK + 2));
+        flare = lerp(1.0, 1.5, gr.unit(NECK + 3));
+        widths[2] = lerp(widths[1], flare, 0.75);
+        len *= lerp(0.7, 1.4, gr.unit(NECK + 4));
+    }
     let pts = vec![
-        sharp(-w * 0.95, yt),
-        sharp(w * 0.95, yt),
-        pt(w, len * 0.4),
-        sharp(w * 1.14, len),
+        sharp(-w * widths[0], yt),
+        sharp(w * widths[0], yt),
+        pt(w * widths[1], len * 0.4),
+        sharp(w * flare, len),
         pt(0.0, len + 3.0),
-        sharp(-w * 1.14, len),
-        pt(-w, len * 0.4),
+        sharp(-w * flare, len),
+        pt(-w * widths[1], len * 0.4),
     ];
-    Some(Neck { w, len, yt, pts })
+    Some(Neck {
+        w,
+        len,
+        yt,
+        pts,
+        widths,
+    })
 }
 
 /// Where the eyes, the base of the nose and the mouth sit.
@@ -365,16 +395,36 @@ pub struct FaceShift {
     pub chin: f64,
 }
 
-pub fn layout_face(g: &Genes, hd: &Head) -> FaceLayout {
+pub fn layout_face(g: &Genes, hd: &Head, gr: Option<&Grow>) -> FaceLayout {
     let o = dna::FACE;
     let h = hd.h;
-    let eye_y = -h + h * g.lin(o, 0, 3, 0.44, 0.6);
-    let mut my = eye_y * (1.0 - g.lin(o, 3, 3, 0.52, 0.7));
+    let eye_y = -h
+        + h * tune(
+            gr,
+            fine::FACE_EYES,
+            g.lin(o, 0, 3, 0.44, 0.6),
+            0.16 * step_of(3),
+        );
+    let mut my = eye_y
+        * (1.0
+            - tune(
+                gr,
+                fine::FACE_MOUTH,
+                g.lin(o, 3, 3, 0.52, 0.7),
+                0.18 * step_of(3),
+            ));
     // A chin too narrow for a mouth pushes the mouth up.
     while hd.hw(my) < 24.0 && my > eye_y * 0.5 {
         my -= 2.0;
     }
-    let nose_y = eye_y + (my - eye_y) * g.lin(o, 6, 2, 0.5, 0.72);
+    let nose_y = eye_y
+        + (my - eye_y)
+            * tune(
+                gr,
+                fine::FACE_NOSE,
+                g.lin(o, 6, 2, 0.5, 0.72),
+                0.22 * step_of(2),
+            );
     FaceLayout {
         eye_y,
         mouth_y: my,
@@ -407,12 +457,12 @@ pub struct EarShape {
     pub curl: Option<Vec<Pt>>,
 }
 
-pub fn make_ears(g: &Genes, hd: &Head, f: &FaceLayout) -> Ears {
+pub fn make_ears(g: &Genes, hd: &Head, f: &FaceLayout, gr: Option<&Grow>) -> Ears {
     let o = dna::EARS;
     let kind = EAR_KINDS[g.pick(o, 0, &[4, 2, 3, 2, 2, 2, 1])];
-    let size = g.unit(o, 4, 2);
-    let low = g.unit(o, 6, 2);
-    let stick = g.unit(o + 1, 0, 2);
+    let size = tune(gr, fine::EAR_SIZE, g.unit(o, 4, 2), step_of(2));
+    let low = tune(gr, fine::EAR_LOW, g.unit(o, 6, 2), step_of(2));
+    let stick = tune(gr, fine::EAR_STICK, g.unit(o + 1, 0, 2), step_of(2));
     let odd = if g.flag(o + 1, 2) {
         g.side(o + 1, 3)
     } else {
