@@ -133,148 +133,6 @@ fn a_lopsided_head_keeps_its_eyes_level_and_inside_it() {
 }
 
 #[test]
-#[ignore]
-fn probe_stray() {
-    use crate::grow::lopsided::{stray, Lopsided};
-    use crate::grow::Grow;
-    let dir = std::env::var("PROBE_DIR").unwrap();
-    for i in 0..28 {
-        let hex = std::fs::read_to_string(format!("{dir}/{i}.hex")).unwrap();
-        let hex = hex.trim();
-        let mut g = Box::new([0u8; GENOME_LEN]);
-        for (j, b) in g.iter_mut().enumerate() {
-            *b = u8::from_str_radix(&hex[2 * j..2 * j + 2], 16).unwrap();
-        }
-        g[crate::genes::grown::LOPSIDED] = 255;
-        let c = v4(&g);
-        g[crate::genes::grown::LOPSIDED] = 0;
-        let lop = Lopsided::read(&Grow::new(&g), c.hair.style, c.head.h, c.head.w).unwrap();
-        let m = |l: &Lopsided| {
-            let bent: Vec<_> = c.head.pts.iter().map(|&p| l.warp(p)).collect();
-            stray(&crate::geom::sample(&bent, true, 8))
-        };
-        g[crate::genes::grown::LOPSIDED] = 0;
-        let bent = v4(&g);
-        let l2 = bent.head.lopsided.as_ref().unwrap();
-        println!(
-            "cell {i}: {:?} {} {:?} genes {:.3} final {:.3} amounts {:?}",
-            lop.forms.iter().map(|f| f.kind).collect::<Vec<_>>(),
-            bent.hair.style.name(),
-            bent.head.kind,
-            m(&lop),
-            stray(&bent.head.poly),
-            l2.forms
-                .iter()
-                .map(|f| (100.0 * f.amount / c.head.w).round())
-                .collect::<Vec<_>>(),
-        );
-    }
-}
-
-#[test]
-#[ignore]
-fn probe_twins() {
-    use avatar_raster::{rasterize_tree, Alpha, GroundShadow, ImageOptions};
-    let options = ImageOptions {
-        ground_shadow: GroundShadow::Drop,
-        alpha: Alpha::Premultiplied,
-    };
-    let n = 600;
-    let mut masks = Vec::new();
-    let mut names = Vec::new();
-    for index in 0..n as u64 {
-        let mut key = [0_u8; 32];
-        key[..8].copy_from_slice(&2u64.to_le_bytes());
-        key[8..16].copy_from_slice(&index.to_le_bytes());
-        let mut hasher = blake3::Hasher::new_keyed(&key);
-        hasher.update(b"avatar random_sheet genome");
-        let mut g = Box::new([0u8; GENOME_LEN]);
-        hasher.finalize_xof().fill(&mut g[..]);
-        let tree = crate::render_tree_v4(&g, Mood::Neutral, Some(48));
-        let img = rasterize_tree(&tree, 48, &options).unwrap();
-        let mask: Vec<bool> = img.pixels.chunks(4).map(|p| p[3] > 127).collect();
-        masks.push(mask);
-        let c = v4(&g);
-        names.push(format!(
-            "{} {} {} neck:{} lop:{}",
-            c.hair.style.name(),
-            c.head.kind,
-            c.beard.kind.name(),
-            c.neck.is_some(),
-            c.head.lopsided.is_some()
-        ));
-    }
-    let mut by_style = std::collections::BTreeMap::new();
-    for a in 0..n {
-        let mut best = (1.0, 0);
-        for b in 0..n {
-            if a == b {
-                continue;
-            }
-            let (mut both, mut either) = (0, 0);
-            for (x, y) in masks[a].iter().zip(&masks[b]) {
-                both += usize::from(*x && *y);
-                either += usize::from(*x || *y);
-            }
-            let d = 1.0 - both as f64 / either.max(1) as f64;
-            if d < best.0 {
-                best = (d, b);
-            }
-        }
-        let style = names[a].split(' ').next().unwrap().to_owned();
-        let e = by_style.entry(style).or_insert((0, 0));
-        e.1 += 1;
-        if best.0 < 0.1 {
-            e.0 += 1;
-            if std::env::var("PROBE_PAIRS").is_ok() {
-                println!(
-                    "{a} [{}] ~ {} [{}] {:.3}",
-                    names[a], best.1, names[best.1], best.0
-                );
-            }
-        }
-    }
-    let near: usize = by_style.values().map(|v: &(usize, usize)| v.0).sum();
-    println!("near twins {near} of {n}: {by_style:?}");
-}
-
-#[test]
-#[ignore]
-fn probe_speed() {
-    use avatar_raster::{rasterize_tree, Alpha, GroundShadow, ImageOptions};
-    use std::time::Instant;
-    let options = ImageOptions {
-        ground_shadow: GroundShadow::Drop,
-        alpha: Alpha::Premultiplied,
-    };
-    let gs = genomes(100, 99);
-    let time = |f: &dyn Fn(&[u8; GENOME_LEN]) -> avatar_svg::RenderTree| {
-        let mut t: Vec<f64> = gs
-            .iter()
-            .map(|g| {
-                let start = Instant::now();
-                let tree = f(g);
-                let img = rasterize_tree(&tree, 288, &options).unwrap();
-                assert!(!img.pixels.is_empty());
-                start.elapsed().as_secs_f64() * 1000.0
-            })
-            .collect();
-        t.sort_by(f64::total_cmp);
-        (t[50], t[99])
-    };
-    // Warm up, then measure each version twice.
-    let _ = time(&|g| crate::render_tree_v3(g, Mood::Neutral, Some(288)));
-    for _ in 0..2 {
-        let v3 = time(&|g| crate::render_tree_v3(g, Mood::Neutral, Some(288)));
-        let v4 = time(&|g| crate::render_tree_v4(g, Mood::Neutral, Some(288)));
-        println!(
-            "median ms v3 {:.3} v4 {:.3}; slowest v3 {:.3} v4 {:.3}",
-            v3.0, v4.0, v3.1, v4.1
-        );
-    }
-}
-
-#[test]
 fn three_hundred_genomes_draw_in_every_mood_at_both_sizes() {
     for genome in genomes(300, 14) {
         let c = v4(&genome);
@@ -305,99 +163,70 @@ fn version_4_never_reads_the_bytes_kept_for_depth_and_colour() {
 }
 
 #[test]
-#[ignore]
-fn probe_locks() {
-    let hex = std::fs::read_to_string(std::env::var("PROBE_HEX").unwrap()).unwrap();
-    let hex = hex.trim();
-    let mut g = Box::new([0u8; GENOME_LEN]);
-    for (j, b) in g.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&hex[2 * j..2 * j + 2], 16).unwrap();
-    }
-    let c = v4(&g);
-    println!("{:?} cy {} fit {:?}", c.hair.style, c.head.cy, c.fit);
-    for (i, f) in c.hair.front.fills.iter().enumerate() {
-        if let crate::hair::Fill::Shape { pts, edge, .. } = f {
-            print!("{i} {edge:?}:");
-            for p in pts.iter().take(9) {
-                print!(
-                    " ({:.0},{:.0}{})",
-                    p.x * c.fit.s + c.fit.x,
-                    p.y * c.fit.s + c.fit.y,
-                    if p.sharp { "s" } else { "" }
-                );
-            }
-            println!(" n={}", pts.len());
+fn a_chin_grows_out_of_the_jaw_and_never_hangs_from_it() {
+    for genome in genomes(300, 16) {
+        let hd = v4(&genome).head;
+        if hd.lopsided.is_some() {
+            continue;
+        }
+        // The jaw, the three points below it, and the middle of the chin,
+        // where a cleft may lift the last one.
+        let mut line: Vec<_> = hd.pts[8..12].to_vec();
+        line.push(crate::geom::pt(0.0, 0.0));
+        for w in line.windows(3) {
+            let (dx, dy) = (w[2].x - w[0].x, w[2].y - w[0].y);
+            let (ex, ey) = (w[1].x - w[0].x, w[1].y - w[0].y);
+            let out = (ex * dy - ey * dx) / crate::geom::hyp(dx, dy);
+            assert!(out > -0.025 * hd.w, "{} {out} {line:?}", hd.kind);
         }
     }
 }
 
 #[test]
-#[ignore]
-fn probe_patches() {
-    let hex = std::fs::read_to_string(std::env::var("PROBE_HEX").unwrap()).unwrap();
-    let hex = hex.trim();
-    let mut g = Box::new([0u8; GENOME_LEN]);
-    for (j, b) in g.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&hex[2 * j..2 * j + 2], 16).unwrap();
+fn a_gap_that_shapes_enclose_is_patched_and_an_open_one_is_not() {
+    use crate::geom::{pt, sharp};
+    use crate::grow::gaps::close_gaps;
+    use crate::hair::{Edge, Fill, Mass};
+    let shape = |pts: &[(f64, f64)]| Fill::Shape {
+        pts: pts.iter().map(|&(x, y)| sharp(x, y)).collect(),
+        edge: Edge::Thick,
+        skin: false,
+    };
+    let base = shape(&[(0.0, 0.0), (60.0, 0.0), (60.0, 20.0), (0.0, 20.0)]);
+    let left = [(10.0, 2.0), (28.0, -30.0), (32.0, -30.0), (18.0, 2.0)];
+    // Two locks that lean together until they cross leave a triangle.
+    let leaning = [(50.0, 2.0), (30.0, -30.0), (26.0, -30.0), (42.0, 2.0)];
+    let mut shut = Mass {
+        fills: vec![base.clone(), shape(&left), shape(&leaning)],
+        ..Mass::default()
+    };
+    // The middle of the gap, on its floor, half way up and near its top.
+    let patched = |m: &Mass, y: f64| m.patches.iter().any(|p| inside_poly(p, pt(30.0, y)));
+    close_gaps(&mut shut);
+    for y in [-1.0, -10.0, -18.0] {
+        assert!(patched(&shut, y), "{y}");
     }
-    let c = v4(&g);
-    if std::env::var("DBG").is_ok() {
-        for f in &c.hair.front.fills {
-            if let crate::hair::Fill::Shape { pts, .. } = f {
-                if pts.len() < 9 {
-                    println!(
-                        "DBG fin {:?}",
-                        pts.iter()
-                            .map(|p| (p.x.round(), p.y.round(), p.sharp))
-                            .collect::<Vec<_>>()
-                    );
-                }
-            }
-        }
-        println!("DBG lop {}", c.head.lopsided.is_some());
+    // The same two locks leaning apart leave the hair as it is.
+    let apart = [(50.0, 2.0), (70.0, -30.0), (66.0, -30.0), (42.0, 2.0)];
+    let mut open = Mass {
+        fills: vec![base, shape(&left), shape(&apart)],
+        ..Mass::default()
+    };
+    close_gaps(&mut open);
+    for y in [-1.0, -10.0, -18.0] {
+        assert!(!patched(&open, y), "{y}");
     }
-    for p in &c.hair.front.patches {
-        let b = crate::geom::box_of(p);
-        println!(
-            "patch {:.0},{:.0} to {:.0},{:.0}",
-            b[0] * c.fit.s + c.fit.x,
-            b[1] * c.fit.s + c.fit.y,
-            b[2] * c.fit.s + c.fit.x,
-            b[3] * c.fit.s + c.fit.y
-        );
-    }
-    for y in [58.0, 59.0, 60.0, 61.0, 62.0, 63.0] {
-        for x in [112.0, 118.0, 124.0, 128.0] {
-            let q = crate::geom::pt((x - c.fit.x) / c.fit.s, (y - c.fit.y) / c.fit.s);
-            let l: Vec<usize> = c
-                .hair
-                .front
-                .fills
-                .iter()
-                .enumerate()
-                .filter(|(_, f)| match f {
-                    crate::hair::Fill::Shape { pts, .. } => {
-                        inside_poly(&crate::geom::sample(pts, true, 8), q)
-                    }
-                    _ => false,
-                })
-                .map(|(i, _)| i)
-                .collect();
-            print!("({x},{y}) {l:?}  ");
-        }
-        println!("at");
-    }
-    for p in &c.hair.front.pens {
-        println!(
-            "pen {:?} {:?}",
-            p.tone,
-            p.ctrl
-                .iter()
-                .map(|q| (
-                    (q.x * c.fit.s + c.fit.x).round(),
-                    (q.y * c.fit.s + c.fit.y).round()
-                ))
-                .collect::<Vec<_>>()
-        );
+}
+
+#[test]
+fn a_lopsided_outline_strays_clearly_from_its_mirror_image() {
+    use crate::grow::lopsided::stray;
+    for mut genome in genomes(200, 17) {
+        genome[crate::genes::grown::LOPSIDED] = 0;
+        let hd = v4(&genome).head;
+        let seen = stray(&hd.poly);
+        assert!(seen > 0.045, "{} {seen}", hd.kind);
+        genome[crate::genes::grown::LOPSIDED] = 255;
+        assert!(stray(&v4(&genome).head.poly) < 1e-6);
     }
 }

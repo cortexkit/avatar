@@ -6,9 +6,9 @@
 //! Broad genes reach far, about 20% each way, and make heads differ at 48
 //! px: a wide brow, a narrow jaw, a long or a square chin. Knots reach 5% of
 //! the half-width, so that they give the outline its own small turns at full
-//! size without denting it. The chin is one
-//! curve that runs from pointed through round to square, and now and then
-//! has a cleft.
+//! size without denting it. The chin is one curve that runs from pointed
+//! through round to square, and now and then has a cleft. However narrow it
+//! is, it grows out of the line of the jaw.
 
 use super::Grow;
 use crate::genes::grown::SKULL;
