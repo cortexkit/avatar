@@ -227,7 +227,8 @@ pub fn make_head(g: &Genes, style: HairStyle, gr: Option<&Grow>) -> Head {
     let mut jw = k.jw * (1.0 + 0.11 * jaw);
     let mut nw = k.nw * (1.0 + 0.3 * chin);
     if let Some(b) = &broad {
-        // A bare crown narrower than its kind's reads as an acorn's cap.
+        // A bare crown narrower than its kind's reads as an acorn's cap, and
+        // one much narrower than the face as a bullet.
         cw *= if bare {
             max(b.cranium, 0.96)
         } else {
@@ -235,6 +236,9 @@ pub fn make_head(g: &Genes, style: HairStyle, gr: Option<&Grow>) -> Head {
         };
         kw *= b.cheek;
         jw *= b.jaw;
+        if bare {
+            cw = max(cw, 0.7 * max(kw, jw));
+        }
         nw *= b.chin;
         // The cheeks never pinch in much deeper between the cranium and the
         // jaw than the narrowest kind's do: a deep waist reads as a peanut
@@ -288,6 +292,12 @@ pub fn make_head(g: &Genes, style: HairStyle, gr: Option<&Grow>) -> Head {
         (yj, yn) = b.lower(k.yk, yj, yn);
         nw = max(nw, skull::least_chin(jw, yj, yn));
     }
+    // A flat top is for hair to stand on: a grown bare skull has little of it.
+    let flat = if bare && broad.is_some() {
+        0.3 * flat
+    } else {
+        flat
+    };
     let half = [
         pt(0.0, -h),
         at(

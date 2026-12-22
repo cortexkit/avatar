@@ -11,7 +11,7 @@ use crate::geom::{
 use crate::grow::gaps::close_gaps;
 use crate::grow::hair::{
     bend_strand, curl, grow_depth, grow_hair_line, grow_out, grown_lock, lock_genes, long_side,
-    Hairline, Volume,
+    opening, Hairline, Volume,
 };
 use crate::grow::{fine, step_of, tune, Grow};
 use crate::head::{Ears, FaceLayout, Head, Neck};
@@ -1801,9 +1801,22 @@ fn long_hair(k: &mut Kit, c: &HairInputs) {
     // forehead into a keyhole. Going out from the parting to either side,
     // each point of the hairline therefore lies at least as far out sideways
     // as every point before it.
+    // Grown hair opens like a pair of curtains: from the parting down, each
+    // side of the opening moves out by at least this share of its height.
+    // With straight sides it would be a slot cut into the hair.
+    let slope = k.gr.map(opening);
+    let peak = hd.at(part, -line(part));
     let depth = |deg: f64| {
-        let d = line(deg);
+        let mut d = line(deg);
         let s = if deg >= part { 1.0 } else { -1.0 };
+        if let Some(c) = slope {
+            let u = up_dir(deg);
+            let across = s * u.0 - c * u.1;
+            if across > 0.0 {
+                let r = (s * peak.x + c * (hd.cy - peak.y)) / across;
+                d = min(d, max(1.0, hd.rim(deg) - r));
+            }
+        }
         let mut widest = s * hd.at(part, -line(part)).x;
         let mut a = part + s * 2.0;
         while s * (deg - a) > 0.0 {

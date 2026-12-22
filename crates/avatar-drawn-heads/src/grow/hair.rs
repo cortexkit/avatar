@@ -27,6 +27,8 @@ const VOLUME_TILT: usize = HAIR + 13;
 const VOLUME_SWELL: usize = HAIR + 14;
 /// 9 knots of the hairline, at every 16 degrees from -64 to 64.
 const HAIRLINE: usize = HAIR + 16;
+/// How wide long hair opens under its parting.
+const OPENING: usize = HAIR + 25;
 /// Long hair: length, width and cut, three bytes for each side, left first.
 const LONG: usize = HAIR + 26;
 /// One byte for each of up to 32 strands drawn in the hair: its bend.
@@ -312,6 +314,12 @@ pub fn grow_hair_line(lg: &LockGenes, ctrl: &mut [Pt]) {
         let bend = (lg.bend[0] * 4.0 * t * (1.0 - t) + lg.bend[1] * t * t) * 0.18 * len;
         *p = pt(root.x + v.0 * k - d.1 * bend, root.y + v.1 * k + d.0 * bend);
     }
+}
+
+/// How far out each side of the opening under a parting moves on its way
+/// down, as a share of its height.
+pub fn opening(gr: &Grow) -> f64 {
+    lerp(0.45, 1.0, gr.unit(OPENING))
 }
 
 /// One side of long hair: how much longer or shorter it hangs and how much

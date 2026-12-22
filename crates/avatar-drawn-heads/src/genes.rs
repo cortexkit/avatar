@@ -59,8 +59,9 @@ pub mod grown {
     pub const EARS: usize = 2192;
     /// Hair over the whole head: how far it stands off the skull at 13
     /// angles, one side fuller, all of it fuller (2240 to 2254), 9 knots
-    /// along the hairline (2256 to 2264), each side of long hair (2266 to
-    /// 2271), and a bend for each of 32 strands (2272 to 2303).
+    /// along the hairline (2256 to 2264), how wide long hair opens under its
+    /// parting (2265), each side of long hair (2266 to 2271), and a bend for
+    /// each of 32 strands (2272 to 2303).
     pub const HAIR: usize = 2240;
     /// Thirty-two locks of hair, 8 bytes each: where a lock starts, its
     /// length, its direction, two bends, its width at root and tip, and a
