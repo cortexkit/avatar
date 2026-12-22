@@ -485,7 +485,15 @@ impl Kit<'_> {
     /// `slot`: longer or shorter, and bent.
     fn hair_pen(&mut self, slot: usize, mut ctrl: Vec<Pt>, k: f64) {
         if let Some(gr) = self.gr {
-            grow_hair_line(&lock_genes(gr, slot), &mut ctrl);
+            let mut lg = lock_genes(gr, slot);
+            // Hairs combed over a bare crown, or fraying from the hair
+            // beside it, lie on the skin: they bend and turn only a little.
+            if matches!(self.style, HairStyle::Horseshoe | HairStyle::Combover) {
+                lg.len = clamp(lg.len, 0.9, 1.1);
+                lg.turn *= 0.3;
+                lg.bend = [lg.bend[0] * 0.4, lg.bend[1] * 0.4];
+            }
+            grow_hair_line(&lg, &mut ctrl);
         }
         self.hr.front.pens.push(PenStroke {
             ctrl,
@@ -1453,13 +1461,18 @@ fn curls(k: &mut Kit) {
         let (size, place, room) = curl_at(i);
         let r = rb * lerp(0.86, 1.16, k.lock_len(i)) * size;
         let off = if afro {
-            reach - r * 0.55
+            reach - r * 0.55 + place * r
         } else {
             let o = r * 0.25 + piled * hump(deg, 0.0, 52.0);
-            // Short curls stand out no further than keeps them on the head.
-            volume.map_or(o, |v| min(v.out(o, deg), o + r * 1.0))
+            // Short curls stand out no further than keeps them on the head:
+            // the inner edge of each round stays on the skull, or a gap
+            // opens between them and the curls along the hairline.
+            match volume {
+                None => o + place * r,
+                Some(v) => min(v.out(o, deg) + place * r, max(o, r + 1.0)),
+            }
         };
-        let p = hd.at(deg, off + place * r);
+        let p = hd.at(deg, off);
         k.mass(body).fills.push(Fill::Circle {
             x: p.x,
             y: p.y,

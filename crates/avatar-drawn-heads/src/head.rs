@@ -210,7 +210,12 @@ pub fn make_head(g: &Genes, style: HairStyle, gr: Option<&Grow>) -> Head {
     let mut jw = k.jw * (1.0 + 0.11 * jaw);
     let mut nw = k.nw * (1.0 + 0.3 * chin);
     if let Some(b) = &broad {
-        cw *= b.cranium;
+        // A bare crown narrower than its kind's reads as an acorn's cap.
+        cw *= if bare_crown(style) {
+            max(b.cranium, 0.96)
+        } else {
+            b.cranium
+        };
         kw *= b.cheek;
         jw *= b.jaw;
         nw *= b.chin;
@@ -236,16 +241,26 @@ pub fn make_head(g: &Genes, style: HairStyle, gr: Option<&Grow>) -> Head {
     } else {
         (k.tx, k.ty)
     };
-    // A grown skull's top is rounder or flatter; a bare one only rounder.
+    // A grown skull's top is fuller, its shoulders out and up, or more
+    // tapered. Only a head under a full crop of hair tapers: a tapered bare
+    // or close-cropped crown reads as a lemon or a bullet, and one under
+    // long hair as a hood.
+    let tapers = matches!(
+        style,
+        HairStyle::Crop
+            | HairStyle::Quiff
+            | HairStyle::Slick
+            | HairStyle::Spikes
+            | HairStyle::Tousle
+            | HairStyle::Mullet
+            | HairStyle::Curls
+            | HairStyle::Afro
+    );
     let (tx, ty) = match &broad {
         None => (tx, ty),
         Some(b) => {
-            let d = if bare_crown(style) {
-                max(b.dome, 0.0)
-            } else {
-                b.dome
-            };
-            (tx - 0.1 * d, ty * (1.0 + 0.4 * d))
+            let d = if tapers { b.dome } else { max(b.dome, 0.0) };
+            (tx + 0.08 * d, ty * (1.0 - 0.3 * d))
         }
     };
     let mut yj = k.yj + 0.02 * jaw;

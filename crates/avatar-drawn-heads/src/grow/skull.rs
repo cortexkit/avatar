@@ -45,8 +45,8 @@ pub struct Broad {
     pub chin: f64,
     /// Height over width.
     pub long: f64,
-    /// How round the top of the skull is, from -1 (flat, with square
-    /// shoulders) to 1 (a high dome).
+    /// How full the top of the skull is, from -1 (tapered) to 1 (full, its
+    /// shoulders out and up).
     pub dome: f64,
 }
 
