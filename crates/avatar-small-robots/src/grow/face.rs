@@ -39,8 +39,7 @@ pub(crate) struct FaceShape {
 impl FaceShape {
     /// Reads the face region: 0 the glass, 2 the ring (it is there from 150
     /// up), 3 and 4 the screws, 5 to 9 the brow, 10 to 12 the panel, 13 and
-    /// 14 the teeth, 15 the slot, 16 and 17 the screen. Byte 1 is not read:
-    /// it shaped the rims, which read as goggles.
+    /// 14 the teeth, 15 the slot, 16 and 17 the screen. Byte 1 is free.
     pub(crate) fn read(g: Genes) -> Self {
         Self {
             glass: 0.05 * g.centred(0),

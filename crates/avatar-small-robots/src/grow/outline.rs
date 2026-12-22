@@ -565,10 +565,10 @@ pub(crate) fn grow(
         "ball" | "egg" | "acorn" | "soft" | "capsule" | "dome" | "cup"
     );
     let least = if round { [0.65, 0.6] } else { [0.3, 0.0] };
-    // Soft knots on a round hull make a pebble: a round kind's knots move
-    // less, and may be as sharp as a groove turned in it.
+    // Soft knots on a round hull make a pebble or a potato: a round kind's
+    // knots move much less, and are as sharp as a groove turned in it.
     let (side_least, knot) = if round {
-        (0.25, reach.knot * 0.6)
+        (0.0, reach.knot * 0.4)
     } else {
         (0.0, reach.knot)
     };
@@ -591,14 +591,20 @@ pub(crate) fn grow(
         &rounds,
         0.49,
     );
-    // A dome widened at its foot is a lamp shade, so a dome only narrows there.
-    let lower = if kind == "dome" {
+    // A dome or a pyramid widened at its foot is a bell or a lamp shade,
+    // and so is a can that flares at its top: those only narrow there.
+    let lower = if matches!(kind, "dome" | "pyramid") {
         min(o.lower, 0.0)
     } else {
         o.lower
     };
+    let upper = if kind == "can" {
+        min(o.upper, 0.0)
+    } else {
+        o.upper
+    };
     let broad = |t: f64| {
-        1.0 + reach.broad * (lower * (1.0 - t) + o.upper * t + o.middle * 4.0 * t * (1.0 - t))
+        1.0 + reach.broad * (lower * (1.0 - t) + upper * t + o.middle * 4.0 * t * (1.0 - t))
     };
     // The side's scale, tabled every hundredth of the height, with the brim
     // taken off the top fifth.
@@ -626,13 +632,20 @@ pub(crate) fn grow(
         scale[i] + (scale[i + 1] - scale[i]) * f
     };
     let free = guard.is_none();
+    // A narrow top raised further comes to a point, an onion's or a
+    // drop's: an egg's and an acorn's top barely rises.
+    let top_reach = if matches!(kind, "egg" | "acorn") {
+        [reach.top[0], min(reach.top[1], 0.04)]
+    } else {
+        reach.top
+    };
     let top = o.top.softened(least);
     let under = o.under.softened(least);
     for p in poly.iter_mut() {
         let t = clamp((base - p[1]) / h0, 0.0, 1.0);
         let u = p[0].abs() / w0;
         p[0] *= scale_at(t);
-        p[1] -= h0 * top.at(u, reach.top, free) * ease((t - 0.5) / 0.45);
+        p[1] -= h0 * top.at(u, top_reach, free) * ease((t - 0.5) / 0.45);
         p[1] += h0 * under.at(u, reach.under, free) * ease((0.5 - t) / 0.45);
     }
     // A tee's jaw moves with the side at its middle height.

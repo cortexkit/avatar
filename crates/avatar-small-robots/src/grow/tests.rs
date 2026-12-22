@@ -1,5 +1,5 @@
 //! Version 4's own checks: the symmetric and the lopsided outlines, robots
-//! that draw in every mood and size, the picks version 4 keeps from
+//! that draw in every mood and size, the choices version 4 keeps from
 //! version 3, and the bytes version 4 must never read.
 
 use avatar_svg::Mood;
