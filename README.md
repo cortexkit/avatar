@@ -559,6 +559,9 @@ This repository has a particular reason to hold that line: every visual
 change is somebody's agent's face. Read `docs/design/012` before
 proposing one.
 
+Report a security problem privately, as `SECURITY.md` describes, not in an
+issue.
+
 ## License
 
 MIT. See `LICENSE`.
