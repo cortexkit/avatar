@@ -2,6 +2,7 @@
 //! the colours and places of its cheeks and tears.
 
 use crate::geom::{quad, rrect, shift_pts, Cp};
+use crate::grow::Picks;
 use crate::hull::{face_box_of, FaceBox, Hull};
 use crate::kit::{blend, clamp, hex, lerp, max, min, min3, Palette, Reader};
 use avatar_svg::Rgb;
@@ -197,6 +198,12 @@ pub(crate) struct Face {
     pub(crate) on_lite_base: Rgb,
     pub(crate) cheeks: Option<[[f64; 3]; 2]>,
     tear: Tear,
+    /// How large the face was laid out: the eyes' radius before the size
+    /// gene shrinks them, or a screen's half-width and half-height.
+    pub(crate) fit: [f64; 2],
+    /// How far the face was moved sideways to the middle of a lopsided
+    /// hull ([`centre_face`]); 0 on a symmetric one.
+    pub(crate) x0: f64,
 }
 
 /// Where a tear can run from.
@@ -326,13 +333,22 @@ fn apart(r: f64) -> f64 {
     max(4.0, r * 0.3)
 }
 
-pub(crate) fn build_face(r: &Reader, hull: &Hull, tech: Tech, scale: f64) -> Face {
+pub(crate) fn build_face(
+    r: &Reader,
+    hull: &Hull,
+    tech: Tech,
+    scale: f64,
+    picks: Option<&Picks>,
+) -> Face {
     let o = FACE;
     let om = MOUTH;
     let h = hull.h;
     let tee = hull.kind == "tee";
-    let size = || r.unit(o + 3, 0, 3);
-    let spacing = || r.unit(o + 3, 3, 3);
+    // A grown reader's fine gene can take these a little past their ends;
+    // they stay within them, since the eyes are already as large and as far
+    // apart as the hull allows at their ends.
+    let size = || clamp(r.unit(o + 3, 0, 3), 0.0, 1.0);
+    let spacing = || clamp(r.unit(o + 3, 3, 3), 0.0, 1.0);
     let form = || MOUTH_FORMS[r.pick(om + 1, 0, &[10, 6, 6, 6, 4], 0)];
     let rest = || r.lin(om + 1, 5, 3, 0.05, 0.75);
     let mut f = Face {
@@ -362,6 +378,8 @@ pub(crate) fn build_face(r: &Reader, hull: &Hull, tech: Tech, scale: f64) -> Fac
         on_lite_base: hex(0),
         cheeks: None,
         tear: Tear::Nowhere,
+        fit: [0.0, 0.0],
+        x0: 0.0,
     };
     if tech == Tech::Screen {
         // A hull with a jaw carries its screen above the jaw.
@@ -381,7 +399,11 @@ pub(crate) fn build_face(r: &Reader, hull: &Hull, tech: Tech, scale: f64) -> Fac
             hull.hw_at(cy + sh * 0.75) - 11.0,
         );
         // A head too narrow where the screen would sit looks through lenses.
-        if sw < 23.0 {
+        let narrow = match picks {
+            Some(p) => p.tech != Tech::Screen,
+            None => sw < 23.0,
+        };
+        if narrow {
             f.tech = Tech::Lens;
         } else {
             f.lcd = r.pick(o + 1, 2, &[3, 1], 0) == 1;
@@ -506,6 +528,11 @@ pub(crate) fn build_face(r: &Reader, hull: &Hull, tech: Tech, scale: f64) -> Fac
                 BrowKind::Mood
             };
             f.brow_room = brow_room;
+            if let Some(p) = picks {
+                f.brow_kind = p.brow_kind;
+                f.brow_room = p.brow_room;
+            }
+            f.fit = [sw, sh];
             f.bezel = if r.flag(o + 5, 5) { 4.8 } else { 3.4 };
             f.rest_lid = 0.0;
             return f;
@@ -636,6 +663,7 @@ pub(crate) fn build_face(r: &Reader, hull: &Hull, tech: Tech, scale: f64) -> Fac
             lerp(0.74, 1.0, size())
         };
         let rr = best.r * shrink;
+        f.fit = [best.r, 0.0];
         f.eyes = eyes_of(rr, best.ey);
         if tech == Tech::Lens || lamp {
             // Two eyes are set apart by their own gene, as far as the hull lets them go.
@@ -677,6 +705,9 @@ pub(crate) fn build_face(r: &Reader, hull: &Hull, tech: Tech, scale: f64) -> Fac
     };
     if kind == MouthKind::Strip && min(most, hull.hw_at(my) * 0.5) - 6.0 < 9.0 {
         kind = MouthKind::Slot;
+    }
+    if let Some(p) = picks {
+        kind = p.mouth;
     }
     if kind != MouthKind::Slot {
         most = min(most, hull.hw_at(my) * 0.5) - if kind == MouthKind::Strip { 6.0 } else { 0.0 };
@@ -732,11 +763,15 @@ pub(crate) fn build_face(r: &Reader, hull: &Hull, tech: Tech, scale: f64) -> Fac
             || hull.hw_at(e.y - e.ry - 8.0) < e.x.abs() + e.rx * 0.8
     });
     f.rest_lid = [0.0, 0.0, 0.1, 0.17][r.raw(BROWS, 3, 2) as usize];
+    if let Some(p) = picks {
+        f.brow_room = p.brow_room;
+    }
     f
 }
 
-/// The colours of a face, and where its cheeks and its tear go.
-pub(crate) fn finish_face(f: &mut Face, p: &Palette, hull: &Hull) {
+/// The colours of a face, and where its cheeks and its tear go. With
+/// `picks`, the face has cheeks and a tear exactly where version 3's has.
+pub(crate) fn finish_face(f: &mut Face, p: &Palette, hull: &Hull, picks: Option<&Picks>) {
     if let Some(s) = &f.screen {
         // Dark glass that glows, or a pale panel with dark marks on it.
         if f.lcd {
@@ -754,13 +789,13 @@ pub(crate) fn finish_face(f: &mut Face, p: &Palette, hull: &Hull) {
         let e = &f.eyes[1];
         let x = min3(e.x + e.rx * 0.7, s.face_w - 7.5, s.w - 6.2);
         let y = e.y + e.ry + 5.2;
-        if (y + 3.4 <= s.cy + s.h - 2.5 && x - 5.5 >= f.mouth.w * 1.16 + 1.5)
-            || y + 3.4 < f.mouth.y - f.mouth.dh - 3.0
-        {
+        let fits = (y + 3.4 <= s.cy + s.h - 2.5 && x - 5.5 >= f.mouth.w * 1.16 + 1.5)
+            || y + 3.4 < f.mouth.y - f.mouth.dh - 3.0;
+        if picks.map_or(fits, |p| p.cheeks) {
             f.cheeks = Some([[-x, y, 5.2], [x, y, 5.2]]);
         }
         let ty = e.y + e.ry + 6.5;
-        if ty + 5.0 <= s.cy + s.h - 2.0 {
+        if picks.map_or(ty + 5.0 <= s.cy + s.h - 2.0, |p| p.tear) {
             f.tear = Tear::Screen {
                 ex: e.x,
                 erx: e.rx,
@@ -793,14 +828,56 @@ pub(crate) fn finish_face(f: &mut Face, p: &Palette, hull: &Hull) {
                     }
             },
         );
-        if hull.hw_at(y) >= x + 10.0 && hull.hw_at(y + 4.0) >= x + 9.0 {
+        let fits = hull.hw_at(y) >= x + 10.0 && hull.hw_at(y + 4.0) >= x + 9.0;
+        if picks.map_or(fits, |p| p.cheeks) {
             f.cheeks = Some([[-x, y, 6.2], [x, y, 6.2]]);
         }
         f.tear = Tear::Hull;
     }
+    if let Some(pk) = picks {
+        if !pk.tear {
+            f.tear = Tear::Nowhere;
+        }
+    }
+}
+
+/// Moves a face laid out on a lopsided hull's half-widths to the middle of
+/// the hull: the eyes, a screen and the cheeks together to the middle at
+/// the eyes' height, so that the eyes stay level and the face keeps its
+/// shape, and a mouth on the hull to the middle at its own height. On a
+/// symmetric hull it does nothing.
+pub(crate) fn centre_face(f: &mut Face, hull: &Hull) {
+    if !hull.lopsided() {
+        return;
+    }
+    let dx = hull.mid_at(f.bx.cy);
+    f.x0 = dx;
+    for e in &mut f.eyes {
+        e.x += dx;
+    }
+    if let Some(s) = &mut f.screen {
+        s.pts = shift_pts(&s.pts, dx, 0.0);
+    }
+    if let Some(cheeks) = &mut f.cheeks {
+        for c in cheeks {
+            c[0] += dx;
+        }
+    }
+    let mx = if f.screen.is_some() {
+        dx
+    } else {
+        hull.mid_at(f.mouth.y)
+    };
+    f.mouth.x += mx;
+    f.mouth.panel = shift_pts(&f.mouth.panel, mx, 0.0);
 }
 
 impl Face {
+    /// Whether a tear has somewhere to run from.
+    pub(crate) fn has_tear(&self) -> bool {
+        !matches!(self.tear, Tear::Nowhere)
+    }
+
     /// What lights on the screen in a mood whose screen brightness is `screen`.
     pub(crate) fn on(&self, screen: f64) -> Rgb {
         blend(self.back, self.on_base, lerp(0.42, 1.0, screen))
@@ -814,7 +891,7 @@ impl Face {
     pub(crate) fn tear_at(&self, side: f64, hull: &Hull) -> Option<[f64; 3]> {
         match self.tear {
             Tear::Nowhere => None,
-            Tear::Screen { ex, erx, ty } => Some([side * (ex + erx * 0.15), ty, 4.4]),
+            Tear::Screen { ex, erx, ty } => Some([self.x0 + side * (ex + erx * 0.15), ty, 4.4]),
             Tear::Hull => {
                 let q = if side < 0.0 {
                     &self.eyes[0]
@@ -824,7 +901,8 @@ impl Face {
                 let s = if q.side != 0.0 { q.side } else { side };
                 let tx = q.x + s * q.rx * 0.55;
                 let ty = q.y + q.ry + 5.5;
-                (hull.hw_at(ty + 6.0) >= tx.abs() + 6.0).then_some([tx, ty, 5.4])
+                (hull.hw_at(ty + 6.0) >= (tx - hull.mid_at(ty + 6.0)).abs() + 6.0)
+                    .then_some([tx, ty, 5.4])
             }
         }
     }

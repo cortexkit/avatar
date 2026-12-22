@@ -7,11 +7,12 @@ use avatar_svg::{FillRule, Mood, RenderTree};
 use crate::arms::{arm_draw, arm_pose, arm_pts, plug_arms, ArmPose, Arms};
 use crate::body::{body_draw, head_draw, neck_draw, Core};
 use crate::draw::{Ctx, El, Out};
-use crate::face::{build_face, finish_face, Face};
+use crate::face::{build_face, centre_face, finish_face, Face};
 use crate::gear::{build_gear, Gear};
 use crate::geom::{
     box_of, join_box, line_path, matrix_of, mul_m, pad_box, through, up_dir, Bx, Op, Path, M6,
 };
+use crate::grow::Picks;
 use crate::hull::Hull;
 use crate::kit::{clamp, max, min, min3, Palette, Reader, P2};
 use crate::marks::{face_extent, plug_chest, plug_decor, Chest, Decor};
@@ -126,7 +127,9 @@ pub(crate) struct Robot {
     pub(crate) stalk_lean: f64,
     pub(crate) side: &'static str,
     pub(crate) sides: Option<Sides>,
-    pub(crate) side_vents: Option<[f64; 3]>,
+    /// Vents cut into the sides of the head: how far out its edge is on
+    /// the left and on the right, how high they are, and how large.
+    pub(crate) side_vents: Option<[f64; 4]>,
     pub(crate) arms: Arms,
     pub(crate) back: &'static str,
     pub(crate) cable: Option<Cable>,
@@ -138,6 +141,8 @@ pub(crate) struct Robot {
     moods: Vec<MoodSpec>,
     poses: Vec<Pose>,
     pub(crate) fit: Fit,
+    /// What version 3 picked for the same genome, on a version 4 robot.
+    pub(crate) picks: Option<Picks>,
 }
 
 impl Robot {
@@ -158,10 +163,12 @@ impl Robot {
         trim_top: f64,
         trim_arms: f64,
         version: Version,
+        picks: Option<&Picks>,
     ) -> Self {
-        let mut f = build_face(r, &core.head, core.face_tech, core.scale);
-        finish_face(&mut f, p, &core.head);
-        let gear = build_gear(r, core, p, core.gear_kind);
+        let mut f = build_face(r, &core.head, core.face_tech, core.scale, picks);
+        finish_face(&mut f, p, &core.head, picks);
+        centre_face(&mut f, &core.head);
+        let gear = build_gear(r, core, p, core.gear_kind, picks);
         let mut c = Robot {
             p: p.clone(),
             plan: core.plan,
@@ -204,6 +211,7 @@ impl Robot {
                 x: 0.0,
                 y: 0.0,
             },
+            picks: picks.cloned(),
         };
         plug_top(r, &mut c);
         if c.f.stalk.is_some() {
@@ -214,6 +222,8 @@ impl Robot {
         plug_back(r, &mut c);
         let ext = face_extent(&c.f);
         let pod = c.body.is_none();
+        // Version 4 keeps what version 3 sets into the hull, wherever it fits.
+        let chest_kept = c.picks.as_ref().map(|pk| pk.chest != "none");
         c.chest = if let Some(b) = &c.body {
             plug_chest(
                 r,
@@ -222,8 +232,9 @@ impl Robot {
                 c.body_y - b.h * 0.5,
                 b.hw_at(-b.h * 0.5) - 6.5,
                 b.h * 0.3,
+                chest_kept,
             )
-        } else if -ext.bot >= 15.0 {
+        } else if chest_kept.unwrap_or(-ext.bot >= 15.0) {
             plug_chest(
                 r,
                 pod,
@@ -231,11 +242,25 @@ impl Robot {
                 ext.bot / 2.0 + 0.5,
                 c.head.hw_at(ext.bot / 2.0) - 10.0,
                 -ext.bot / 2.0 - 3.5,
+                chest_kept,
             )
         } else {
             Chest::none()
         };
-        c.decor = plug_decor(r, &c.head, &c.f, !pod, &c.chest, &ext);
+        if let Some(b) = &c.body {
+            c.chest.x = b.mid_at(-b.h * 0.5);
+        } else {
+            c.chest.x = c.head.mid_at(ext.bot / 2.0);
+        }
+        c.decor = plug_decor(
+            r,
+            &c.head,
+            &c.f,
+            !pod,
+            &c.chest,
+            &ext,
+            c.picks.as_ref().map(|pk| &pk.decor),
+        );
         let temper = build_temper(r);
         c.temper = Some(temper);
         let hover = c.gear.hover;
@@ -462,17 +487,27 @@ pub(crate) fn creature(
     version: Version,
 ) -> Robot {
     let built_at = match version {
-        Version::V3 => Version::V2,
+        Version::V3 | Version::V4 => Version::V2,
         Version::V1 | Version::V2 => version,
     };
-    let r = Reader::new(bytes);
-    let p = crate::kit::build_palette(&r, tog);
-    let core = crate::body::build_core(&r);
+    let p = crate::kit::build_palette(&Reader::new(bytes), tog);
+    // Version 4 grows the robot version 3 builds, and keeps what version 3
+    // picked where a pick depends on room: version 3's robot is put
+    // together first to find out.
+    let (r, picks) = if version == Version::V4 {
+        let r = Reader::new(bytes);
+        let core = crate::body::build_core(&r, None);
+        let was = Robot::assemble(&r, &core, &p, 1.0, 1.0, built_at, None);
+        (Reader::grown(bytes), Some(Picks::of(&was)))
+    } else {
+        (Reader::new(bytes), None)
+    };
+    let core = crate::body::build_core(&r, picks.as_ref());
     let mut trim_top = 1.0;
     let mut trim_arms = 1.0;
     let mut pass = 0;
     let mut c = loop {
-        let c = Robot::assemble(&r, &core, &p, trim_top, trim_arms, built_at);
+        let c = Robot::assemble(&r, &core, &p, trim_top, trim_arms, built_at, picks.as_ref());
         let (top, arms) = if pass < 9 {
             overreach(&c)
         } else {

@@ -332,6 +332,9 @@ pub(crate) enum Version {
     /// brows, chevron or glaring eyes, clenched fists, red error lights, an
     /// anger mark and steam.
     V3,
+    /// Version 4: version 3's moods on a robot grown from more of the
+    /// genome (see `crate::grow`).
+    V4,
 }
 
 pub(crate) fn mood_of(
@@ -548,7 +551,7 @@ pub(crate) fn mood_of(
             m.mark = Some(Mark::Dots);
             m.mark_side = -s;
         }
-        Mood::Blocked if version == Version::V3 => {
+        Mood::Blocked if matches!(version, Version::V3 | Version::V4) => {
             // Stuck, waiting on something: a slight sag, lids lowered about
             // a third with their outer ends a little lower, worried brows
             // milder than Sad's, a small flat mouth and a glance aside. The

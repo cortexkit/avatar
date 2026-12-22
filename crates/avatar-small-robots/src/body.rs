@@ -5,6 +5,8 @@ use crate::draw::{disc, plate, rivets, rod, seam, shell, Ctx, DiscOpts, Out, She
 use crate::face::Tech;
 use crate::gear::{gear_weights, legged, splayed, zigzag, GEAR_NAMES};
 use crate::geom::{cp, line_path, rrect, shift_pts, Cp};
+use crate::grow::outline::{self, grow, Outline};
+use crate::grow::{genes, grow_head, Picks};
 use crate::hull::{hull_aspect, make_hull, Hull, HULL_NAMES};
 use crate::kit::{clamp, js_round, lerp, max, min, Reader};
 use crate::marks::{chest_draw, head_marks};
@@ -93,7 +95,7 @@ impl Core {
     }
 }
 
-pub(crate) fn build_core(r: &Reader) -> Core {
+pub(crate) fn build_core(r: &Reader, picks: Option<&Picks>) -> Core {
     let plan = PLAN_NAMES[r.pick(PLAN, 0, &[16, 8, 4, 4], 0)];
     // The smallest robot is about four fifths as tall as the largest of its plan.
     let scale = r.lin(PLAN + 1, 0, 3, 0.84, 1.0);
@@ -119,6 +121,14 @@ pub(crate) fn build_core(r: &Reader) -> Core {
     }
     let lim = hull_aspect(kind);
     let mut aspect = r.lin(HEAD + 1, 0, 4, lim[0], lim[1]);
+    // A grown head is taller or lower for its width by its own gene, within
+    // the limits that follow.
+    let head_genes = r
+        .grows()
+        .then(|| Outline::read(r.genes(genes::HEAD), &outline::HEAD));
+    if let Some(o) = &head_genes {
+        aspect *= o.tall(&outline::HEAD);
+    }
     let base_area = match plan {
         "pod" => 14500.0,
         "chibi" => 11600.0,
@@ -149,7 +159,11 @@ pub(crate) fn build_core(r: &Reader) -> Core {
     }
     let w = (area / (4.0 * aspect)).sqrt();
     let h = 2.0 * w * aspect;
-    let head = make_hull(kind, w, h, r.unit(HEAD + 2, 0, 4), r.unit(HEAD + 2, 4, 4));
+    let (a, b) = (r.unit(HEAD + 2, 0, 4), r.unit(HEAD + 2, 4, 4));
+    let head = match (&head_genes, picks) {
+        (Some(o), Some(picks)) => grow_head(r, kind, face_tech, scale, [w, h, a, b], o, picks),
+        _ => make_hull(kind, w, h, a, b),
+    };
     let mut core = Core {
         plan,
         scale,
@@ -183,6 +197,14 @@ pub(crate) fn build_core(r: &Reader) -> Core {
         if stack { 0.34 } else { 0.5 },
     );
     let mut wb = w * r.lin(ob + 1, 0, 3, 0.5, 0.8);
+    let body_genes = r
+        .grows()
+        .then(|| Outline::read(r.genes(genes::CHASSIS), &outline::CHASSIS));
+    if let Some(o) = &body_genes {
+        let t = o.tall(&outline::CHASSIS).sqrt();
+        hb *= t;
+        wb /= t;
+    }
     if bk == "ball" {
         wb = clamp(wb, hb * 0.5, hb * 0.68);
     }
@@ -190,25 +212,48 @@ pub(crate) fn build_core(r: &Reader) -> Core {
         hb = min(hb, wb * 1.3);
     }
     core.body_kind = Some(bk);
-    let body = make_hull(
-        body_hull(bk),
-        wb,
-        hb,
-        r.unit(ob + 2, 0, 3),
-        r.unit(ob + 2, 3, 3),
-    );
+    let (a, b) = (r.unit(ob + 2, 0, 3), r.unit(ob + 2, 3, 3));
+    let body = match &body_genes {
+        Some(o) => grow(
+            body_hull(bk),
+            wb,
+            hb,
+            a,
+            b,
+            o,
+            &outline::CHASSIS,
+            None,
+            None,
+        ),
+        None => make_hull(body_hull(bk), wb, hb, a, b),
+    };
     if stack {
         // A second, smaller segment under the chassis, with a waist joint between the two.
         let pk = PELVIS_NAMES[r.raw(ob + 3, 0, 2) as usize];
-        let hp = h * r.lin(ob + 3, 2, 2, 0.22, 0.3);
+        let mut hp = h * r.lin(ob + 3, 2, 2, 0.22, 0.3);
         let mut wp = wb * r.lin(ob + 3, 4, 2, 0.62, 0.94);
+        let pelvis_genes = r
+            .grows()
+            .then(|| Outline::read(r.genes(genes::PELVIS), &outline::PELVIS));
+        if let Some(o) = &pelvis_genes {
+            let t = o.tall(&outline::PELVIS).sqrt();
+            hp *= t;
+            wp /= t;
+        }
         if pk == "ball" {
             wp = clamp(wp, hp * 0.5, hp * 0.7);
         }
-        core.pelvis = Some(make_hull(pk, wp, hp, 0.4, 0.4));
+        let pelvis = match &pelvis_genes {
+            Some(o) => grow(pk, wp, hp, 0.4, 0.4, o, &outline::PELVIS, None, None),
+            None => make_hull(pk, wp, hp, 0.4, 0.4),
+        };
+        // A grown pelvis is as tall as it has grown.
+        let hp = if r.grows() { pelvis.h } else { hp };
+        core.pelvis = Some(pelvis);
         core.body_y = -(hp + 5.0);
     }
-    core.body_top = core.body_y - hb;
+    // A grown chassis's top is where it has grown to.
+    core.body_top = core.body_y - if r.grows() { body.h } else { hb };
     let long = plan == "neck";
     let weights: [u32; 6] = if long {
         [0, 0, 6, 4, 2, 4]

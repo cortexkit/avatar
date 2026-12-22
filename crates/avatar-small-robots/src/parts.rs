@@ -372,7 +372,10 @@ pub(crate) fn plug_top(r: &Reader, c: &mut Robot) {
     // Where there are several masts, no two are quite the same length.
     let several = matches!(kind, "twin" | "triple" | "ears");
     let mut count = 0;
+    // The middle of the top: 0, except on a lopsided head.
+    let mid = hull.top_mid();
     let mut mast = |x: f64, lean: f64, len: f64, side: f64, k: &'static str| {
+        let x = mid + x;
         let own = if several {
             let v = [0.87, 0.96, 1.04, 1.13][r.raw(o + 3, 2 * count, 2) as usize];
             count += 1;
@@ -419,7 +422,7 @@ pub(crate) fn plug_top(r: &Reader, c: &mut Robot) {
                 let wh = r.pick(o + 1, 3, &[2, 1, 1], 0);
                 if wh != 0
                     && c.f.stalk.is_none()
-                    && hull.top_at(w * 0.36) - hull.top_at(0.0) < h * 0.1
+                    && hull.top_at(mid + w * 0.36) - hull.top_at(mid) < h * 0.1
                 {
                     x = (if wh == 1 { -1.0 } else { 1.0 }) * w * 0.36;
                 }
@@ -481,9 +484,10 @@ pub(crate) fn plug_top(r: &Reader, c: &mut Robot) {
 /// The mast a stalk is, on one side.
 fn stalk_mast(c: &Robot, side: f64) -> Mast {
     let st = c.f.stalk.as_ref().expect("a stalk part has a stalk");
+    let x = c.head.top_mid() + side * st.bx;
     Mast {
-        x: side * st.bx,
-        y: c.head.top_at(side * st.bx) + 2.5,
+        x,
+        y: c.head.top_at(x) + 2.5,
         lean: side * c.stalk_lean,
         len: st.len * c.trim_top,
         side,
@@ -550,14 +554,23 @@ pub(crate) fn stalk_pts(c: &Robot, side: f64, md: &MoodSpec) -> Vec<P2> {
     v
 }
 
-/// Pieces bolted to both sides of the head: what they are, where, and how large.
+/// Pieces bolted to both sides of the head: what they are, how far out the
+/// head's edge is on the left and on the right where they are bolted on,
+/// how high, and how large.
 #[derive(Clone, Debug)]
 pub(crate) struct Sides {
     pub(crate) kind: &'static str,
-    pub(crate) x: f64,
+    pub(crate) x: [f64; 2],
     pub(crate) y: f64,
     pub(crate) k: f64,
     pub(crate) reach: f64,
+}
+
+impl Sides {
+    /// How far out the head's edge is on `side`.
+    pub(crate) fn x_on(&self, side: f64) -> f64 {
+        self.x[usize::from(side > 0.0)]
+    }
 }
 
 pub(crate) fn plug_sides(r: &Reader, c: &mut Robot) {
@@ -574,10 +587,11 @@ pub(crate) fn plug_sides(r: &Reader, c: &mut Robot) {
     }
     // Above where a pod's arms are mounted, below where the top rounds in.
     let y = -c.head.h * r.lin(o, 5, 2, 0.5, 0.66);
-    let x = c.head.hw_at(y);
+    // Each piece is bolted to the head's own edge on its side.
+    let x = [-c.head.edge_at(y, -1.0), c.head.edge_at(y, 1.0)];
     let k = r.lin(o + 1, 0, 2, 0.85, 1.25);
     if kind == "vents" {
-        c.side_vents = Some([x, y, k]);
+        c.side_vents = Some([x[0], x[1], y, k]);
         return;
     }
     let reach = match kind {
@@ -607,16 +621,17 @@ pub(crate) fn plug_sides(r: &Reader, c: &mut Robot) {
 
 pub(crate) fn ear_pts(c: &Robot, side: f64) -> Vec<P2> {
     let s = c.sides.as_ref().expect("an ear part has sides");
+    let x = s.x_on(side);
     vec![
-        [side * (s.x - 3.0), s.y - 11.0 * s.k],
-        [side * (s.x + s.reach + 2.0), s.y + 11.0 * s.k],
+        [side * (x - 3.0), s.y - 11.0 * s.k],
+        [side * (x + s.reach + 2.0), s.y + 11.0 * s.k],
     ]
 }
 
 pub(crate) fn ear_draw(out: &mut Out, ctx: &Ctx, c: &Robot, side: f64) {
     let s = c.sides.as_ref().expect("an ear part has sides");
     let p = &c.p;
-    let (x, y, k) = (s.x, s.y, s.k);
+    let (x, y, k) = (s.x_on(side), s.y, s.k);
     let xs = |v: f64| side * v;
     match s.kind {
         "bolts" => {
@@ -725,7 +740,7 @@ pub(crate) struct Cable {
 #[derive(Clone, Debug)]
 pub(crate) struct Pipe {
     x: f64,
-    sd: f64,
+    pub(crate) sd: f64,
     pub(crate) b: P2,
     pub(crate) k: f64,
     pub(crate) end: P2,
@@ -745,7 +760,7 @@ pub(crate) fn plug_back(r: &Reader, c: &mut Robot) {
         // The cable leaves the lowest module near its base, so that it runs
         // down to the ground beside the robot, not out of its side under a hand.
         let ay = -min(low.h * 0.32, CABLE_RISE);
-        let ax = side * low.hw_at(ay) * 0.7;
+        let ax = low.mid_at(ay) + side * low.hw_at(ay) * 0.7;
         c.cable = Some(Cable { side, len, ax, ay });
         c.parts.push(Part {
             kind: PartKind::Cable,
@@ -758,22 +773,33 @@ pub(crate) fn plug_back(r: &Reader, c: &mut Robot) {
     }
     // The pipe stands at one upper corner of the head, clear of whatever else stands there.
     let hull = &c.head;
+    let mid = hull.top_mid();
     let mut x = side * hull.w * 0.6;
     let near = |v: f64| {
-        c.masts.iter().any(|m| (m.x - v).abs() < 17.0)
+        c.masts.iter().any(|m| (m.x - mid - v).abs() < 17.0)
             || c.f
                 .stalk
                 .as_ref()
                 .is_some_and(|st| (v.abs() - st.bx).abs() < st.r + 9.0)
     };
-    if near(x) {
-        x = -x;
-    }
-    if near(x) {
-        c.back = "none";
-        return;
+    if let Some(pk) = &c.picks {
+        // Version 4 keeps the corner version 3 found free.
+        if pk.back != "pipe" {
+            c.back = pk.back;
+            return;
+        }
+        x = pk.pipe_side * hull.w * 0.6;
+    } else {
+        if near(x) {
+            x = -x;
+        }
+        if near(x) {
+            c.back = "none";
+            return;
+        }
     }
     let sd = if x < 0.0 { -1.0 } else { 1.0 };
+    let x = mid + x;
     let b = [x, hull.top_at(x) + 3.0];
     let k = c.scale;
     let end = [x + sd * 9.0 * k, b[1] - 16.0 * k];

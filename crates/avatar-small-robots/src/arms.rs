@@ -43,7 +43,10 @@ pub(crate) fn joint2(s: P2, t: P2, a: f64, b: f64, prefer: impl Fn(P2) -> f64) -
 #[derive(Clone, Debug)]
 pub(crate) struct Arms {
     pub(crate) style: &'static str,
+    /// The right shoulder, and how far out the left one is: a lopsided pod
+    /// has its shoulders on its own edges.
     s: P2,
+    s_left: f64,
     pub(crate) hand: &'static str,
     pub(crate) hand_l: &'static str,
     pub(crate) hs: f64,
@@ -62,6 +65,7 @@ impl Arms {
         Self {
             style: "none",
             s: [0.0, 0.0],
+            s_left: 0.0,
             hand: "",
             hand_l: "",
             hs: 0.0,
@@ -73,6 +77,15 @@ impl Arms {
             rest: Gesture::Hang,
             joint: 0.0,
             odd: 0.0,
+        }
+    }
+
+    /// The shoulder on `side`.
+    pub(crate) fn shoulder(&self, side: f64) -> P2 {
+        if side < 0.0 {
+            [-self.s_left, self.s[1]]
+        } else {
+            [self.s[0], self.s[1]]
         }
     }
 }
@@ -107,7 +120,9 @@ pub(crate) fn plug_arms(r: &Reader, c: &mut Robot) {
             } else {
                 r.lin(o + 1, 0, 2, 0.26, 0.46)
             };
-    let s = [host.hw_at(ys - y0) + if has_body { 1.5 } else { -1.5 }, ys];
+    let out = if has_body { 1.5 } else { -1.5 };
+    let s = [host.edge_at(ys - y0, 1.0) + out, ys];
+    let s_left = -host.edge_at(ys - y0, -1.0) + out;
     let hand_i = r.pick(o + 2, 0, &HAND_WEIGHTS, 0);
     let hand = HAND_NAMES[hand_i];
     // One robot in eight has a different tool on its left arm.
@@ -152,6 +167,7 @@ pub(crate) fn plug_arms(r: &Reader, c: &mut Robot) {
     c.arms = Arms {
         style,
         s,
+        s_left,
         hand,
         hand_l,
         hs,
@@ -195,7 +211,7 @@ pub(crate) fn arm_pts(c: &Robot, side: f64, pose: &Pose) -> Vec<P2> {
 /// module.
 fn arm_target(c: &Robot, name: Gesture, side: f64, drop: f64) -> P2 {
     let a = &c.arms;
-    let s = [side * a.s[0], a.s[1]];
+    let s = a.shoulder(side);
     let l = a.len;
     let head = &c.head;
     let hand = 10.0 * a.hs;
@@ -203,9 +219,10 @@ fn arm_target(c: &Robot, name: Gesture, side: f64, drop: f64) -> P2 {
         let u = up_dir(180.0 - side * (deg + if a.odd == side { 11.0 } else { 0.0 }));
         [s[0] + u[0] * l * k, s[1] + u[1] * l * k]
     };
-    // The middle of the head and how wide it is there, as the arms see it.
+    // The middle of the head and how far out its edge on this side is, as
+    // the arms see it.
     let hy = c.head_y + if c.body.is_some() { drop } else { 0.0 };
-    let hw = |y: f64| head.hw_at(y - c.head_y);
+    let hw = |y: f64| side * head.edge_at(y - c.head_y, side);
     let front_y = match &c.body {
         Some(b) => c.body_y - b.h * 0.4,
         None => -head.h * 0.1,
@@ -228,7 +245,10 @@ fn arm_target(c: &Robot, name: Gesture, side: f64, drop: f64) -> P2 {
         Gesture::Hip => {
             let host = c.body.as_ref().unwrap_or(head);
             let y0 = if c.body.is_some() { c.body_y } else { 0.0 };
-            [side * (host.hw_at(-host.h * 0.2) + 3.0), y0 - host.h * 0.2]
+            [
+                side * (side * host.edge_at(-host.h * 0.2, side) + 3.0),
+                y0 - host.h * 0.2,
+            ]
         }
         Gesture::Up => {
             let y = hy - head.h * 0.46;
@@ -246,7 +266,7 @@ fn arm_target(c: &Robot, name: Gesture, side: f64, drop: f64) -> P2 {
 /// The joints of one arm in one mood.
 pub(crate) fn arm_pose(c: &Robot, side: f64, gesture: Gesture, drop: f64, ground: f64) -> ArmPose {
     let a = &c.arms;
-    let s = [side * a.s[0], a.s[1]];
+    let s = a.shoulder(side);
     let mut t = arm_target(c, gesture, side, drop);
     // A hand stays above the ground.
     t[1] = min(t[1], ground - 20.0 * a.hs);

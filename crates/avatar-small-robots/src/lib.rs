@@ -66,6 +66,7 @@ mod face;
 mod face_draw;
 mod gear;
 mod geom;
+mod grow;
 mod hull;
 mod kit;
 pub mod layout;
@@ -160,6 +161,14 @@ pub fn decode_v2(genome: &[u8; GENOME_LEN]) -> Creature {
 /// tree [`render_tree_v3`] draws.
 pub fn decode_v3(genome: &[u8; GENOME_LEN]) -> Creature {
     decode_in(genome, picked_tog(genome), Version::V3)
+}
+
+/// Builds the robot a stored genome describes as version 4 draws it: the
+/// robot [`decode_v3`] builds, with the same parts, counts and colours,
+/// grown from more of the genome ([`render_tree_v4`] describes how). Its
+/// [`Creature::render_tree`] is the tree [`render_tree_v4`] draws.
+pub fn decode_v4(genome: &[u8; GENOME_LEN]) -> Creature {
+    decode_in(genome, picked_tog(genome), Version::V4)
 }
 
 /// The TOG colours bit 0 of byte 16,002 picks, or `None` for today's.
@@ -259,4 +268,19 @@ pub fn render_tree_v2(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u
 /// they mean for [`render_tree`].
 pub fn render_tree_v3(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
     decode_v3(genome).render_tree(mood, detail_px)
+}
+
+/// Draws the robot a stored genome describes in `mood` as version 4 draws
+/// it: version 3's robot, with every part version 3 picks, in the same
+/// colours and moods, grown from more of the genome.
+///
+/// Version 3 reads fewer than two hundred bits, so its parts repeat. Version
+/// 4 keeps every choice version 3 makes and shapes each part with genes of
+/// its own, read from bytes 2,048 to 3,071: the outlines of the hulls, the
+/// necks, arms, hands and running gear, the fittings on top, at the sides
+/// and behind, the housings round the eyes, and the panels of the hull.
+/// About one robot in twelve is lopsided on purpose. The arguments mean what
+/// they mean for [`render_tree`].
+pub fn render_tree_v4(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
+    decode_v4(genome).render_tree(mood, detail_px)
 }

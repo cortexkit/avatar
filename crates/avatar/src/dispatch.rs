@@ -101,7 +101,7 @@ static TYPES: [TypeInfo; 7] = [
     TypeInfo {
         wire: SMALL_ROBOTS,
         current_version: 3,
-        versions: &[1, 2, 3],
+        versions: &[1, 2, 3, 4],
         label: "Small robots",
     },
     TypeInfo {
@@ -540,6 +540,7 @@ enum Route<'a> {
     SmallRobotsV1(&'a [u8; WILD_GENOME_BYTES]),
     SmallRobotsV2(&'a [u8; WILD_GENOME_BYTES]),
     SmallRobotsV3(&'a [u8; WILD_GENOME_BYTES]),
+    SmallRobotsV4(&'a [u8; WILD_GENOME_BYTES]),
     DrawnHeadsV1(&'a [u8; WILD_GENOME_BYTES]),
     DrawnHeadsV2(&'a [u8; WILD_GENOME_BYTES]),
     DrawnHeadsV3(&'a [u8; WILD_GENOME_BYTES]),
@@ -630,6 +631,10 @@ fn route<'a>(
             1 => Ok(Route::SmallRobotsV1(genome_layout(genome_bytes)?)),
             2 => Ok(Route::SmallRobotsV2(genome_layout(genome_bytes)?)),
             3 => Ok(Route::SmallRobotsV3(genome_layout(genome_bytes)?)),
+            // Version 4 grows version 3's robot from more of the genome: the
+            // same parts in the same colours, with outlines, limbs and
+            // fittings shaped by their own genes.
+            4 => Ok(Route::SmallRobotsV4(genome_layout(genome_bytes)?)),
             requested => Err(unsupported_version(avatar_type, requested)),
         },
         DRAWN_HEADS => match version {
@@ -702,6 +707,9 @@ impl Route<'_> {
             Self::SmallRobotsV3(bytes) => {
                 Ok(avatar_small_robots::render_tree_v3(bytes, mood, detail_px))
             }
+            Self::SmallRobotsV4(bytes) => {
+                Ok(avatar_small_robots::render_tree_v4(bytes, mood, detail_px))
+            }
             Self::DrawnHeadsV1(bytes) => {
                 Ok(avatar_drawn_heads::render_tree(bytes, mood, detail_px))
             }
@@ -736,6 +744,7 @@ impl Route<'_> {
             | Self::KnittedToysV3(bytes)
             | Self::SmallRobotsV2(bytes)
             | Self::SmallRobotsV3(bytes)
+            | Self::SmallRobotsV4(bytes)
             | Self::DrawnHeadsV2(bytes)
             | Self::DrawnHeadsV3(bytes) => body_colour_in(bytes, wild::Scheme::of_genome(bytes)),
         }
@@ -785,6 +794,7 @@ impl Route<'_> {
             | Self::SmallRobotsV1(bytes)
             | Self::SmallRobotsV2(bytes)
             | Self::SmallRobotsV3(bytes)
+            | Self::SmallRobotsV4(bytes)
             | Self::DrawnHeadsV1(bytes)
             | Self::DrawnHeadsV2(bytes)
             | Self::DrawnHeadsV3(bytes) => bytes,
@@ -1145,6 +1155,10 @@ mod tests {
             }
             for (avatar_type, _) in new_types() {
                 for version in [0, 4, 5, u32::MAX] {
+                    // Small robots also draw a version 4.
+                    if avatar_type == SMALL_ROBOTS && version == 4 {
+                        continue;
+                    }
                     assert_eq!(
                         render_tree_for_bytes(&bytes, avatar_type, version, Mood::Neutral),
                         Err(DispatchError::UnsupportedVersion {
@@ -1872,7 +1886,7 @@ mod tests {
                 (SPROUTS, "Sprouts", 3, &[1, 2, 3][..]),
                 (PIXEL_CRITTERS, "Pixel critters", 3, &[1, 2, 3][..]),
                 (KNITTED_TOYS, "Knitted toys", 3, &[1, 2, 3][..]),
-                (SMALL_ROBOTS, "Small robots", 3, &[1, 2, 3][..]),
+                (SMALL_ROBOTS, "Small robots", 3, &[1, 2, 3, 4][..]),
                 (DRAWN_HEADS, "Drawn heads", 3, &[1, 2, 3][..]),
             ]
         );

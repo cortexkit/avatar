@@ -3,7 +3,7 @@
 
 use crate::draw::{disc, lamp, rays, rivets, seam, Ctx, DiscOpts, El, Out, NO_DOT};
 use crate::face::Face;
-use crate::geom::{line_path, poly_path, rrect, up_dir, Path};
+use crate::geom::{line_path, poly_path, rrect, up_dir, Op, Path};
 use crate::hull::Hull;
 use crate::kit::{hex, lerp, max, min, min3, Reader, Status, P2};
 use crate::mood::MoodSpec;
@@ -117,6 +117,8 @@ fn under_screen(kind: &str) -> bool {
 #[derive(Clone, Debug)]
 pub(crate) struct Chest {
     pub(crate) kind: &'static str,
+    /// The middle of the room it is set into: 0, except on a lopsided hull.
+    pub(crate) x: f64,
     pub(crate) y: f64,
     pub(crate) w: f64,
     pub(crate) h: f64,
@@ -128,6 +130,7 @@ impl Chest {
     pub(crate) fn none() -> Self {
         Self {
             kind: "none",
+            x: 0.0,
             y: 0.0,
             w: 0.0,
             h: 0.0,
@@ -157,7 +160,7 @@ pub(crate) fn chest_draw(out: &mut Out, ctx: &Ctx, c: &Robot, md: &MoodSpec) {
         "hazard" => "rb-chest rb-chest-hazard",
         _ => "rb-chest rb-chest-grille",
     };
-    out.group(class, &[], |out| match ch.kind {
+    out.group(class, &[Op::T(ch.x, 0.0)], |out| match ch.kind {
         "light" => {
             let r = min3(w, h, 9.0);
             if ctx.fine {
@@ -336,12 +339,28 @@ pub(crate) fn chest_draw(out: &mut Out, ctx: &Ctx, c: &Robot, md: &MoodSpec) {
 }
 
 /// Chooses what is set into the chassis, given the room there is: a middle
-/// height and the half-width and half-height of the room.
-pub(crate) fn plug_chest(r: &Reader, pod: bool, f: &Face, y: f64, w: f64, h: f64) -> Chest {
+/// height and the half-width and half-height of the room. With `kept`, it
+/// is there exactly when version 3's robot of the same genome has it.
+pub(crate) fn plug_chest(
+    r: &Reader,
+    pod: bool,
+    f: &Face,
+    y: f64,
+    w: f64,
+    h: f64,
+    kept: Option<bool>,
+) -> Chest {
     let o = CHEST;
-    if w < 6.0 || h < 4.5 {
+    let roomy = !(w < 6.0 || h < 4.5);
+    if !kept.unwrap_or(roomy) {
         return Chest::none();
     }
+    // A kept fitting has at least the room version 3 asks for.
+    let (w, h) = if kept.is_some() {
+        (max(w, 6.0), max(h, 4.5))
+    } else {
+        (w, h)
+    };
     let mut kind = CHEST_NAMES[r.pick(o, 0, &CHEST_WEIGHTS, 0)];
     // A pod's hull is its head, so what is set into it sits right under its face.
     if pod && f.screen.is_some() && under_screen(kind) {
@@ -369,6 +388,8 @@ pub(crate) fn plug_chest(r: &Reader, pod: bool, f: &Face, y: f64, w: f64, h: f64
 
 #[derive(Clone, Debug)]
 pub(crate) struct Row {
+    /// The middle of the row: 0, except on a lopsided hull.
+    pub(crate) x: f64,
     pub(crate) y: f64,
     pub(crate) seam: bool,
     pub(crate) rivets: bool,
@@ -390,6 +411,8 @@ pub(crate) struct Decor {
     pub(crate) rows: Vec<Row>,
     pub(crate) scheme: &'static str,
     pub(crate) top: f64,
+    /// The middle of a stripe: 0, except on a lopsided hull.
+    pub(crate) stripe_x: f64,
     pub(crate) stripe_w: f64,
     stripe_clear: f64,
     pub(crate) six: bool,
@@ -403,6 +426,7 @@ impl Decor {
             rows: Vec::new(),
             scheme: DECOR_NAMES[0],
             top: 0.0,
+            stripe_x: 0.0,
             stripe_w: 0.0,
             stripe_clear: 0.0,
             six: false,
@@ -428,7 +452,7 @@ pub(crate) fn draw_head_marks(out: &mut Out, ctx: &Ctx, c: &Robot, include_lid: 
     if d.scheme == "stripe" {
         out.put(
             El::rect(
-                -d.stripe_w,
+                d.stripe_x - d.stripe_w,
                 -hull.h - 2.0,
                 2.0 * d.stripe_w,
                 hull.h + 2.0 + d.top - 1.0,
@@ -456,7 +480,10 @@ pub(crate) fn draw_head_marks(out: &mut Out, ctx: &Ctx, c: &Robot, include_lid: 
             seam(
                 out,
                 ctx,
-                &line_path(&[[-hw - 3.5, row.y], [hw + 3.5, row.y]], false),
+                &line_path(
+                    &[[row.x - hw - 3.5, row.y], [row.x + hw + 3.5, row.y]],
+                    false,
+                ),
                 line,
                 1.3,
                 Some(0.75),
@@ -479,16 +506,19 @@ pub(crate) fn draw_head_marks(out: &mut Out, ctx: &Ctx, c: &Robot, include_lid: 
             };
             let list: Vec<P2> = ks
                 .iter()
-                .map(|k| [k * hw, row.y + dy])
-                .filter(|q| d.scheme != "stripe" || q[0].abs() > d.stripe_clear + 3.0)
+                .map(|k| [row.x + k * hw, row.y + dy])
+                .filter(|q| {
+                    d.scheme != "stripe" || (q[0] - d.stripe_x).abs() > d.stripe_clear + 3.0
+                })
                 .collect();
             rivets(out, ctx, &list, &p.metal);
         }
     }
     if let Some(v) = c.side_vents {
-        let [x, y, k] = v;
+        let [xl, xr, y, k] = v;
         let mut path = Path::new();
         for side in [-1.0, 1.0] {
+            let x = if side < 0.0 { xl } else { xr };
             for i in -1..=1 {
                 let yy = y + f64::from(i) * 4.5 * k;
                 path.move_to([side * (x - 5.0), yy]);
@@ -585,7 +615,9 @@ pub(crate) fn face_extent(f: &Face) -> Extent {
 }
 
 /// Chooses the seams, rivets, markings and wear of a head from the room
-/// its face leaves.
+/// its face leaves. With `kept`, the head has the paint scheme, rows,
+/// marking and wear version 3's robot of the same genome has, laid out in
+/// the room this head's face leaves.
 pub(crate) fn plug_decor(
     r: &Reader,
     hull: &Hull,
@@ -593,19 +625,26 @@ pub(crate) fn plug_decor(
     has_body: bool,
     chest: &Chest,
     ext: &Extent,
+    kept: Option<&Decor>,
 ) -> Decor {
     let o = DECOR;
     let mut d = Decor::plain();
     let face_top = ext.top;
     let face_bot = ext.bot;
+    // The top over the middle of the face, which is 0 unless the hull is lopsided.
+    let mx = f.x0;
+    let crown = hull.top_at(mx);
     // A pod with something set into it under the face has no free band there.
-    let top_room = face_top - hull.top_at(0.0);
+    let top_room = face_top - crown;
     let bot_room = if !has_body && chest.kind != "none" {
         0.0
     } else {
         -face_bot
     };
     d.top = face_top;
+    if let Some(was) = kept {
+        return kept_decor(r, hull, was, crown, top_room, bot_room, d);
+    }
     if top_room >= 9.0 && r.pick(o, 0, &[2, 1, 1], 0) == 1 {
         // A stripe of the second paint down the middle of the crown is at
         // least three times as long as wide. A shorter, wider one reads as a
@@ -628,7 +667,8 @@ pub(crate) fn plug_decor(
         let v = r.raw(o + 1, 0, 2);
         if v != 0 {
             d.rows.push(Row {
-                y: hull.top_at(0.0) + top_room * 0.55,
+                x: 0.0,
+                y: crown + top_room * 0.55,
                 seam: v & 1 != 0,
                 rivets: v & 2 != 0,
             });
@@ -638,6 +678,7 @@ pub(crate) fn plug_decor(
         let v = r.raw(o + 1, 2, 2);
         if v != 0 {
             d.rows.push(Row {
+                x: 0.0,
                 y: -bot_room * 0.45,
                 seam: v & 1 != 0,
                 rivets: v & 2 != 0,
@@ -652,7 +693,7 @@ pub(crate) fn plug_decor(
     let clear = d.stripe_clear;
     let spot = |side: f64, top_band: bool| -> Option<Spot> {
         let (y, room) = if top_band {
-            (hull.top_at(0.0) + top_room * 0.5, top_room)
+            (crown + top_room * 0.5, top_room)
         } else {
             (-bot_room * 0.5, bot_room)
         };
@@ -696,5 +737,59 @@ pub(crate) fn plug_decor(
             d.wear = Some(at);
         }
     }
+    d
+}
+
+/// The decor version 3 chose (`was`), laid out again on a grown head: the
+/// same paint scheme, and each row, marking and mark of wear in the band
+/// version 3 put it in, where the same rules place it in this head's room.
+fn kept_decor(
+    r: &Reader,
+    hull: &Hull,
+    was: &Decor,
+    crown: f64,
+    top_room: f64,
+    bot_room: f64,
+    mut d: Decor,
+) -> Decor {
+    d.scheme = was.scheme;
+    if was.scheme == DECOR_NAMES[1] {
+        // Narrower if the crown has less room than version 3's, so that it
+        // stays at least three times as long as wide.
+        let clear = r.lin(DECOR, 2, 2, 5.0, 11.0);
+        d.stripe_clear = clear;
+        d.stripe_w = max(min(clear, (top_room - 1.0) / 6.0), 1.0);
+        d.stripe_x = hull.top_mid();
+    }
+    for row in &was.rows {
+        let y = if row.y < was.top {
+            crown + top_room * 0.55
+        } else {
+            -bot_room * 0.45
+        };
+        d.rows.push(Row {
+            x: hull.mid_at(y),
+            y,
+            ..row.clone()
+        });
+    }
+    d.six = was.six;
+    let spot = |s: &Spot| {
+        let (y, room) = if s.y < was.top {
+            (crown + top_room * 0.5, top_room)
+        } else {
+            (-bot_room * 0.5, bot_room)
+        };
+        let side = if s.x < 0.0 { -1.0 } else { 1.0 };
+        let half = min(hull.hw_at(y - room * 0.3), hull.hw_at(y + room * 0.3));
+        Spot {
+            x: hull.mid_at(y) + side * half * 0.56,
+            y,
+            s: min(max(room, 8.0) * 0.3, 6.5),
+            ..s.clone()
+        }
+    };
+    d.decal = was.decal.as_ref().map(spot);
+    d.wear = was.wear.as_ref().map(spot);
     d
 }

@@ -224,7 +224,7 @@ impl SideLayout {
                     class: p.class,
                     kind: s.kind,
                     side: side as i8,
-                    mount: [side * s.x, s.y],
+                    mount: [side * s.x_on(side), s.y],
                     reach: s.reach,
                     scale: s.k,
                 })
@@ -233,7 +233,7 @@ impl SideLayout {
         Self {
             kind: c.side,
             fittings,
-            vents: c.side_vents,
+            vents: c.side_vents.map(|[_, x, y, k]| [x, y, k]),
         }
     }
 }

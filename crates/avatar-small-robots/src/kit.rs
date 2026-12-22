@@ -74,9 +74,15 @@ pub(crate) fn js_round(x: f64) -> f64 {
 
 /// Reads genes from the stored genome. Every gene the reference reads goes
 /// through one of these, with the same byte, bit offset and width.
+///
+/// A reader for version 4 ([`Reader::grown`]) also reads the fine gene of
+/// every amount: one more byte, which moves the amount by up to half of the
+/// step its own bits move it by, either way, so that amounts no longer come
+/// in steps. [`crate::grow::genes`] says where those bytes are.
 #[derive(Clone, Copy)]
 pub(crate) struct Reader<'a> {
     bytes: &'a [u8; crate::GENOME_LEN],
+    fine: bool,
 }
 
 /// The fixed scramble the reference applies to a choice gene of `n` bits.
@@ -84,7 +90,23 @@ const SCRAMBLE: [u32; 7] = [1, 1, 3, 3, 5, 11, 19];
 
 impl<'a> Reader<'a> {
     pub(crate) fn new(bytes: &'a [u8; crate::GENOME_LEN]) -> Self {
-        Self { bytes }
+        Self { bytes, fine: false }
+    }
+
+    /// The reader of version 4: amounts take their fine genes, and the
+    /// genes version 4 adds can be read.
+    pub(crate) fn grown(bytes: &'a [u8; crate::GENOME_LEN]) -> Self {
+        Self { bytes, fine: true }
+    }
+
+    /// Whether this reader grows the robot as version 4 does.
+    pub(crate) fn grows(&self) -> bool {
+        self.fine
+    }
+
+    /// The genes version 4 keeps in one region of the genome.
+    pub(crate) fn genes(&self, region: usize) -> crate::grow::genes::Genes<'a> {
+        crate::grow::genes::Genes::new(self.bytes, region)
     }
 
     /// `n` bits of the byte at `byte`, starting `shift` bits above its lowest bit.
@@ -92,9 +114,19 @@ impl<'a> Reader<'a> {
         (u32::from(self.bytes[byte]) >> shift) & ((1 << n) - 1)
     }
 
-    /// The bits as a plain number from 0 to 1.
+    /// The bits as a plain number from 0 to 1. A grown reader moves it by
+    /// its fine gene, up to half a step either way, so it may then reach a
+    /// little past 0 or 1.
     pub(crate) fn unit(&self, byte: usize, shift: u32, n: u32) -> f64 {
-        f64::from(self.raw(byte, shift, n)) / f64::from((1_u32 << n) - 1)
+        let steps = f64::from((1_u32 << n) - 1);
+        let v = f64::from(self.raw(byte, shift, n)) / steps;
+        if !self.fine {
+            return v;
+        }
+        match crate::grow::genes::fine_byte(byte, shift) {
+            Some(at) => v + (f64::from(self.bytes[at]) / 255.0 - 0.5) / steps,
+            None => v,
+        }
     }
 
     pub(crate) fn lin(&self, byte: usize, shift: u32, n: u32, lo: f64, hi: f64) -> f64 {

@@ -10,6 +10,7 @@ use crate::draw::{
 use crate::geom::{
     apply_m, cp, disc_pts, line_path, place, poly_path, rrect, unit_of, up_dir, Path,
 };
+use crate::grow::Picks;
 use crate::kit::{hyp, js_round, lerp, max, min, mix, Material, Palette, Reader, P2};
 use crate::mood::MoodSpec;
 use crate::robot::{Pose, Robot};
@@ -382,7 +383,13 @@ pub(crate) struct Gear {
     pub(crate) shape: Shape,
 }
 
-pub(crate) fn build_gear(r: &Reader, c: &Core, pal: &Palette, kind: &'static str) -> Gear {
+pub(crate) fn build_gear(
+    r: &Reader,
+    c: &Core,
+    pal: &Palette,
+    kind: &'static str,
+    picks: Option<&Picks>,
+) -> Gear {
     let o = GEAR;
     let h = c.head.h;
     let low = c.low();
@@ -541,7 +548,9 @@ pub(crate) fn build_gear(r: &Reader, c: &Core, pal: &Palette, kind: &'static str
                     lerp(4.0, 10.0, build())
                 }) * sc;
             g.foot = tw;
-            let wheels = max(2.0, min(4.0, js_round((2.0 * tw - th) / (th * 0.95)) + 1.0)) as u32;
+            let wheels = picks.and_then(|p| p.wheels).unwrap_or_else(|| {
+                max(2.0, min(4.0, js_round((2.0 * tw - th) / (th * 0.95)) + 1.0)) as u32
+            });
             let wr = th / 2.0 - 5.2;
             let gap = if r.flag(o + 4, 2) { 8.4 } else { 5.6 };
             g.shape = Shape::Track {
@@ -696,6 +705,14 @@ fn side_class(side: f64) -> &'static str {
 }
 
 impl Gear {
+    /// How many wheels a track runs round, for a track.
+    pub(crate) fn wheels(&self) -> Option<u32> {
+        match self.shape {
+            Shape::Track { wheels, .. } => Some(wheels),
+            _ => None,
+        }
+    }
+
     /// The points one mood's gear reaches, in ground coordinates.
     pub(crate) fn pts(&self, c: &Robot, md: &MoodSpec, pose: &Pose) -> Vec<P2> {
         let mut out = Vec::new();

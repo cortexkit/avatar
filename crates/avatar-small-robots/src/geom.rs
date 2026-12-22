@@ -385,6 +385,34 @@ pub(crate) fn half_width_at(poly: &[P2], y: f64) -> f64 {
     w
 }
 
+/// Where the left and right edges of a closed polyline are at one height:
+/// the least and the greatest x where it crosses it, (0, 0) where it does
+/// not.
+pub(crate) fn edges_at(poly: &[P2], y: f64) -> (f64, f64) {
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    for i in 0..poly.len() {
+        let p = poly[i];
+        let q = poly[(i + 1) % poly.len()];
+        if (p[1] - y) * (q[1] - y) > 0.0 {
+            continue;
+        }
+        let (a, b) = if p[1] == q[1] {
+            (min(p[0], q[0]), max(p[0], q[0]))
+        } else {
+            let x = p[0] + (q[0] - p[0]) * (y - p[1]) / (q[1] - p[1]);
+            (x, x)
+        };
+        lo = min(lo, a);
+        hi = max(hi, b);
+    }
+    if lo > hi {
+        (0.0, 0.0)
+    } else {
+        (lo, hi)
+    }
+}
+
 /// How high a closed polyline reaches at one x.
 pub(crate) fn top_at(poly: &[P2], x: f64) -> f64 {
     let mut y = f64::INFINITY;

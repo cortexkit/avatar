@@ -768,7 +768,7 @@ fn drop_path(x: f64, y: f64, s: f64) -> Path {
 pub(crate) fn bezel_pts(f: &Face) -> Option<Vec<crate::geom::Cp>> {
     let s = f.screen.as_ref()?;
     let b = f.bezel;
-    Some(if s.oval {
+    let pts = if s.oval {
         shift_pts(
             &quad(
                 -s.h - b,
@@ -785,6 +785,12 @@ pub(crate) fn bezel_pts(f: &Face) -> Option<Vec<crate::geom::Cp>> {
         )
     } else {
         rrect(-s.w - b, s.cy - s.h - b, s.w + b, s.cy + s.h + b, s.r + b)
+    };
+    // A face on a lopsided hull has been moved to the hull's middle.
+    Some(if f.x0 == 0.0 {
+        pts
+    } else {
+        shift_pts(&pts, f.x0, 0.0)
     })
 }
 
