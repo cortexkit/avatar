@@ -233,11 +233,21 @@ const RING: [[f64; 2]; 8] = [
 ];
 
 fn on_hull(hull: &Hull, x: f64, y: f64, rx: f64, ry: f64, m: f64) -> bool {
-    if y - ry < -hull.h + m || y + ry > -m {
+    if y - ry < hull.face_top() + m || y + ry > -m {
         return false;
     }
-    RING.iter()
-        .all(|t| hull.hw_at(y + t[1] * ry) >= (x + t[0] * rx).abs() + m)
+    // On a lopsided hull the ellipse is moved to the middle at its own
+    // height, so each point of it is measured from the middle at its height
+    // moved by as much as the middle moves between the two.
+    RING.iter().all(|t| {
+        let yk = y + t[1] * ry;
+        let off = if hull.lopsided() {
+            hull.mid_at(yk) - hull.mid_at(y)
+        } else {
+            0.0
+        };
+        hull.hw_at(yk) >= (x + t[0] * rx - off).abs() + m
+    })
 }
 
 /// How far to each side a mouth `mh` tall may reach at height y, up to `most`.
@@ -862,8 +872,12 @@ pub(crate) fn centre_face(f: &mut Face, hull: &Hull) {
     }
     let dx = hull.mid_at(f.bx.cy);
     f.x0 = dx;
+    // Each eye to the middle at its own height, as the fit measured it: on
+    // eyes side by side the heights, and so the moves, are the same.
+    // Eyes on a screen move with it.
+    let screen = f.screen.is_some();
     for e in &mut f.eyes {
-        e.x += dx;
+        e.x += if screen { dx } else { hull.mid_at(e.y) };
     }
     if let Some(s) = &mut f.screen {
         s.pts = shift_pts(&s.pts, dx, 0.0);

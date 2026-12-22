@@ -305,6 +305,18 @@ impl Hull {
         }
     }
 
+    /// The highest a face may reach: the top of a symmetric hull, and on a
+    /// lopsided one the lower of its tops either side of the middle, since
+    /// above it there is hull on one side only.
+    pub(crate) fn face_top(&self) -> f64 {
+        if self.mids.is_empty() {
+            -self.h
+        } else {
+            let m = self.top_mid();
+            max(self.top_at(m - self.w * 0.5), self.top_at(m + self.w * 0.5))
+        }
+    }
+
     /// The middle of the top of the hull, where what stands on top of it is
     /// centred: 0 on a symmetric hull.
     pub(crate) fn top_mid(&self) -> f64 {
@@ -356,9 +368,18 @@ pub(crate) fn face_box_of(hull: &Hull, margin: f64, above: f64) -> FaceBox {
     let ws: Vec<f64> = (0..=n).map(|i| hull.hw_at(-h * i as f64 / nf)).collect();
     let mut best: Option<(f64, FaceBox)> = None;
     let start = max(2.0, (above / h * nf).ceil()) as i64;
+    // On a lopsided hull, the face stays below its lower top.
+    let last = if hull.lopsided() {
+        min(
+            n as f64 - 2.0,
+            ((-hull.face_top() - margin) / h * nf).floor(),
+        ) as i64
+    } else {
+        n - 2
+    };
     let mut i = start;
     while i < n - 5 {
-        for j in i + 4..=n - 2 {
+        for j in i + 4..=last {
             let mut w = f64::INFINITY;
             for k in i..=j {
                 if ws[k as usize] < w {

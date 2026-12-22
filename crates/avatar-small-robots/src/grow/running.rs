@@ -43,6 +43,10 @@ pub(crate) struct GearShape {
     /// A wheel fork's thickness, and the width of a ball's band.
     pub(crate) fork: f64,
     pub(crate) band: f64,
+    /// Each wheel's radius in a track, as a multiple of the others'.
+    pub(crate) wheels: [f64; 4],
+    /// A jet's flame: how wide and how long, as multiples.
+    pub(crate) flame: [f64; 2],
 }
 
 impl GearShape {
@@ -50,7 +54,8 @@ impl GearShape {
     /// to 8 the foot, 9 to 12 the tyre, hub, spoke count and spoke size, 13
     /// the tread, 14 and 15 the belt, 16 to 18 the nozzle, 19 and 20 the
     /// coil, 21 and 22 the hoses, 23 to 25 the splayed legs, 26 and 27 the
-    /// piston, 28 the fork and 29 the band.
+    /// piston, 28 the fork, 29 the band, 30 to 33 the track's wheels and 34
+    /// and 35 the flame.
     pub(crate) fn read(g: Genes) -> Self {
         Self {
             leg: [
@@ -81,6 +86,8 @@ impl GearShape {
             piston: [g.lin(26, 0.35, 0.72), g.lin(27, 0.32, 0.62)],
             fork: g.lin(28, 0.75, 1.4),
             band: g.lin(29, 0.6, 1.5),
+            wheels: [30, 31, 32, 33].map(|i| g.lin(i, 0.82, 1.1)),
+            flame: [g.lin(34, 0.7, 1.25), g.lin(35, 0.75, 1.3)],
         }
     }
 }

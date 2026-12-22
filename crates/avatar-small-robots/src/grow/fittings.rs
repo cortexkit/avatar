@@ -34,12 +34,16 @@ pub(crate) struct TopShape {
     /// A zigzag's or a coil's amplitude, as a multiple, and how many turns
     /// it has more or fewer than version 3's.
     pub(crate) coil: [f64; 2],
+    /// The collar each mast stands in: its half-width and height in units
+    /// (a half-width of 0 for none).
+    pub(crate) collars: [[f64; 2]; 3],
 }
 
 impl TopShape {
     /// Reads the top region: five bytes for each mast (length, the two
     /// bends, the two thicknesses), then the tips (15 to 19), the stems (20
-    /// to 25) and the coil (26, 27).
+    /// to 25), the coil (26, 27) and two bytes for each mast's collar (28
+    /// to 33; a collar is there from 90 up).
     pub(crate) fn read(g: Genes) -> Self {
         let mast = |i: usize| MastShape {
             len: g.lin(i, 0.78, 1.3),
@@ -51,6 +55,13 @@ impl TopShape {
             tip: [15, 16, 17, 18, 19].map(|i| g.lin(i, 0.75, 1.35)),
             stem: [20, 21, 22, 23, 24, 25].map(|i| g.lin(i, 0.78, 1.28)),
             coil: [g.lin(26, 0.7, 1.35), g.centred(27)],
+            collars: [28, 30, 32].map(|i| {
+                if g.byte(i) >= 90 {
+                    [g.lin(i, 3.0, 6.0), g.lin(i + 1, 2.0, 4.5)]
+                } else {
+                    [0.0, 0.0]
+                }
+            }),
         }
     }
 }

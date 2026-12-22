@@ -121,13 +121,16 @@ pub(crate) struct HandShape {
     pub(crate) magnet: [f64; 4],
     /// A sucker's stem, its cup's width and its depth.
     pub(crate) sucker: [f64; 3],
+    /// Each finger's own length, bend (in hand units), width and tip, as
+    /// multiples of the hand's, in the order the kind lists its fingers.
+    pub(crate) own: [[f64; 4]; 4],
 }
 
 impl HandShape {
     /// Reads the hand region: bytes 0 to 4 the length, spread, width, bend
     /// and tip of the fingers, 5 and 6 the inner finger, 7 to 9 the palm,
     /// 10 the extra finger (160 and over), 11 and 12 a ball, 13 to 16 a
-    /// magnet, 17 to 19 a sucker.
+    /// magnet, 17 to 19 a sucker, and from 20 four bytes for each finger.
     pub(crate) fn read(g: Genes) -> Self {
         Self {
             len: g.lin(0, 0.8, 1.28),
@@ -150,6 +153,15 @@ impl HandShape {
                 g.lin(18, 0.8, 1.25),
                 g.lin(19, 0.75, 1.3),
             ],
+            own: [0, 1, 2, 3].map(|i| {
+                let at = 20 + 4 * i;
+                [
+                    g.lin(at, 0.88, 1.14),
+                    1.4 * g.centred(at + 1),
+                    g.lin(at + 2, 0.85, 1.18),
+                    g.lin(at + 3, 0.6, 1.4),
+                ]
+            }),
         }
     }
 }
@@ -249,6 +261,7 @@ pub(crate) fn bolt(out: &mut Out, ctx: &Ctx, p: P2, r: f64, j: &Joint, mat: &Mat
 }
 
 /// Bands round one part of an arm from `a` to `b`, `w` wide at its middle.
+#[allow(clippy::too_many_arguments)]
 fn bands(
     out: &mut Out,
     ctx: &Ctx,
@@ -371,6 +384,8 @@ pub(crate) fn arm_draw(
 struct Finger {
     pts: Vec<P2>,
     w: f64,
+    /// The knob at its tip, as a share of its width (0 for none).
+    tip: f64,
 }
 
 /// A grown gripping hand's fingers, from the kind's own drawing, `grip`
@@ -387,6 +402,7 @@ fn fingers(kind: &str, grip: f64, h: &HandShape) -> Vec<Finger> {
                     [-(2.0 + 4.5 * open), 22.5],
                 ],
                 w: 1.45,
+                tip: 0.0,
             },
             Finger {
                 pts: vec![
@@ -396,6 +412,7 @@ fn fingers(kind: &str, grip: f64, h: &HandShape) -> Vec<Finger> {
                     [2.0 + 3.0 * open, 19.0],
                 ],
                 w: 1.1,
+                tip: 0.0,
             },
         ],
         "claw" => {
@@ -403,10 +420,12 @@ fn fingers(kind: &str, grip: f64, h: &HandShape) -> Vec<Finger> {
                 Finger {
                     pts: vec![[-2.5, 2.5], [-8.5, 9.0], [-7.5 + 3.5 * grip, 17.5]],
                     w: 1.0,
+                    tip: 0.0,
                 },
                 Finger {
                     pts: vec![[2.5, 2.5], [8.5, 9.0], [7.5 - 3.5 * grip, 17.5]],
                     w: 1.0,
+                    tip: 0.0,
                 },
             ];
             if h.extra {
@@ -414,12 +433,14 @@ fn fingers(kind: &str, grip: f64, h: &HandShape) -> Vec<Finger> {
                     v.push(Finger {
                         pts: vec![[sd * 1.2, 3.0], [sd * 2.6, 11.0], [sd * (2.4 - grip), 19.0]],
                         w: 0.85,
+                        tip: 0.0,
                     });
                 }
             } else {
                 v.push(Finger {
                     pts: vec![[0.0, 3.0], [0.0, 19.0]],
                     w: 1.0,
+                    tip: 0.0,
                 });
             }
             v
@@ -428,11 +449,13 @@ fn fingers(kind: &str, grip: f64, h: &HandShape) -> Vec<Finger> {
             let mut v = vec![Finger {
                 pts: vec![[-6.0, 17.5], [-6.0, 5.5], [6.0, 5.5], [6.0, 17.5]],
                 w: 1.0,
+                tip: 0.0,
             }];
             if h.extra {
                 v.push(Finger {
                     pts: vec![[0.0, 5.5], [0.0, 17.5]],
                     w: 0.9,
+                    tip: 0.0,
                 });
             }
             v
@@ -443,10 +466,12 @@ fn fingers(kind: &str, grip: f64, h: &HandShape) -> Vec<Finger> {
                 Finger {
                     pts: vec![[-3.5, 4.0], [-9.0, 9.0], [-9.0, 14.5], [-g, 18.5]],
                     w: 1.0,
+                    tip: 0.0,
                 },
                 Finger {
                     pts: vec![[3.5, 4.0], [9.0, 9.0], [9.0, 14.5], [g, 18.5]],
                     w: 1.0,
+                    tip: 0.0,
                 },
             ]
         }
@@ -461,7 +486,9 @@ fn fingers(kind: &str, grip: f64, h: &HandShape) -> Vec<Finger> {
     };
     for (i, f) in list.iter_mut().enumerate() {
         let inner = i >= inner_from;
-        let len = h.len * if inner { h.inner[0] } else { 1.0 };
+        let own = h.own[min(i as f64, 3.0) as usize];
+        let len = h.len * own[0] * if inner { h.inner[0] } else { 1.0 };
+        let bend = h.bend + own[1];
         let n = f.pts.len();
         let fork = kind == "fork" && i == 0;
         for (k, q) in f.pts.iter_mut().enumerate() {
@@ -471,10 +498,11 @@ fn fingers(kind: &str, grip: f64, h: &HandShape) -> Vec<Finger> {
             q[1] = root + (q[1] - root) * len;
             let middle = if fork { false } else { k > 0 && k + 1 < n };
             if middle && q[0] != 0.0 {
-                q[0] += q[0].signum() * h.bend;
+                q[0] += q[0].signum() * bend;
             }
         }
-        f.w *= h.width * if inner { h.inner[1] } else { 1.0 };
+        f.w *= h.width * own[2] * if inner { h.inner[1] } else { 1.0 };
+        f.tip = h.tip * own[3];
     }
     list
 }
@@ -606,9 +634,10 @@ fn hand(
             for f in &list {
                 let pts: Vec<P2> = f.pts.iter().map(|q| p(q[0], q[1])).collect();
                 rod(out, ctx, &lp(&pts), w * f.w, met, true);
-                if h.tip > 0.05 {
+                if f.tip > 0.05 {
                     if let Some(end) = pts.last() {
-                        disc(out, ctx, *end, w * f.w * (0.5 + 0.45 * h.tip), met, NO_DOT);
+                        let r = w * f.w * (0.5 + 0.45 * min(f.tip, 1.2));
+                        disc(out, ctx, *end, r, met, NO_DOT);
                     }
                 }
             }

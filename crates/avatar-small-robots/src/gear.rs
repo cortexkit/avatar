@@ -1177,11 +1177,12 @@ impl Gear {
                                 f64::from(i) / f64::from(wheels - 1),
                             )
                         };
+                        let own = gs.map_or(1.0, |g| g.wheels[(i % 4) as usize]);
                         disc(
                             out,
                             ctx,
                             [x, -th / 2.0],
-                            *wr,
+                            *wr * own,
                             &p.metal,
                             DiscOpts {
                                 line_k: 0.7,
@@ -1386,18 +1387,19 @@ impl Gear {
                 let under_top = under(c, *top)[1];
                 out.group("rb-hover", &pose.uops, |out| {
                     if self.kind == "jet" {
-                        let len = md.thrust * self.rise * 0.62;
+                        let [fw, fl] = gs.map_or([1.0, 1.0], |g| g.flame);
+                        let len = md.thrust * self.rise * 0.62 * fl;
                         if len > 2.0 {
                             let mut d = Path::new();
                             d.move_to([-bot * 0.92, nh - 1.0]);
                             d.quad_to(
                                 [-bot * 0.92, nh - 1.0],
-                                [-bot * 0.5, nh + len * 0.6],
+                                [-bot * 0.5 * fw, nh + len * 0.6],
                                 [0.0, nh + len],
                             );
                             d.quad_to(
                                 [0.0, nh + len],
-                                [bot * 0.5, nh + len * 0.6],
+                                [bot * 0.5 * fw, nh + len * 0.6],
                                 [bot * 0.92, nh - 1.0],
                             );
                             d.close();

@@ -75,14 +75,6 @@ impl<'a> Genes<'a> {
         Self { bytes, at: region }
     }
 
-    /// The genes of the same region from its byte `i` on.
-    pub(crate) fn from(self, i: usize) -> Self {
-        Self {
-            bytes: self.bytes,
-            at: self.at + i,
-        }
-    }
-
     /// Byte `i` of the region.
     pub(crate) fn byte(&self, i: usize) -> u8 {
         self.bytes[self.at + i]
@@ -101,17 +93,6 @@ impl<'a> Genes<'a> {
     /// Byte `i` as a number from `lo` to `hi`.
     pub(crate) fn lin(&self, i: usize, lo: f64, hi: f64) -> f64 {
         lo + (hi - lo) * self.unit(i)
-    }
-
-    /// Byte `i` as a move from the middle of its range: up to `down` below
-    /// it and up to `up` above it, so that the middle byte moves nothing.
-    pub(crate) fn reach(&self, i: usize, down: f64, up: f64) -> f64 {
-        let c = self.centred(i);
-        if c < 0.0 {
-            c * down
-        } else {
-            c * up
-        }
     }
 
     /// Bit `bit` of byte `i`.

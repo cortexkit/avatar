@@ -168,6 +168,20 @@ pub(crate) fn mast_draw(out: &mut Out, ctx: &Ctx, c: &Robot, m: &Mast, md: &Mood
     let met = &p.metal;
     let w = 3.2;
     let col = p.status(md.status);
+    // A grown mast may stand in a collar of its own.
+    if let Some(shape) = &c.top_shape {
+        let i = c.masts.iter().position(|q| q.x == m.x && q.kind == m.kind);
+        if let Some([cw, chh]) = i.map(|i| shape.collars[min(i as f64, 2.0) as usize]) {
+            if cw > 0.0 {
+                plate(
+                    out,
+                    ctx,
+                    &rrect(m.x - cw, m.y - chh, m.x + cw, m.y + 2.0, 1.2),
+                    met,
+                );
+            }
+        }
+    }
     if k == "rod" && c.top_shape.is_some() {
         // A grown mast: two straight halves, each tapering from the root's
         // thickness to the tip's, jointed where they meet.

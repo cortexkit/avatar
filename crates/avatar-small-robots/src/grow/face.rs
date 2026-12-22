@@ -2,10 +2,10 @@
 //! panel and teeth of version 4.
 //!
 //! The eyes keep their kind and nearly their size. Each housing takes its
-//! own rim (how thick, how square), sometimes a thin ring round it and
-//! screws at places of its own; each brow its own length, thickness, gap,
-//! slant and arch; a display mouth its own panel; a grille its own band and
-//! teeth; a screen its own corners and bezel.
+//! own rim thickness, a lens on a stalk sometimes a thin ring round it, and
+//! a metal housing screws at places of its own; each brow its own length,
+//! thickness, gap, slant and arch; a display mouth its own panel; a grille
+//! its own band and teeth; a screen its own corners and bezel.
 
 use crate::grow::genes::Genes;
 
@@ -16,8 +16,6 @@ pub(crate) struct FaceShape {
     /// How far the glass of a lens moves into or out of its rim, as a
     /// share of its radius.
     pub(crate) glass: f64,
-    /// How square the rim of a housing is: its corners, as a multiple.
-    pub(crate) rim: f64,
     /// The gap from a housing to a thin ring round it, in units; 0 for
     /// none.
     pub(crate) ring: f64,
@@ -26,7 +24,7 @@ pub(crate) struct FaceShape {
     pub(crate) screw_at: f64,
     /// A brow's length, thickness and gap over the eye, its slant at rest
     /// (a share of its length) and how far its middle arches up (a share of
-    /// its length; below 0 it dips).
+    /// its length; a little below 0 it dips, never so far that it frowns).
     pub(crate) brow: [f64; 5],
     /// A display mouth's panel: its margin, its half-height and its corner.
     pub(crate) panel: [f64; 3],
@@ -39,13 +37,13 @@ pub(crate) struct FaceShape {
 }
 
 impl FaceShape {
-    /// Reads the face region: 0 the glass, 1 the rim, 2 the ring (it is
-    /// there from 150 up), 3 and 4 the screws, 5 to 9 the brow, 10 to 12
-    /// the panel, 13 and 14 the teeth, 15 the slot, 16 and 17 the screen.
+    /// Reads the face region: 0 the glass, 2 the ring (it is there from 150
+    /// up), 3 and 4 the screws, 5 to 9 the brow, 10 to 12 the panel, 13 and
+    /// 14 the teeth, 15 the slot, 16 and 17 the screen. Byte 1 is not read:
+    /// it shaped the rims, which read as goggles.
     pub(crate) fn read(g: Genes) -> Self {
         Self {
             glass: 0.05 * g.centred(0),
-            rim: g.lin(1, 0.55, 1.35),
             ring: if g.byte(2) >= 150 {
                 g.lin(2, 1.6, 3.6)
             } else {
@@ -58,7 +56,7 @@ impl FaceShape {
                 g.lin(6, 0.8, 1.3),
                 g.lin(7, 0.75, 1.3),
                 0.1 * g.centred(8),
-                0.16 * g.centred(9),
+                g.lin(9, -0.03, 0.09),
             ],
             panel: [
                 g.lin(10, 0.65, 1.45),

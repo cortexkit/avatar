@@ -8,7 +8,7 @@
 //! in the robot's own colours, and no cut crosses the face or what is set
 //! into a chassis.
 
-use crate::draw::{clip_of, rivets, seam, Ctx, El, Out};
+use crate::draw::{clip_of, rivets, Ctx, El, Out};
 use crate::geom::{line_path, poly_path};
 use crate::grow::genes::Genes;
 use crate::hull::Hull;
@@ -186,6 +186,7 @@ pub(crate) fn cut(g: Genes, hull: &Hull, clear: Option<[f64; 4]>, rows: &[f64]) 
 /// Draws the panels of a hull whose outline is `outline`, moved down by
 /// `dy`: the tints at sizes that shade, the seams and rivets at the sizes
 /// that show such detail.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw(
     out: &mut Out,
     ctx: &Ctx,
@@ -218,14 +219,16 @@ pub(crate) fn draw(
             );
         }
     }
+    if !ctx.fine {
+        return;
+    }
     for c in &panels.cuts {
-        seam(
-            out,
-            ctx,
-            &line_path(&shift(&c.seam), false),
-            line,
-            1.2,
-            Some(0.8),
+        out.put(
+            El::path(&line_path(&shift(&c.seam), false))
+                .stroke(line, 1.2)
+                .round()
+                .opacity(0.8)
+                .clip(clip.clone()),
         );
         rivets(out, ctx, &shift(&c.rivets), metal);
     }

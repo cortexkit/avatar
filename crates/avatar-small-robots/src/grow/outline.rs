@@ -394,7 +394,7 @@ const LOP_MOST: f64 = 0.24;
 /// image, as a share of its half-width ([`lop_measure`]): a weaker result is
 /// made stronger until it passes, so that a lopsided head is always
 /// plainly lopsided whatever its kind and its other genes.
-const LOP_FLOOR: f64 = 0.2;
+const LOP_FLOOR: f64 = 0.17;
 /// The gate: a gate byte under this makes a lopsided robot, 21 in 256.
 const LOP_GATE: u8 = 21;
 
@@ -432,14 +432,15 @@ impl Lopsided {
         })
     }
 
-    /// The same forms, each `k` times as strong.
+    /// The same forms, the main one `k` times as strong.
     pub(crate) fn scaled(&self, k: f64) -> Self {
         Self {
             forms: self
                 .forms
                 .iter()
-                .map(|f| Lop {
-                    amount: f.amount * k,
+                .enumerate()
+                .map(|(i, f)| Lop {
+                    amount: if i == 0 { f.amount * k } else { f.amount },
                     ..*f
                 })
                 .collect(),
@@ -459,7 +460,7 @@ impl Lopsided {
                     Form::Lean => p[0] += s * f.amount * w * t,
                     Form::Bulge => {
                         if out > 0.0 {
-                            let d = (t - f.at) / 0.34;
+                            let d = (t - f.at) / 0.44;
                             let bell = if d.abs() < 1.0 {
                                 (1.0 - d * d) * (1.0 - d * d)
                             } else {
@@ -468,7 +469,10 @@ impl Lopsided {
                             // It fades out before the top, whose corner
                             // would otherwise stick out like a hat's brim.
                             let fade = 1.0 - ease((t - 0.72) / 0.24);
-                            p[0] *= 1.0 + f.amount * 1.3 * bell * fade;
+                            // It moves that side out by the same amount
+                            // wherever it is at one height, so the knots
+                            // keep their shape rather than swell into lumps.
+                            p[0] += s * f.amount * 1.15 * w * bell * fade * min(out * 2.0, 1.0);
                         }
                     }
                     Form::Shoulders => {
@@ -643,15 +647,16 @@ pub(crate) fn grow(
         let (hh, ww) = (bx[3] - bx[1], max(bx[2], -bx[0]));
         poly = match posture {
             Posture::Head(l) => {
-                // Made stronger, a fifth at a time, until it plainly shows.
+                // Made stronger, a tenth at a time, until it plainly shows,
+                // but never so strong that the head looks broken.
                 let mut k = 1.0;
                 loop {
                     let mut moved = poly.clone();
                     l.scaled(k).apply(&mut moved, hh, ww);
-                    if k > 2.0 || lop_measure(&moved, hh, ww) >= LOP_FLOOR {
+                    if k > 1.5 || lop_measure(&moved, hh, ww) >= LOP_FLOOR {
                         break moved;
                     }
-                    k *= 1.2;
+                    k *= 1.1;
                 }
             }
             Posture::Chassis(l) => {
@@ -661,7 +666,53 @@ pub(crate) fn grow(
             Posture::Upright => poly,
         };
     }
-    let poly = simplified(&poly, 0.05);
+    let poly = if lopsided {
+        simplified(&poly, 0.05)
+    } else {
+        mirrored(&poly, 0.05)
+    };
     let pts = poly.iter().map(|q| cp(q[0], q[1], 0.0)).collect();
     Hull::measured(kind, a, pts, poly, jaw, lopsided)
+}
+
+/// A symmetric outline rebuilt from its right half, so that it is exactly
+/// its own mirror image: the right half (from where the outline crosses
+/// x = 0 to where it crosses it again) is simplified as
+/// [`simplified`] does, and the left half is its reflection.
+fn mirrored(poly: &[P2], tol: f64) -> Vec<P2> {
+    let n = poly.len();
+    // Where the outline crosses into the right half, and where it leaves.
+    let starts = (0..n).find(|&i| poly[i][0] < 0.0 && poly[(i + 1) % n][0] >= 0.0);
+    let Some(start) = starts else {
+        return simplified(poly, tol);
+    };
+    let cross = |p: P2, q: P2| {
+        let f = -p[0] / (q[0] - p[0]);
+        [0.0, p[1] + (q[1] - p[1]) * f]
+    };
+    let mut half = vec![cross(poly[start], poly[(start + 1) % n])];
+    let mut i = (start + 1) % n;
+    while poly[i][0] >= 0.0 && half.len() <= n {
+        if poly[i][0] > 0.0 {
+            half.push(poly[i]);
+        }
+        let j = (i + 1) % n;
+        if poly[j][0] < 0.0 {
+            half.push(cross(poly[i], poly[j]));
+            break;
+        }
+        i = j;
+    }
+    let mut right = vec![half[0]];
+    keep(&half, 0, half.len() - 1, tol, &mut right);
+    let mut out = right.clone();
+    for p in right
+        .iter()
+        .rev()
+        .skip(1)
+        .take(right.len().saturating_sub(2))
+    {
+        out.push([-p[0], p[1]]);
+    }
+    out
 }

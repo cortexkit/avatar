@@ -25,6 +25,8 @@ pub(crate) mod limbs;
 pub(crate) mod outline;
 pub(crate) mod panels;
 pub(crate) mod running;
+#[cfg(test)]
+mod tests;
 
 use crate::face::{build_face, BrowKind, MouthKind, Tech};
 use crate::hull::Hull;
@@ -95,6 +97,7 @@ const FACE_SLACK: f64 = 0.97;
 /// shrunk. It is grown freely first; if the face then comes out smaller,
 /// again with the band the face takes kept from moving in; and if it is
 /// still smaller, once more at version 3's height for its width.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn grow_head(
     r: &Reader,
     kind: &'static str,

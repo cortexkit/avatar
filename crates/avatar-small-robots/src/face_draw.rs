@@ -238,28 +238,25 @@ pub(crate) fn lens_eye(
     let g = if housed { 0.8 } else { 0.87 } + f.grown.as_ref().map_or(0.0, |s| s.glass);
     let glass_d = poly_path(&eye_pts(e, e.x, e.y, g, 1.0, 1.0));
     out.group(eye_class, &[], |out| {
-        let rim = match &f.grown {
-            // A grown housing has its own corners and may sit in a thin
-            // ring of its own.
-            Some(s) => {
-                let rim = Eye {
-                    qx: min(e.qx * s.rim, e.rx),
-                    qy: min(e.qy * s.rim, e.ry),
-                    ..e.clone()
-                };
-                if s.ring > 0.0 && ctx.fine {
-                    let k = 1.0 + s.ring / r;
-                    out.put(
-                        El::path(&poly_path(&eye_pts(&rim, e.x, e.y, k, 1.0, 1.0)))
-                            .class("rb-eye-ring")
-                            .stroke(rim_line, 1.3)
-                            .round_join(),
-                    );
-                }
-                eye_pts(&rim, e.x, e.y, 1.0, 1.0, 1.0)
-            }
-            None => eye_pts(e, e.x, e.y, 1.0, 1.0, 1.0),
-        };
+        // A lens on a stalk may sit in a thin ring of its own. Rings, a
+        // squarer rim or screws round two lenses side by side read as
+        // goggles, and round one window in a hull as a washing machine, so
+        // only the lenses on stalks take a ring, and only metal housings
+        // take screws.
+        if let Some(s) = f
+            .grown
+            .as_ref()
+            .filter(|s| s.ring > 0.0 && e.pod && ctx.fine)
+        {
+            let k = 1.0 + s.ring / r;
+            out.put(
+                El::path(&poly_path(&eye_pts(e, e.x, e.y, k, 1.0, 1.0)))
+                    .class("rb-eye-ring")
+                    .stroke(rim_line, 1.3)
+                    .round_join(),
+            );
+        }
+        let rim = eye_pts(e, e.x, e.y, 1.0, 1.0, 1.0);
         out.put(
             El::path(&poly_path(&rim))
                 .class("rb-eye-rim")
@@ -267,7 +264,11 @@ pub(crate) fn lens_eye(
                 .stroke(rim_line, ctx.line_w * 0.8)
                 .round_join(),
         );
-        if let Some(s) = f.grown.as_ref().filter(|s| s.screws > 0 && ctx.fine) {
+        if let Some(s) = f
+            .grown
+            .as_ref()
+            .filter(|s| s.screws > 0 && housed && ctx.fine)
+        {
             // Screws round the rim, halfway between the glass and its edge.
             let band = r * (1.0 + g) / 2.0;
             let rim_w = r * (1.0 - g);
