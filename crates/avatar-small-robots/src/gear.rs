@@ -10,6 +10,9 @@ use crate::draw::{
 use crate::geom::{
     apply_m, cp, disc_pts, line_path, place, poly_path, rrect, unit_of, up_dir, Path,
 };
+use crate::grow::genes;
+use crate::grow::limbs::{bolt, taper};
+use crate::grow::running::GearShape;
 use crate::grow::Picks;
 use crate::kit::{hyp, js_round, lerp, max, min, mix, Material, Palette, Reader, P2};
 use crate::mood::MoodSpec;
@@ -63,6 +66,10 @@ fn ankle(kind: &str) -> f64 {
 
 /// A foot standing at (x, y), where y is the ground or, in a hop, above it.
 fn foot(out: &mut Out, ctx: &Ctx, c: &Robot, kind: &str, x: f64, y: f64, fs: f64) {
+    if let Some(g) = &c.gear.grown {
+        grown_foot(out, ctx, c, kind, [x, y], fs, g);
+        return;
+    }
     let p = &c.p;
     let met = &p.metal;
     match kind {
@@ -158,6 +165,140 @@ fn foot(out: &mut Out, ctx: &Ctx, c: &Robot, kind: &str, x: f64, y: f64, fs: f64
             met,
             0.85,
         ),
+    }
+}
+
+/// A grown foot at (x, y): the kind version 3 draws there, with its own
+/// width, height and corners.
+fn grown_foot(out: &mut Out, ctx: &Ctx, c: &Robot, kind: &str, at: P2, fs: f64, g: &GearShape) {
+    let p = &c.p;
+    let met = &p.metal;
+    let [x, y] = at;
+    let fw = fs * g.foot[0];
+    let fh = fs * g.foot[1];
+    let round = g.foot[2];
+    match kind {
+        "dome" => {
+            let mut d = Path::new();
+            d.move_to([x - 11.0 * fw, y]);
+            d.cubic_to(
+                [x - 11.0 * fw * (1.0 - 0.3 * round), y - 13.5 * fh],
+                [x + 11.0 * fw * (1.0 - 0.3 * round), y - 13.5 * fh],
+                [x + 11.0 * fw, y],
+            );
+            d.close();
+            out.put(
+                El::path(&d)
+                    .fill(met.base)
+                    .stroke(met.line, ctx.line_w * 0.85)
+                    .round_join(),
+            );
+        }
+        "block" => shell(
+            out,
+            ctx,
+            &rrect(
+                x - 8.5 * fw,
+                y - 11.5 * fh,
+                x + 8.5 * fw,
+                y,
+                lerp(1.0, 5.0, round),
+            ),
+            &p.paint,
+            ShellOpts {
+                light: false,
+                line_k: 0.85,
+                ..ShellOpts::default()
+            },
+        ),
+        "toes" => {
+            let mut d = line_path(
+                &[
+                    [x - 11.0 * fw, y - 1.8],
+                    [x, y - 6.5 * fh],
+                    [x + 11.0 * fw, y - 1.8],
+                ],
+                false,
+            );
+            d.append(line_path(&[[x, y - 6.5 * fh], [x, y - 1.8]], false));
+            rod(out, ctx, &d, 3.6 * fs, met, true);
+            disc(
+                out,
+                ctx,
+                [x, y - 6.5 * fh],
+                3.4 * fs * lerp(0.8, 1.3, round),
+                met,
+                DiscOpts::default(),
+            );
+        }
+        "ball" | "roller" => {
+            let r = (if kind == "ball" { 7.2 } else { 7.8 }) * (fw * fh).sqrt();
+            if kind == "ball" {
+                disc(
+                    out,
+                    ctx,
+                    [x, y - r],
+                    r,
+                    met,
+                    DiscOpts {
+                        keep: true,
+                        ..DiscOpts::default()
+                    },
+                );
+            } else {
+                disc(
+                    out,
+                    ctx,
+                    [x, y - r],
+                    r,
+                    &p.rubber,
+                    DiscOpts {
+                        keep: true,
+                        dot: false,
+                        ..DiscOpts::default()
+                    },
+                );
+                disc(out, ctx, [x, y - r], r * g.hub * 0.8, met, NO_DOT);
+            }
+        }
+        "sucker" => plate_k(
+            out,
+            ctx,
+            &[
+                cp(x - 10.5 * fw, y, 2.0),
+                cp(x - 3.5 * fw, y - 9.5 * fh, lerp(0.5, 3.0, round)),
+                cp(x + 3.5 * fw, y - 9.5 * fh, lerp(0.5, 3.0, round)),
+                cp(x + 10.5 * fw, y, 2.0),
+            ],
+            &p.rubber,
+            0.85,
+        ),
+        _ => {
+            plate_k(
+                out,
+                ctx,
+                &rrect(
+                    x - 10.5 * fw,
+                    y - 6.8 * fh,
+                    x + 10.5 * fw,
+                    y,
+                    lerp(1.0, 3.4, round) * fh,
+                ),
+                met,
+                0.85,
+            );
+            // A sole of rubber under a deep pad.
+            if fh > 1.05 * fs && ctx.fine {
+                seam(
+                    out,
+                    ctx,
+                    &line_path(&[[x - 9.5 * fw, y - 2.2], [x + 9.5 * fw, y - 2.2]], false),
+                    p.rubber.base,
+                    2.2,
+                    None,
+                );
+            }
+        }
     }
 }
 
@@ -381,6 +522,8 @@ pub(crate) struct Gear {
     pub(crate) fs: f64,
     pub(crate) wl: f64,
     pub(crate) shape: Shape,
+    /// The proportions version 4 grows the gear in.
+    pub(crate) grown: Option<Box<GearShape>>,
 }
 
 pub(crate) fn build_gear(
@@ -418,7 +561,14 @@ pub(crate) fn build_gear(
             hx: 0.0,
             band: false,
         },
+        grown: r
+            .grows()
+            .then(|| Box::new(GearShape::read(r.genes(genes::GEAR)))),
     };
+    // The grown proportions that change the gear's size, 1 at version 3.
+    let grown = g.grown.clone();
+    let gs = grown.as_deref();
+    let tyre = gs.map_or(1.0, |s| s.tyre);
     let pick_foot = |g: &mut Gear| {
         g.foot_kind = FOOT_NAMES[r.pick(o + 3, 0, &FOOT_WEIGHTS, 0)];
         g.fs = r.lin(o + 3, 5, 2, 0.92, 1.26) * sc;
@@ -530,7 +680,7 @@ pub(crate) fn build_gear(
         "treads" => {
             // Two track pods seen from the front, a beam between them and a post up to the hull.
             let th = h * lerp(0.3, 0.42, tall()) * k;
-            let tw = lerp(13.0, 21.0, build()) * sc;
+            let tw = lerp(13.0, 21.0, build()) * sc * tyre;
             let tx = max(wl * lerp(0.82, 1.1, wide()), tw / 2.0 + 11.0);
             g.rise = th * r.lin(o + 4, 0, 2, 0.7, 0.98);
             g.foot = tx + tw / 2.0 + 1.0;
@@ -551,7 +701,10 @@ pub(crate) fn build_gear(
             let wheels = picks.and_then(|p| p.wheels).unwrap_or_else(|| {
                 max(2.0, min(4.0, js_round((2.0 * tw - th) / (th * 0.95)) + 1.0)) as u32
             });
-            let wr = th / 2.0 - 5.2;
+            let wr = match gs {
+                Some(s) => min((th / 2.0 - 5.2) * s.belt[1], th / 2.0 - 3.0),
+                None => th / 2.0 - 5.2,
+            };
             let gap = if r.flag(o + 4, 2) { 8.4 } else { 5.6 };
             g.shape = Shape::Track {
                 th,
@@ -564,7 +717,7 @@ pub(crate) fn build_gear(
         "wheels" => {
             // Two tyres seen from the front, on an axle.
             let rr = h * lerp(0.16, 0.26, tall()) * k;
-            let tw = lerp(10.0, 16.0, build()) * sc;
+            let tw = lerp(10.0, 16.0, build()) * sc * tyre;
             let wx = wl * lerp(0.86, 1.1, wide()) + tw / 2.0;
             g.rise = rr + r.lin(o + 4, 0, 2, 3.0, 11.0) * sc;
             g.foot = wx + tw / 2.0;
@@ -604,8 +757,12 @@ pub(crate) fn build_gear(
             g.hover = true;
             g.lift_max = 16.0;
             let top = wl * lerp(0.3, 0.52, wide());
-            let bot = top * if jet { lerp(0.6, 0.86, build()) } else { 1.25 };
-            let nh = (if jet { lerp(7.0, 12.0, build()) } else { 5.0 }) * sc;
+            let bot = top
+                * if jet { lerp(0.6, 0.86, build()) } else { 1.25 }
+                * gs.map_or(1.0, |s| s.nozzle[0]);
+            let nh = (if jet { lerp(7.0, 12.0, build()) } else { 5.0 })
+                * sc
+                * gs.map_or(1.0, |s| s.nozzle[1]);
             let rings = if jet { 0 } else { 2 + r.raw(o + 4, 0, 1) };
             g.squat = g.rise - nh - 1.0;
             g.foot = max(top, wl * 0.62);
@@ -620,8 +777,9 @@ pub(crate) fn build_gear(
         "pogo" => {
             let ah = pick_foot(&mut g);
             g.rise = max(ah + 16.0, h * lerp(0.34, 0.56, tall()) * k);
-            let amp = lerp(8.0, 12.5, wide()) * sc;
-            let n = 5 + js_round(2.0 * build()) as u32 * 2;
+            let amp = lerp(8.0, 12.5, wide()) * sc * gs.map_or(1.0, |s| s.coil[0]);
+            let more = gs.map_or(0.0, |s| (s.coil[1] * 1.4).round()) as i32;
+            let n = (5 + js_round(2.0 * build()) as i32 * 2 + 2 * more).max(3) as u32;
             let l = (g.rise - ah) * 1.18;
             g.squat = (g.rise - ah) * 0.5;
             g.lift_max = 30.0;
@@ -631,7 +789,7 @@ pub(crate) fn build_gear(
         _ => {
             // Hoses for legs, two a side, each ending in a cup that grips the ground.
             g.rise = h * lerp(0.26, 0.4, tall()) * k;
-            let w = lerp(7.5, 10.0, build()) * sc;
+            let w = lerp(7.5, 10.0, build()) * sc * gs.map_or(1.0, |s| s.hose[0]);
             let mat = if r.flag(o + 4, 0) {
                 pal.rubber
             } else {
@@ -677,6 +835,26 @@ fn leg(
     let jk = lm.joint;
     let p = &c.p;
     let sc = c.scale;
+    if let Some(g) = &c.gear.grown {
+        // A grown leg tapers through its own widths at the hip, the knee
+        // and the ankle, and bends at a knee of its own.
+        let [a, b, k] = g.leg;
+        let part = |w: f64, from: f64, to: f64| [w * from, w * (from + to) / 2.0, w * to];
+        let (upper, lower, mat, knee) = match lm.build {
+            "rod" => (lm.w, lm.w, &p.metal, lm.w * 0.92),
+            "shell" => (lm.w, lm.w * 0.9, &p.paint, lm.w * 0.46),
+            _ => (7.0 * sc, lm.w * 1.05, &p.paint, 5.4 * sc),
+        };
+        let thigh_mat = if lm.build == "rod" || lm.build == "shell" {
+            mat
+        } else {
+            &p.metal
+        };
+        taper(out, ctx, e, t, part(lower, b, k), mat);
+        taper(out, ctx, hip, e, part(upper, a, b), thigh_mat);
+        bolt(out, ctx, e, knee * jk * g.knee.size, &g.knee, &p.metal);
+        return;
+    }
     match lm.build {
         "rod" => {
             bone(out, ctx, hip, e, lm.w, &p.metal);
@@ -790,6 +968,7 @@ impl Gear {
         let p = &c.p;
         let sc = c.scale;
         let wl = self.wl;
+        let gs = self.grown.as_deref();
         match &self.shape {
             Shape::Legs {
                 ah,
@@ -808,17 +987,24 @@ impl Gear {
                             "biped" => leg(out, ctx, c, hip, a, *l, *lm, |e| side * e[0]),
                             "piston" => {
                                 let d = hyp(a[0] - hip[0], a[1] - hip[1]);
-                                bone(out, ctx, hip, a, lm.w * 0.46, &p.metal);
+                                let [cover, thin] = gs.map_or([0.56, 0.46], |g| g.piston);
+                                bone(out, ctx, hip, a, lm.w * thin, &p.metal);
                                 bone(
                                     out,
                                     ctx,
                                     hip,
-                                    mix(hip, a, min(0.86, rest * 0.56 / d)),
+                                    mix(hip, a, min(0.86, rest * cover / d)),
                                     lm.w,
                                     &p.paint,
                                 );
                             }
-                            _ => rod(out, ctx, &zigzag(hip, a, 6, *amp), 3.3 * sc, &p.metal, true),
+                            _ => {
+                                let (n, k) = gs.map_or((6, 1.0), |g| {
+                                    (6 + (g.coil[1] * 2.4).round() as i32 * 2, g.coil[0])
+                                });
+                                let d = zigzag(hip, a, n as u32, amp * k);
+                                rod(out, ctx, &d, 3.3 * sc, &p.metal, true)
+                            }
                         }
                         foot(out, ctx, c, self.foot_kind, a[0], a[1] + ah, self.fs);
                     });
@@ -838,17 +1024,26 @@ impl Gear {
                             (false, _) => "rb-leg rb-leg-r3",
                         };
                         out.group(class, &[], |out| {
-                            bone(out, ctx, hip, e, *lw, &p.metal);
-                            bone(out, ctx, e, t, lw * 0.86, &p.metal);
-                            disc(out, ctx, e, lw * 0.9 * jk, &p.metal, DiscOpts::default());
+                            if let Some(g) = gs {
+                                let [th, sh, _] = g.splay;
+                                let a = lw * th;
+                                let b = lw * 0.86 * sh;
+                                taper(out, ctx, hip, e, [a, (a + b) / 2.0, b], &p.metal);
+                                taper(out, ctx, e, t, [b, b * 0.9, b * 0.75], &p.metal);
+                                bolt(out, ctx, e, lw * 0.9 * jk * g.knee.size, &g.knee, &p.metal);
+                            } else {
+                                bone(out, ctx, hip, e, *lw, &p.metal);
+                                bone(out, ctx, e, t, lw * 0.86, &p.metal);
+                                disc(out, ctx, e, lw * 0.9 * jk, &p.metal, DiscOpts::default());
+                            }
                             if *tip {
                                 plate_k(
                                     out,
                                     ctx,
                                     &rrect(
-                                        t[0] - 6.0 * sc,
+                                        t[0] - 6.0 * sc * gs.map_or(1.0, |g| g.splay[2]),
                                         t[1] - 1.0,
-                                        t[0] + 6.0 * sc,
+                                        t[0] + 6.0 * sc * gs.map_or(1.0, |g| g.splay[2]),
                                         t[1] + 3.0,
                                         1.8,
                                     ),
@@ -910,13 +1105,19 @@ impl Gear {
                 );
                 for side in [-1.0, 1.0] {
                     let x0 = side * tx - tw / 2.0;
-                    let pts = rrect(x0, -th, x0 + tw, 0.0, min(tw * 0.42, 8.0));
+                    let pts = rrect(
+                        x0,
+                        -th,
+                        x0 + tw,
+                        0.0,
+                        min(tw * 0.42, 8.0) * gs.map_or(1.0, |g| g.belt[0] * 1.6),
+                    );
                     let mut lugs = Path::new();
                     let mut y = -th + 5.0;
                     while y < -3.0 {
                         lugs.move_to([x0 + 1.5, y]);
                         lugs.line_to([x0 + tw - 1.5, y]);
-                        y += gap;
+                        y += gap * gs.map_or(1.0, |g| g.tread);
                     }
                     let class = if side < 0.0 {
                         "rb-tread rb-tread-l"
@@ -952,7 +1153,8 @@ impl Gear {
                         &rrect(-tw * 0.72, -th - 3.5, tw * 0.72, -th + 3.0, 2.0),
                         &p.metal,
                     );
-                    plate(out, ctx, &rrect(-tw, -th, *tw, 0.0, th / 2.0), &p.rubber);
+                    let belt = th / 2.0 * gs.map_or(1.0, |g| g.belt[0]);
+                    plate(out, ctx, &rrect(-tw, -th, *tw, 0.0, belt), &p.rubber);
                     if ctx.shade {
                         out.put(
                             El::path(&poly_path(&rrect(
@@ -995,7 +1197,7 @@ impl Gear {
                             lugs.line_to([x, -th + 3.6]);
                             lugs.move_to([x, -0.6]);
                             lugs.line_to([x, -3.6]);
-                            x += gap;
+                            x += gap * gs.map_or(1.0, |g| g.tread);
                         }
                         seam(out, ctx, &lugs, p.rubber.lite, 1.6, None);
                     }
@@ -1012,7 +1214,7 @@ impl Gear {
                     while y < -3.0 {
                         tread.move_to([x0 + 1.5, y]);
                         tread.line_to([x0 + tw - 1.5, y]);
-                        y += gap;
+                        y += gap * gs.map_or(1.0, |g| g.tread);
                     }
                     let class = if side < 0.0 {
                         "rb-wheel rb-wheel-l"
@@ -1061,7 +1263,7 @@ impl Gear {
                             out,
                             ctx,
                             ctr,
-                            r * 0.56,
+                            r * gs.map_or(0.56, |g| g.hub),
                             &p.metal,
                             DiscOpts {
                                 keep: true,
@@ -1070,12 +1272,16 @@ impl Gear {
                             },
                         );
                         if ctx.fine {
-                            for i in 0..*spokes {
-                                let u = up_dir(f64::from(i) * 360.0 / f64::from(*spokes));
+                            let (n, at, size) = gs.map_or((*spokes, 0.34, 1.0), |g| {
+                                let more = (g.spokes * 1.4).round() as i32;
+                                ((*spokes as i32 + more).max(3) as u32, g.hub * 0.6, g.spoke)
+                            });
+                            for i in 0..n {
+                                let u = up_dir(f64::from(i) * 360.0 / f64::from(n));
                                 out.put(
                                     El::circle(
-                                        [ctr[0] + u[0] * r * 0.34, ctr[1] + u[1] * r * 0.34],
-                                        max(1.3, r * 0.08),
+                                        [ctr[0] + u[0] * r * at, ctr[1] + u[1] * r * at],
+                                        max(1.3, r * 0.08) * size,
                                     )
                                     .fill(p.metal.dark),
                                 );
@@ -1116,7 +1322,11 @@ impl Gear {
                                 El::path(&d)
                                     .stroke(
                                         if *band { p.accent.base } else { p.metal.dark },
-                                        if *band { r * 0.2 } else { 1.6 },
+                                        if *band {
+                                            r * 0.2 * gs.map_or(1.0, |g| g.band)
+                                        } else {
+                                            1.6
+                                        },
                                     )
                                     .round_cap(),
                             );
@@ -1124,7 +1334,14 @@ impl Gear {
                     });
                     let a = to_g(pose, under(c, -hx * 1.2));
                     let b = to_g(pose, under(c, hx * 1.2));
-                    bone(out, ctx, a, b, 5.5 * sc, &p.metal);
+                    bone(
+                        out,
+                        ctx,
+                        a,
+                        b,
+                        5.5 * sc * gs.map_or(1.0, |g| g.fork),
+                        &p.metal,
+                    );
                     return;
                 }
                 out.group("rb-wheel rb-wheel-c", &[], |out| {
@@ -1139,14 +1356,14 @@ impl Gear {
                             ..keep
                         },
                     );
-                    disc(out, ctx, ctr, r * 0.6, &p.metal, keep);
+                    disc(out, ctx, ctr, r * gs.map_or(0.6, |g| g.hub), &p.metal, keep);
                     for side in [-1.0, 1.0] {
                         bone(
                             out,
                             ctx,
                             to_g(pose, under(c, side * hx)),
                             ctr,
-                            5.2 * sc,
+                            5.2 * sc * gs.map_or(1.0, |g| g.fork),
                             &p.metal,
                         );
                     }
@@ -1211,6 +1428,7 @@ impl Gear {
                             ],
                             &p.metal,
                         );
+                        skirt(out, ctx, c, *bot, *nh, gs);
                     } else {
                         if md.thrust > 0.05 {
                             for i in 0..*rings {
@@ -1239,6 +1457,7 @@ impl Gear {
                             ],
                             &p.metal,
                         );
+                        skirt(out, ctx, c, *bot, *nh, gs);
                     }
                 });
             }
@@ -1277,7 +1496,7 @@ impl Gear {
                                 a,
                                 *w,
                                 mat,
-                                7,
+                                gs.map_or(7, |g| (7 + (g.hose[1] * 2.4).round() as i32) as u32),
                             );
                             plate_k(
                                 out,
@@ -1297,6 +1516,18 @@ impl Gear {
             }
         }
     }
+}
+
+/// The lip round a grown nozzle's outlet, `bot` wide to each side at `nh`,
+/// when its skirt flares far enough to show one.
+fn skirt(out: &mut Out, ctx: &Ctx, c: &Robot, bot: f64, nh: f64, gs: Option<&GearShape>) {
+    let Some(g) = gs else { return };
+    let flare = g.nozzle[2];
+    if flare < 0.35 {
+        return;
+    }
+    let w = bot * (1.0 + 0.3 * flare);
+    plate(out, ctx, &rrect(-w, nh - 3.0, w, nh + 1.0, 1.6), &c.p.metal);
 }
 
 /// One leg of four or six: its hip, its ankle, its knee and its foot.

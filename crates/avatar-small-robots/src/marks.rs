@@ -448,6 +448,16 @@ pub(crate) fn draw_head_marks(out: &mut Out, ctx: &Ctx, c: &Robot, include_lid: 
     let hull = &c.head;
     let line = if p.dark { p.paint.lite } else { p.paint.line };
     let clip = || crate::draw::clip_of(&poly_path(&hull.pts));
+    crate::grow::panels::draw(
+        out,
+        ctx,
+        &c.head_panels,
+        &hull.poly,
+        0.0,
+        &p.paint,
+        &p.metal,
+        line,
+    );
     // A stripe of the second paint down the middle of the crown.
     if d.scheme == "stripe" {
         out.put(
@@ -467,9 +477,21 @@ pub(crate) fn draw_head_marks(out: &mut Out, ctx: &Ctx, c: &Robot, include_lid: 
     }
     if include_lid && hull.kind == "can" {
         let e = lerp(6.0, 10.0, hull.a);
-        out.put(
+        let lid = if c.picks.is_some() {
+            // A grown can's lid sits on its own top, as wide as the top is,
+            // and stays inside the outline.
+            El::ellipse(
+                hull.top_mid(),
+                -hull.h + e,
+                hull.hw_at(-hull.h + e) - 1.5,
+                e - 1.0,
+            )
+            .clip(clip())
+        } else {
             El::ellipse(0.0, -hull.h + e, hull.w - 1.5, e - 1.0)
-                .class("rb-lid")
+        };
+        out.put(
+            lid.class("rb-lid")
                 .fill(p.paint.lite)
                 .stroke(p.paint.line, 1.4),
         );
@@ -516,13 +538,18 @@ pub(crate) fn draw_head_marks(out: &mut Out, ctx: &Ctx, c: &Robot, include_lid: 
     }
     if let Some(v) = c.side_vents {
         let [xl, xr, y, k] = v;
+        // A grown robot's slots have their own length and spacing.
+        let (gl, gs) = c
+            .side_shape
+            .as_ref()
+            .map_or((1.0, 1.0), |g| (g.len, g.widths[0]));
         let mut path = Path::new();
         for side in [-1.0, 1.0] {
             let x = if side < 0.0 { xl } else { xr };
             for i in -1..=1 {
-                let yy = y + f64::from(i) * 4.5 * k;
+                let yy = y + f64::from(i) * 4.5 * k * gs;
                 path.move_to([side * (x - 5.0), yy]);
-                path.line_to([side * (x - 5.0 - 8.0 * k), yy]);
+                path.line_to([side * (x - 5.0 - 8.0 * k * gl), yy]);
             }
         }
         seam(out, ctx, &path, p.paint.line, 2.2, None);

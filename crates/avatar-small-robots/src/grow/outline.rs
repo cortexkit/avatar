@@ -6,16 +6,18 @@
 //! enough to tell apart at icon size), stepped in and out at knots down its
 //! side, raised or sunk along its top and its underside. Each knot carries
 //! two genes: how far it moves the outline, and how round or sharp the
-//! corner it makes is, so a robot is made of straight runs, bevels and
-//! rounded steps rather than soft lumps. Neighbouring knots are smoothed (each
-//! keeps half its own move and takes a quarter of each neighbour's) so that
-//! no gene can make a saw edge. Every outline is mirror-symmetric, except a
-//! lopsided head ([`Lopsided`]).
+//! corner it makes is. A knot's move grows with the cube of its gene, so
+//! most knots barely move and a few make one clear event (a step, a
+//! flange, a bevel, a waist) on long straight or evenly curved runs: a
+//! pressed part, not a pebble. Neighbouring knots are smoothed a little
+//! (each keeps three quarters of its own move and takes an eighth of each
+//! neighbour's) so that no gene can make a saw edge. Every outline is
+//! mirror-symmetric, except a lopsided one ([`Lopsided`]).
 //!
 //! The middle of every gene's range draws the kind's version 3 outline; the
 //! extremes are the new shapes.
 
-use crate::geom::{box_of, cp, poly_sample, Cp};
+use crate::geom::{box_of, cp, edges_at, poly_sample, Cp};
 use crate::grow::genes::Genes;
 use crate::hull::{hull_pts, tee_jaw, Hull};
 use crate::kit::{clamp, hyp, max, min, P2};
@@ -24,9 +26,10 @@ use crate::kit::{clamp, hyp, max, min, P2};
 /// outline. Widths are shares of the half-width, heights of the height.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Reach {
-    /// The reach of each broad gene: lower, upper and middle width, and
-    /// height over width.
+    /// The reach of each broad width gene: lower, upper and middle.
     pub(crate) broad: f64,
+    /// The reach of the height over width.
+    pub(crate) tall: f64,
     /// How many knots run down each side.
     pub(crate) knots: usize,
     /// How far a side knot may move the outline, before smoothing.
@@ -37,27 +40,33 @@ pub(crate) struct Reach {
     pub(crate) under: [f64; 2],
 }
 
-/// The head: the largest outline, so the boldest.
+/// The head: the outline a robot is known by, so the boldest that still
+/// leaves it recognisably the robot version 3 draws.
 pub(crate) const HEAD: Reach = Reach {
-    broad: 0.14,
+    broad: 0.2,
+    tall: 0.14,
     knots: 6,
-    knot: 0.17,
+    knot: 0.15,
     top: [0.03, 0.13],
     under: [0.03, 0.06],
 };
 
-/// A chassis, which carries the head and the arms.
+/// A chassis, which carries the head and the arms. Its shape matters less
+/// than the head's for telling one robot from another, so it may go
+/// further.
 pub(crate) const CHASSIS: Reach = Reach {
-    broad: 0.14,
+    broad: 0.27,
+    tall: 0.2,
     knots: 5,
-    knot: 0.15,
+    knot: 0.16,
     top: [0.03, 0.08],
     under: [0.03, 0.07],
 };
 
 /// The lower segment of a stack.
 pub(crate) const PELVIS: Reach = Reach {
-    broad: 0.12,
+    broad: 0.22,
+    tall: 0.16,
     knots: 3,
     knot: 0.12,
     top: [0.03, 0.07],
@@ -184,7 +193,7 @@ impl Outline {
     /// area, so its width is divided by the square root of this and its
     /// height multiplied by it.
     pub(crate) fn tall(&self, reach: &Reach) -> f64 {
-        1.0 + self.tall * reach.broad
+        1.0 + self.tall * reach.tall
     }
 }
 
@@ -251,15 +260,15 @@ impl Profile {
     }
 }
 
-/// Each value keeps half its own move and takes a quarter of each
-/// neighbour's; past an end, the neighbour is `edge`.
+/// Each value keeps three quarters of its own move and takes an eighth of
+/// each neighbour's; past an end, the neighbour is `first` or `last`.
 fn smoothed(v: &[f64], first: f64, last: f64) -> Vec<f64> {
     let n = v.len();
     (0..n)
         .map(|i| {
             let a = if i > 0 { v[i - 1] } else { first };
             let b = if i + 1 < n { v[i + 1] } else { last };
-            0.5 * v[i] + 0.25 * a + 0.25 * b
+            0.75 * v[i] + 0.125 * a + 0.125 * b
         })
         .collect()
 }
@@ -362,29 +371,39 @@ pub(crate) struct Lop {
     pub(crate) at: f64,
 }
 
-/// A lopsided head: one main form, and sometimes a second, weaker one.
+/// A lopsided robot: one main form, and sometimes a second, weaker one.
 ///
-/// About one robot in twelve is lopsided. Every other robot's head, and
-/// every chassis and pelvis, is exactly its own mirror image. The forms
-/// are smooth, never a single knot, and leave the base of the head where it
-/// was, so the robot still stands on its gear as it did.
+/// About one robot in twelve is lopsided. Its head takes the forms, and in
+/// half of the robots with a chassis the chassis takes them too at half the
+/// strength, so that the whole robot has a posture. Every other hull is
+/// exactly its own mirror image. The forms are smooth, never a single knot,
+/// and leave the base of each hull where it was, so the robot still stands
+/// level on its gear.
 #[derive(Clone, Debug)]
 pub(crate) struct Lopsided {
     pub(crate) forms: Vec<Lop>,
+    /// Whether the chassis takes the forms too.
+    pub(crate) chassis: bool,
 }
 
 /// The greatest lean, swelling or rise a lopsided head is given: about what
 /// a cartoonist would dare, as a share of its half-width. Its gene gives 60%
-/// to 100% of it, so that a lopsided head is always plainly lopsided.
-const LOP_MOST: f64 = 0.17;
+/// to 100% of it.
+const LOP_MOST: f64 = 0.24;
+/// How far a lopsided head's finished outline must leave its own mirror
+/// image, as a share of its half-width ([`lop_measure`]): a weaker result is
+/// made stronger until it passes, so that a lopsided head is always
+/// plainly lopsided whatever its kind and its other genes.
+const LOP_FLOOR: f64 = 0.2;
 /// The gate: a gate byte under this makes a lopsided robot, 21 in 256.
 const LOP_GATE: u8 = 21;
 
 impl Lopsided {
     /// Reads the lopsided region: byte 0 is the gate, 1 the main form, 2
-    /// its side (bit 0) and the second form's side (bit 1), 3 the main
-    /// amount, 4 the height of a swelling, 5 whether there is a second
-    /// form (128 and over) and which (bit 0), 6 its amount and 7 its height.
+    /// its side (bit 0), the second form's side (bit 1) and whether the
+    /// chassis takes the forms (bit 2), 3 the main amount, 4 the height of a
+    /// swelling, 5 whether there is a second form (128 and over) and which
+    /// (bit 0), 6 its amount and 7 its height.
     pub(crate) fn read(g: Genes) -> Option<Self> {
         if g.byte(0) >= LOP_GATE {
             return None;
@@ -396,7 +415,7 @@ impl Lopsided {
             form: forms[main],
             side,
             amount: LOP_MOST * g.lin(3, 0.6, 1.0),
-            at: g.lin(4, 0.42, 0.74),
+            at: g.lin(4, 0.34, 0.62),
         }];
         if g.byte(5) >= 128 {
             let second = (main + 1 + usize::from(g.flag(5, 0))) % 3;
@@ -404,10 +423,28 @@ impl Lopsided {
                 form: forms[second],
                 side: if g.flag(2, 1) { side } else { -side },
                 amount: LOP_MOST * g.lin(6, 0.3, 0.5),
-                at: g.lin(7, 0.42, 0.74),
+                at: g.lin(7, 0.34, 0.62),
             });
         }
-        Some(Self { forms: list })
+        Some(Self {
+            forms: list,
+            chassis: g.flag(2, 2),
+        })
+    }
+
+    /// The same forms, each `k` times as strong.
+    pub(crate) fn scaled(&self, k: f64) -> Self {
+        Self {
+            forms: self
+                .forms
+                .iter()
+                .map(|f| Lop {
+                    amount: f.amount * k,
+                    ..*f
+                })
+                .collect(),
+            chassis: self.chassis,
+        }
     }
 
     /// Moves the points of an outline `h` tall and `w` wide to each side,
@@ -428,7 +465,10 @@ impl Lopsided {
                             } else {
                                 0.0
                             };
-                            p[0] *= 1.0 + f.amount * 1.3 * bell;
+                            // It fades out before the top, whose corner
+                            // would otherwise stick out like a hat's brim.
+                            let fade = 1.0 - ease((t - 0.72) / 0.24);
+                            p[0] *= 1.0 + f.amount * 1.3 * bell * fade;
                         }
                     }
                     Form::Shoulders => {
@@ -442,12 +482,43 @@ impl Lopsided {
     }
 }
 
+/// How far an outline `h` tall and `w` wide to each side, standing on
+/// y = 0, leaves its own mirror image, as a share of `w`: the furthest the
+/// middle between its edges strays from x = 0 at any height up to near its
+/// top (where a narrow cap would make a small move look large), or the
+/// difference in height between its top on the left and on the right,
+/// whichever is greater.
+fn lop_measure(poly: &[P2], h: f64, w: f64) -> f64 {
+    let mut most: f64 = 0.0;
+    for i in 2..18 {
+        let (lo, hi) = edges_at(poly, -h * f64::from(i) / 20.0);
+        most = max(most, ((lo + hi) / 2.0).abs());
+    }
+    let top = |x: f64| crate::geom::top_at(poly, x);
+    most = max(most, (top(-0.6 * w) - top(0.6 * w)).abs());
+    most / w
+}
+
+/// The overhang a hull's upper part may have: its top fifth may be at most
+/// this much wider, as a share, than the widest of what lies below it down
+/// to its lower third. A top that sticks out further reads as a hat's brim.
+const BRIM: f64 = 0.05;
+
 /// What a grown head must keep room for: the band of heights (shares of
 /// the height from the base up) where version 3 lays out its face. Inside
 /// it the outline only moves out, and the top and underside do not move in.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Guard {
     pub(crate) band: [f64; 2],
+}
+
+/// How a lopsided hull takes its forms: in full, measured against the
+/// floor (a head), or as they come (a chassis given half of them).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Posture<'a> {
+    Upright,
+    Head(&'a Lopsided),
+    Chassis(&'a Lopsided),
 }
 
 /// Grows the hull of `kind`, `w` wide to each side and `h` tall, with the
@@ -462,7 +533,7 @@ pub(crate) fn grow(
     o: &Outline,
     reach: &Reach,
     guard: Option<Guard>,
-    lop: Option<&Lopsided>,
+    posture: Posture,
 ) -> Hull {
     // How round the kind's own corners are: a corner that cannot be any
     // rounder stays as it is.
@@ -490,10 +561,21 @@ pub(crate) fn grow(
         "ball" | "egg" | "acorn" | "soft" | "capsule" | "dome" | "cup"
     );
     let least = if round { [0.65, 0.6] } else { [0.3, 0.0] };
-    let side_least = if round { 0.55 } else { 0.0 };
+    // Soft knots on a round hull make a pebble: a round kind's knots move
+    // less, and may be as sharp as a groove turned in it.
+    let (side_least, knot) = if round {
+        (0.25, reach.knot * 0.6)
+    } else {
+        (0.0, reach.knot)
+    };
     let n = reach.knots;
     let places: Vec<f64> = (0..n).map(|k| (k as f64 + 0.5) / n as f64).collect();
-    let moves: Vec<f64> = o.side.iter().map(|k| k.shift * reach.knot).collect();
+    // The cube keeps the sign: most knots move little, a few a lot.
+    let moves: Vec<f64> = o
+        .side
+        .iter()
+        .map(|k| k.shift * k.shift * k.shift * knot)
+        .collect();
     let rounds: Vec<f64> = o
         .side
         .iter()
@@ -505,8 +587,39 @@ pub(crate) fn grow(
         &rounds,
         0.49,
     );
+    // A dome widened at its foot is a lamp shade, so a dome only narrows there.
+    let lower = if kind == "dome" {
+        min(o.lower, 0.0)
+    } else {
+        o.lower
+    };
     let broad = |t: f64| {
-        1.0 + reach.broad * (o.lower * (1.0 - t) + o.upper * t + o.middle * 4.0 * t * (1.0 - t))
+        1.0 + reach.broad * (lower * (1.0 - t) + o.upper * t + o.middle * 4.0 * t * (1.0 - t))
+    };
+    // The side's scale, tabled every hundredth of the height, with the brim
+    // taken off the top fifth.
+    let mut scale: Vec<f64> = (0..=100)
+        .map(|i| {
+            let t = f64::from(i) / 100.0;
+            let s = broad(t) * (1.0 + side.at(t));
+            match guard {
+                Some(g) if t >= g.band[0] && t <= g.band[1] => max(s, 1.0),
+                _ => s,
+            }
+        })
+        .collect();
+    let below = scale[33..=80]
+        .iter()
+        .fold(f64::NEG_INFINITY, |m, s| max(m, *s));
+    for s in &mut scale[81..] {
+        *s = min(*s, below + BRIM);
+    }
+    let scale_at = |t: f64| {
+        let v = clamp(t, 0.0, 1.0) * 100.0;
+        let i = min(v.floor(), 99.0);
+        let f = v - i;
+        let i = i as usize;
+        scale[i] + (scale[i + 1] - scale[i]) * f
     };
     let free = guard.is_none();
     let top = o.top.softened(least);
@@ -514,28 +627,41 @@ pub(crate) fn grow(
     for p in poly.iter_mut() {
         let t = clamp((base - p[1]) / h0, 0.0, 1.0);
         let u = p[0].abs() / w0;
-        let mut s = broad(t) * (1.0 + side.at(t));
-        if let Some(g) = guard {
-            if t >= g.band[0] && t <= g.band[1] {
-                s = max(s, 1.0);
-            }
-        }
-        p[0] *= s;
+        p[0] *= scale_at(t);
         p[1] -= h0 * top.at(u, reach.top, free) * ease((t - 0.5) / 0.45);
         p[1] += h0 * under.at(u, reach.under, free) * ease((0.5 - t) / 0.45);
     }
     // A tee's jaw moves with the side at its middle height.
     let (jaw_w, jaw_h) = tee_jaw(kind, w, h, a, b);
-    let jt = jaw_h * 0.5 / h0;
-    let jaw = (jaw_w * broad(jt) * (1.0 + side.at(jt)), jaw_h);
-    if let Some(l) = lop {
+    let jaw = (jaw_w * scale_at(jaw_h * 0.5 / h0), jaw_h);
+    let lopsided = !matches!(posture, Posture::Upright);
+    if lopsided {
         let bx = box_of(&poly);
         for p in poly.iter_mut() {
             p[1] -= bx[3];
         }
-        l.apply(&mut poly, bx[3] - bx[1], max(bx[2], -bx[0]));
+        let (hh, ww) = (bx[3] - bx[1], max(bx[2], -bx[0]));
+        poly = match posture {
+            Posture::Head(l) => {
+                // Made stronger, a fifth at a time, until it plainly shows.
+                let mut k = 1.0;
+                loop {
+                    let mut moved = poly.clone();
+                    l.scaled(k).apply(&mut moved, hh, ww);
+                    if k > 2.0 || lop_measure(&moved, hh, ww) >= LOP_FLOOR {
+                        break moved;
+                    }
+                    k *= 1.2;
+                }
+            }
+            Posture::Chassis(l) => {
+                l.scaled(0.5).apply(&mut poly, hh, ww);
+                poly
+            }
+            Posture::Upright => poly,
+        };
     }
     let poly = simplified(&poly, 0.05);
     let pts = poly.iter().map(|q| cp(q[0], q[1], 0.0)).collect();
-    Hull::measured(kind, a, pts, poly, jaw, lop.is_some())
+    Hull::measured(kind, a, pts, poly, jaw, lopsided)
 }

@@ -3,6 +3,8 @@
 
 use crate::draw::{bone, disc, hose, plate, rod, seam, Ctx, DiscOpts, El, Out, NO_DOT};
 use crate::geom::{cpp, line_path, place, unit_of, up_dir};
+use crate::grow::genes;
+use crate::grow::limbs::{ArmShape, HandShape, Limbs};
 use crate::kit::{clamp, hyp, lerp, max, min, mix, Material, Reader, MAGNET, MAGNET_TIP, P2};
 use crate::mood::{Gesture, MoodSpec};
 use crate::robot::{Frame, Layer, Part, PartKind, Pose, Robot, Trim};
@@ -58,6 +60,8 @@ pub(crate) struct Arms {
     pub(crate) rest: Gesture,
     pub(crate) joint: f64,
     odd: f64,
+    /// The shapes version 4 grows the arms and hands in.
+    pub(crate) grown: Option<Box<Limbs>>,
 }
 
 impl Arms {
@@ -77,6 +81,7 @@ impl Arms {
             rest: Gesture::Hang,
             joint: 0.0,
             odd: 0.0,
+            grown: None,
         }
     }
 
@@ -180,6 +185,12 @@ pub(crate) fn plug_arms(r: &Reader, c: &mut Robot) {
         joint: r.lin(o + 4, 2, 2, 0.84, 1.26),
         // One arm in two hangs a little further out than the other.
         odd: [-1.0, 0.0, 0.0, 1.0][r.raw(o + 4, 4, 2) as usize],
+        grown: r.grows().then(|| {
+            Box::new(Limbs {
+                arm: ArmShape::read(r.genes(genes::ARMS)),
+                hand: HandShape::read(r.genes(genes::HANDS)),
+            })
+        }),
     };
     for (side, class) in [(-1.0, "rb-arm rb-arm-l"), (1.0, "rb-arm rb-arm-r")] {
         c.parts.push(Part {
@@ -235,7 +246,7 @@ fn arm_target(c: &Robot, name: Gesture, side: f64, drop: f64) -> P2 {
         Gesture::Front => [side * (hand * 0.75 + 2.0), front_y],
         Gesture::FrontHigh => [side * (hand * 0.75 + 2.0), front_y - 9.0],
         Gesture::Chin => [
-            side * (hand + 4.0),
+            c.head_x + side * (hand + 4.0),
             if c.body.is_some() {
                 hy + 3.0
             } else {
@@ -252,11 +263,11 @@ fn arm_target(c: &Robot, name: Gesture, side: f64, drop: f64) -> P2 {
         }
         Gesture::Up => {
             let y = hy - head.h * 0.46;
-            [side * (max(hw(y), hw(y + 12.0)) + hand + 5.0), y]
+            [c.head_x + side * (max(hw(y), hw(y + 12.0)) + hand + 5.0), y]
         }
         Gesture::High => {
             let y = hy - head.h * 0.72;
-            [side * (max(hw(y), hw(y + 14.0)) + hand + 7.0), y]
+            [c.head_x + side * (max(hw(y), hw(y + 14.0)) + hand + 7.0), y]
         }
         Gesture::Shrug => [s[0] + side * l * 0.8, s[1] - l * 0.28],
         Gesture::Hang => from(10.0, 0.985),
@@ -481,6 +492,10 @@ fn hand(out: &mut Out, ctx: &Ctx, c: &Robot, kind: &str, t: P2, u: P2, hs: f64, 
 }
 
 pub(crate) fn arm_draw(out: &mut Out, ctx: &Ctx, c: &Robot, side: f64, md: &MoodSpec, pose: &Pose) {
+    if let Some(g) = &c.arms.grown {
+        crate::grow::limbs::arm_draw(out, ctx, c, side, md, pose, g);
+        return;
+    }
     let a = &c.arms;
     let p = &c.p;
     let q = pose.arm(side);

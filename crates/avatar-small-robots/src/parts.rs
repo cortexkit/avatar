@@ -8,6 +8,9 @@ use crate::draw::{
 use crate::face::Eye;
 use crate::face_draw::lens_eye;
 use crate::geom::{apply_m, cp, cpp, disc_pts, line_path, place, rrect, unit_of, up_dir, Path};
+use crate::grow::fittings::{BackShape, SideShape, TopShape};
+use crate::grow::genes;
+use crate::grow::limbs::taper;
 use crate::kit::{blend, clamp, hex, max, min, Reader, P2};
 use crate::mood::MoodSpec;
 use crate::robot::{Frame, Layer, Part, PartKind, Pose, Robot, Trim};
@@ -45,6 +48,10 @@ pub(crate) struct Mast {
     pub(crate) side: f64,
     pub(crate) kind: &'static str,
     pub(crate) kink: f64,
+    /// A grown mast's bends (its lower and upper half's, in degrees) and
+    /// its thickness at the root and the tip; version 3's are 0 and 3.2.
+    pub(crate) bend: [f64; 2],
+    pub(crate) w: [f64; 2],
 }
 
 /// Where a mast stands and points in one mood.
@@ -87,8 +94,8 @@ pub(crate) fn mast_geom(c: &Robot, m: &Mast, md: &MoodSpec) -> MastGeom {
         t1 = m.lean + s * 22.0 * -a;
         t2 = m.lean + s * 118.0 * -a;
     }
-    t1 += md.ant_tilt;
-    t2 += md.ant_tilt + m.kink * 42.0;
+    t1 += md.ant_tilt + m.bend[0];
+    t2 += md.ant_tilt + m.kink * 42.0 + m.bend[1];
     let b = [m.x, m.y];
     let u1 = up_dir(t1);
     let u2 = up_dir(t2);
@@ -109,6 +116,9 @@ pub(crate) fn mast_geom(c: &Robot, m: &Mast, md: &MoodSpec) -> MastGeom {
 fn tip(out: &mut Out, ctx: &Ctx, c: &Robot, t: P2, u: P2, md: &MoodSpec) {
     let p = &c.p;
     let col = p.status(md.status);
+    // A grown tip's own proportions: a fork's spread and length, an arrow's
+    // width and length.
+    let k = c.top_shape.as_ref().map_or([1.0; 5], |s| s.tip);
     match c.tip {
         "ball" => {
             lamp(out, ctx, t, c.tip_r, col, &p.metal);
@@ -117,15 +127,29 @@ fn tip(out: &mut Out, ctx: &Ctx, c: &Robot, t: P2, u: P2, md: &MoodSpec) {
             }
         }
         "fork" => {
-            bone(out, ctx, t, place(t, u, -4.6, 7.5), 2.4, &p.metal);
-            bone(out, ctx, t, place(t, u, 4.6, 7.5), 2.4, &p.metal);
+            bone(
+                out,
+                ctx,
+                t,
+                place(t, u, -4.6 * k[1], 7.5 * k[2]),
+                2.4,
+                &p.metal,
+            );
+            bone(
+                out,
+                ctx,
+                t,
+                place(t, u, 4.6 * k[1], 7.5 * k[2]),
+                2.4,
+                &p.metal,
+            );
         }
         "arrow" => out.put(
             El::path(&line_path(
                 &[
-                    place(t, u, -5.0, -1.5),
-                    place(t, u, 0.0, 8.5),
-                    place(t, u, 5.0, -1.5),
+                    place(t, u, -5.0 * k[3], -1.5),
+                    place(t, u, 0.0, 8.5 * k[4]),
+                    place(t, u, 5.0 * k[3], -1.5),
                 ],
                 true,
             ))
@@ -144,6 +168,29 @@ pub(crate) fn mast_draw(out: &mut Out, ctx: &Ctx, c: &Robot, m: &Mast, md: &Mood
     let met = &p.metal;
     let w = 3.2;
     let col = p.status(md.status);
+    if k == "rod" && c.top_shape.is_some() {
+        // A grown mast: two straight halves, each tapering from the root's
+        // thickness to the tip's, jointed where they meet.
+        let mid = (m.w[0] + m.w[1]) / 2.0;
+        taper(
+            out,
+            ctx,
+            g.b,
+            g.cp,
+            [m.w[0], (m.w[0] + mid) / 2.0, mid],
+            met,
+        );
+        taper(
+            out,
+            ctx,
+            g.cp,
+            g.t,
+            [mid, (mid + m.w[1]) / 2.0, m.w[1]],
+            met,
+        );
+        tip(out, ctx, c, g.t, g.u2, md);
+        return;
+    }
     if k == "rod" {
         if g.kinked {
             rod(out, ctx, &line_path(&[g.b, g.cp, g.t], false), w, met, true);
@@ -156,11 +203,17 @@ pub(crate) fn mast_draw(out: &mut Out, ctx: &Ctx, c: &Robot, m: &Mast, md: &Mood
         return;
     }
     let u = g.u1;
+    // A grown fitting on a stem takes its own proportions.
+    let st = c.top_shape.as_ref().map_or([1.0; 6], |s| s.stem);
     match k {
         "zigzag" | "coil" => {
             let coil = k == "coil";
-            let n = if coil { 9 } else { 4 };
-            let amp = if coil { 4.2 } else { 5.4 };
+            let (more, ka) = c
+                .top_shape
+                .as_ref()
+                .map_or((0, 1.0), |s| ((s.coil[1] * 2.4).round() as i32, s.coil[0]));
+            let n = if coil { 9 + 2 * more } else { 4 + more };
+            let amp = (if coil { 4.2 } else { 5.4 }) * ka;
             let end = place(g.b, u, 0.0, g.len);
             let mut pts = vec![g.b];
             for i in 1..n {
@@ -180,7 +233,7 @@ pub(crate) fn mast_draw(out: &mut Out, ctx: &Ctx, c: &Robot, m: &Mast, md: &Mood
         }
         "loop" => {
             let e = place(g.b, u, 0.0, g.len * 0.46);
-            let r = g.len * 0.27;
+            let r = g.len * 0.27 * st[5];
             let ctr = place(e, u, 0.0, r);
             bone(out, ctx, g.b, e, w, met);
             if w * ctx.px < 1.7 {
@@ -197,13 +250,13 @@ pub(crate) fn mast_draw(out: &mut Out, ctx: &Ctx, c: &Robot, m: &Mast, md: &Mood
             // The bowl looks up and to one side; perked it looks straight up,
             // drooping it tips over.
             let e = place(g.b, u, 0.0, g.len * 0.5);
-            let r = g.len * 0.36;
+            let r = g.len * 0.36 * st[0];
             let face = up_dir(
                 m.lean + c.ant_side * (34.0 * (1.0 - max(0.0, md.ant)) + 44.0 * max(0.0, -md.ant)),
             );
             let a = place(e, face, -r, 0.0);
             let b = place(e, face, r, 0.0);
-            let back = place(e, face, 0.0, -r * 1.15);
+            let back = place(e, face, 0.0, -r * 1.15 * st[1]);
             let f = place(e, face, 0.0, r * 0.75);
             bone(out, ctx, g.b, e, w, met);
             let mut d = Path::new();
@@ -220,7 +273,7 @@ pub(crate) fn mast_draw(out: &mut Out, ctx: &Ctx, c: &Robot, m: &Mast, md: &Mood
             lamp(out, ctx, f, 2.6, col, met);
         }
         "bulb" => {
-            let r = clamp(g.len * 0.3, 7.5, 11.0);
+            let r = clamp(g.len * 0.3, 7.5, 11.0) * st[2];
             let ctr = place(g.b, u, 0.0, 5.0 + r * 0.9);
             out.put(
                 El::path(&line_path(
@@ -264,11 +317,12 @@ pub(crate) fn mast_draw(out: &mut Out, ctx: &Ctx, c: &Robot, m: &Mast, md: &Mood
         }
         _ => {
             // A beacon: a low dome on a base plate.
-            let a = place(g.b, u, -8.5, 3.5);
-            let b = place(g.b, u, 8.5, 3.5);
+            let (bw, bh) = (8.5 * st[3], 16.0 * st[4]);
+            let a = place(g.b, u, -bw, 3.5);
+            let b = place(g.b, u, bw, 3.5);
             let mut d = Path::new();
             d.move_to(a);
-            d.cubic_to(place(g.b, u, -8.5, 16.0), place(g.b, u, 8.5, 16.0), b);
+            d.cubic_to(place(g.b, u, -bw, bh), place(g.b, u, bw, bh), b);
             d.close();
             out.put(
                 El::path(&d)
@@ -280,10 +334,10 @@ pub(crate) fn mast_draw(out: &mut Out, ctx: &Ctx, c: &Robot, m: &Mast, md: &Mood
             out.put(
                 El::path(&line_path(
                     &[
-                        place(g.b, u, -10.5, -1.0),
-                        place(g.b, u, -10.5, 4.0),
-                        place(g.b, u, 10.5, 4.0),
-                        place(g.b, u, 10.5, -1.0),
+                        place(g.b, u, -bw - 2.0, -1.0),
+                        place(g.b, u, -bw - 2.0, 4.0),
+                        place(g.b, u, bw + 2.0, 4.0),
+                        place(g.b, u, bw + 2.0, -1.0),
                     ],
                     true,
                 ))
@@ -301,22 +355,35 @@ pub(crate) fn mast_draw(out: &mut Out, ctx: &Ctx, c: &Robot, m: &Mast, md: &Mood
 pub(crate) fn mast_pts(c: &Robot, m: &Mast, md: &MoodSpec) -> Vec<P2> {
     let g = mast_geom(c, m, md);
     let u = g.u1;
+    let st = c.top_shape.as_ref().map_or([1.0; 6], |s| s.stem);
     let with = |p: P2, r: f64| {
         let mut v = vec![g.b];
         v.extend(disc_pts(p[0], p[1], r));
         v
     };
     match m.kind {
-        "loop" => with(place(g.b, u, 0.0, g.len * 0.73), g.len * 0.27 + 3.5),
-        "dish" => with(place(g.b, u, 0.0, g.len * 0.5), g.len * 0.44 + 3.0),
+        "loop" => {
+            // Version 3's ring centre, written as it was so that its box is
+            // exactly the same.
+            let at = if st[5] == 1.0 {
+                0.73
+            } else {
+                0.46 + 0.27 * st[5]
+            };
+            with(place(g.b, u, 0.0, g.len * at), g.len * 0.27 * st[5] + 3.5)
+        }
+        "dish" => with(
+            place(g.b, u, 0.0, g.len * 0.5),
+            g.len * 0.44 * max(st[0], st[1]) + 3.0,
+        ),
         "bulb" => {
-            let r = clamp(g.len * 0.3, 7.5, 11.0);
+            let r = clamp(g.len * 0.3, 7.5, 11.0) * st[2];
             let extra = if md.rays || md.lit { 9.0 } else { 0.0 };
             with(place(g.b, u, 0.0, 5.0 + r * 0.9), r + 2.5 + extra)
         }
         "beacon" => with(
             place(g.b, u, 0.0, 7.0),
-            11.5 + if md.rays { 8.0 } else { 0.0 },
+            11.5 * max(st[3], st[4]) + if md.rays { 8.0 } else { 0.0 },
         ),
         "zigzag" | "coil" => {
             let mut v = vec![
@@ -391,6 +458,8 @@ pub(crate) fn plug_top(r: &Reader, c: &mut Robot) {
             side,
             kind: k,
             kink: 0.0,
+            bend: [0.0; 2],
+            w: [3.2; 2],
         }
     };
     let mut masts = match kind {
@@ -458,6 +527,21 @@ pub(crate) fn plug_top(r: &Reader, c: &mut Robot) {
     if c.tip_r == 0.0 {
         c.tip_r = 5.0;
     }
+    if r.grows() {
+        // Each mast grows its own length, bends and thickness, and each tip
+        // its own size.
+        let shape = TopShape::read(r.genes(genes::TOP));
+        for (m, g) in masts.iter_mut().zip(&shape.masts) {
+            m.len *= g.len;
+            m.bend = [m.side * g.bend[0], m.side * g.bend[1]];
+            if m.side == 0.0 {
+                m.bend = g.bend;
+            }
+            m.w = g.w;
+        }
+        c.tip_r *= shape.tip[0];
+        c.top_shape = Some(Box::new(shape));
+    }
     // A mast in the middle falls to one side when it droops: which one.
     if masts.iter().any(|m| m.side == 0.0) {
         c.ant_side = if r.flag(o + 2, 7) { 1.0 } else { -1.0 };
@@ -493,6 +577,8 @@ fn stalk_mast(c: &Robot, side: f64) -> Mast {
         side,
         kind: "stalk",
         kink: 0.0,
+        bend: [0.0; 2],
+        w: [5.6; 2],
     }
 }
 
@@ -590,6 +676,9 @@ pub(crate) fn plug_sides(r: &Reader, c: &mut Robot) {
     // Each piece is bolted to the head's own edge on its side.
     let x = [-c.head.edge_at(y, -1.0), c.head.edge_at(y, 1.0)];
     let k = r.lin(o + 1, 0, 2, 0.85, 1.25);
+    if r.grows() {
+        c.side_shape = Some(SideShape::read(r.genes(genes::SIDES)));
+    }
     if kind == "vents" {
         c.side_vents = Some([x[0], x[1], y, k]);
         return;
@@ -600,7 +689,8 @@ pub(crate) fn plug_sides(r: &Reader, c: &mut Robot) {
         "cones" => 14.0,
         "knobs" => 6.5,
         _ => 13.0,
-    } * k;
+    } * k
+        * c.side_shape.as_ref().map_or(1.0, |s| s.len);
     c.sides = Some(Sides {
         kind,
         x,
@@ -622,9 +712,13 @@ pub(crate) fn plug_sides(r: &Reader, c: &mut Robot) {
 pub(crate) fn ear_pts(c: &Robot, side: f64) -> Vec<P2> {
     let s = c.sides.as_ref().expect("an ear part has sides");
     let x = s.x_on(side);
+    // A grown fitting's widest stage, and how far its rod rises.
+    let tall = c.side_shape.as_ref().map_or(1.0, |g| {
+        max(max(g.widths[0], g.widths[1]), g.widths[2]) + g.rise.abs() * 0.5
+    });
     vec![
-        [side * (x - 3.0), s.y - 11.0 * s.k],
-        [side * (x + s.reach + 2.0), s.y + 11.0 * s.k],
+        [side * (x - 3.0), s.y - 11.0 * s.k * tall],
+        [side * (x + s.reach + 2.0), s.y + 11.0 * s.k * tall],
     ]
 }
 
@@ -633,6 +727,10 @@ pub(crate) fn ear_draw(out: &mut Out, ctx: &Ctx, c: &Robot, side: f64) {
     let p = &c.p;
     let (x, y, k) = (s.x_on(side), s.y, s.k);
     let xs = |v: f64| side * v;
+    if let Some(g) = &c.side_shape {
+        grown_ear(out, ctx, c, side, s, g);
+        return;
+    }
     match s.kind {
         "bolts" => {
             plate(
@@ -727,6 +825,108 @@ pub(crate) fn ear_draw(out: &mut Out, ctx: &Ctx, c: &Robot, side: f64) {
     }
 }
 
+/// A side fitting grown as a turned part: the stages of version 3's
+/// fitting of the same kind, each with its own length along the axis and
+/// its own width across it.
+fn grown_ear(out: &mut Out, ctx: &Ctx, c: &Robot, side: f64, s: &Sides, g: &SideShape) {
+    let p = &c.p;
+    let (x, y, k) = (s.x_on(side), s.y, s.k);
+    let xs = |v: f64| side * v;
+    let l = g.len;
+    let [w1, w2, w3] = g.widths;
+    let span = |a: f64, b: f64| (min(xs(a), xs(b)), max(xs(a), xs(b)));
+    match s.kind {
+        "bolts" => {
+            let (a, b) = span(x - 3.0, x + 7.0 * k * l);
+            plate(
+                out,
+                ctx,
+                &rrect(a, y - 4.2 * k * w1, b, y + 4.2 * k * w1, 1.5),
+                &p.metal,
+            );
+            let (a, b) = span(x + 6.0 * k * l, x + 10.5 * k * l);
+            plate(
+                out,
+                ctx,
+                &rrect(a, y - 6.6 * k * w2, b, y + 6.6 * k * w2, 1.8),
+                &p.metal,
+            );
+            if g.end > 1.1 {
+                // A third, narrower stage: a cap on the end.
+                let (a, b) = span(x + 10.0 * k * l, x + (10.5 + 2.6 * g.end) * k * l);
+                plate(
+                    out,
+                    ctx,
+                    &rrect(a, y - 3.4 * k * w3, b, y + 3.4 * k * w3, 1.2),
+                    &p.metal,
+                );
+            }
+        }
+        "rods" => {
+            let end = [xs(x + 15.0 * k * l), y - 5.0 * k * (1.0 + 0.9 * g.rise)];
+            taper(
+                out,
+                ctx,
+                [xs(x - 2.0), y],
+                end,
+                [3.4 * w1, 3.0 * w2, 2.6 * w3],
+                &p.metal,
+            );
+            disc(out, ctx, end, 4.2 * k * g.end, &p.accent, NO_DOT);
+        }
+        "cones" => {
+            plate(
+                out,
+                ctx,
+                &[
+                    cp(xs(x - 2.0), y + 4.0 * k * w1, 1.0),
+                    cp(xs(x - 2.0), y - 4.0 * k * w1, 1.0),
+                    cp(xs(x + 13.0 * k * l), y - 10.0 * k * w2, 2.0),
+                    cp(xs(x + 13.0 * k * l), y + 10.0 * k * w2, 2.0),
+                ],
+                &p.metal,
+            );
+            if ctx.fine {
+                out.put(
+                    El::ellipse(xs(x + 13.0 * k * l), y, 2.4 * g.end, 8.6 * k * w2).fill(p.glass),
+                );
+            }
+        }
+        "knobs" => {
+            let (a, b) = span(x - 2.0, x + 6.0 * k * l);
+            let half = 7.0 * k * w1;
+            plate(
+                out,
+                ctx,
+                &rrect(a, y - half, b, y + half, 2.0 * g.end),
+                &p.metal,
+            );
+            let n = (3.0 + 1.4 * g.count).round() as i32;
+            let mut d = Path::new();
+            for i in 0..n {
+                let dy = (f64::from(i) - f64::from(n - 1) / 2.0) * half * 1.6 / f64::from(n);
+                d.move_to([xs(x + 1.0), y + dy]);
+                d.line_to([xs(x + 5.0 * k * l), y + dy]);
+            }
+            seam(out, ctx, &d, p.metal.line, 1.1, None);
+        }
+        _ => plate(
+            out,
+            ctx,
+            &[
+                cp(xs(x - 3.0), y + 9.0 * k * w1, 2.0 * g.end),
+                cp(xs(x - 3.0), y - 11.0 * k * w2, 2.0 * g.end),
+                cp(
+                    xs(x + 13.0 * k * l),
+                    y - 3.0 * k * (1.0 + 1.4 * g.rise),
+                    3.5 * g.end,
+                ),
+            ],
+            &p.paint,
+        ),
+    }
+}
+
 /// A power cable that trails from the lowest module and ends in a plug.
 #[derive(Clone, Debug)]
 pub(crate) struct Cable {
@@ -734,6 +934,13 @@ pub(crate) struct Cable {
     len: f64,
     ax: f64,
     ay: f64,
+    /// A grown cable's own curve: how high its middle lifts off the
+    /// ground, how much further it reaches, how thick it is and how large
+    /// its plug; version 3's are 0, 1, 1 and 1.
+    lift: f64,
+    reach: f64,
+    thick: f64,
+    plug: f64,
 }
 
 /// An exhaust pipe at one upper corner of the head.
@@ -744,6 +951,11 @@ pub(crate) struct Pipe {
     pub(crate) b: P2,
     pub(crate) k: f64,
     pub(crate) end: P2,
+    /// How high it rises before it bends, how thick it is as a multiple
+    /// of version 3's, and the size of its cap as a multiple.
+    up: f64,
+    thick: f64,
+    cap: f64,
 }
 
 pub(crate) fn plug_back(r: &Reader, c: &mut Robot) {
@@ -761,7 +973,21 @@ pub(crate) fn plug_back(r: &Reader, c: &mut Robot) {
         // down to the ground beside the robot, not out of its side under a hand.
         let ay = -min(low.h * 0.32, CABLE_RISE);
         let ax = low.mid_at(ay) + side * low.hw_at(ay) * 0.7;
-        c.cable = Some(Cable { side, len, ax, ay });
+        let g = r.grows().then(|| BackShape::read(r.genes(genes::BACK)));
+        let (lift, reach, thick, plug) = g.as_ref().map_or((0.0, 1.0, 1.0, 1.0), |g| {
+            (max(0.0, g.sag) * 9.0, g.reach, g.thick, g.plug)
+        });
+        c.cable = Some(Cable {
+            side,
+            len,
+            ax,
+            ay,
+            lift,
+            reach,
+            thick,
+            plug,
+        });
+        c.back_shape = g;
         c.parts.push(Part {
             kind: PartKind::Cable,
             class: "rb-cable",
@@ -802,8 +1028,30 @@ pub(crate) fn plug_back(r: &Reader, c: &mut Robot) {
     let x = mid + x;
     let b = [x, hull.top_at(x) + 3.0];
     let k = c.scale;
-    let end = [x + sd * 9.0 * k, b[1] - 16.0 * k];
-    c.pipe = Some(Pipe { x, sd, b, k, end });
+    let g = r.grows().then(|| BackShape::read(r.genes(genes::BACK)));
+    let (up, end, thick, cap) = match &g {
+        Some(g) => {
+            let up = 9.0 * k * g.rise;
+            (
+                up,
+                [x + sd * 9.0 * k * g.lean, b[1] - up - 7.0 * k],
+                g.thick,
+                g.cap,
+            )
+        }
+        None => (9.0 * k, [x + sd * 9.0 * k, b[1] - 16.0 * k], 1.0, 1.0),
+    };
+    c.back_shape = g;
+    c.pipe = Some(Pipe {
+        x,
+        sd,
+        b,
+        k,
+        end,
+        up,
+        thick,
+        cap,
+    });
     c.parts.push(Part {
         kind: PartKind::Pipe,
         class: "rb-pipe",
@@ -835,12 +1083,12 @@ pub(crate) fn cable_geom(c: &Robot, md: &MoodSpec, pose: &Pose) -> CableGeom {
     // cable's root when the robot is most pleased.
     let lift = |rest: f64, swung: f64| min(rest, rest + (swung - rest) * up);
     let tip = [
-        a[0] + side * len * (1.0 - 0.15 * up - 0.3 * down),
+        a[0] + side * len * cb.reach * (1.0 - 0.15 * up - 0.3 * down),
         lift(-3.5, a[1] - len * 0.7),
     ];
     let ctl = [
-        a[0] + side * len * (0.55 + 0.2 * up),
-        lift(-2.0, a[1] + len * 0.15),
+        a[0] + side * len * cb.reach * (0.55 + 0.2 * up),
+        lift(-2.0 - cb.lift, a[1] + len * 0.15),
     ];
     CableGeom {
         a,
@@ -863,9 +1111,10 @@ pub(crate) fn cable_pts(c: &Robot, md: &MoodSpec, pose: &Pose) -> Vec<P2> {
 
 pub(crate) fn cable_draw(out: &mut Out, ctx: &Ctx, c: &Robot, md: &MoodSpec, pose: &Pose) {
     let g = cable_geom(c, md, pose);
-    let p = |ac: f64, al: f64| place(g.tip, g.u, ac, al);
     let pal = &c.p;
-    hose(out, ctx, g.a, g.ctl, g.tip, 3.4, &pal.rubber, 0);
+    let cb = c.cable.as_ref().expect("a cable part has a cable");
+    let p = |ac: f64, al: f64| place(g.tip, g.u, ac * cb.plug, al * cb.plug);
+    hose(out, ctx, g.a, g.ctl, g.tip, 3.4 * cb.thick, &pal.rubber, 0);
     let mut prongs = line_path(&[p(-2.2, 6.0), p(-2.2, 11.5)], false);
     prongs.append(line_path(&[p(2.2, 6.0), p(2.2, 11.5)], false));
     rod(out, ctx, &prongs, 1.8, &pal.metal, true);
@@ -901,12 +1150,12 @@ pub(crate) fn pipe_pts(c: &Robot, md: &MoodSpec) -> Vec<P2> {
 pub(crate) fn pipe_draw(out: &mut Out, ctx: &Ctx, c: &Robot, md: &MoodSpec) {
     let pp = c.pipe.as_ref().expect("a pipe part has a pipe");
     let (x, b, k, end, sd) = (pp.x, pp.b, pp.k, pp.end, pp.sd);
-    let u = unit_of([x, b[1] - 9.0 * k], end);
+    let u = unit_of([x, b[1] - pp.up], end);
     rod(
         out,
         ctx,
-        &line_path(&[b, [x, b[1] - 9.0 * k], end], false),
-        6.6 * k,
+        &line_path(&[b, [x, b[1] - pp.up], end], false),
+        6.6 * k * pp.thick,
         &c.p.metal,
         true,
     );
@@ -914,10 +1163,13 @@ pub(crate) fn pipe_draw(out: &mut Out, ctx: &Ctx, c: &Robot, md: &MoodSpec) {
         out,
         ctx,
         &line_path(
-            &[place(end, u, -5.0 * k, 0.0), place(end, u, 5.0 * k, 0.0)],
+            &[
+                place(end, u, -5.0 * k * pp.cap, 0.0),
+                place(end, u, 5.0 * k * pp.cap, 0.0),
+            ],
             false,
         ),
-        2.6 * k,
+        2.6 * k * pp.cap,
         &c.p.metal,
         true,
     );

@@ -18,15 +18,20 @@
 //! the same genome ([`Picks`]), so that growing a part never changes what
 //! the robot has.
 
+pub(crate) mod face;
+pub(crate) mod fittings;
 pub(crate) mod genes;
+pub(crate) mod limbs;
 pub(crate) mod outline;
+pub(crate) mod panels;
+pub(crate) mod running;
 
 use crate::face::{build_face, BrowKind, MouthKind, Tech};
 use crate::hull::Hull;
 use crate::kit::Reader;
 use crate::marks::{face_extent, Decor};
 use crate::robot::Robot;
-use outline::{grow, Guard, Lopsided, Outline};
+use outline::{grow, Guard, Lopsided, Outline, Posture};
 
 /// The picks of a version 3 robot that version 4 keeps although they
 /// depend on room, and the size of its face, which version 4 keeps too.
@@ -82,7 +87,8 @@ impl Picks {
 const FACE_SLACK: f64 = 0.97;
 
 /// Grows a head of `kind`, `size` being its half-width, height and the two
-/// shape genes version 3 reads, from its outline genes `o`.
+/// shape genes version 3 reads, from its outline genes `o`, lopsided as
+/// `lop` says.
 ///
 /// The head must still hold a face as large as version 3's: where a grown
 /// outline leaves less room, the outline is pulled out rather than the eyes
@@ -96,10 +102,14 @@ pub(crate) fn grow_head(
     scale: f64,
     size: [f64; 4],
     o: &Outline,
+    lop: Option<&Lopsided>,
     picks: &Picks,
 ) -> Hull {
     let [w, h, a, b] = size;
-    let lop = Lopsided::read(r.genes(genes::LOPSIDED));
+    let posture = match lop {
+        Some(l) => Posture::Head(l),
+        None => Posture::Upright,
+    };
     let tall = o.tall(&outline::HEAD).sqrt();
     let guard = Guard {
         band: [picks.band[0] - 0.04, picks.band[1] + 0.04],
@@ -111,7 +121,7 @@ pub(crate) fn grow_head(
     ];
     let mut last = None;
     for (w, h, g) in tries {
-        let hull = grow(kind, w, h, a, b, o, &outline::HEAD, g, lop.as_ref());
+        let hull = grow(kind, w, h, a, b, o, &outline::HEAD, g, posture);
         let f = build_face(r, &hull, tech, scale, Some(picks));
         if f.fit[0] >= picks.fit[0] * FACE_SLACK && f.fit[1] >= picks.fit[1] * FACE_SLACK {
             return hull;

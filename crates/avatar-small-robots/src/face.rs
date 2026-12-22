@@ -2,7 +2,8 @@
 //! the colours and places of its cheeks and tears.
 
 use crate::geom::{quad, rrect, shift_pts, Cp};
-use crate::grow::Picks;
+use crate::grow::face::FaceShape;
+use crate::grow::{genes, Picks};
 use crate::hull::{face_box_of, FaceBox, Hull};
 use crate::kit::{blend, clamp, hex, lerp, max, min, min3, Palette, Reader};
 use avatar_svg::Rgb;
@@ -204,6 +205,8 @@ pub(crate) struct Face {
     /// How far the face was moved sideways to the middle of a lopsided
     /// hull ([`centre_face`]); 0 on a symmetric one.
     pub(crate) x0: f64,
+    /// The proportions version 4 grows the face in.
+    pub(crate) grown: Option<FaceShape>,
 }
 
 /// Where a tear can run from.
@@ -380,7 +383,10 @@ pub(crate) fn build_face(
         tear: Tear::Nowhere,
         fit: [0.0, 0.0],
         x0: 0.0,
+        grown: r.grows().then(|| FaceShape::read(r.genes(genes::FACE))),
     };
+    // The grown proportions, 1 at version 3.
+    let gf = f.grown.clone();
     if tech == Tech::Screen {
         // A hull with a jaw carries its screen above the jaw.
         let mut s = face_box_of(hull, 5.5, if tee { hull.jaw_h + 2.0 } else { 0.0 });
@@ -451,12 +457,13 @@ pub(crate) fn build_face(
             };
             let gh = if snug { sh * k } else { sh };
             let oval = shape == "oval";
-            let corner = match shape {
+            let corner = (match shape {
                 "panel" => min([4.5, 6.0, 7.5, 9.0][shape_bits as usize], gh * 0.5),
                 "round" => min(9.0, gh * 0.5),
                 "rounder" => min(15.0, gh * 0.7),
                 _ => gh,
-            };
+            }) * gf.as_ref().map_or(1.0, |g| g.screen[0]);
+            let corner = min(corner, gh);
             let pts = if oval {
                 shift_pts(&quad(-gh, gh, gw, gw, gw, gh, gw, gh), 0.0, cy)
             } else {
@@ -533,7 +540,8 @@ pub(crate) fn build_face(
                 f.brow_room = p.brow_room;
             }
             f.fit = [sw, sh];
-            f.bezel = if r.flag(o + 5, 5) { 4.8 } else { 3.4 };
+            f.bezel = (if r.flag(o + 5, 5) { 4.8 } else { 3.4 })
+                * gf.as_ref().map_or(1.0, |g| g.screen[1]);
             f.rest_lid = 0.0;
             return f;
         }
@@ -728,7 +736,7 @@ pub(crate) fn build_face(
     let dh = match kind {
         MouthKind::Strip => min(mw * 0.36, 5.2),
         MouthKind::Grid => min(mw * 0.34, 7.0),
-        _ => min(mw * 0.4, if stalk { 11.0 } else { 8.0 }),
+        _ => min(mw * 0.4, if stalk { 11.0 } else { 8.0 }) * gf.as_ref().map_or(1.0, |g| g.slot),
     };
     f.mouth = Mouth {
         kind,
@@ -741,10 +749,12 @@ pub(crate) fn build_face(
         ..Mouth::none()
     };
     if kind == MouthKind::Strip {
-        f.mouth.panel = rrect(-mw - 6.0, my - 8.2, mw + 6.0, my + 8.2, 6.0);
+        let [m, hh, cr] = gf.as_ref().map_or([1.0; 3], |g| g.panel);
+        let (m, hh) = (6.0 * m, 8.2 * hh);
+        f.mouth.panel = rrect(-mw - m, my - hh, mw + m, my + hh, min(6.0 * cr, hh));
     }
     if kind == MouthKind::Grid {
-        f.mouth.t = r.lin(om, 3, 2, 7.5, 10.5);
+        f.mouth.t = r.lin(om, 3, 2, 7.5, 10.5) * gf.as_ref().map_or(1.0, |g| g.teeth[0]);
         f.mouth.bars = 3 + r.raw(om, 5, 1) * 2;
     }
     f.bx = FaceBox {

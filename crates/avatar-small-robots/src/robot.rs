@@ -12,7 +12,9 @@ use crate::gear::{build_gear, Gear};
 use crate::geom::{
     box_of, join_box, line_path, matrix_of, mul_m, pad_box, through, up_dir, Bx, Op, Path, M6,
 };
-use crate::grow::Picks;
+use crate::grow::fittings::{BackShape, SideShape, TopShape};
+use crate::grow::panels::{self, Panels};
+use crate::grow::{genes, Picks};
 use crate::hull::Hull;
 use crate::kit::{clamp, max, min, min3, Palette, Reader, P2};
 use crate::marks::{face_extent, plug_chest, plug_decor, Chest, Decor};
@@ -113,6 +115,7 @@ pub(crate) struct Robot {
     pub(crate) body_y: f64,
     pub(crate) body_top: f64,
     pub(crate) head_y: f64,
+    pub(crate) head_x: f64,
     pub(crate) body_rivets: bool,
     pub(crate) trim_top: f64,
     pub(crate) trim_arms: f64,
@@ -127,6 +130,14 @@ pub(crate) struct Robot {
     pub(crate) stalk_lean: f64,
     pub(crate) side: &'static str,
     pub(crate) sides: Option<Sides>,
+    /// The proportions version 4 grows what stands on top of the head, the
+    /// side fittings and the cable or pipe in.
+    pub(crate) top_shape: Option<Box<TopShape>>,
+    pub(crate) side_shape: Option<SideShape>,
+    pub(crate) back_shape: Option<BackShape>,
+    /// The panels version 4 divides the head's and the chassis's skin into.
+    pub(crate) head_panels: Panels,
+    pub(crate) body_panels: Panels,
     /// Vents cut into the sides of the head: how far out its edge is on
     /// the left and on the right, how high they are, and how large.
     pub(crate) side_vents: Option<[f64; 4]>,
@@ -181,6 +192,7 @@ impl Robot {
             body_y: core.body_y,
             body_top: core.body_top,
             head_y: core.head_y,
+            head_x: core.head_x,
             body_rivets: core.body_rivets,
             trim_top,
             trim_arms,
@@ -195,6 +207,11 @@ impl Robot {
             stalk_lean: 0.0,
             side: "none",
             sides: None,
+            top_shape: None,
+            side_shape: None,
+            back_shape: None,
+            head_panels: Panels::default(),
+            body_panels: Panels::default(),
             side_vents: None,
             arms: Arms::none(p.metal),
             back: "none",
@@ -261,6 +278,22 @@ impl Robot {
             &ext,
             c.picks.as_ref().map(|pk| &pk.decor),
         );
+        if r.grows() {
+            c.head_panels = head_panels(r, &c, &ext);
+            if let Some(b) = &c.body {
+                let ch = &c.chest;
+                let clear = (ch.kind != "none").then(|| {
+                    let y = ch.y - c.body_y;
+                    [
+                        ch.x - ch.w - 4.0,
+                        y - ch.h - 4.0,
+                        ch.x + ch.w + 4.0,
+                        y + ch.h + 4.0,
+                    ]
+                });
+                c.body_panels = panels::cut(r.genes(genes::PANELS + 20), b, clear, &[]);
+            }
+        }
         let temper = build_temper(r);
         c.temper = Some(temper);
         let hover = c.gear.hover;
@@ -280,6 +313,29 @@ impl Robot {
     pub(crate) fn pose(&self, m: Mood) -> &Pose {
         &self.poses[mood_index(m)]
     }
+}
+
+/// The panels of a grown head: no cut crosses its face, or what is set
+/// into a pod's hull under it, and a cut across the head follows a seam
+/// the head already has in its band.
+fn head_panels(r: &Reader, c: &Robot, ext: &crate::marks::Extent) -> Panels {
+    let f = &c.f;
+    let mut half = max(f.bx.fw, f.mouth.w + 8.0);
+    if let Some(s) = &f.screen {
+        half = max(half, s.w + f.bezel);
+    }
+    half += 3.0;
+    let mut bot = ext.bot;
+    if c.body.is_none() && c.chest.kind != "none" {
+        bot = max(bot, c.chest.y + c.chest.h + 3.0);
+    }
+    let rows: Vec<f64> = c.decor.rows.iter().map(|row| row.y).collect();
+    panels::cut(
+        r.genes(genes::PANELS),
+        &c.head,
+        Some([f.x0 - half, ext.top, f.x0 + half, bot]),
+        &rows,
+    )
 }
 
 /// Where everything stands in one mood. A pod has no neck, so its whole
@@ -309,7 +365,7 @@ fn pose_of(c: &Robot, m: &MoodSpec) -> Pose {
     let hops = if pod {
         Vec::new()
     } else {
-        vec![Op::T(0.0, c.head_y + drop), Op::R(tilt)]
+        vec![Op::T(c.head_x, c.head_y + drop), Op::R(tilt)]
     };
     let hm = mul_m(u, matrix_of(&hops));
     let mut pose = Pose {
@@ -685,7 +741,9 @@ pub(crate) fn render(c: &Robot, mood: Mood, size: f64) -> RenderTree {
         out.group("rb-gear", &[], |out| g.draw(out, &ctx, c, m, pose));
         out.group("rb-upper", &pose.uops, |out| {
             if !pod {
-                out.group("rb-neck", &[], |out| neck_draw(out, &ctx, c, pose));
+                out.group("rb-neck", &[Op::T(c.head_x, 0.0)], |out| {
+                    neck_draw(out, &ctx, c, pose)
+                });
                 out.group("rb-chassis", &[], |out| body_draw(out, &ctx, c, m));
             }
             let head = |out: &mut Out| {

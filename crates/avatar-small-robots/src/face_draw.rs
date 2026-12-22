@@ -5,7 +5,7 @@ use avatar_svg::Rgb;
 
 use crate::draw::{clip_of, Ctx, El, Out};
 use crate::face::{BrowKind, Eye, Face, Form, Mouth, MouthKind, Tech};
-use crate::geom::{line_path, poly_path, quad, quad_at, rrect, shift_pts, Cp, Path};
+use crate::geom::{line_path, poly_path, quad, quad_at, rrect, shift_pts, up_dir, Cp, Path};
 use crate::hull::Hull;
 use crate::kit::{blend, hex, lerp, max, min, min3, Palette, P2};
 use crate::mood::{EyeSpec, MoodSpec, Shut, TALK_OPEN};
@@ -235,16 +235,57 @@ pub(crate) fn lens_eye(
     } else {
         (p.paint.dark, p.paint.line)
     };
-    let g = if housed { 0.8 } else { 0.87 };
+    let g = if housed { 0.8 } else { 0.87 } + f.grown.as_ref().map_or(0.0, |s| s.glass);
     let glass_d = poly_path(&eye_pts(e, e.x, e.y, g, 1.0, 1.0));
     out.group(eye_class, &[], |out| {
+        let rim = match &f.grown {
+            // A grown housing has its own corners and may sit in a thin
+            // ring of its own.
+            Some(s) => {
+                let rim = Eye {
+                    qx: min(e.qx * s.rim, e.rx),
+                    qy: min(e.qy * s.rim, e.ry),
+                    ..e.clone()
+                };
+                if s.ring > 0.0 && ctx.fine {
+                    let k = 1.0 + s.ring / r;
+                    out.put(
+                        El::path(&poly_path(&eye_pts(&rim, e.x, e.y, k, 1.0, 1.0)))
+                            .class("rb-eye-ring")
+                            .stroke(rim_line, 1.3)
+                            .round_join(),
+                    );
+                }
+                eye_pts(&rim, e.x, e.y, 1.0, 1.0, 1.0)
+            }
+            None => eye_pts(e, e.x, e.y, 1.0, 1.0, 1.0),
+        };
         out.put(
-            El::path(&poly_path(&eye_pts(e, e.x, e.y, 1.0, 1.0, 1.0)))
+            El::path(&poly_path(&rim))
                 .class("rb-eye-rim")
                 .fill(rim_base)
                 .stroke(rim_line, ctx.line_w * 0.8)
                 .round_join(),
         );
+        if let Some(s) = f.grown.as_ref().filter(|s| s.screws > 0 && ctx.fine) {
+            // Screws round the rim, halfway between the glass and its edge.
+            let band = r * (1.0 + g) / 2.0;
+            let rim_w = r * (1.0 - g);
+            if rim_w >= 2.2 {
+                for i in 0..s.screws {
+                    let u = up_dir(s.screw_at + f64::from(i) * 360.0 / f64::from(s.screws));
+                    out.put(
+                        El::circle(
+                            [e.x + u[0] * band, e.y + u[1] * band],
+                            min(1.4, rim_w * 0.32),
+                        )
+                        .class("rb-screw")
+                        .fill(p.metal.lite)
+                        .stroke(rim_line, 0.8),
+                    );
+                }
+            }
+        }
         let ix = e.x + look[0] * e.rx * 0.2;
         let iy = e.y + look[1] * e.ry * 0.2;
         if e.lamp {
@@ -350,26 +391,50 @@ fn brows(out: &mut Out, ctx: &Ctx, f: &Face, p: &Palette, m: &MoodSpec) {
             if !e.big && f.tech == Tech::Tri && e.side != 0.0 && f.eyes[1].big {
                 continue;
             }
-            let len = e.rx * if screen { 1.0 } else { 0.95 };
+            // A grown brow's own length, thickness, gap, slant and arch.
+            let [gl, gw, gg, gs, ga] = f
+                .grown
+                .as_ref()
+                .map_or([1.0, 1.0, 1.0, 0.0, 0.0], |s| s.brow);
+            let len = e.rx * if screen { 1.0 } else { 0.95 } * gl;
             let skew = if b.skew != 0.0 && e.side == b.skew {
                 2.5
             } else {
                 0.0
             };
-            let y0 = e.y - e.ry - (if screen { 4.5 } else { 6.0 }) - b.lift - skew;
-            let rise = if e.side == 0.0 { 0.0 } else { b.slant * len };
-            let d = if e.side == 0.0 {
+            let y0 = e.y - e.ry - (if screen { 4.5 } else { 6.0 }) * gg - b.lift - skew;
+            let rise = if e.side == 0.0 {
+                0.0
+            } else {
+                (b.slant + gs) * len
+            };
+            let d = if f.grown.is_some() {
+                let (inner, outer) = if e.side == 0.0 {
+                    ([e.x - len * 0.9, y0], [e.x + len * 0.9, y0])
+                } else {
+                    (
+                        [e.x - e.side * len * 0.9, y0 + rise],
+                        [e.x + e.side * len * 0.9, y0 - rise],
+                    )
+                };
+                let mid = [
+                    (inner[0] + outer[0]) / 2.0,
+                    (inner[1] + outer[1]) / 2.0 - ga * len,
+                ];
+                line_path(&[inner, mid, outer], false)
+            } else if e.side == 0.0 {
                 line_path(&[[e.x - len * 0.9, y0], [e.x + len * 0.9, y0]], false)
             } else {
                 let inner = [e.x - e.side * len * 0.9, y0 + rise];
                 let outer = [e.x + e.side * len * 0.9, y0 - rise];
                 line_path(&[inner, outer], false)
             };
-            let w = if screen {
-                ctx.face_w * 0.85
-            } else {
-                max(if heavy { 5.6 } else { 4.0 }, ctx.face_w * 0.85)
-            };
+            let w = gw
+                * if screen {
+                    ctx.face_w * 0.85
+                } else {
+                    max(if heavy { 5.6 } else { 4.0 }, ctx.face_w * 0.85)
+                };
             let colour = if screen {
                 f.on(m.screen)
             } else if p.dark {
@@ -683,7 +748,8 @@ pub(crate) fn mouth(out: &mut Out, ctx: &Ctx, f: &Face, p: &Palette, md: &MoodSp
                     bars.move_to(a);
                     bars.quad_to(a, [x, 2.0 * ym - yc], b);
                 }
-                out.put(El::path(&bars).class("rb-mouth-bars").stroke(ink, 1.5));
+                let bar = 1.5 * f.grown.as_ref().map_or(1.0, |s| s.teeth[1]);
+                out.put(El::path(&bars).class("rb-mouth-bars").stroke(ink, bar));
             }
             return;
         }

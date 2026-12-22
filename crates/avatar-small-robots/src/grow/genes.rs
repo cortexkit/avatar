@@ -48,7 +48,8 @@ pub(crate) const BACK: usize = 2880;
 /// The face: eye housings, brows, the mouth's panel and teeth. 64 bytes.
 pub(crate) const FACE: usize = 2896;
 /// The panels a hull's skin is divided into, and what follows their
-/// edges. 48 bytes.
+/// edges: the head's from byte 0 of the region, the chassis's from byte
+/// 20 ([`crate::grow::panels::cut`]). 48 bytes.
 pub(crate) const PANELS: usize = 2960;
 /// The first byte after the regions: everything up to 3,071 is free.
 #[cfg(test)]

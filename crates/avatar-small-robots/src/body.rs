@@ -4,8 +4,9 @@
 use crate::draw::{disc, plate, rivets, rod, seam, shell, Ctx, DiscOpts, Out, ShellOpts};
 use crate::face::Tech;
 use crate::gear::{gear_weights, legged, splayed, zigzag, GEAR_NAMES};
-use crate::geom::{cp, line_path, rrect, shift_pts, Cp};
-use crate::grow::outline::{self, grow, Outline};
+use crate::geom::{cp, line_path, rrect, shift_pts, Cp, Path};
+use crate::grow::fittings::NeckShape;
+use crate::grow::outline::{self, grow, Lopsided, Outline, Posture};
 use crate::grow::{genes, grow_head, Picks};
 use crate::hull::{hull_aspect, make_hull, Hull, HULL_NAMES};
 use crate::kit::{clamp, js_round, lerp, max, min, Reader};
@@ -63,6 +64,8 @@ fn rounded(kind: &str) -> bool {
 pub(crate) struct Neck {
     pub(crate) kind: &'static str,
     pub(crate) w: f64,
+    /// The shape version 4 grows it in.
+    pub(crate) shape: Option<NeckShape>,
 }
 
 /// What the plan genes build before anything is plugged in. Heights are
@@ -82,6 +85,9 @@ pub(crate) struct Core {
     pub(crate) body_y: f64,
     pub(crate) body_top: f64,
     pub(crate) head_y: f64,
+    /// How far the head sits to the side of x = 0: on a lopsided chassis,
+    /// over the middle of its top; 0 on every other robot.
+    pub(crate) head_x: f64,
     pub(crate) body_rivets: bool,
 }
 
@@ -160,8 +166,21 @@ pub(crate) fn build_core(r: &Reader, picks: Option<&Picks>) -> Core {
     let w = (area / (4.0 * aspect)).sqrt();
     let h = 2.0 * w * aspect;
     let (a, b) = (r.unit(HEAD + 2, 0, 4), r.unit(HEAD + 2, 4, 4));
+    let lop = r
+        .grows()
+        .then(|| Lopsided::read(r.genes(genes::LOPSIDED)))
+        .flatten();
     let head = match (&head_genes, picks) {
-        (Some(o), Some(picks)) => grow_head(r, kind, face_tech, scale, [w, h, a, b], o, picks),
+        (Some(o), Some(picks)) => grow_head(
+            r,
+            kind,
+            face_tech,
+            scale,
+            [w, h, a, b],
+            o,
+            lop.as_ref(),
+            picks,
+        ),
         _ => make_hull(kind, w, h, a, b),
     };
     let mut core = Core {
@@ -177,6 +196,7 @@ pub(crate) fn build_core(r: &Reader, picks: Option<&Picks>) -> Core {
         body_y: 0.0,
         body_top: 0.0,
         head_y: 0.0,
+        head_x: 0.0,
         body_rivets: false,
     };
     if pod {
@@ -214,17 +234,16 @@ pub(crate) fn build_core(r: &Reader, picks: Option<&Picks>) -> Core {
     core.body_kind = Some(bk);
     let (a, b) = (r.unit(ob + 2, 0, 3), r.unit(ob + 2, 3, 3));
     let body = match &body_genes {
-        Some(o) => grow(
-            body_hull(bk),
-            wb,
-            hb,
-            a,
-            b,
-            o,
-            &outline::CHASSIS,
-            None,
-            None,
-        ),
+        Some(o) => {
+            // Half of the lopsided robots with a chassis lean or swell all
+            // the way down to it.
+            let posture = match &lop {
+                Some(l) if l.chassis => Posture::Chassis(l),
+                _ => Posture::Upright,
+            };
+            let reach = &outline::CHASSIS;
+            grow(body_hull(bk), wb, hb, a, b, o, reach, None, posture)
+        }
         None => make_hull(body_hull(bk), wb, hb, a, b),
     };
     if stack {
@@ -244,7 +263,10 @@ pub(crate) fn build_core(r: &Reader, picks: Option<&Picks>) -> Core {
             wp = clamp(wp, hp * 0.5, hp * 0.7);
         }
         let pelvis = match &pelvis_genes {
-            Some(o) => grow(pk, wp, hp, 0.4, 0.4, o, &outline::PELVIS, None, None),
+            Some(o) => {
+                let reach = &outline::PELVIS;
+                grow(pk, wp, hp, 0.4, 0.4, o, reach, None, Posture::Upright)
+            }
             None => make_hull(pk, wp, hp, 0.4, 0.4),
         };
         // A grown pelvis is as tall as it has grown.
@@ -270,6 +292,7 @@ pub(crate) fn build_core(r: &Reader, picks: Option<&Picks>) -> Core {
         r.lin(NECK + 1, 0, 3, 4.5, 10.0) * scale
     };
     let neck = Neck {
+        shape: r.grows().then(|| NeckShape::read(r.genes(genes::NECK))),
         kind: nk,
         w: if flush {
             0.0
@@ -286,6 +309,7 @@ pub(crate) fn build_core(r: &Reader, picks: Option<&Picks>) -> Core {
     };
     let sink = min(core.head.h * 0.14, -core.head.bot_at(at));
     core.head_y = core.body_top - nh + sink + if flush { 3.0 } else { 0.0 };
+    core.head_x = body.top_mid();
     core.body_rivets = r.flag(ob + 3, 6);
     core.neck = Some(neck);
     core.body = Some(body);
@@ -305,6 +329,10 @@ pub(crate) fn neck_draw(out: &mut Out, ctx: &Ctx, c: &Robot, pose: &Pose) {
     let w = n.w;
     let h = y0 - y1;
     if h < 3.0 {
+        return;
+    }
+    if let Some(g) = &n.shape {
+        grown_neck(out, ctx, c, n.kind, [y0, y1], w, g);
         return;
     }
     match n.kind {
@@ -381,6 +409,116 @@ pub(crate) fn neck_draw(out: &mut Out, ctx: &Ctx, c: &Robot, pose: &Pose) {
     }
 }
 
+/// A grown neck from `y[0]` (the top of the chassis) up to `y[1]` (the base
+/// of the head): version 3's neck of the same kind, with its own widths at
+/// its base, middle and top, and its own number of rings.
+fn grown_neck(out: &mut Out, ctx: &Ctx, c: &Robot, kind: &str, y: [f64; 2], w: f64, g: &NeckShape) {
+    let p = &c.p;
+    let [y0, y1] = y;
+    let h = y0 - y1;
+    let [wt, wm, wb] = g.widths;
+    let more = |k: f64| (g.rings * k).round();
+    match kind {
+        "collar" => {
+            plate(
+                out,
+                ctx,
+                &[
+                    cp(-w * wb, y0, 2.5),
+                    cp(-w * wt, y1, 2.5),
+                    cp(w * wt, y1, 2.5),
+                    cp(w * wb, y0, 2.5),
+                ],
+                &p.metal,
+            );
+            let n = clamp(2.0 + more(1.6), 1.0, 3.0) as u32;
+            let mut d = Path::new();
+            for i in 1..=n {
+                let f = f64::from(i) / f64::from(n + 1);
+                let x = w * lerp(wb, wt, f) - 2.0;
+                let yy = lerp(y0, y1, f);
+                d.move_to([-x, yy]);
+                d.line_to([x, yy]);
+            }
+            seam(out, ctx, &d, p.metal.line, 1.1, None);
+        }
+        "piston" => {
+            let r = w * 0.5 * wt;
+            plate(out, ctx, &rrect(-r, y1, r, y0, 1.5), &p.metal);
+            plate(
+                out,
+                ctx,
+                &rrect(-w * wb, y1 + h * g.split, w * wb, y0, 2.5),
+                &p.metal,
+            );
+        }
+        "bellows" => {
+            let n = max(2.0, js_round(h / 5.0) + more(1.5)) as u32;
+            let mut left: Vec<Cp> = Vec::new();
+            let mut right: Vec<Cp> = Vec::new();
+            for i in 0..=n {
+                let f = f64::from(i) / f64::from(n);
+                let yy = lerp(y0, y1, f);
+                let x = if i % 2 == 1 {
+                    w * 0.72 * wm
+                } else {
+                    w * 1.08 * lerp(wb, wt, f)
+                };
+                left.push(cp(-x, yy, 0.8));
+                right.insert(0, cp(x, yy, 0.8));
+            }
+            left.extend(right);
+            plate(out, ctx, &left, &p.rubber);
+        }
+        "ball" => {
+            let r = min(w, max(4.5, h * 0.5)) * wm;
+            let n = max(1.0, js_round((h - 4.0) / (r * 1.7)) + more(1.0)) as u32;
+            for i in 0..n {
+                let yy = if n == 1 {
+                    (y0 + y1) / 2.0
+                } else {
+                    lerp(
+                        y0 - 2.0 - r * 0.6,
+                        y1 + 2.0 + r * 0.6,
+                        f64::from(i) / f64::from(n - 1),
+                    )
+                };
+                // The balls narrow or widen from the base to the top.
+                let f = if n > 1 {
+                    f64::from(i) / f64::from(n - 1)
+                } else {
+                    0.5
+                };
+                let rr = r * lerp(wb, wt, f);
+                disc(
+                    out,
+                    ctx,
+                    [0.0, yy],
+                    rr,
+                    &p.metal,
+                    DiscOpts {
+                        keep: true,
+                        ..DiscOpts::default()
+                    },
+                );
+            }
+        }
+        _ => rod(
+            out,
+            ctx,
+            &zigzag(
+                [0.0, y0],
+                [0.0, y1],
+                max(4.0, js_round(h / 3.6) + more(2.0)) as u32,
+                w * 0.9 * wm,
+            ),
+            3.2 * wb,
+            &p.metal,
+            true,
+        ),
+    }
+}
+
 pub(crate) fn body_draw(out: &mut Out, ctx: &Ctx, c: &Robot, md: &MoodSpec) {
     let p = &c.p;
     let b = c
@@ -388,7 +526,12 @@ pub(crate) fn body_draw(out: &mut Out, ctx: &Ctx, c: &Robot, md: &MoodSpec) {
         .as_ref()
         .expect("a chassis is drawn only when there is one");
     if let Some(pelvis) = &c.pelvis {
-        let ww = min(pelvis.hw_at(-pelvis.h + 2.0), b.hw_at(-2.0)) * 0.56;
+        let ww = min(pelvis.hw_at(-pelvis.h + 2.0), b.hw_at(-2.0))
+            * 0.56
+            * c.neck
+                .as_ref()
+                .and_then(|n| n.shape.as_ref())
+                .map_or(1.0, |g| g.waist);
         out.group("rb-waist", &[], |out| {
             plate(
                 out,
@@ -423,14 +566,28 @@ pub(crate) fn chassis_rivet_points(c: &Robot) -> Option<[[f64; 2]; 4]> {
     let yt = c.body_top + 5.5;
     let yb = c.body_y - 5.5;
     Some([
-        [-b.hw_at(-b.h + 5.5) + 5.0, yt],
-        [b.hw_at(-b.h + 5.5) - 5.0, yt],
-        [-b.hw_at(-5.5) + 5.0, yb],
-        [b.hw_at(-5.5) - 5.0, yb],
+        [b.edge_at(-b.h + 5.5, -1.0) + 5.0, yt],
+        [b.edge_at(-b.h + 5.5, 1.0) - 5.0, yt],
+        [b.edge_at(-5.5, -1.0) + 5.0, yb],
+        [b.edge_at(-5.5, 1.0) - 5.0, yb],
     ])
 }
 
 pub(crate) fn chassis_rivets(out: &mut Out, ctx: &Ctx, c: &Robot) {
+    if let Some(b) = &c.body {
+        let p = &c.p;
+        let line = if p.dark { p.paint.lite } else { p.paint.line };
+        crate::grow::panels::draw(
+            out,
+            ctx,
+            &c.body_panels,
+            &b.poly,
+            c.body_y,
+            &p.paint,
+            &p.metal,
+            line,
+        );
+    }
     if let Some(points) = chassis_rivet_points(c) {
         rivets(out, ctx, &points, &c.p.metal);
     }
