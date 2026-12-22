@@ -10,12 +10,15 @@ use avatar_svg::{
 use std::f64::consts::{PI, TAU};
 
 use crate::creature::Creature;
-use crate::face::{brow_pts, eye_geom, EyePose, MouthForm, MouthLine, MouthPose};
+use crate::face::{
+    brow_pts, eye_geom, nose_marks, EyePose, MouthForm, MouthLine, MouthPose, NoseMark,
+};
 use crate::geom::{
     box_of, clamp, cos, curve, drop_contour, hundredth, lerp, max, min, mix, polyline, pt, round2,
     round3, sample, sharp, stroke_pts, tenth, through, unit_of, up_dir, Contour, Op, Profile, Pt,
 };
 use crate::hair::{Edge, Fill, Mass, Tone};
+use crate::lines::{age_lines, cheek_place, freckle_spots, mole_spot};
 use crate::mood::{head_ops, MarkKind, Pose};
 
 /// How fine one drawing is. Lines are kept about a pixel wide, so they grow
@@ -277,10 +280,22 @@ pub fn render(c: &Creature, mood: Mood, detail_px: Option<u32>) -> RenderTree {
     cv.add(path_shape(c.head.outline.clone()), solid(p.skin), "dh-skin");
     let heavy = c.head.heavy;
     let line_w = ctx.line_w;
+    let pen_knots = c.head.pen;
     cv.add(
         compound(
             ring_path(&c.head.poly, 3, |t| {
-                line_w * (1.0 + 0.34 * cos(TAU * (t - heavy)))
+                let w = line_w * (1.0 + 0.34 * cos(TAU * (t - heavy)));
+                match &pen_knots {
+                    None => w,
+                    Some(k) => {
+                        // Eased from knot to knot round the closed outline.
+                        let v = t * 6.0;
+                        let i = (v.floor() as usize) % 6;
+                        let f = v - v.floor();
+                        let s = f * f * (3.0 - 2.0 * f);
+                        w * (1.0 + lerp(k[i], k[(i + 1) % 6], s))
+                    }
+                }
             }),
             FillRule::EvenOdd,
         ),
@@ -288,7 +303,8 @@ pub fn render(c: &Creature, mood: Mood, detail_px: Option<u32>) -> RenderTree {
         "dh-outline",
     );
     cv.push(&nod);
-    cheeks(&mut cv, c, pose, &ctx);
+    let shift = c.face.shift;
+    shifted(&mut cv, shift.cheeks, |cv| cheeks(cv, c, pose, &ctx));
     age(&mut cv, c, &ctx);
     cv.pop();
     if c.beard.kind != crate::beard::BeardKind::None {
@@ -301,18 +317,26 @@ pub fn render(c: &Creature, mood: Mood, detail_px: Option<u32>) -> RenderTree {
         mass(&mut cv, c, &c.beard.mass, &ctx, &tone);
     }
     cv.push(&nod);
-    nose(&mut cv, c, &ctx);
-    mouth(&mut cv, c, &pose.mouth, &ctx, c.beard.covers);
-    eye(&mut cv, c, -1.0, &pose.eye_l, &ctx, false);
-    eye(&mut cv, c, 1.0, &pose.eye_r, &ctx, false);
-    eye(&mut cv, c, -1.0, &pose.eye_l, &ctx, true);
-    eye(&mut cv, c, 1.0, &pose.eye_r, &ctx, true);
-    brows(&mut cv, c, pose, &ctx);
+    shifted(&mut cv, shift.nose, |cv| nose(cv, c, &ctx));
+    shifted(&mut cv, shift.mouth, |cv| {
+        mouth(cv, c, &pose.mouth, &ctx, c.beard.covers);
+    });
+    shifted(&mut cv, shift.eyes, |cv| {
+        eye(cv, c, -1.0, &pose.eye_l, &ctx, false);
+        eye(cv, c, 1.0, &pose.eye_r, &ctx, false);
+        eye(cv, c, -1.0, &pose.eye_l, &ctx, true);
+        eye(cv, c, 1.0, &pose.eye_r, &ctx, true);
+    });
+    shifted(&mut cv, shift.brows, |cv| brows(cv, c, pose, &ctx));
     // A tear under one eye.
     if pose.tear != 0.0 {
         let e = &c.eyes;
         cv.add(
-            path_shape(drop_contour(pose.tear * e.x, e.y + e.bl + 9.0, 4.4)),
+            path_shape(drop_contour(
+                pose.tear * e.x + shift.eyes,
+                e.y + e.bl + 9.0,
+                4.4,
+            )),
             Look {
                 fill: Some(p.drop),
                 stroke: Some(stroke(p.drop_edge, 100, StrokeCap::Butt, StrokeJoin::Miter)),
@@ -333,6 +357,15 @@ pub fn render(c: &Creature, mood: Mood, detail_px: Option<u32>) -> RenderTree {
         pixel_grid: None,
         primitives: cv.prims,
     }
+}
+
+/// Draws a feature of the face moved sideways by `dx`, as on a lopsided
+/// head. A head that is its own mirror image moves nothing, and its tree
+/// gets no extra transform.
+fn shifted(cv: &mut Canvas, dx: f64, draw: impl FnOnce(&mut Canvas)) {
+    cv.push(&[Op::T(dx, 0.0)]);
+    draw(cv);
+    cv.pop();
 }
 
 /// A closed outline drawn as a line whose weight changes round it: the band
@@ -396,7 +429,7 @@ fn neck(cv: &mut Canvas, c: &Creature, ctx: &Ctx) {
 fn ears(cv: &mut Canvas, c: &Creature, ctx: &Ctx) {
     let p = &c.palette;
     for sd in [-1.0, 1.0] {
-        let s = c.ears.shape(&c.head, sd);
+        let s = c.ears.drawn(&c.head, sd);
         if let Some(shape) = curve(&s.pts, true) {
             cv.add(
                 path_shape(shape),
@@ -509,6 +542,11 @@ fn mass(cv: &mut Canvas, c: &Creature, m: &Mass, ctx: &Ctx, tone: &MassTone) {
                     );
                 }
             }
+        }
+    }
+    for pts in &m.patches {
+        if let Some(d) = curve(pts, true) {
+            cv.add(path_shape(d), solid(tone.fill), "dh-hair");
         }
     }
     for s in &m.pens {
@@ -792,237 +830,50 @@ fn brows(cv: &mut Canvas, c: &Creature, pose: &Pose, ctx: &Ctx) {
 fn nose(cv: &mut Canvas, c: &Creature, ctx: &Ctx) {
     let n = &c.nose;
     let p = &c.palette;
-    let e = &c.eyes;
-    let w = n.w;
-    let sd = n.side;
-    let yb = c.face.nose_y;
-    let ye = e.y;
-    let span = yb - ye;
     let pw = ctx.pen_w;
-    let stroke_of = |cv: &mut Canvas, pts: &[Pt], k: f64, press: Profile| {
-        pen(cv, pts, pw * k, p.ink, press, Some(3), None, "dh-nose");
+    let marks = match &n.grown {
+        Some(marks) => marks.clone(),
+        None => nose_marks(n, c.face.nose_y, c.eyes.y, c.eyes.bu),
     };
-    let dot = |cv: &mut Canvas, x: f64, y: f64, r: f64| {
-        cv.add(circle(x, y, max(r, pw * 0.5)), solid(p.ink), "dh-nose");
-    };
-    let blob = |cv: &mut Canvas, pts: &[Pt]| {
-        if let Some(d) = curve(pts, true) {
-            cv.add(
-                path_shape(d),
-                outlined(Some(p.skin_dark), p.ink, pw * 0.9),
-                "dh-nose",
-            );
-        }
-    };
-    match n.kind {
-        "hook" => {
-            let yt = ye + span * lerp(0.1, 0.42, n.high);
-            stroke_of(
-                cv,
-                &[
-                    pt(-sd * w * 0.15, yt),
-                    pt(sd * w * 0.25, lerp(yt, yb, 0.55)),
-                    pt(sd * w * 0.95, yb - 2.5),
-                    pt(sd * w * 0.55, yb + 1.8),
-                    pt(-sd * w * 0.12, yb + 0.6),
-                ],
-                1.0,
-                Profile::Full,
-            );
-        }
-        "long" => {
-            let yt = ye - e.bu * lerp(0.1, 0.5, n.high);
-            stroke_of(
-                cv,
-                &[
-                    pt(-sd * w * 0.1, yt),
-                    pt(sd * w * 0.08, lerp(yt, yb, 0.6)),
-                    pt(sd * w * 0.8, yb - 2.0),
-                    pt(sd * w * 0.42, yb + 2.0),
-                    pt(-sd * w * 0.28, yb + 0.5),
-                ],
-                1.0,
-                Profile::Full,
-            );
-        }
-        "u" => stroke_of(
-            cv,
-            &[
-                pt(-w * 0.75, yb - 3.5),
-                pt(-w * 0.45, yb + 1.2),
-                pt(0.0, yb + 2.4),
-                pt(w * 0.45, yb + 1.2),
-                pt(w * 0.75, yb - 3.5),
-            ],
-            1.0,
-            Profile::Full,
-        ),
-        "dots" => {
-            dot(cv, -w * 0.5, yb, 1.5 + n.tip * 0.9);
-            dot(cv, w * 0.5, yb, 1.5 + n.tip * 0.9);
-        }
-        "c" => stroke_of(
-            cv,
-            &[
-                pt(sd * w * 0.35, yb - 6.0 - 5.0 * n.high),
-                pt(sd * w * 0.98, yb - 3.0),
-                pt(sd * w * 0.3, yb + 1.6),
-            ],
-            1.0,
-            Profile::Leaf,
-        ),
-        "angle" => stroke_of(
-            cv,
-            &[
-                pt(-sd * w * 0.2, yb - span * lerp(0.42, 0.74, n.high)),
-                sharp(sd * w * 0.92, yb - 0.6),
-                pt(-sd * w * 0.5, yb + 0.6),
-            ],
-            1.0,
-            Profile::Leaf,
-        ),
-        "bulb" => {
-            let r = w * lerp(0.72, 0.98, n.tip);
-            let cy = yb - r * 0.5;
-            blob(
-                cv,
-                &[
-                    pt(0.0, cy - r * 0.84),
-                    pt(r * 0.72, cy - r * 0.56),
-                    pt(r, cy),
-                    pt(r * 0.7, cy + r * 0.62),
-                    pt(0.0, cy + r * 0.84),
-                    pt(-r * 0.7, cy + r * 0.62),
-                    pt(-r, cy),
-                    pt(-r * 0.72, cy - r * 0.56),
-                ],
-            );
-        }
-        "wide" => {
-            stroke_of(
-                cv,
-                &[
-                    pt(-w * 0.5, yb - 0.5),
-                    pt(0.0, yb + 2.6),
-                    pt(w * 0.5, yb - 0.5),
-                ],
-                1.0,
-                Profile::Full,
-            );
-            stroke_of(
-                cv,
-                &[
-                    pt(-w * 0.62, yb - 5.5),
-                    pt(-w * 1.05, yb - 1.5),
-                    pt(-w * 0.6, yb + 1.2),
-                ],
-                0.9,
-                Profile::Leaf,
-            );
-            stroke_of(
-                cv,
-                &[
-                    pt(w * 0.62, yb - 5.5),
-                    pt(w * 1.05, yb - 1.5),
-                    pt(w * 0.6, yb + 1.2),
-                ],
-                0.9,
-                Profile::Leaf,
-            );
-        }
-        "dash" => stroke_of(
-            cv,
-            &[
-                pt(sd * 0.6, yb - 5.5 - 3.0 * n.high),
-                pt(sd * 1.5, yb - 0.5),
-            ],
-            1.0,
-            Profile::Leaf,
-        ),
-        "potato" => {
-            let top = yb - span * lerp(0.5, 0.8, n.high);
-            blob(
-                cv,
-                &[
-                    pt(0.0, top),
-                    pt(w * 0.62, lerp(top, yb, 0.5)),
-                    pt(w, yb - 2.5),
-                    pt(w * 0.45, yb + 2.6),
-                    pt(-w * 0.45, yb + 2.6),
-                    pt(-w, yb - 2.5),
-                    pt(-w * 0.62, lerp(top, yb, 0.5)),
-                ],
-            );
-        }
-        "v" => stroke_of(
-            cv,
-            &[
-                pt(-w * 0.56, yb - 4.2),
-                sharp(0.0, yb + 1.2),
-                pt(w * 0.56, yb - 4.2),
-            ],
-            1.0,
-            Profile::Leaf,
-        ),
-        "snub" => {
-            stroke_of(
-                cv,
-                &[
-                    pt(-w * 0.62, yb + 0.6),
-                    pt(0.0, yb - 3.6),
-                    pt(w * 0.62, yb + 0.6),
-                ],
-                1.0,
-                Profile::Leaf,
-            );
-            if !ctx.tiny {
-                dot(cv, -w * 0.3, yb + 2.6, 1.2);
-                dot(cv, w * 0.3, yb + 2.6, 1.2);
+    for mark in &marks {
+        match mark {
+            NoseMark::Stroke { pts, k, press } => {
+                pen(cv, pts, pw * k, p.ink, *press, Some(3), None, "dh-nose");
             }
-        }
-        "button" => {
-            let r = w * lerp(0.36, 0.5, n.tip);
-            cv.add(
-                circle(0.0, yb - r * 0.4, r),
-                Look {
-                    fill: Some(p.skin_dark),
-                    stroke: Some(stroke(
-                        p.ink,
-                        hundredth(pw * 0.9),
-                        StrokeCap::Butt,
-                        StrokeJoin::Miter,
-                    )),
-                    opacity: None,
-                    clip: None,
-                },
-                "dh-nose",
-            );
-        }
-        _ => {
-            stroke_of(
-                cv,
-                &[
-                    pt(-w * 0.55, yb - 8.5),
-                    pt(-w * 0.96, yb - 4.0),
-                    pt(-w * 0.55, yb + 0.8),
-                ],
-                1.0,
-                Profile::Leaf,
-            );
-            stroke_of(
-                cv,
-                &[
-                    pt(w * 0.55, yb - 8.5),
-                    pt(w * 0.96, yb - 4.0),
-                    pt(w * 0.55, yb + 0.8),
-                ],
-                1.0,
-                Profile::Leaf,
-            );
+            NoseMark::Dot { x, y, r, fine } => {
+                if !(*fine && ctx.tiny) {
+                    cv.add(circle(*x, *y, max(*r, pw * 0.5)), solid(p.ink), "dh-nose");
+                }
+            }
+            NoseMark::Blob { pts } => {
+                if let Some(d) = curve(pts, true) {
+                    cv.add(
+                        path_shape(d),
+                        outlined(Some(p.skin_dark), p.ink, pw * 0.9),
+                        "dh-nose",
+                    );
+                }
+            }
+            NoseMark::Button { x, y, r } => {
+                cv.add(
+                    circle(*x, *y, *r),
+                    Look {
+                        fill: Some(p.skin_dark),
+                        stroke: Some(stroke(
+                            p.ink,
+                            hundredth(pw * 0.9),
+                            StrokeCap::Butt,
+                            StrokeJoin::Miter,
+                        )),
+                        opacity: None,
+                        clip: None,
+                    },
+                    "dh-nose",
+                );
+            }
         }
     }
 }
-
 /// A mouth in a pose. `halo` gives it a rim of skin, as inside a beard.
 fn mouth(cv: &mut Canvas, c: &Creature, m: &MouthPose, ctx: &Ctx, halo: bool) {
     let mm = &c.mouth;
@@ -1384,12 +1235,13 @@ fn mouth(cv: &mut Canvas, c: &Creature, m: &MouthPose, ctx: &Ctx, halo: bool) {
 fn cheeks(cv: &mut Canvas, c: &Creature, pose: &Pose, ctx: &Ctx) {
     let k = &c.marks;
     let p = &c.palette;
-    let e = &c.eyes;
-    let sz = c.head.size;
-    let cy = lerp(e.y + e.bl, c.mouth.y, 0.42);
-    let rx = 10.5 * sz;
-    let ry = 6.8 * sz;
-    let cx = min(e.x + e.a * 0.35, c.head.hw(cy) - rx - 3.0);
+    let (mut cx, mut cy, mut rx, mut ry) = cheek_place(c);
+    if let Some(g) = &k.grown {
+        cx += g.blush[0];
+        cy += g.blush[1];
+        rx *= g.blush[2];
+        ry *= g.blush[2];
+    }
     let own = k.cheek & 1 == 1;
     let blush = own || pose.blush;
     let flush = pose.flush;
@@ -1418,22 +1270,12 @@ fn cheeks(cv: &mut Canvas, c: &Creature, pose: &Pose, ctx: &Ctx) {
     }
     if k.cheek & 2 == 2 && ctx.fine {
         let ink = crate::palette::blend(p.skin_dark, p.ink, 0.3);
-        for s in [-1.0, 1.0] {
-            for f in [
-                [-9.0, 0.0],
-                [-4.5, -3.0],
-                [0.0, 1.2],
-                [4.5, -2.4],
-                [9.0, 0.6],
-                [-2.4, 4.2],
-                [3.4, 3.6],
-            ] {
-                cv.add(
-                    circle_r(s * (cx + f[0] * sz * 0.9), cy - 2.0 + f[1] * sz * 0.9, 115),
-                    solid(ink),
-                    "dh-freckle",
-                );
-            }
+        let spots = match &k.grown {
+            Some(g) => g.freckles.clone(),
+            None => freckle_spots(c),
+        };
+        for q in spots {
+            cv.add(circle_r(q.x, q.y, 115), solid(ink), "dh-freckle");
         }
     }
 }
@@ -1442,115 +1284,34 @@ fn cheeks(cv: &mut Canvas, c: &Creature, pose: &Pose, ctx: &Ctx) {
 fn age(cv: &mut Canvas, c: &Creature, ctx: &Ctx) {
     let k = &c.marks;
     let p = &c.palette;
-    let e = &c.eyes;
-    let b = &c.brows;
-    let m = &c.mouth;
-    let f = &c.face;
-    let hd = &c.head;
-    let sz = hd.size;
     if ctx.fine {
-        let thin = |cv: &mut Canvas, pts: &[Pt], w: f64| {
-            pen(
-                cv,
-                pts,
-                ctx.pen_w * w,
-                p.ink,
-                Profile::Leaf,
-                Some(3),
-                Some(0.62),
-                "dh-age",
-            );
+        let lines = match &k.grown {
+            Some(g) => g.lines.clone(),
+            None => age_lines(c),
         };
-        for i in 0..k.brow {
-            let i = f64::from(i);
-            let y = b.y - b.w / 2.0 - 6.0 - 5.6 * i;
-            let l = e.x + e.a * 0.4 - i * 3.5;
-            thin(
-                cv,
-                &[pt(-l, y + 1.2), pt(0.0, y - 0.7), pt(l, y + 1.2)],
-                0.62,
-            );
-        }
-        for s in [-1.0, 1.0] {
-            let inside = |x: f64, y: f64| pt(s * min(x, hd.hw(y) - 3.5), y);
-            if k.fold != 0 {
-                let mut pts = vec![
-                    inside(c.nose.w * 0.9 + 3.6, f.nose_y - 1.5),
-                    inside((m.w + 5.5) * 0.86, lerp(f.nose_y, m.y, 0.55)),
-                    inside(m.w + 6.0, m.y - 2.5),
-                ];
-                if k.fold > 1 {
-                    pts.push(inside(m.w + 5.0, m.y + 5.0));
-                }
-                thin(cv, &pts, 0.62);
-            }
-            if k.bag != 0 {
-                let y = e.y + e.bl + 3.4;
-                thin(
+        for l in &lines {
+            shifted(cv, l.dx, |cv| {
+                pen(
                     cv,
-                    &[
-                        pt(s * (e.x - e.a * 0.72), y - 0.6),
-                        pt(s * e.x, y + 1.7),
-                        pt(s * (e.x + e.a * 0.78), y - 0.8),
-                    ],
-                    0.62,
+                    &l.pts,
+                    ctx.pen_w * l.w,
+                    p.ink,
+                    Profile::Leaf,
+                    Some(3),
+                    Some(0.62),
+                    "dh-age",
                 );
-                if k.bag > 1 {
-                    thin(
-                        cv,
-                        &[
-                            pt(s * (e.x - e.a * 0.4), y + 3.0),
-                            pt(s * (e.x + e.a * 0.08), y + 4.4),
-                            pt(s * (e.x + e.a * 0.56), y + 2.8),
-                        ],
-                        0.62,
-                    );
-                }
-            }
-            let x0 = e.x + e.a + 2.8;
-            if k.crow && x0 + 6.6 <= hd.hw(e.y) - 2.0 {
-                thin(
-                    cv,
-                    &[pt(s * x0, e.y - 0.9), pt(s * (x0 + 6.0), e.y - 3.7)],
-                    0.62,
-                );
-                thin(
-                    cv,
-                    &[pt(s * (x0 + 0.4), e.y + 1.6), pt(s * (x0 + 6.2), e.y + 2.7)],
-                    0.62,
-                );
-            }
-            if k.frown {
-                thin(cv, &[pt(s * 2.7, b.y - 1.5), pt(s * 3.4, b.y + 5.5)], 0.62);
-            }
-            if k.gaunt {
-                let y = lerp(e.y + e.bl, m.y, 0.42);
-                let x = hd.hw(y) - 5.5;
-                thin(cv, &[pt(s * x, y - 3.0), pt(s * (x - 8.5), y + 6.5)], 0.62);
-            }
-        }
-        if k.chin == 1 {
-            thin(cv, &[pt(0.0, -10.5 * sz), pt(0.5, -4.5 * sz)], 0.7);
-        }
-        if k.chin == 2 {
-            thin(
-                cv,
-                &[
-                    pt(-8.5 * sz, -9.5 * sz),
-                    pt(0.0, -7.0 * sz),
-                    pt(8.5 * sz, -9.5 * sz),
-                ],
-                0.62,
-            );
+            });
         }
     }
-    if k.mole >= 0 && !ctx.tiny {
-        let q = [
-            pt(m.w + 5.5, m.y - 7.0),
-            pt(-(m.w + 5.5), m.y - 7.0),
-            pt(e.x + 3.0, lerp(e.y + e.bl, m.y, 0.45)),
-        ][k.mole as usize];
-        cv.add(circle_r(q.x, q.y, 180), solid(p.ink), "dh-mole");
+    let mole = match &k.grown {
+        Some(g) => g.mole,
+        None => mole_spot(c),
+    };
+    if let (Some((q, dx)), false) = (mole, ctx.tiny) {
+        shifted(cv, dx, |cv| {
+            cv.add(circle_r(q.x, q.y, 180), solid(p.ink), "dh-mole");
+        });
     }
 }
 

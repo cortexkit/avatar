@@ -5,9 +5,14 @@
 use crate::face::{Brows, Eyes};
 use crate::genes::{dna, Genes};
 use crate::geom::{
-    box_of, clamp, hump, hyp, lerp, max, min, mix, pt, sample, sharp, sin, step, unit_of, up_dir,
-    Profile, Pt, DEG,
+    box_of, clamp, hump, hyp, inside_poly, lerp, max, min, mix, pt, sample, sharp, sin, step,
+    unit_of, up_dir, Profile, Pt, DEG,
 };
+use crate::grow::hair::{
+    bend_strand, curl, grow_depth, grow_hair_line, grow_out, grown_lock, lock_genes, long_side,
+    opening, Hairline, Volume,
+};
+use crate::grow::{fine, step_of, tune, Grow};
 use crate::head::{Ears, FaceLayout, Head, Neck};
 
 /// A hair style, in gene order.
@@ -68,6 +73,15 @@ impl HairStyle {
     /// Every style's name, in gene order.
     pub fn names() -> Vec<&'static str> {
         HAIR_STYLES.iter().map(|s| s.1).collect()
+    }
+
+    /// The styles so full that they hide the shape of the skull under them.
+    pub(crate) fn hides_skull(self) -> bool {
+        self.past_ears()
+            || matches!(
+                self,
+                HairStyle::Spikes | HairStyle::Tousle | HairStyle::Curls
+            )
     }
 
     /// The styles that fall past the ears.
@@ -144,6 +158,9 @@ pub struct PenStroke {
 #[derive(Clone, Debug, Default)]
 pub struct Mass {
     pub fills: Vec<Fill>,
+    /// Closed outlines that close the gaps between grown shapes, drawn over
+    /// the fills in the same colour. Always empty before version 4.
+    pub(crate) patches: Vec<Vec<Pt>>,
     pub rims: Vec<Rim>,
     pub pens: Vec<PenStroke>,
     /// Stubble dots as (x, y, r).
@@ -156,6 +173,69 @@ pub struct Mass {
 }
 
 impl Mass {
+    /// Moves every point of the mass through `f`. A circle and a stroke keep
+    /// their size and direction; only where they are moves. The patches are
+    /// laid afterwards, where the moved shapes need them.
+    pub(crate) fn map_pts(&mut self, f: impl Fn(Pt) -> Pt) {
+        let each = |pts: &mut Vec<Pt>| {
+            for p in pts.iter_mut() {
+                *p = f(*p);
+            }
+        };
+        for s in &mut self.fills {
+            match s {
+                Fill::Shape { pts, .. } | Fill::Tube { pts, .. } => each(pts),
+                Fill::Circle { x, y, .. } => {
+                    let q = f(pt(*x, *y));
+                    (*x, *y) = (q.x, q.y);
+                }
+            }
+        }
+        for r in &mut self.rims {
+            each(&mut r.pts);
+        }
+        for p in &mut self.pens {
+            each(&mut p.ctrl);
+        }
+        for d in &mut self.dots {
+            let q = f(pt(d.0, d.1));
+            (d.0, d.1) = (q.x, q.y);
+        }
+        for t in &mut self.ticks {
+            let q = f(pt(t[0], t[1]));
+            (t[0], t[1]) = (q.x, q.y);
+        }
+    }
+
+    /// Whether a strand through `ctrl` lies in the mass, with room beside it
+    /// for the pen. Its two ends may touch the edge.
+    fn holds(&self, ctrl: &[Pt]) -> bool {
+        const PEN: f64 = 1.6;
+        let line = sample(ctrl, false, 4);
+        let shapes: Vec<Vec<Pt>> = self
+            .fills
+            .iter()
+            .filter_map(|f| match f {
+                Fill::Shape {
+                    pts, skin: false, ..
+                } => Some(sample(pts, true, 3)),
+                _ => None,
+            })
+            .collect();
+        let inside = |p: Pt| {
+            self.fills.iter().any(|f| match f {
+                Fill::Circle { x, y, r, .. } => hyp(p.x - x, p.y - y) < *r,
+                _ => false,
+            }) || shapes.iter().any(|s| inside_poly(s, p))
+        };
+        line.windows(2).skip(1).all(|w| {
+            let u = unit_of(w[0], w[1]);
+            [-PEN, PEN]
+                .iter()
+                .all(|d| inside(pt(w[0].x - u.1 * d, w[0].y + u.0 * d)))
+        })
+    }
+
     /// The points the mass reaches to, for measuring.
     pub fn reach_pts(&self, out: &mut Vec<Pt>) {
         for s in &self.fills {
@@ -271,16 +351,32 @@ struct Kit<'a> {
     brow_out: f64,
     beard_on_jaw: bool,
     hr: Hair,
+    /// Version 4's genes, and what they grow, or `None` for version 3's hair.
+    gr: Option<&'a Grow<'a>>,
+    volume: Option<Volume>,
+    hairline: Option<Hairline>,
+    /// How many strands are drawn so far, each bent by its own gene.
+    strands: usize,
 }
 
 const O: usize = dna::HAIR;
 
 impl Kit<'_> {
     fn vol(&self) -> f64 {
-        self.g.unit(O + 1, 0, 3)
+        tune(
+            self.gr,
+            fine::HAIR_VOLUME,
+            self.g.unit(O + 1, 0, 3),
+            step_of(3),
+        )
     }
     fn fore(&self) -> f64 {
-        self.g.unit(O + 1, 3, 3)
+        tune(
+            self.gr,
+            fine::HAIR_FORE,
+            self.g.unit(O + 1, 3, 3),
+            step_of(3),
+        )
     }
     fn line_kind(&self) -> usize {
         self.g.raw(O + 1, 6, 2) as usize
@@ -289,10 +385,20 @@ impl Kit<'_> {
         self.g.side(O + 2, 0)
     }
     fn part_pos(&self) -> f64 {
-        self.g.unit(O + 2, 1, 2)
+        tune(
+            self.gr,
+            fine::HAIR_PART,
+            self.g.unit(O + 2, 1, 2),
+            step_of(2),
+        )
     }
     fn burns(&self) -> f64 {
-        self.g.unit(O + 2, 3, 2)
+        tune(
+            self.gr,
+            fine::HAIR_BURNS,
+            self.g.unit(O + 2, 3, 2),
+            step_of(2),
+        )
     }
     fn cowlick(&self) -> bool {
         self.g.flag(O + 2, 5)
@@ -301,7 +407,12 @@ impl Kit<'_> {
         self.g.raw(O + 2, 6, 2)
     }
     fn length(&self) -> f64 {
-        self.g.unit(O + 3, 0, 3)
+        tune(
+            self.gr,
+            fine::HAIR_LENGTH,
+            self.g.unit(O + 3, 0, 3),
+            step_of(3),
+        )
     }
     fn ends(&self) -> u32 {
         self.g.raw(O + 3, 3, 2)
@@ -395,7 +506,20 @@ impl Kit<'_> {
         self.hr.low = max(max(self.hr.low, a0.abs()), a1.abs());
     }
 
-    fn strand_in(&mut self, pts: Vec<Pt>, k: f64, which: Which) {
+    fn strand_in(&mut self, mut pts: Vec<Pt>, k: f64, which: Which) {
+        if let Some(gr) = self.gr {
+            // A strand bends as far as its gene says, or as far as keeps it
+            // in the hair.
+            let straight = pts.clone();
+            for share in [1.0, 0.6, 0.3, 0.0] {
+                pts.clone_from(&straight);
+                bend_strand(gr, self.strands, share, &mut pts);
+                if self.mass(which).holds(&pts) {
+                    break;
+                }
+            }
+            self.strands += 1;
+        }
         self.mass(which).pens.push(PenStroke {
             ctrl: pts,
             k,
@@ -408,8 +532,20 @@ impl Kit<'_> {
         self.strand_in(pts, k, Which::Front);
     }
 
-    /// A single hair on the skin.
-    fn hair_pen(&mut self, ctrl: Vec<Pt>, k: f64) {
+    /// A single hair on the skin. At version 4 it grows by the genes of lock
+    /// `slot`: longer or shorter, and bent.
+    fn hair_pen(&mut self, slot: usize, mut ctrl: Vec<Pt>, k: f64) {
+        if let Some(gr) = self.gr {
+            let mut lg = lock_genes(gr, slot);
+            // Hairs combed over a bare crown, or fraying from the hair
+            // beside it, lie on the skin: they bend and turn only a little.
+            if matches!(self.style, HairStyle::Horseshoe | HairStyle::Combover) {
+                lg.len = clamp(lg.len, 0.9, 1.1);
+                lg.turn *= 0.3;
+                lg.bend = [lg.bend[0] * 0.4, lg.bend[1] * 0.4];
+            }
+            grow_hair_line(&lg, &mut ctrl);
+        }
         self.hr.front.pens.push(PenStroke {
             ctrl,
             k,
@@ -418,20 +554,87 @@ impl Kit<'_> {
         });
     }
 
+    /// How far lock `slot`'s root moves along the hair, as a share of half
+    /// its width: 0 at version 3.
+    fn start(&self, slot: usize) -> f64 {
+        self.gr.map_or(0.0, |gr| lock_genes(gr, slot).start)
+    }
+
+    /// A lock from the root `ra`-`rb` to `tip`. At version 4 it grows by the
+    /// genes of lock `slot` (0 to 31), each lock's own. Returns the line
+    /// down its middle: the root's middle, two points between and the end.
     #[allow(clippy::too_many_arguments)]
-    fn lock_in(&mut self, ra: Pt, rb: Pt, tip: Pt, edge: Edge, belly: f64, which: Which) {
+    fn lock_in(
+        &mut self,
+        slot: usize,
+        ra: Pt,
+        rb: Pt,
+        tip: Pt,
+        edge: Edge,
+        belly: f64,
+        which: Which,
+    ) -> [Pt; 4] {
+        let (pts, line, low) = match self.gr {
+            None => {
+                let m = mix(ra, rb, 0.5);
+                let line = [m, mix(m, tip, 1.0 / 3.0), mix(m, tip, 2.0 / 3.0), tip];
+                (lock_pts(ra, rb, tip, belly), line, tip.y)
+            }
+            Some(gr) => {
+                let mut lg = lock_genes(gr, slot);
+                // The hair beside a bare crown stays slim and lies close:
+                // grown longer or wider over the ears it reads as earmuffs.
+                if matches!(self.style, HairStyle::Horseshoe | HairStyle::Combover) {
+                    lg.len = clamp(lg.len, 0.8, 1.08);
+                    lg.root = min(lg.root, 1.0);
+                    lg.turn *= 0.5;
+                }
+                let (mut pts, line) = grown_lock(ra, rb, tip, belly, &lg);
+                // A lock that hangs on the forehead keeps clear of the brows and eyes.
+                if edge == Edge::Thin && which == Which::Front {
+                    for p in pts.iter_mut() {
+                        *p = self.clear.at(*p).with_sharp(p.sharp);
+                    }
+                }
+                // One that stands off the hair may bend down onto it, but
+                // not across it onto the face, where it would hang over an
+                // eye or lie on the forehead like the tooth of a comb.
+                if edge == Edge::Thick && which == Which::Front {
+                    for p in pts.iter_mut() {
+                        *p = self.hd.outside(*p);
+                    }
+                }
+                let low = pts.iter().fold(f64::NEG_INFINITY, |y, p| max(y, p.y));
+                (pts, line, low)
+            }
+        };
         self.mass(which).fills.push(Fill::Shape {
-            pts: lock_pts(ra, rb, tip, belly),
+            pts,
             edge,
             skin: false,
         });
         if tip.x.abs() < self.e.x && edge == Edge::Thin {
-            self.hr.fore = max(self.hr.fore, tip.y);
+            self.hr.fore = max(self.hr.fore, low);
         }
+        line
     }
 
-    fn lock(&mut self, ra: Pt, rb: Pt, tip: Pt, edge: Edge, belly: f64) {
-        self.lock_in(ra, rb, tip, edge, belly, Which::Front);
+    fn lock(&mut self, slot: usize, ra: Pt, rb: Pt, tip: Pt, edge: Edge, belly: f64) -> [Pt; 4] {
+        self.lock_in(slot, ra, rb, tip, edge, belly, Which::Front)
+    }
+
+    /// A strand drawn along a lock, from `t0` to `t1` of the way down its
+    /// middle `line`: straight at version 3, along its bends at version 4.
+    fn on_lock(&self, line: &[Pt; 4], t0: f64, t1: f64) -> Vec<Pt> {
+        if self.gr.is_none() {
+            return vec![mix(line[0], line[3], t0), mix(line[0], line[3], t1)];
+        }
+        let at = |t: f64| {
+            let v = clamp(t * 3.0, 0.0, 3.0);
+            let i = (v.floor() as usize).min(2);
+            mix(line[i], line[i + 1], v - i as f64)
+        };
+        vec![at(t0), at((t0 + t1) / 2.0), at(t1)]
     }
 
     /// Where a sideburn ends. Under a beard along the jaw it stops at the ear.
@@ -459,6 +662,7 @@ impl Kit<'_> {
         let hd = self.hd;
         let deg = side * 16.0;
         self.lock(
+            31,
             hd.at(deg - 5.0, out(deg - 5.0) - 1.5),
             hd.at(deg + 5.0, out(deg + 5.0) - 1.5),
             hd.at(deg + side * 15.0, out(deg) + 12.0 * self.sz),
@@ -467,17 +671,21 @@ impl Kit<'_> {
         );
     }
 
-    /// Short locks that break the outline of hair that lies flat.
+    /// Short locks that break the outline of hair that lies flat. Each one's
+    /// fourth number picks the lock genes it reads.
     fn tufts(&mut self, out: &dyn Fn(f64) -> f64, list: &[[f64; 4]]) {
         let hd = self.hd;
         for t in list {
+            let slot = 16 + t[3] as usize;
+            let at = t[0] + self.start(slot) * 3.0;
             let tip = hd.at(
-                t[0] + t[1],
-                out(t[0]) + t[2] * self.sz * lerp(0.8, 1.3, self.lock_len(t[3] as usize)),
+                at + t[1],
+                out(at) + t[2] * self.sz * lerp(0.8, 1.3, self.lock_len(t[3] as usize)),
             );
             self.lock(
-                hd.at(t[0] - 5.5, out(t[0] - 5.5) - 1.6),
-                hd.at(t[0] + 5.5, out(t[0] + 5.5) - 1.6),
+                slot,
+                hd.at(at - 5.5, out(at - 5.5) - 1.6),
+                hd.at(at + 5.5, out(at + 5.5) - 1.6),
                 tip,
                 Edge::Thick,
                 0.12,
@@ -505,6 +713,7 @@ impl Kit<'_> {
                 -(depth(deg) + (reach[0] + reach[1] * self.lock_len(j + first + 2)) * self.sz),
             ));
             self.lock(
+                24 + j,
                 hd.at(deg - half, -(depth(deg - half) - 2.5)),
                 hd.at(deg + half, -(depth(deg + half) - 2.5)),
                 tip,
@@ -591,7 +800,7 @@ fn within<'b>(
     move |deg: f64, f: f64| mix(clear.at(hd.at(deg, -depth(deg))), hd.at(deg, out(deg)), f)
 }
 
-pub fn make_hair(g: &Genes, c: &HairInputs, style: HairStyle) -> Hair {
+pub fn make_hair(g: &Genes, c: &HairInputs, style: HairStyle, gr: Option<&Grow>) -> Hair {
     let hd = c.head;
     let e = c.eyes;
     let b = c.brows;
@@ -623,6 +832,10 @@ pub fn make_hair(g: &Genes, c: &HairInputs, style: HairStyle) -> Hair {
             fore: -hd.h * 0.86,
             low: 0.0,
         },
+        gr,
+        volume: gr.map(|gr| Volume::read(gr, style, hd.w)),
+        hairline: gr.map(|gr| Hairline::read(gr, style, hd.size)),
+        strands: 0,
     };
     match style {
         HairStyle::Bald => {}
@@ -666,7 +879,7 @@ fn wisps(k: &mut Kit) {
                 hd.at(deg + lean, len),
             ]
         };
-        k.hair_pen(ctrl, 1.05);
+        k.hair_pen(i, ctrl, 1.05);
     }
 }
 
@@ -684,14 +897,16 @@ fn side_hair(k: &mut Kit) {
     let wide = lerp(5.0, 9.0, k.vol()) * sz;
     let hang = lerp(8.0, 14.0, k.line_kind() as f64 / 3.0);
     // How far the wedge stands out past the skull at an angle.
-    let reach = |a: f64| {
+    let reach0 = |a: f64| {
         wide * if a < widest {
             clamp((a - a1) / (widest - a1), 0.0, 1.0)
         } else {
             lerp(1.0, 0.4, clamp((a - widest) / (a2 - widest), 0.0, 1.0))
         }
     };
+    let volume = k.volume;
     for sd in [-1.0, 1.0] {
+        let reach = |a: f64| volume.map_or(reach0(a), |v| v.out(reach0(a), sd * a));
         // What the locks grow from. It closes inside the head, which hides that part of it.
         let start = hd.at(sd * a1, -1.0);
         let mut body = vec![sharp(start.x, start.y)];
@@ -712,18 +927,18 @@ fn side_hair(k: &mut Kit) {
         let half = gap * 0.72;
         for i in 0..n {
             let gi = i as usize + if sd > 0.0 { 5 } else { 0 };
-            let a = first + f64::from(i) * gap;
+            let a = first + f64::from(i) * gap + k.start(gi) * gap * 0.25;
             let ra = hd.at(sd * (a - half), 0.55 * reach(a - half) - 1.5);
             let rb = hd.at(sd * (a + half), 0.55 * reach(a + half) - 1.5);
             let tip = hd.at(
                 sd * (a + hang + k.lock_lean(gi) * 3.0),
                 reach(a) * lerp(0.95, 1.25, k.lock_len(gi)) + 2.0 * sz,
             );
-            let m = mix(ra, rb, 0.5);
-            k.lock_in(ra, rb, tip, Edge::Thick, 0.14, Which::Back);
+            let line = k.lock_in(gi, ra, rb, tip, Edge::Thick, 0.14, Which::Back);
             // A stroke along every other lock, the way the hair grows.
             if i % 2 == 1 {
-                k.strand_in(vec![mix(m, tip, 0.25), mix(m, tip, 0.74)], 0.8, Which::Back);
+                let pts = k.on_lock(&line, 0.25, 0.74);
+                k.strand_in(pts, 0.8, Which::Back);
             }
         }
         // Where the wedge begins it frays into two single hairs on the bare scalp.
@@ -741,7 +956,8 @@ fn side_hair(k: &mut Kit) {
                     ),
                     hd.at(sd * (from - far), -(1.8 + 3.2 * j) * sz),
                 ];
-                k.hair_pen(ctrl, 1.0);
+                let slot = 20 + 2 * j as usize + usize::from(sd > 0.0);
+                k.hair_pen(slot, ctrl, 1.0);
             }
         }
     }
@@ -761,7 +977,7 @@ fn side_hair(k: &mut Kit) {
                 k.clear
                     .at(hd.at(far, -(4.0 + 2.6 * kf + k.lock_len(i) * 2.5) * sz)),
             ];
-            k.hair_pen(ctrl, 1.0);
+            k.hair_pen(10 + i, ctrl, 1.0);
         }
     }
 }
@@ -834,6 +1050,7 @@ fn buzz(k: &mut Kit, c: &HairInputs) {
             lerp(0.9, 0.8, (a - a_s) / (end - a_s))
         }
     };
+    let out = grow_out(k.volume, out);
     let mut outer = Vec::new();
     for i in 0..=6 {
         let deg = -lerp(end, a_s + 1.2, f64::from(i) / 6.0);
@@ -848,11 +1065,17 @@ fn buzz(k: &mut Kit, c: &HairInputs) {
         outer.push(hd.at(deg, out(deg)).with_sharp(i == 0));
     }
     let mut inner = Vec::new();
+    let hairline = k.hairline;
     for s in [-1.0, 1.0] {
         let from = if s < 0.0 { 0 } else { 1 };
         let mut half: Vec<Pt> = side[from..]
             .iter()
-            .map(|q| k.clear.at(pt(s * q.x, q.y)).with_sharp(q.sharp))
+            .map(|q| {
+                // A grown hairline comes lower or recedes, by its knot at
+                // about the angle the point is seen at from the middle.
+                let y = hairline.map_or(q.y, |h| q.y + h.shift(s * q.x / hd.w * 80.0));
+                k.clear.at(pt(s * q.x, y)).with_sharp(q.sharp)
+            })
             .collect();
         if s < 0.0 {
             half.reverse();
@@ -979,6 +1202,8 @@ fn crop(k: &mut Kit) {
             lie(deg) * (1.0 + 0.28 * far(deg)) - 0.45 * v0 * hump(deg, part, 7.0),
         )
     };
+    let depth = grow_depth(k.hairline, depth);
+    let out = grow_out(k.volume, out);
     k.cap(-end, end, 36, &out, &depth, CapRim::Outer);
     let at = within(hd, k.clear, &out, &depth);
     k.parting(&at, part, -sd * 2.0);
@@ -1040,6 +1265,8 @@ fn quiff(k: &mut Kit) {
                 - 1.8 * sz * hump(deg, part, 6.0),
         )
     };
+    let depth = grow_depth(k.hairline, depth);
+    let out = grow_out(k.volume, out);
     k.cap(-end, end, 36, &out, &depth, CapRim::Outer);
     let at = within(hd, k.clear, &out, &depth);
     k.parting(&at, part, -sd * 3.0);
@@ -1105,6 +1332,8 @@ fn slick(k: &mut Kit) {
                 },
         )
     };
+    let depth = grow_depth(k.hairline, depth);
+    let out = grow_out(k.volume, out);
     k.cap(-end, end, 36, &out, &depth, CapRim::Outer);
     let at = within(hd, k.clear, &out, &depth);
     if parted {
@@ -1165,24 +1394,28 @@ fn spikes(k: &mut Kit) {
             base(deg) + 2.0 * sz * sin(deg * 0.36) * (1.0 - step(40.0, 70.0, deg.abs())),
         )
     };
-    let out = k.short_out(4.6 * sz, 3.2, end);
+    let depth = grow_depth(k.hairline, depth);
+    let out = grow_out(k.volume, k.short_out(4.6 * sz, 3.2, end));
     k.cap(-end, end, 34, &out, &depth, CapRim::Outer);
     let n = if k.count() < 2 { 7 } else { 9 };
     let spread = 66.0;
     let gap = 2.0 * spread / f64::from(n - 1);
     let v = k.vol();
     let sweep = k.part_side() * lerp(9.0, 17.0, k.part_pos());
+    let grown = k.gr.is_some();
     for i in 0..n as usize {
-        let deg = -spread + i as f64 * gap + k.lock_lean(i) * gap * 0.16;
+        let deg = -spread + i as f64 * gap + k.lock_lean(i) * gap * 0.16 + k.start(i) * gap * 0.2;
         let t = deg / spread;
         let len = lerp(13.0, 23.0, k.lock_len(i)) * lerp(0.85, 1.4, v) * sz * (1.0 - 0.34 * t * t);
         let lean = sweep + k.lock_lean(i + 8) * 5.0;
-        let ra = hd.at(deg - gap * 0.8, 2.0);
-        let rb = hd.at(deg + gap * 0.8, 2.0);
-        let tip = hd.at(deg + lean, 2.0 + len);
-        let m = mix(ra, rb, 0.5);
-        k.lock(ra, rb, tip, Edge::Thick, 0.1);
-        k.strand(vec![mix(m, tip, 0.2), mix(m, tip, 0.7)], 0.85);
+        // A grown spike stands on the cap wherever the cap has grown to.
+        let root = |a: f64| if grown { max(2.0, out(a) - 2.6) } else { 2.0 };
+        let ra = hd.at(deg - gap * 0.8, root(deg - gap * 0.8));
+        let rb = hd.at(deg + gap * 0.8, root(deg + gap * 0.8));
+        let tip = hd.at(deg + lean, root(deg) + len);
+        let line = k.lock(i, ra, rb, tip, Edge::Thick, 0.1);
+        let pts = k.on_lock(&line, 0.2, 0.7);
+        k.strand(pts, 0.85);
     }
     k.fringe(2 + (k.count() & 1), &depth, 19.0, [6.5, 5.5], 3, 0.0);
 }
@@ -1192,19 +1425,31 @@ fn tousle(k: &mut Kit) {
     let hd = k.hd;
     let sz = k.sz;
     let end = k.burn_end();
-    let depth = k.short_line(k.mid(0.5, 0.28), 3.0, 0.0, end);
-    let out = k.short_out(lerp(6.0, 11.0, k.vol()) * sz, 5.5 * sz, end);
+    let depth = grow_depth(k.hairline, k.short_line(k.mid(0.5, 0.28), 3.0, 0.0, end));
+    let out = grow_out(
+        k.volume,
+        k.short_out(lerp(6.0, 11.0, k.vol()) * sz, 5.5 * sz, end),
+    );
     k.cap(-end, end, 34, &out, &depth, CapRim::Outer);
     let n = 7 + k.count();
     let spread = k.ear_top - 10.0;
     let gap = 2.0 * spread / f64::from(n - 1);
     let sweep = k.part_side() * 9.0;
     for i in 0..n as usize {
-        let deg = -spread + i as f64 * gap + k.lock_lean(i + 2) * gap * 0.2;
+        let deg =
+            -spread + i as f64 * gap + k.lock_lean(i + 2) * gap * 0.2 + k.start(i) * gap * 0.2;
         let len = lerp(5.0, 16.0, k.lock_len(i)) * sz;
-        let lean = k.lock_lean(i) * 26.0 + sweep;
+        let mut lean = k.lock_lean(i) * 26.0 + sweep;
+        // A grown lock at the side points no further down than the ear's
+        // top: a wide one that hangs past the ear reads as a scrap of hair
+        // that has come loose.
+        if k.gr.is_some() {
+            let lowest = k.ear_top + 4.0;
+            lean = clamp(deg + lean, -lowest, lowest) - deg;
+        }
         let half = gap * lerp(0.5, 0.74, k.lock_wide(i));
         k.lock(
+            i,
             hd.at(deg - half, out(deg - half) - 2.0),
             hd.at(deg + half, out(deg + half) - 2.0),
             hd.at(deg + lean, out(deg) + len),
@@ -1245,7 +1490,10 @@ fn curls(k: &mut Kit) {
     } else {
         rb * 0.4
     };
-    let depth = k.short_line(k.mid(0.5, 0.26), 2.0, 0.0, ear_top + 6.0);
+    let depth = grow_depth(
+        k.hairline,
+        k.short_line(k.mid(0.5, 0.26), 2.0, 0.0, ear_top + 6.0),
+    );
     let edge_to = if afro { 100.0 } else { ear_top - 1.0 };
     // Short curls may be piled higher on top.
     let piled = if afro {
@@ -1254,35 +1502,44 @@ fn curls(k: &mut Kit) {
         lerp(0.0, 13.0, k.length()) * sz
     };
     // An afro is fullest over the top and draws in towards the ears.
+    let volume = k.volume;
     let reach_at = |deg: f64| {
-        full * if afro {
-            1.0 - 0.6 * step(60.0, 100.0, deg.abs())
-        } else {
-            1.0
+        let r = full
+            * if afro {
+                1.0 - 0.6 * step(60.0, 100.0, deg.abs())
+            } else {
+                1.0
+            };
+        match volume {
+            Some(v) if afro => v.out(r, deg),
+            _ => r,
         }
     };
     let body = if afro { Which::Back } else { Which::Front };
-    // The rounds of the outer edge, spaced by their own size.
+    // The rounds of the outer edge, spaced by their own size. A grown round
+    // has its own size and sits a little in or out of the line.
+    let gr = k.gr;
+    let curl_at = |i: usize| gr.map_or((1.0, 0.0, 1.0), |gr| curl(gr, i));
     let mut deg = -edge_to;
     let mut i = 0;
     while deg <= edge_to + 0.01 {
         let reach = reach_at(deg);
-        let r = rb * lerp(0.86, 1.16, k.lock_len(i));
-        let p = hd.at(
-            deg,
-            if afro {
-                reach - r * 0.55
-            } else {
-                r * 0.25 + piled * hump(deg, 0.0, 52.0)
-            },
-        );
+        let (size, place, room) = curl_at(i);
+        let r = rb * lerp(0.86, 1.16, k.lock_len(i)) * size;
+        let off = if afro {
+            reach - r * 0.55 + place * r
+        } else {
+            let o = r * 0.25 + piled * hump(deg, 0.0, 52.0);
+            volume.map_or(o, |v| v.out(o, deg)) + place * r
+        };
+        let p = hd.at(deg, off);
         k.mass(body).fills.push(Fill::Circle {
             x: p.x,
             y: p.y,
             r,
             edge: Edge::Thick,
         });
-        deg += max(4.0, (r * 1.22 / (hd.rim(deg) + reach)) / DEG);
+        deg += max(4.0, (r * 1.22 * room / (hd.rim(deg) + reach)) / DEG);
         i += 1;
     }
     if afro {
@@ -1304,10 +1561,24 @@ fn curls(k: &mut Kit) {
         ear_top + 6.0,
         28,
         // Under an afro the cap reaches past the head's outline, which would
-        // otherwise show through the cloud as an arc round the skull.
-        &|_| if afro { 5.0 } else { 1.6 },
+        // otherwise show through the cloud as an arc round the skull. Grown
+        // short curls stand on a cap that reaches out to them.
+        &|deg| match volume {
+            _ if afro => 5.0,
+            None => 1.6,
+            Some(v) => {
+                let o = rb * 0.25 + piled * hump(deg, 0.0, 52.0);
+                max(1.6, v.out(o, deg) - rb * 0.3)
+            }
+        },
         &depth,
-        CapRim::None,
+        // Where no round covers it, at the temples, a grown hairline has a
+        // line of its own, or its end reads as a scrap cut off square.
+        if k.gr.is_some() {
+            CapRim::Hairline
+        } else {
+            CapRim::None
+        },
     );
     let rh = (if afro {
         lerp(5.5, 7.5, k.lock_wide(1))
@@ -1318,7 +1589,8 @@ fn curls(k: &mut Kit) {
     let mut deg = -line_to;
     let mut i = 0;
     while deg <= line_to + 0.01 {
-        let r = rh * lerp(0.88, 1.14, k.lock_len(i + 8));
+        let (size, _, room) = curl_at(i + 32);
+        let r = rh * lerp(0.88, 1.14, k.lock_len(i + 8)) * size;
         let p = k.clear.at(hd.at(deg, -depth(deg)));
         // A round of the hairline may hang onto the forehead, but its lowest point keeps clear of the brows.
         let y = k.clear.at(pt(p.x, p.y + r)).y - r;
@@ -1331,7 +1603,10 @@ fn curls(k: &mut Kit) {
         if p.x.abs() < k.e.x {
             k.hr.fore = max(k.hr.fore, y + r);
         }
-        deg += max(4.0, (r * 1.3 / max(20.0, hd.rim(deg) - depth(deg))) / DEG);
+        deg += max(
+            4.0,
+            (r * 1.3 * room / max(20.0, hd.rim(deg) - depth(deg))) / DEG,
+        );
         i += 1;
     }
     // A few curls drawn in.
@@ -1382,9 +1657,9 @@ fn mohawk(k: &mut Kit) {
         let ra = hd.at(deg - gap * 0.9, 1.6);
         let rb = hd.at(deg + gap * 0.9, 1.6);
         let tip = hd.at(deg * 1.2 + k.lock_lean(i) * 2.5, 1.6 + len);
-        let m = mix(ra, rb, 0.5);
-        k.lock(ra, rb, tip, Edge::Thick, 0.08);
-        k.strand(vec![mix(m, tip, 0.12), mix(m, tip, 0.74)], 0.85);
+        let line = k.lock(i, ra, rb, tip, Edge::Thick, 0.08);
+        let pts = k.on_lock(&line, 0.12, 0.74);
+        k.strand(pts, 0.85);
     }
     if k.shaved() {
         for sd in [-1.0, 1.0] {
@@ -1393,7 +1668,9 @@ fn mohawk(k: &mut Kit) {
                     sd * lerp(fan + 20.0, k.ear_top - 4.0, f64::from(i) / 5.0),
                     -(if i % 2 == 1 { 6.0 } else { 13.0 }) * sz,
                 );
-                k.hr.front.dots.push((p.x, p.y, 1.1));
+                // Smaller at version 4: large ones read as a rash.
+                let r = if k.gr.is_some() { 0.75 } else { 1.1 };
+                k.hr.front.dots.push((p.x, p.y, r));
             }
         }
     }
@@ -1404,19 +1681,24 @@ fn mullet(k: &mut Kit, c: &HairInputs) {
     let hd = k.hd;
     let sz = k.sz;
     let end = k.burn_end();
-    let depth = k.short_line(k.mid(0.5, 0.28), 4.0, 0.0, end);
-    let out = k.short_out(lerp(5.0, 9.5, k.vol()) * sz, 4.4 * sz, end);
+    let depth = grow_depth(k.hairline, k.short_line(k.mid(0.5, 0.28), 4.0, 0.0, end));
+    let out = grow_out(
+        k.volume,
+        k.short_out(lerp(5.0, 9.5, k.vol()) * sz, 4.4 * sz, end),
+    );
     k.cap(-end, end, 34, &out, &depth, CapRim::Outer);
     let n = if k.count() < 2 { 7 } else { 9 };
     let spread = k.ear_top - 14.0;
     let gap = 2.0 * spread / f64::from(n - 1);
     let sweep = k.part_side() * 8.0;
     for i in 0..n as usize {
-        let deg = -spread + i as f64 * gap + k.lock_lean(i + 2) * gap * 0.18;
+        let deg =
+            -spread + i as f64 * gap + k.lock_lean(i + 2) * gap * 0.18 + k.start(i) * gap * 0.2;
         let len = lerp(4.0, 11.0, k.lock_len(i)) * sz;
         let lean = k.lock_lean(i) * 14.0 + sweep;
         let half = gap * 0.62;
         k.lock(
+            i,
             hd.at(deg - half, out(deg - half) - 2.0),
             hd.at(deg + half, out(deg + half) - 2.0),
             hd.at(deg + lean, out(deg) + len),
@@ -1446,25 +1728,25 @@ fn mullet(k: &mut Kit, c: &HairInputs) {
     // The long hair at the nape, seen from the front: behind each ear, locks that flick out and down.
     for s in [-1.0, 1.0] {
         let m = 2 + (k.count() & 1) as usize;
+        // A grown mullet hangs longer or shorter on each side.
+        let longer = k.gr.map_or(1.0, |gr| 1.0 + 0.3 * long_side(gr, s).len);
         for j in 0..m {
             let gi = j + if s > 0.0 { 13 } else { 9 };
             let ya = c.ears.yc + c.ears.eh * 0.45 + j as f64 * 7.0 * sz;
             let xa = hd.hw(ya) - 3.0;
-            let len = lerp(14.0, 27.0, k.length()) * sz * lerp(0.8, 1.15, k.lock_len(gi));
-            let pts = lock_pts(
+            let len = lerp(14.0, 27.0, k.length()) * sz * lerp(0.8, 1.15, k.lock_len(gi)) * longer;
+            k.lock_in(
+                gi,
                 pt(s * xa, ya - 5.0 * sz),
                 pt(s * xa, ya + 6.0 * sz),
                 pt(
                     s * (xa + len * 0.75),
                     ya + len * 0.8 + k.lock_lean(gi) * 3.0,
                 ),
+                Edge::Thick,
                 0.16,
+                Which::Back,
             );
-            k.hr.back.fills.push(Fill::Shape {
-                pts,
-                edge: Edge::Thick,
-                skin: false,
-            });
         }
     }
 }
@@ -1544,15 +1826,30 @@ fn long_hair(k: &mut Kit, c: &HairInputs) {
                 * (1.0 - 0.92 * step(t_end - 26.0, t_end, deg.abs())),
         )
     };
+    let line = grow_depth(k.hairline, line);
+    let out = grow_out(k.volume, out);
     // A hairline this deep lies near the middle of the head, where the rays
     // that place it by angle draw close together, so on a short wide head it
     // would turn back in on its way down from the parting and pinch the bare
     // forehead into a keyhole. Going out from the parting to either side,
     // each point of the hairline therefore lies at least as far out sideways
     // as every point before it.
+    // Grown hair opens like a pair of curtains: from the parting down, each
+    // side of the opening moves out by at least this share of its height.
+    // With straight sides it would be a slot cut into the hair.
+    let slope = k.gr.map(opening);
+    let peak = hd.at(part, -line(part));
     let depth = |deg: f64| {
-        let d = line(deg);
+        let mut d = line(deg);
         let s = if deg >= part { 1.0 } else { -1.0 };
+        if let Some(c) = slope {
+            let u = up_dir(deg);
+            let across = s * u.0 - c * u.1;
+            if across > 0.0 {
+                let r = (s * peak.x + c * (hd.cy - peak.y)) / across;
+                d = min(d, max(1.0, hd.rim(deg) - r));
+            }
+        }
         let mut widest = s * hd.at(part, -line(part)).x;
         let mut a = part + s * 2.0;
         while s * (deg - a) > 0.0 {
@@ -1569,6 +1866,11 @@ fn long_hair(k: &mut Kit, c: &HairInputs) {
     let at = within(hd, k.clear, &out, &depth);
     k.parting(&at, part, 0.0);
     for s in [-1.0, 1.0] {
+        // The roots of ropes run straight up the cap. Grown strands across
+        // them would make a lattice, and the hair a knitted hat.
+        if ropes && k.gr.is_some() {
+            break;
+        }
         let near = part + s * 9.0;
         let far = s * (t_end - 16.0);
         k.strand(
@@ -1585,8 +1887,10 @@ fn long_hair(k: &mut Kit, c: &HairInputs) {
         );
     }
     // Behind the head: round the skull, down the outside of each fall to its
-    // end, and back up its inner edge to an arch that the head hides.
-    let y_end = if ropes {
+    // end, and back up its inner edge to an arch that the head hides. Each
+    // half is worked out as the right one; at version 3 the left is its
+    // mirror image, and at version 4 it grows on its own.
+    let y_end0 = if ropes {
         0.0
     } else if style == HairStyle::Curtains {
         lerp(c.face.mouth_y - 6.0, -hd.h * 0.02, k.length())
@@ -1595,55 +1899,101 @@ fn long_hair(k: &mut Kit, c: &HairInputs) {
     } else {
         base + 2.0
     };
-    let mut right = Vec::new();
-    let mut deg = 0.0;
-    while deg <= 96.0 {
-        right.push(hd.at(deg, out(deg)));
-        deg += 8.0;
-    }
-    // Hair hangs: below a waist in the skull it comes straight down from the
-    // widest point it has reached.
-    if !ropes {
-        let mut widest: f64 = 0.0;
-        for p in &mut right {
-            let mut below: f64 = 0.0;
-            let mut y = p.y;
-            while y <= y_end - 5.0 {
-                below = max(below, hd.hw(y) + 5.0 * sz);
-                y += 4.0;
+    let gr = k.gr;
+    let sides = gr.map(|gr| [long_side(gr, -1.0), long_side(gr, 1.0)]);
+    // How much longer a side hangs: hair down to the bottom of the picture
+    // can only hang shorter.
+    let end_of = |s: f64| match &sides {
+        None => y_end0,
+        Some(ls) => {
+            let len = ls[usize::from(s > 0.0)].len;
+            if ropes {
+                y_end0
+            } else if style == HairStyle::Curtains || bob {
+                min(y_end0 - len * 0.07 * hd.h, base + 2.0)
+            } else {
+                min(y_end0, y_end0 - len * 0.16 * hd.h)
             }
-            widest = max(widest, p.x);
-            p.x = max(p.x, min(widest, below));
         }
-    }
-    let top = right[right.len() - 1];
+    };
+    let skull_of = |s: f64, y_end: f64| {
+        let mut half = Vec::new();
+        let mut deg = 0.0;
+        while deg <= 96.0 {
+            let p = hd.at(s * deg, out(s * deg));
+            half.push(pt(s * p.x, p.y));
+            deg += 8.0;
+        }
+        // Hair hangs: below a waist in the skull it comes straight down from the
+        // widest point it has reached.
+        if !ropes {
+            let mut widest: f64 = 0.0;
+            for p in &mut half {
+                let mut below: f64 = 0.0;
+                let mut y = p.y;
+                while y <= y_end - 5.0 {
+                    below = max(below, hd.hw(y) + 5.0 * sz);
+                    y += 4.0;
+                }
+                widest = max(widest, p.x);
+                p.x = max(p.x, min(widest, below));
+            }
+        }
+        half
+    };
+    // The right half of the outline and, if it grows on its own, the left.
+    let join = |right: &[Pt], left: &[Pt]| {
+        let mut pts = right.to_vec();
+        pts.extend(
+            left[1..left.len() - 1]
+                .iter()
+                .rev()
+                .map(|p| Pt { x: -p.x, ..*p }),
+        );
+        pts
+    };
+    // Version 3 draws the left half as the right one's mirror image.
+    let left = if gr.is_some() { -1.0 } else { 1.0 };
     if ropes {
         // Ropes of hair hang behind the head at each side, each to its own length.
-        let mut half = right.clone();
-        half.extend([
-            pt(top.x - 4.0, top.y + 16.0 * sz),
-            pt(top.x * 0.6, top.y + 22.0 * sz),
-            pt(0.0, top.y + 18.0 * sz),
-        ]);
-        let mut pts = half.clone();
-        pts.extend(half[1..half.len() - 1].iter().rev().map(|p| pt(-p.x, p.y)));
+        let halves = [left, 1.0].map(|s| {
+            let mut half = skull_of(s, y_end0);
+            let top = half[half.len() - 1];
+            half.extend([
+                pt(top.x - 4.0, top.y + 16.0 * sz),
+                pt(top.x * 0.6, top.y + 22.0 * sz),
+                pt(0.0, top.y + 18.0 * sz),
+            ]);
+            half
+        });
         k.hr.back.fills.push(Fill::Shape {
-            pts,
+            pts: join(&halves[1], &halves[0]),
             edge: Edge::Thick,
             skin: false,
         });
         let n = 4 + (k.count() >> 1) as usize;
         for s in [-1.0, 1.0] {
+            let half = &halves[usize::from(s > 0.0)];
+            let top = half[half.len() - 4];
             for i in 0..n {
                 let gi = i + if s > 0.0 { 8 } else { 0 };
                 let x = top.x - 5.0 * sz + i as f64 * 9.5 * sz;
                 let ye = lerp(c.face.mouth_y - 2.0, base, k.lock_len(gi)) - i as f64 * 4.0 * sz;
-                let pts = vec![
+                let mut pts = vec![
                     pt(s * min(x, hd.w - 4.0), top.y - 14.0 * sz),
                     pt(s * (x + 1.5 * sz), lerp(top.y, ye, 0.5)),
                     pt(s * (x + k.lock_lean(gi) * 3.0 * sz), ye),
                 ];
-                let w = lerp(7.5, 10.0, k.lock_wide(gi)) * sz;
+                let mut w = lerp(7.5, 10.0, k.lock_wide(gi)) * sz;
+                if let Some(gr) = gr {
+                    // Ropes hang: they turn and bend less than locks that stand.
+                    let mut lg = lock_genes(gr, gi);
+                    lg.turn *= 0.35;
+                    lg.bend = [lg.bend[0] * 0.5, lg.bend[1] * 0.35];
+                    lg.len = clamp(lg.len, 0.85, 1.2);
+                    grow_hair_line(&lg, &mut pts);
+                    w *= lg.root;
+                }
                 k.hr.back.fills.push(Fill::Tube {
                     pts,
                     w,
@@ -1657,7 +2007,7 @@ fn long_hair(k: &mut Kit, c: &HairInputs) {
         }
         return;
     }
-    let flare = (if bob {
+    let flare0 = (if bob {
         lerp(-2.0, 5.0, v)
     } else {
         lerp(0.0, 8.0, v)
@@ -1673,76 +2023,86 @@ fn long_hair(k: &mut Kit, c: &HairInputs) {
     } else {
         6
     };
-    // Down the outside of the fall, which never turns back in under a jaw.
-    let mut reach = top.x;
-    for i in 1..=n {
-        let t = f64::from(i) / f64::from(n);
-        let y = lerp(top.y, y_end - 5.0, t);
-        reach = max(max(reach, top.x + flare * t), hd.hw(y) + 5.0 * sz);
-        right.push(pt(
-            reach + amp * sin(f64::from(i) * 1.9 + k.lock_lean(3) * 2.0),
-            y,
-        ));
-    }
-    let xo = right[right.len() - 1].x;
-    // The inner edge of a fall keeps its distance from the neck, and starts behind the head.
-    let xi = min(
-        min(
-            max(
-                xo - lerp(16.0, 30.0, v) * sz,
-                c.neck.map_or(0.0, |n| n.w) + 13.0 * sz,
+    let wave_k = k.lock_lean(3);
+    let tip_k = [k.lock_len(6), k.lock_len(7)];
+    // One fall, worked out as the right one: its outline, from the crown
+    // round the skull, down its outside, across its end and back up its
+    // inner edge to the middle of the arch, and its outer and inner edge
+    // and its end.
+    let fall = |s: f64| {
+        let y_end = end_of(s);
+        let grown = sides.as_ref().map(|ls| ls[usize::from(s > 0.0)]);
+        let (flare, wider, slant) = match grown {
+            None => (flare0, 0.0, 0.0),
+            Some(g) => (
+                flare0 + g.width * 6.0 * sz,
+                g.width,
+                (g.cut - 0.5) * 12.0 * sz,
             ),
-            hd.w - 6.0,
-        ),
-        xo - 11.0 * sz,
-    );
-    let w = xo - xi;
-    // How the fall ends: cut to two points, rounded off, flicked outwards, or cut in steps.
-    let tips = match e {
-        1 => vec![
-            sharp(xo - w * 0.08, y_end),
-            sharp(xi + w * 0.06, y_end - 0.6),
-        ],
-        2 => vec![
-            pt(xo - w * 0.25, y_end + 1.5),
-            pt(xi + w * 0.3, y_end + 0.5),
-            pt(xi, y_end - 6.0),
-        ],
-        3 => vec![
-            sharp(xo + 5.0 * sz, y_end - 1.0),
-            sharp(xo - w * 0.45, y_end - 5.0),
-            sharp(xi + w * 0.25, y_end + 1.5),
-            pt(xi, y_end - 7.0),
-        ],
-        _ => vec![
-            sharp(xo - w * 0.22, y_end + 2.0 + k.lock_len(6) * 3.0),
-            sharp(xo - w * 0.5, y_end - 5.0),
-            sharp(xi + w * 0.24, y_end + k.lock_len(7) * 3.0),
-            pt(xi, y_end - 7.0),
-        ],
+        };
+        let mut right = skull_of(s, y_end);
+        let top = right[right.len() - 1];
+        // Down the outside of the fall, which never turns back in under a jaw.
+        let mut reach = top.x;
+        for i in 1..=n {
+            let t = f64::from(i) / f64::from(n);
+            let y = lerp(top.y, y_end - 5.0, t);
+            reach = max(max(reach, top.x + flare * t), hd.hw(y) + 5.0 * sz);
+            right.push(pt(reach + amp * sin(f64::from(i) * 1.9 + wave_k * 2.0), y));
+        }
+        let xo = right[right.len() - 1].x;
+        // The inner edge of a fall keeps its distance from the neck, and starts behind the head.
+        let thick = lerp(16.0, 30.0, v) * sz * (1.0 + 0.3 * wider);
+        let xi = min(
+            min(
+                max(xo - thick, c.neck.map_or(0.0, |n| n.w) + 13.0 * sz),
+                hd.w - 6.0,
+            ),
+            xo - 11.0 * sz,
+        );
+        let w = xo - xi;
+        // How the fall ends: cut to two points, rounded off, flicked
+        // outwards, or cut in steps. A grown cut slants, its outer end
+        // lower or higher than its inner one.
+        let (so, si) = (y_end + slant, y_end - slant);
+        let tips = match e {
+            1 => vec![sharp(xo - w * 0.08, so), sharp(xi + w * 0.06, si - 0.6)],
+            2 => vec![
+                pt(xo - w * 0.25, so + 1.5),
+                pt(xi + w * 0.3, si + 0.5),
+                pt(xi, si - 6.0),
+            ],
+            3 => vec![
+                sharp(xo + 5.0 * sz, so - 1.0),
+                sharp(xo - w * 0.45, y_end - 5.0),
+                sharp(xi + w * 0.25, si + 1.5),
+                pt(xi, si - 7.0),
+            ],
+            _ => vec![
+                sharp(xo - w * 0.22, so + 2.0 + tip_k[0] * 3.0),
+                sharp(xo - w * 0.5, y_end - 5.0),
+                sharp(xi + w * 0.24, si + tip_k[1] * 3.0),
+                pt(xi, si - 7.0),
+            ],
+        };
+        // The arch between the falls sits where the head is still wider than their inner edges.
+        let mut y_a = min(y_end - 12.0, 0.0);
+        while hd.hw(y_a) < xi + 4.0 && y_a > -hd.h * 0.7 {
+            y_a -= 3.0;
+        }
+        y_a -= 7.0;
+        let mut half = right;
+        half.extend(tips);
+        half.extend([
+            pt(xi, lerp(y_end, y_a, 0.5)),
+            pt(xi * 0.9, y_a),
+            pt(0.0, y_a - 7.0),
+        ]);
+        (half, top, xo, xi, y_end)
     };
-    // The arch between the falls sits where the head is still wider than their inner edges.
-    let mut y_a = min(y_end - 12.0, 0.0);
-    while hd.hw(y_a) < xi + 4.0 && y_a > -hd.h * 0.7 {
-        y_a -= 3.0;
-    }
-    y_a -= 7.0;
-    let mut half = right;
-    half.extend(tips);
-    half.extend([
-        pt(xi, lerp(y_end, y_a, 0.5)),
-        pt(xi * 0.9, y_a),
-        pt(0.0, y_a - 7.0),
-    ]);
-    let mut pts = half.clone();
-    pts.extend(
-        half[1..half.len() - 1]
-            .iter()
-            .rev()
-            .map(|p| Pt { x: -p.x, ..*p }),
-    );
+    let falls = [fall(left), fall(1.0)];
     k.hr.back.fills.push(Fill::Shape {
-        pts,
+        pts: join(&falls[1].0, &falls[0].0),
         edge: Edge::Thick,
         skin: false,
     });
@@ -1754,6 +2114,9 @@ fn long_hair(k: &mut Kit, c: &HairInputs) {
         }
     };
     for s in [-1.0, 1.0] {
+        let (_, top, xo, xi, y_end) = &falls[usize::from(s > 0.0)];
+        let (top, xo, xi, y_end) = (*top, *xo, *xi, *y_end);
+        let w = xo - xi;
         k.strand_in(
             vec![
                 pt(s * (xo - w * 0.3 + wave(1.0)), lerp(top.y, y_end, 0.3)),

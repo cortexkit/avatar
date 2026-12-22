@@ -5,6 +5,7 @@ use crate::face::{BrowPose, Brows, EyePose, Eyes, Mouth, MouthForm, MouthPose, S
 use crate::genes::{dna, Genes};
 use crate::geom::{max, min, Op};
 use crate::head::Head;
+use crate::lines::GrownMarks;
 use avatar_svg::Mood;
 
 /// Lines, cheeks and a mole.
@@ -32,6 +33,9 @@ pub struct Marks {
     pub cheek: u32,
     /// Where a mole sits (0 to 2), or -1 for none.
     pub mole: i32,
+    /// From version 4 on, every line and spot, grown and placed when the
+    /// head is decoded.
+    pub(crate) grown: Option<GrownMarks>,
 }
 
 pub fn make_marks(
@@ -173,6 +177,9 @@ pub(crate) enum Version {
     /// brows, glaring lids, a grimace, a flushed face, an anger mark and
     /// steam.
     V3,
+    /// Version 4: version 3's moods on a head grown from far more of its
+    /// genome (see [`crate::grow`]).
+    V4,
 }
 
 /// The head's pose in `mood` at `version`.
@@ -405,7 +412,7 @@ pub fn pose_of(t: &Temper, e: &Eyes, mm: &Mouth, trim: f64, mood: Mood, version:
             p.mark = Some(MarkKind::Dots);
             p.mark_side = way;
         }
-        Mood::Blocked if version == Version::V3 => {
+        Mood::Blocked if matches!(version, Version::V3 | Version::V4) => {
             // Stuck, waiting on something. The head sits as versions 1 and
             // 2 hold it, a little lowered, so the fit over the moods does not
             // change. The lids come down about a third, their outer ends a

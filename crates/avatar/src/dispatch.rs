@@ -107,7 +107,7 @@ static TYPES: [TypeInfo; 7] = [
     TypeInfo {
         wire: DRAWN_HEADS,
         current_version: 3,
-        versions: &[1, 2, 3],
+        versions: &[1, 2, 3, 4],
         label: "Drawn heads",
     },
 ];
@@ -544,6 +544,7 @@ enum Route<'a> {
     DrawnHeadsV1(&'a [u8; WILD_GENOME_BYTES]),
     DrawnHeadsV2(&'a [u8; WILD_GENOME_BYTES]),
     DrawnHeadsV3(&'a [u8; WILD_GENOME_BYTES]),
+    DrawnHeadsV4(&'a [u8; WILD_GENOME_BYTES]),
 }
 
 /// Accepts or refuses a stored row, checking type, then version, then the
@@ -644,6 +645,9 @@ fn route<'a>(
             1 => Ok(Route::DrawnHeadsV1(genome_layout(genome_bytes)?)),
             2 => Ok(Route::DrawnHeadsV2(genome_layout(genome_bytes)?)),
             3 => Ok(Route::DrawnHeadsV3(genome_layout(genome_bytes)?)),
+            // Version 4 grows version 3's head from bytes 2048 to 3071, in
+            // version 3's colours.
+            4 => Ok(Route::DrawnHeadsV4(genome_layout(genome_bytes)?)),
             requested => Err(unsupported_version(avatar_type, requested)),
         },
         requested => Err(DispatchError::UnsupportedType {
@@ -719,6 +723,9 @@ impl Route<'_> {
             Self::DrawnHeadsV3(bytes) => {
                 Ok(avatar_drawn_heads::render_tree_v3(bytes, mood, detail_px))
             }
+            Self::DrawnHeadsV4(bytes) => {
+                Ok(avatar_drawn_heads::render_tree_v4(bytes, mood, detail_px))
+            }
         }
     }
 
@@ -746,7 +753,8 @@ impl Route<'_> {
             | Self::SmallRobotsV3(bytes)
             | Self::SmallRobotsV4(bytes)
             | Self::DrawnHeadsV2(bytes)
-            | Self::DrawnHeadsV3(bytes) => body_colour_in(bytes, wild::Scheme::of_genome(bytes)),
+            | Self::DrawnHeadsV3(bytes)
+            | Self::DrawnHeadsV4(bytes) => body_colour_in(bytes, wild::Scheme::of_genome(bytes)),
         }
     }
 
@@ -797,7 +805,8 @@ impl Route<'_> {
             | Self::SmallRobotsV4(bytes)
             | Self::DrawnHeadsV1(bytes)
             | Self::DrawnHeadsV2(bytes)
-            | Self::DrawnHeadsV3(bytes) => bytes,
+            | Self::DrawnHeadsV3(bytes)
+            | Self::DrawnHeadsV4(bytes) => bytes,
         };
         Some((bytes[16_000], bytes[16_001]))
     }
@@ -1154,11 +1163,13 @@ mod tests {
                 );
             }
             for (avatar_type, _) in new_types() {
-                for version in [0, 4, 5, u32::MAX] {
-                    // Small robots also draw a version 4.
-                    if avatar_type == SMALL_ROBOTS && version == 4 {
-                        continue;
-                    }
+                // Version 0 and the versions past the newest the type lists.
+                let newest = *types()
+                    .iter()
+                    .find(|info| info.wire == avatar_type)
+                    .and_then(|info| info.versions.last())
+                    .expect("every newer type is in the catalogue");
+                for version in [0, newest + 1, newest + 2, u32::MAX] {
                     assert_eq!(
                         render_tree_for_bytes(&bytes, avatar_type, version, Mood::Neutral),
                         Err(DispatchError::UnsupportedVersion {
@@ -1887,7 +1898,7 @@ mod tests {
                 (PIXEL_CRITTERS, "Pixel critters", 3, &[1, 2, 3][..]),
                 (KNITTED_TOYS, "Knitted toys", 3, &[1, 2, 3][..]),
                 (SMALL_ROBOTS, "Small robots", 3, &[1, 2, 3, 4][..]),
-                (DRAWN_HEADS, "Drawn heads", 3, &[1, 2, 3][..]),
+                (DRAWN_HEADS, "Drawn heads", 3, &[1, 2, 3, 4][..]),
             ]
         );
     }
