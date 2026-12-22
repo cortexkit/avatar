@@ -288,7 +288,8 @@ pub fn render(c: &Creature, mood: Mood, detail_px: Option<u32>) -> RenderTree {
         "dh-outline",
     );
     cv.push(&nod);
-    cheeks(&mut cv, c, pose, &ctx);
+    let shift = c.face.shift;
+    shifted(&mut cv, shift.cheeks, |cv| cheeks(cv, c, pose, &ctx));
     age(&mut cv, c, &ctx);
     cv.pop();
     if c.beard.kind != crate::beard::BeardKind::None {
@@ -301,18 +302,26 @@ pub fn render(c: &Creature, mood: Mood, detail_px: Option<u32>) -> RenderTree {
         mass(&mut cv, c, &c.beard.mass, &ctx, &tone);
     }
     cv.push(&nod);
-    nose(&mut cv, c, &ctx);
-    mouth(&mut cv, c, &pose.mouth, &ctx, c.beard.covers);
-    eye(&mut cv, c, -1.0, &pose.eye_l, &ctx, false);
-    eye(&mut cv, c, 1.0, &pose.eye_r, &ctx, false);
-    eye(&mut cv, c, -1.0, &pose.eye_l, &ctx, true);
-    eye(&mut cv, c, 1.0, &pose.eye_r, &ctx, true);
-    brows(&mut cv, c, pose, &ctx);
+    shifted(&mut cv, shift.nose, |cv| nose(cv, c, &ctx));
+    shifted(&mut cv, shift.mouth, |cv| {
+        mouth(cv, c, &pose.mouth, &ctx, c.beard.covers);
+    });
+    shifted(&mut cv, shift.eyes, |cv| {
+        eye(cv, c, -1.0, &pose.eye_l, &ctx, false);
+        eye(cv, c, 1.0, &pose.eye_r, &ctx, false);
+        eye(cv, c, -1.0, &pose.eye_l, &ctx, true);
+        eye(cv, c, 1.0, &pose.eye_r, &ctx, true);
+    });
+    shifted(&mut cv, shift.brows, |cv| brows(cv, c, pose, &ctx));
     // A tear under one eye.
     if pose.tear != 0.0 {
         let e = &c.eyes;
         cv.add(
-            path_shape(drop_contour(pose.tear * e.x, e.y + e.bl + 9.0, 4.4)),
+            path_shape(drop_contour(
+                pose.tear * e.x + shift.eyes,
+                e.y + e.bl + 9.0,
+                4.4,
+            )),
             Look {
                 fill: Some(p.drop),
                 stroke: Some(stroke(p.drop_edge, 100, StrokeCap::Butt, StrokeJoin::Miter)),
@@ -333,6 +342,15 @@ pub fn render(c: &Creature, mood: Mood, detail_px: Option<u32>) -> RenderTree {
         pixel_grid: None,
         primitives: cv.prims,
     }
+}
+
+/// Draws a feature of the face moved sideways by `dx`, as on a lopsided
+/// head. A head that is its own mirror image moves nothing, and its tree
+/// gets no extra transform.
+fn shifted(cv: &mut Canvas, dx: f64, draw: impl FnOnce(&mut Canvas)) {
+    cv.push(&[Op::T(dx, 0.0)]);
+    draw(cv);
+    cv.pop();
 }
 
 /// A closed outline drawn as a line whose weight changes round it: the band
@@ -396,7 +414,7 @@ fn neck(cv: &mut Canvas, c: &Creature, ctx: &Ctx) {
 fn ears(cv: &mut Canvas, c: &Creature, ctx: &Ctx) {
     let p = &c.palette;
     for sd in [-1.0, 1.0] {
-        let s = c.ears.shape(&c.head, sd);
+        let s = c.ears.drawn(&c.head, sd);
         if let Some(shape) = curve(&s.pts, true) {
             cv.add(
                 path_shape(shape),
@@ -1448,18 +1466,21 @@ fn age(cv: &mut Canvas, c: &Creature, ctx: &Ctx) {
     let f = &c.face;
     let hd = &c.head;
     let sz = hd.size;
+    let sh = f.shift;
     if ctx.fine {
-        let thin = |cv: &mut Canvas, pts: &[Pt], w: f64| {
-            pen(
-                cv,
-                pts,
-                ctx.pen_w * w,
-                p.ink,
-                Profile::Leaf,
-                Some(3),
-                Some(0.62),
-                "dh-age",
-            );
+        let thin = |cv: &mut Canvas, dx: f64, pts: &[Pt], w: f64| {
+            shifted(cv, dx, |cv| {
+                pen(
+                    cv,
+                    pts,
+                    ctx.pen_w * w,
+                    p.ink,
+                    Profile::Leaf,
+                    Some(3),
+                    Some(0.62),
+                    "dh-age",
+                );
+            });
         };
         for i in 0..k.brow {
             let i = f64::from(i);
@@ -1467,6 +1488,7 @@ fn age(cv: &mut Canvas, c: &Creature, ctx: &Ctx) {
             let l = e.x + e.a * 0.4 - i * 3.5;
             thin(
                 cv,
+                sh.forehead,
                 &[pt(-l, y + 1.2), pt(0.0, y - 0.7), pt(l, y + 1.2)],
                 0.62,
             );
@@ -1482,12 +1504,13 @@ fn age(cv: &mut Canvas, c: &Creature, ctx: &Ctx) {
                 if k.fold > 1 {
                     pts.push(inside(m.w + 5.0, m.y + 5.0));
                 }
-                thin(cv, &pts, 0.62);
+                thin(cv, sh.mouth, &pts, 0.62);
             }
             if k.bag != 0 {
                 let y = e.y + e.bl + 3.4;
                 thin(
                     cv,
+                    sh.eyes,
                     &[
                         pt(s * (e.x - e.a * 0.72), y - 0.6),
                         pt(s * e.x, y + 1.7),
@@ -1498,6 +1521,7 @@ fn age(cv: &mut Canvas, c: &Creature, ctx: &Ctx) {
                 if k.bag > 1 {
                     thin(
                         cv,
+                        sh.eyes,
                         &[
                             pt(s * (e.x - e.a * 0.4), y + 3.0),
                             pt(s * (e.x + e.a * 0.08), y + 4.4),
@@ -1511,30 +1535,43 @@ fn age(cv: &mut Canvas, c: &Creature, ctx: &Ctx) {
             if k.crow && x0 + 6.6 <= hd.hw(e.y) - 2.0 {
                 thin(
                     cv,
+                    sh.eyes,
                     &[pt(s * x0, e.y - 0.9), pt(s * (x0 + 6.0), e.y - 3.7)],
                     0.62,
                 );
                 thin(
                     cv,
+                    sh.eyes,
                     &[pt(s * (x0 + 0.4), e.y + 1.6), pt(s * (x0 + 6.2), e.y + 2.7)],
                     0.62,
                 );
             }
             if k.frown {
-                thin(cv, &[pt(s * 2.7, b.y - 1.5), pt(s * 3.4, b.y + 5.5)], 0.62);
+                thin(
+                    cv,
+                    sh.brows,
+                    &[pt(s * 2.7, b.y - 1.5), pt(s * 3.4, b.y + 5.5)],
+                    0.62,
+                );
             }
             if k.gaunt {
                 let y = lerp(e.y + e.bl, m.y, 0.42);
                 let x = hd.hw(y) - 5.5;
-                thin(cv, &[pt(s * x, y - 3.0), pt(s * (x - 8.5), y + 6.5)], 0.62);
+                thin(
+                    cv,
+                    sh.cheeks,
+                    &[pt(s * x, y - 3.0), pt(s * (x - 8.5), y + 6.5)],
+                    0.62,
+                );
             }
         }
         if k.chin == 1 {
-            thin(cv, &[pt(0.0, -10.5 * sz), pt(0.5, -4.5 * sz)], 0.7);
+            thin(cv, sh.chin, &[pt(0.0, -10.5 * sz), pt(0.5, -4.5 * sz)], 0.7);
         }
         if k.chin == 2 {
             thin(
                 cv,
+                sh.chin,
                 &[
                     pt(-8.5 * sz, -9.5 * sz),
                     pt(0.0, -7.0 * sz),
@@ -1545,12 +1582,14 @@ fn age(cv: &mut Canvas, c: &Creature, ctx: &Ctx) {
         }
     }
     if k.mole >= 0 && !ctx.tiny {
-        let q = [
-            pt(m.w + 5.5, m.y - 7.0),
-            pt(-(m.w + 5.5), m.y - 7.0),
-            pt(e.x + 3.0, lerp(e.y + e.bl, m.y, 0.45)),
+        let (q, dx) = [
+            (pt(m.w + 5.5, m.y - 7.0), sh.mouth),
+            (pt(-(m.w + 5.5), m.y - 7.0), sh.mouth),
+            (pt(e.x + 3.0, lerp(e.y + e.bl, m.y, 0.45)), sh.cheeks),
         ][k.mole as usize];
-        cv.add(circle_r(q.x, q.y, 180), solid(p.ink), "dh-mole");
+        shifted(cv, dx, |cv| {
+            cv.add(circle_r(q.x, q.y, 180), solid(p.ink), "dh-mole");
+        });
     }
 }
 

@@ -26,6 +26,53 @@ pub mod dna {
     pub const TEMPER: usize = 1108;
 }
 
+/// Where the genes that only version 4 reads lie: bytes 2048 to 3071, which
+/// no earlier version reads. Every region has a fixed start and some room
+/// left at its end, and every gene in it has a fixed place, whatever the
+/// value of any other gene. Bytes 6144 to 6175 and 12288 to 12479 (kept for
+/// depth) and 16000 to 16002 (colours) are never read here.
+pub mod grown {
+    /// Whether the head is lopsided (byte 2048, below 21 of 256), and the
+    /// side, size and height of its main form and of a weaker second one.
+    pub const LOPSIDED: usize = 2048;
+    /// The skull: six broad genes (cranium, cheek and jaw width, jaw height,
+    /// chin length, height over width), the chin's width and cleft, the
+    /// pen's pressure, and from byte 2080 one knot each down the side.
+    pub const SKULL: usize = 2064;
+    /// Fine genes: one byte each that moves an amount version 3 reads in
+    /// steps by up to half a step either way. Their places are listed in
+    /// [`crate::grow::fine`].
+    pub const FINE: usize = 2112;
+    /// The neck's width at its top, middle and base, its length and how its
+    /// base flares.
+    pub const NECK: usize = 2176;
+    /// The ears: six points round the ear, size, height, tilt, how far it
+    /// stands out, the curl, and the same again for an odd ear.
+    pub const EARS: usize = 2192;
+    /// Hair over the whole head: how far it stands off the skull at 13
+    /// angles, 9 knots along the hairline, and each side of long hair.
+    pub const HAIR: usize = 2240;
+    /// Thirty-two locks of hair, 8 bytes each: where a lock starts, its
+    /// length, its direction, two bends, its width at root and tip, and how
+    /// it ends.
+    pub const LOCKS: usize = 2304;
+    /// The rounds of curly hair and an afro: the size and the place of each.
+    pub const CURLS: usize = 2560;
+    /// The beard: 9 knots along its lower edge, and the moustache's
+    /// thickness, droop and tips.
+    pub const BEARD: usize = 2624;
+    /// Eight tufts of beard, 8 bytes each, read as the locks are.
+    pub const TUFTS: usize = 2656;
+    /// The face: the nose's outline and the fine shape of the eyes, brows
+    /// and mouth.
+    pub const FACE: usize = 2720;
+    /// Lines and marks: the course, length and place of each forehead line,
+    /// fold, bag and freckle.
+    pub const MARKS: usize = 2784;
+    /// The first byte past the last region.
+    pub const END: usize = 2880;
+}
+
 /// The genome, read a few bits at a time.
 #[derive(Clone, Copy)]
 pub struct Genes<'a> {

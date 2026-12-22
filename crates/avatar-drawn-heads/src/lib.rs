@@ -31,7 +31,10 @@
 //! table worn as skin or as hair. And a head whose temper waits with a
 //! small round o keeps its resting mouth instead. Version 3
 //! ([`render_tree_v3`]) draws what version 2 draws in every mood but
-//! Blocked, which reads as worried waiting rather than anger. [`decode`]
+//! Blocked, which reads as worried waiting rather than anger. Version 4
+//! ([`render_tree_v4`]) draws the head version 3 draws, with its parts grown
+//! from far more of the genome (bytes 2048 to 3071), and about one head in
+//! twelve lopsided. [`decode`]
 //! describes the version 1 head. A stored row names its version, and each
 //! version keeps drawing what it drew when it shipped.
 
@@ -40,6 +43,7 @@ mod creature;
 mod face;
 mod genes;
 mod geom;
+mod grow;
 mod hair;
 mod head;
 mod mood;
@@ -113,6 +117,23 @@ pub fn render_tree_v2(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u
 /// for [`render_tree`].
 pub fn render_tree_v3(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
     render_at(genome, mood, detail_px, Version::V3)
+}
+
+/// Draws one genome in one mood as version 4 draws it: the head version 3
+/// draws, in the same colours and moods, with the same kinds of parts and
+/// as many of each, grown from far more of the genome.
+///
+/// Version 3 draws most parts the same each time it picks them. Version 4
+/// reads bytes 2048 to 3071 as well: the skull's outline gets broad genes
+/// and a knot at each of twelve places down its side; the amounts version
+/// 3 reads in steps move smoothly. About one head in twelve (byte 2048
+/// below 21) is lopsided: it leans, swells or rises on one side, its hair,
+/// ears and beard follow, and its face stays level in the middle of it. No
+/// other byte past 1119 changes the tree, nor do bytes 6144 to 6175, 12288
+/// to 12479 or 16000 and 16001. The arguments mean what they mean for
+/// [`render_tree`].
+pub fn render_tree_v4(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
+    render_at(genome, mood, detail_px, Version::V4)
 }
 
 /// Draws one genome in one mood at version 2 or later, in the colours bit 0

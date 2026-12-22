@@ -89,6 +89,9 @@ pub struct BeardInputs<'a> {
     pub mouth: &'a Mouth,
     pub ears: &'a Ears,
     pub palette: &'a Palette,
+    /// The version 3 head's outline, face and mouth, for a grown head: the
+    /// measures by which a grown beard decides what version 3 decides.
+    pub like: Option<(&'a Head, &'a FaceLayout, &'a Mouth)>,
 }
 
 const O: usize = dna::BEARD;
@@ -100,6 +103,9 @@ struct Builder<'a> {
     m: &'a Mouth,
     sz: f64,
     yn: f64,
+    /// The head whose measures decide the moustache's and the patch's kind:
+    /// this one, or the version 3 head a grown one is grown from.
+    like: (&'a Head, &'a FaceLayout, &'a Mouth),
     bd: Beard,
 }
 
@@ -154,7 +160,8 @@ impl Builder<'_> {
         let room = m.y - f.nose_y - 6.5;
         let big = self.g.unit(O + 1, 3, 2);
         // A lip too short for a moustache with body takes a pencilled one.
-        if room < 3.2 && tk != "pencil" {
+        let (_, like_f, like_m) = self.like;
+        if like_m.y - like_f.nose_y - 6.5 < 3.2 && tk != "pencil" {
             tk = "pencil";
         }
         let mw = min(
@@ -236,6 +243,7 @@ pub fn make_beard(g: &Genes, c: &BeardInputs, kind: BeardKind) -> Beard {
         m,
         sz,
         yn,
+        like: c.like.unwrap_or((hd, c.face, m)),
         bd: Beard {
             kind,
             mass: Mass::default(),
@@ -279,7 +287,12 @@ pub fn make_beard(g: &Genes, c: &BeardInputs, kind: BeardKind) -> Beard {
         }
         BeardKind::Patch => {
             let len = min(lerp(6.0, 11.0, b.long()) * sz, -m.y - 7.0);
-            if len > 3.0 {
+            let (like_hd, _, like_m) = b.like;
+            let fits = min(lerp(6.0, 11.0, b.long()) * like_hd.size, -like_m.y - 7.0) > 3.0;
+            if fits {
+                // A grown patch keeps some length where its own mouth leaves
+                // less room than version 3's did.
+                let len = if len > 3.0 { len } else { 3.5 };
                 let pts = lock_pts(
                     pt(-3.6, m.y + 5.0),
                     pt(3.6, m.y + 5.0),

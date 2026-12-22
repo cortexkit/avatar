@@ -464,6 +464,33 @@ pub fn half_width_at(poly: &[Pt], y: f64) -> f64 {
     w
 }
 
+/// Where a closed polyline's leftmost and rightmost crossings of the level
+/// line at height `y` are, or (0, 0) where it does not reach that height.
+pub fn edges_at(poly: &[Pt], y: f64) -> (f64, f64) {
+    let mut left = f64::INFINITY;
+    let mut right = -f64::INFINITY;
+    for i in 0..poly.len() {
+        let p = poly[i];
+        let q = poly[(i + 1) % poly.len()];
+        if (p.y - y) * (q.y - y) > 0.0 {
+            continue;
+        }
+        let (a, b) = if p.y == q.y {
+            (min(p.x, q.x), max(p.x, q.x))
+        } else {
+            let x = p.x + (q.x - p.x) * (y - p.y) / (q.y - p.y);
+            (x, x)
+        };
+        left = min(left, a);
+        right = max(right, b);
+    }
+    if left > right {
+        (0.0, 0.0)
+    } else {
+        (left, right)
+    }
+}
+
 /// How far a ray from (cx, cy) in the direction `d` runs before it leaves
 /// a closed polyline.
 pub fn ray_hit(poly: &[Pt], cx: f64, cy: f64, d: (f64, f64)) -> f64 {

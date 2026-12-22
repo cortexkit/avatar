@@ -2,8 +2,11 @@
 
 use crate::genes::{dna, Genes};
 use crate::geom::{
-    clamp, curve, half_width_at, lerp, max, min, pt, ray_hit, sample, sharp, up_dir, Contour, Pt,
+    clamp, curve, edges_at, half_width_at, lerp, max, min, pt, ray_hit, sample, sharp, up_dir,
+    Contour, Pt,
 };
+use crate::grow::lopsided::Lopsided;
+use crate::grow::{fine, skull, step_of, tune, Grow};
 use crate::hair::HairStyle;
 use crate::palette::sparse as bare_crown;
 
@@ -86,12 +89,47 @@ pub struct Head {
     pub heavy: f64,
     /// How far the outline is from the middle, every three degrees.
     table: Vec<f64>,
+    /// How a lopsided head is bent, or `None` for a head that is its own
+    /// mirror image.
+    pub(crate) lopsided: Option<Lopsided>,
 }
 
 impl Head {
-    /// The half-width of the outline at height `y`.
+    /// The half-width of the outline at height `y`: half the distance from
+    /// its left edge to its right one.
     pub fn hw(&self, y: f64) -> f64 {
-        half_width_at(&self.poly, y)
+        match self.lopsided {
+            None => half_width_at(&self.poly, y),
+            Some(_) => {
+                let (left, right) = edges_at(&self.poly, y);
+                (right - left) / 2.0
+            }
+        }
+    }
+
+    /// Where the outline is at height `y` on side `sd` (-1 left, 1 right).
+    pub fn edge(&self, y: f64, sd: f64) -> f64 {
+        let (left, right) = edges_at(&self.poly, y);
+        if sd < 0.0 {
+            left
+        } else {
+            right
+        }
+    }
+
+    /// Halfway between the outline's two edges at height `y`: 0 except on a
+    /// lopsided head.
+    pub fn mid(&self, y: f64) -> f64 {
+        let (left, right) = edges_at(&self.poly, y);
+        (left + right) / 2.0
+    }
+
+    /// Bends the outline of a head built symmetric into its lopsided form.
+    pub(crate) fn bend(&mut self, lop: Lopsided) {
+        let pts: Vec<Pt> = self.pts.iter().map(|&p| lop.warp(p)).collect();
+        let mut bent = Head::from_points(self.kind, self.h, self.size, pts, self.heavy);
+        bent.lopsided = Some(lop);
+        *self = bent;
     }
 
     /// How far the outline is from the middle at an angle (0 up, 90 right).
@@ -132,26 +170,53 @@ impl Head {
     }
 }
 
-pub fn make_head(g: &Genes, style: HairStyle) -> Head {
+pub fn make_head(g: &Genes, style: HairStyle, gr: Option<&Grow>) -> Head {
     let o = dna::HEAD;
     let k = &HEAD_KINDS[g.pick(o, 0, &HEAD_KINDS.map(|k| k.w))];
-    let size = g.lin(o, 5, 3, 0.72, 1.0);
-    let long = lerp(k.long[0], k.long[1], g.unit(o + 1, 0, 3));
-    let jaw = g.signed(o + 1, 3, 3);
-    let cheek = g.signed(o + 1, 6, 2);
-    let chin = g.signed(o + 2, 0, 3);
-    let crown = g.signed(o + 2, 3, 3);
-    let flat = g.signed(o + 2, 6, 2);
+    let size = tune(
+        gr,
+        fine::HEAD_SIZE,
+        g.lin(o, 5, 3, 0.72, 1.0),
+        0.28 * step_of(3),
+    );
+    let long = lerp(
+        k.long[0],
+        k.long[1],
+        tune(gr, fine::HEAD_LONG, g.unit(o + 1, 0, 3), step_of(3)),
+    );
+    let jaw = tune(gr, fine::HEAD_JAW, g.signed(o + 1, 3, 3), 2.0 * step_of(3));
+    let cheek = tune(
+        gr,
+        fine::HEAD_CHEEK,
+        g.signed(o + 1, 6, 2),
+        2.0 * step_of(2),
+    );
+    let chin = tune(gr, fine::HEAD_CHIN, g.signed(o + 2, 0, 3), 2.0 * step_of(3));
+    let crown = tune(
+        gr,
+        fine::HEAD_CROWN,
+        g.signed(o + 2, 3, 3),
+        2.0 * step_of(3),
+    );
+    let flat = tune(gr, fine::HEAD_FLAT, g.signed(o + 2, 6, 2), 2.0 * step_of(2));
+    let broad = gr.map(skull::Broad::read);
     let mut cw = k.cw * (1.0 + 0.06 * crown);
     let mut kw = k.kw * (1.0 + 0.035 * cheek);
     let mut jw = k.jw * (1.0 + 0.11 * jaw);
     let mut nw = k.nw * (1.0 + 0.3 * chin);
+    if let Some(b) = &broad {
+        cw *= b.cranium;
+        kw *= b.cheek;
+        jw *= b.jaw;
+        nw *= b.chin;
+    }
     nw = min(nw, jw * 0.86);
     let widest = max(max(cw, kw), jw);
     cw /= widest;
     kw /= widest;
     jw /= widest;
     nw /= widest;
+    let long = broad.as_ref().map_or(long, |b| long * b.long);
     let h = 178.0 * size * (long / 1.25).sqrt();
     let w = h / (2.0 * long);
     let at = |x: f64, y: f64| pt(x * w, -h + y * h);
@@ -162,6 +227,11 @@ pub fn make_head(g: &Genes, style: HairStyle) -> Head {
     } else {
         (k.tx, k.ty)
     };
+    let mut yj = k.yj + 0.02 * jaw;
+    let mut yn = k.yn - 0.008 * chin;
+    if let Some(b) = &broad {
+        (yj, yn) = b.lower(k.yk, yj, yn);
+    }
     let half = [
         pt(0.0, -h),
         at(
@@ -170,34 +240,50 @@ pub fn make_head(g: &Genes, style: HairStyle) -> Head {
         ),
         at(cw, k.yc),
         at(kw, k.yk),
-        at(jw, k.yj + 0.02 * jaw),
-        at(nw, k.yn - 0.008 * chin),
+        at(jw, yj),
+        at(nw, yn),
         pt(0.0, 0.0),
     ];
-    let mut pts = half.to_vec();
-    pts.extend(half[1..6].iter().rev().map(|p| pt(-p.x, p.y)));
-    let poly = sample(&pts, true, 8);
-    let outline = curve(&pts, true).expect("a head outline has points");
-    let cy = -h * 0.5;
+    let pts = match gr {
+        None => {
+            let mut pts = half.to_vec();
+            pts.extend(half[1..6].iter().rev().map(|p| pt(-p.x, p.y)));
+            pts
+        }
+        Some(gr) => skull::grow_outline(gr, &half, w, h, bare_crown(style)),
+    };
     let heavy = if g.flag(o + 3, 0) { 0.36 } else { 0.64 };
-    let mut widest_x: f64 = 0.0;
-    for p in &poly {
-        widest_x = max(widest_x, p.x.abs());
-    }
-    let table = (0..=120)
-        .map(|k| ray_hit(&poly, 0.0, cy, up_dir(f64::from(k) * 3.0 - 180.0)))
-        .collect();
-    Head {
-        kind: k.name,
-        h,
-        w: widest_x,
-        size,
-        pts,
-        poly,
-        outline,
-        cy,
-        heavy,
-        table,
+    let heavy = tune(gr, skull::HEAVY, heavy, 0.2);
+    Head::from_points(k.name, h, size, pts, heavy)
+}
+
+impl Head {
+    /// The head whose outline runs smoothly through `pts`, with its chin at
+    /// (0, 0) and the top of its skull at y = -`h`.
+    fn from_points(kind: &'static str, h: f64, size: f64, pts: Vec<Pt>, heavy: f64) -> Head {
+        let poly = sample(&pts, true, 8);
+        let outline = curve(&pts, true).expect("a head outline has points");
+        let cy = -h * 0.5;
+        let mut widest_x: f64 = 0.0;
+        for p in &poly {
+            widest_x = max(widest_x, p.x.abs());
+        }
+        let table = (0..=120)
+            .map(|k| ray_hit(&poly, 0.0, cy, up_dir(f64::from(k) * 3.0 - 180.0)))
+            .collect();
+        Head {
+            kind,
+            h,
+            w: widest_x,
+            size,
+            pts,
+            poly,
+            outline,
+            cy,
+            heavy,
+            table,
+            lopsided: None,
+        }
     }
 }
 
@@ -258,6 +344,25 @@ pub struct FaceLayout {
     pub eye_y: f64,
     pub mouth_y: f64,
     pub nose_y: f64,
+    /// How far each feature moves sideways on a lopsided head.
+    pub shift: FaceShift,
+}
+
+/// How far each feature of the face moves sideways, as one piece, to sit
+/// in the middle of a lopsided head at its own height. All 0 on a head that
+/// is its own mirror image.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FaceShift {
+    pub eyes: f64,
+    pub brows: f64,
+    pub nose: f64,
+    pub mouth: f64,
+    /// The cheeks, their blush and freckles, and the lines under the cheekbones.
+    pub cheeks: f64,
+    /// The lines across the forehead.
+    pub forehead: f64,
+    /// The marks on the chin.
+    pub chin: f64,
 }
 
 pub fn layout_face(g: &Genes, hd: &Head) -> FaceLayout {
@@ -274,6 +379,7 @@ pub fn layout_face(g: &Genes, hd: &Head) -> FaceLayout {
         eye_y,
         mouth_y: my,
         nose_y,
+        shift: FaceShift::default(),
     }
 }
 
@@ -289,9 +395,13 @@ pub struct Ears {
     pub yc: f64,
     /// Which ear sits higher: -1, 1, or 0 for neither.
     pub odd: f64,
+    /// From version 4 on, the left and right ear as they are drawn, worked
+    /// out when the head is decoded.
+    pub(crate) grown: Option<[EarShape; 2]>,
 }
 
 /// One ear's outline and the curl drawn in it.
+#[derive(Clone, Debug)]
 pub struct EarShape {
     pub pts: Vec<Pt>,
     pub curl: Option<Vec<Pt>>,
@@ -332,10 +442,19 @@ pub fn make_ears(g: &Genes, hd: &Head, f: &FaceLayout) -> Ears {
         ew,
         yc,
         odd,
+        grown: None,
     }
 }
 
 impl Ears {
+    /// The ear on side `sd` as it is drawn.
+    pub fn drawn(&self, hd: &Head, sd: f64) -> EarShape {
+        match &self.grown {
+            Some(shapes) => shapes[usize::from(sd > 0.0)].clone(),
+            None => self.shape(hd, sd),
+        }
+    }
+
     pub fn shape(&self, hd: &Head, sd: f64) -> EarShape {
         let (kind, eh, ew) = (self.kind, self.eh, self.ew);
         let y0 = self.yc + if self.odd == sd { -hd.h * 0.022 } else { 0.0 };

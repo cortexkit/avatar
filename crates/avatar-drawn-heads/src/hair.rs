@@ -156,6 +156,39 @@ pub struct Mass {
 }
 
 impl Mass {
+    /// Moves every point of the mass through `f`. A circle and a stroke keep
+    /// their size and direction; only where they are moves.
+    pub(crate) fn map_pts(&mut self, f: impl Fn(Pt) -> Pt) {
+        let each = |pts: &mut Vec<Pt>| {
+            for p in pts.iter_mut() {
+                *p = f(*p);
+            }
+        };
+        for s in &mut self.fills {
+            match s {
+                Fill::Shape { pts, .. } | Fill::Tube { pts, .. } => each(pts),
+                Fill::Circle { x, y, .. } => {
+                    let q = f(pt(*x, *y));
+                    (*x, *y) = (q.x, q.y);
+                }
+            }
+        }
+        for r in &mut self.rims {
+            each(&mut r.pts);
+        }
+        for p in &mut self.pens {
+            each(&mut p.ctrl);
+        }
+        for d in &mut self.dots {
+            let q = f(pt(d.0, d.1));
+            (d.0, d.1) = (q.x, q.y);
+        }
+        for t in &mut self.ticks {
+            let q = f(pt(t[0], t[1]));
+            (t[0], t[1]) = (q.x, q.y);
+        }
+    }
+
     /// The points the mass reaches to, for measuring.
     pub fn reach_pts(&self, out: &mut Vec<Pt>) {
         for s in &self.fills {
