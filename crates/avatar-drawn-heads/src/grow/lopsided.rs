@@ -153,11 +153,12 @@ impl Lopsided {
         Some(Self { forms, h, w })
     }
 
-    /// The same bend, every form `k` times as strong.
+    /// The same bend, every form `k` times as strong, but never past what a
+    /// cartoonist would dare at most: a third of the half-width.
     pub fn stronger(&self, k: f64) -> Self {
         let mut s = self.clone();
         for f in &mut s.forms {
-            f.amount *= k;
+            f.amount = min(f.amount * k, 0.33 * self.w);
         }
         s
     }

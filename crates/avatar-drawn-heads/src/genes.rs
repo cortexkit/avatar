@@ -26,49 +26,62 @@ pub mod dna {
     pub const TEMPER: usize = 1108;
 }
 
-/// Where the genes that only version 4 reads lie: bytes 2048 to 3071, which
-/// no earlier version reads. Every region has a fixed start and some room
-/// left at its end, and every gene in it has a fixed place, whatever the
-/// value of any other gene. Bytes 6144 to 6175 and 12288 to 12479 (kept for
-/// depth) and 16000 to 16002 (colours) are never read here.
+/// Where the genes that only version 4 reads lie: bytes 2048 to 2911, inside
+/// the stretch from 2048 to 3071 that no earlier version reads. Every region
+/// has a fixed start and some room left at its end, and every gene in it
+/// has a fixed place, whatever the value of any other gene. Bytes 6144 to
+/// 6175 and 12288 to 12479 (kept for depth) and 16000 to 16002 (colours) are
+/// never read here.
 pub mod grown {
     /// Whether the head is lopsided (byte 2048, below 21 of 256), and the
-    /// side, size and height of its main form and of a weaker second one.
+    /// kind, side, size and height of its main form and of a weaker second
+    /// one (2049 to 2057).
     pub const LOPSIDED: usize = 2048;
     /// The skull: six broad genes (cranium, cheek and jaw width, jaw height,
-    /// chin length, height over width), the chin's width and cleft, the
-    /// pen's pressure, and from byte 2080 one knot each down the side.
+    /// where the chin's corner lies, height over width) at 2064 to 2069, the
+    /// chin's width, its cleft and how round the top is at 2070 to 2072,
+    /// where the pen presses hardest at 2073, twelve knots down the side at
+    /// 2080 to 2091, and the pen's pressure at six places round the outline
+    /// at 2094 to 2099.
     pub const SKULL: usize = 2064;
     /// Fine genes: one byte each that moves an amount version 3 reads in
     /// steps by up to half a step either way. Their places are listed in
     /// [`crate::grow::fine`].
     pub const FINE: usize = 2112;
-    /// The neck's width at its top, middle and base, its length and how its
-    /// base flares.
+    /// The neck: from a stalk to jaw-wide, its width at the top and the
+    /// middle, how its foot flares and its length (2176 to 2180), and fine
+    /// genes for version 3's width and length (2181, 2182).
     pub const NECK: usize = 2176;
-    /// The ears: six points round the ear, size, height, tilt, how far it
-    /// stands out, the curl, and the same again for an odd ear.
+    /// The ears: size, how far they stand out and how high they sit (2192,
+    /// 2193, 2197); then six points round the ear, the tilt and the curl for
+    /// both ears (2200 to 2208), and the same again for an ear that sits
+    /// higher than the other (2212 to 2220).
     pub const EARS: usize = 2192;
     /// Hair over the whole head: how far it stands off the skull at 13
-    /// angles, 9 knots along the hairline, and each side of long hair.
+    /// angles, one side fuller, all of it fuller (2240 to 2254), 9 knots
+    /// along the hairline (2256 to 2264), each side of long hair (2266 to
+    /// 2271), and a bend for each of 32 strands (2272 to 2303).
     pub const HAIR: usize = 2240;
     /// Thirty-two locks of hair, 8 bytes each: where a lock starts, its
-    /// length, its direction, two bends, its width at root and tip, and how
-    /// it ends.
+    /// length, its direction, two bends, its width at root and tip, and a
+    /// flick at its end.
     pub const LOCKS: usize = 2304;
     /// The rounds of curly hair and an afro: the size and the place of each
     /// of up to 48, two bytes each.
     pub const CURLS: usize = 2560;
-    /// The beard: 9 knots along its lower edge, and the moustache's
-    /// thickness, droop and tips.
+    /// The beard: 9 knots along its lower edge (2656 to 2664), the
+    /// moustache's thickness, width, droop and tips, how full a beard along
+    /// the jaw stands, and a goatee's width and length (2665 to 2671).
     pub const BEARD: usize = 2656;
     /// Eight tufts of beard, 8 bytes each, read as the locks are.
     pub const TUFTS: usize = 2688;
-    /// The face: the nose's outline and the fine shape of the eyes, brows
-    /// and mouth.
+    /// The face: the nose's width, bridge, tip, nostrils and bend (2752 to
+    /// 2757), the eyes' roundness and width (2760, 2761), the brows' ends
+    /// and arch (2762 to 2764) and the mouth's sag (2765).
     pub const FACE: usize = 2752;
-    /// Lines and marks: the course, length and place of each forehead line,
-    /// fold, bag and freckle.
+    /// Lines and marks: the bend, length and place of each line of age
+    /// (2816 to 2866), each freckle's place (2867 to 2880), the mole's
+    /// place (2881, 2882) and the blush's place and size (2883 to 2885).
     pub const MARKS: usize = 2816;
     /// The first byte past the last region.
     pub const END: usize = 2912;

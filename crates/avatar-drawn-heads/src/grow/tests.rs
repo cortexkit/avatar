@@ -67,9 +67,25 @@ fn census(c: &Creature) -> String {
 
 #[test]
 fn version_4_keeps_version_3s_kinds_counts_and_colours() {
+    use crate::hair::HairStyle;
     for genome in genomes(200, 11) {
         let three = decode_in(&genome, None, Version::V3);
-        assert_eq!(census(&v4(&genome)), census(&three));
+        let four = v4(&genome);
+        assert_eq!(census(&four), census(&three));
+        // As many locks, falls and tufts. Rounds of curly hair are spaced
+        // by their size, so their number grows and shrinks with them.
+        if !matches!(three.hair.style, HairStyle::Curls | HairStyle::Afro) {
+            for (a, b) in [
+                (&four.hair.front, &three.hair.front),
+                (&four.hair.back, &three.hair.back),
+            ] {
+                assert_eq!(a.fills.len(), b.fills.len(), "{}", three.hair.style.name());
+                assert_eq!(a.rims.len(), b.rims.len());
+                assert_eq!(a.dots.len(), b.dots.len());
+            }
+        }
+        assert_eq!(four.beard.mass.fills.len(), three.beard.mass.fills.len());
+        assert_eq!(four.beard.mass.rims.len(), three.beard.mass.rims.len());
     }
 }
 
@@ -211,6 +227,42 @@ fn probe_twins() {
     }
     let near: usize = by_style.values().map(|v: &(usize, usize)| v.0).sum();
     println!("near twins {near} of {n}: {by_style:?}");
+}
+
+#[test]
+#[ignore]
+fn probe_speed() {
+    use avatar_raster::{rasterize_tree, Alpha, GroundShadow, ImageOptions};
+    use std::time::Instant;
+    let options = ImageOptions {
+        ground_shadow: GroundShadow::Drop,
+        alpha: Alpha::Premultiplied,
+    };
+    let gs = genomes(100, 99);
+    let time = |f: &dyn Fn(&[u8; GENOME_LEN]) -> avatar_svg::RenderTree| {
+        let mut t: Vec<f64> = gs
+            .iter()
+            .map(|g| {
+                let start = Instant::now();
+                let tree = f(g);
+                let img = rasterize_tree(&tree, 288, &options).unwrap();
+                assert!(!img.pixels.is_empty());
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        t.sort_by(f64::total_cmp);
+        (t[50], t[99])
+    };
+    // Warm up, then measure each version twice.
+    let _ = time(&|g| crate::render_tree_v3(g, Mood::Neutral, Some(288)));
+    for _ in 0..2 {
+        let v3 = time(&|g| crate::render_tree_v3(g, Mood::Neutral, Some(288)));
+        let v4 = time(&|g| crate::render_tree_v4(g, Mood::Neutral, Some(288)));
+        println!(
+            "median ms v3 {:.3} v4 {:.3}; slowest v3 {:.3} v4 {:.3}",
+            v3.0, v4.0, v3.1, v4.1
+        );
+    }
 }
 
 #[test]

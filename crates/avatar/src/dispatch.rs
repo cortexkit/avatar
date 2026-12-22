@@ -1153,7 +1153,13 @@ mod tests {
                 );
             }
             for (avatar_type, _) in new_types() {
-                for version in [0, 4, 5, u32::MAX] {
+                // Version 0 and the versions past the newest the type lists.
+                let newest = *types()
+                    .iter()
+                    .find(|info| info.wire == avatar_type)
+                    .and_then(|info| info.versions.last())
+                    .expect("every newer type is in the catalogue");
+                for version in [0, newest + 1, newest + 2, u32::MAX] {
                     assert_eq!(
                         render_tree_for_bytes(&bytes, avatar_type, version, Mood::Neutral),
                         Err(DispatchError::UnsupportedVersion {

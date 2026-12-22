@@ -125,14 +125,15 @@ pub fn render_tree_v3(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u
 /// as many of each, grown from far more of the genome.
 ///
 /// Version 3 draws most parts the same each time it picks them. Version 4
-/// reads bytes 2048 to 3071 as well: the skull's outline gets broad genes
-/// and a knot at each of twelve places down its side; the amounts version
-/// 3 reads in steps move smoothly. About one head in twelve (byte 2048
-/// below 21) is lopsided: it leans, swells or rises on one side, its hair,
-/// ears and beard follow, and its face stays level in the middle of it. No
-/// other byte past 1119 changes the tree, nor do bytes 6144 to 6175, 12288
-/// to 12479 or 16000 and 16001. The arguments mean what they mean for
-/// [`render_tree`].
+/// also reads bytes 2048 to 2911: the skull's outline gets broad genes and
+/// a knot at each of twelve places down its side; the hair a volume profile,
+/// a hairline and locks of its own; the ears, the neck, the beard, the nose
+/// and the lines of age their own shapes; and the amounts version 3 reads in
+/// steps move smoothly. About one head in twelve (byte 2048 below 21) is
+/// lopsided: it leans, swells or rises on one side, its hair, ears and
+/// beard follow, and its face stays level in the middle of it. Bytes 6144
+/// to 6175, 12288 to 12479, 16000 and 16001 do not change the tree. The
+/// arguments mean what they mean for [`render_tree`].
 pub fn render_tree_v4(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
     render_at(genome, mood, detail_px, Version::V4)
 }

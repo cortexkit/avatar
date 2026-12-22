@@ -522,7 +522,15 @@ impl Kit<'_> {
                 (lock_pts(ra, rb, tip, belly), line, tip.y)
             }
             Some(gr) => {
-                let (mut pts, line) = grown_lock(ra, rb, tip, belly, &lock_genes(gr, slot));
+                let mut lg = lock_genes(gr, slot);
+                // The hair beside a bare crown stays slim and lies close:
+                // grown longer or wider over the ears it reads as earmuffs.
+                if matches!(self.style, HairStyle::Horseshoe | HairStyle::Combover) {
+                    lg.len = clamp(lg.len, 0.8, 1.08);
+                    lg.root = min(lg.root, 1.0);
+                    lg.turn *= 0.5;
+                }
+                let (mut pts, line) = grown_lock(ra, rb, tip, belly, &lg);
                 // A lock that hangs on the forehead keeps clear of the brows and eyes.
                 if edge == Edge::Thin && which == Which::Front {
                     for p in pts.iter_mut() {
@@ -1449,7 +1457,7 @@ fn curls(k: &mut Kit) {
         } else {
             let o = r * 0.25 + piled * hump(deg, 0.0, 52.0);
             // Short curls stand out no further than keeps them on the head.
-            volume.map_or(o, |v| min(v.out(o, deg), o + r * 0.9))
+            volume.map_or(o, |v| min(v.out(o, deg), o + r * 1.0))
         };
         let p = hd.at(deg, off + place * r);
         k.mass(body).fills.push(Fill::Circle {

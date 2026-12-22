@@ -25,6 +25,9 @@ pub struct GrownMarks {
     pub lines: Vec<AgeLine>,
     pub freckles: Vec<Pt>,
     pub mole: Option<(Pt, f64)>,
+    /// How far the blush on the cheeks moves out and down, and how much
+    /// larger it is, as a factor.
+    pub blush: [f64; 3],
 }
 
 /// The lines of age.

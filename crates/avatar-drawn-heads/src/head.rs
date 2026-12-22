@@ -93,6 +93,9 @@ pub struct Head {
     /// How a lopsided head is bent, or `None` for a head that is its own
     /// mirror image.
     pub(crate) lopsided: Option<Lopsided>,
+    /// From version 4 on, how much heavier or lighter the pen draws the
+    /// outline at six places round it, from the crown clockwise.
+    pub(crate) pen: Option<[f64; 6]>,
 }
 
 impl Head {
@@ -130,6 +133,7 @@ impl Head {
         let pts: Vec<Pt> = self.pts.iter().map(|&p| lop.warp(p)).collect();
         let mut bent = Head::from_points(self.kind, self.h, self.size, pts, self.heavy);
         bent.lopsided = Some(lop);
+        bent.pen = self.pen;
         *self = bent;
     }
 
@@ -210,6 +214,10 @@ pub fn make_head(g: &Genes, style: HairStyle, gr: Option<&Grow>) -> Head {
         kw *= b.cheek;
         jw *= b.jaw;
         nw *= b.chin;
+        // The cheeks never pinch in much deeper between the cranium and the
+        // jaw than the narrowest kind's do: a deep waist reads as a peanut
+        // shell rather than a face.
+        kw = max(kw, 0.8 * min(cw, jw));
     }
     nw = min(nw, jw * 0.86);
     let widest = max(max(cw, kw), jw);
@@ -227,6 +235,18 @@ pub fn make_head(g: &Genes, style: HairStyle, gr: Option<&Grow>) -> Head {
         (min(k.tx, 0.62), max(k.ty, 0.3))
     } else {
         (k.tx, k.ty)
+    };
+    // A grown skull's top is rounder or flatter; a bare one only rounder.
+    let (tx, ty) = match &broad {
+        None => (tx, ty),
+        Some(b) => {
+            let d = if bare_crown(style) {
+                max(b.dome, 0.0)
+            } else {
+                b.dome
+            };
+            (tx - 0.1 * d, ty * (1.0 + 0.4 * d))
+        }
     };
     let mut yj = k.yj + 0.02 * jaw;
     let mut yn = k.yn - 0.008 * chin;
@@ -255,7 +275,9 @@ pub fn make_head(g: &Genes, style: HairStyle, gr: Option<&Grow>) -> Head {
     };
     let heavy = if g.flag(o + 3, 0) { 0.36 } else { 0.64 };
     let heavy = tune(gr, skull::HEAVY, heavy, 0.2);
-    Head::from_points(k.name, h, size, pts, heavy)
+    let mut hd = Head::from_points(k.name, h, size, pts, heavy);
+    hd.pen = gr.map(skull::pen_knots);
+    hd
 }
 
 impl Head {
@@ -284,6 +306,7 @@ impl Head {
             heavy,
             table,
             lopsided: None,
+            pen: None,
         }
     }
 }
@@ -336,11 +359,12 @@ pub fn make_neck(g: &Genes, hd: &Head, style: HairStyle, gr: Option<&Grow>) -> O
     let mut flare = 1.14;
     if let Some(gr) = gr {
         // From a thin stalk to as wide as the jaw. A stalk stays thick
-        // enough to hold the head: about a third as wide as the jaw at least.
+        // enough to hold the head, and a thin neck is never a long one: a
+        // long thin stalk reads as a head on a stick.
         let b = gr.signed(NECK);
         let jaw = hd.hw(-hd.h * 0.1) * 0.9;
         w = if b < 0.0 {
-            lerp(w, max(w * 0.55, jaw * 0.36), -b)
+            lerp(w, max(w * 0.7, 9.0 * hd.size), -b)
         } else {
             lerp(w, max(w, jaw), b)
         };
@@ -348,7 +372,8 @@ pub fn make_neck(g: &Genes, hd: &Head, style: HairStyle, gr: Option<&Grow>) -> O
         widths[1] = lerp(0.78, 1.15, gr.unit(NECK + 2));
         flare = lerp(1.0, 1.5, gr.unit(NECK + 3));
         widths[2] = lerp(widths[1], flare, 0.75);
-        len *= lerp(0.7, 1.4, gr.unit(NECK + 4));
+        let longest = if b < 0.0 { lerp(1.4, 1.05, -b) } else { 1.4 };
+        len *= lerp(0.7, longest, gr.unit(NECK + 4));
     }
     let pts = vec![
         sharp(-w * widths[0], yt),

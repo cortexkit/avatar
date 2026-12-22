@@ -280,10 +280,22 @@ pub fn render(c: &Creature, mood: Mood, detail_px: Option<u32>) -> RenderTree {
     cv.add(path_shape(c.head.outline.clone()), solid(p.skin), "dh-skin");
     let heavy = c.head.heavy;
     let line_w = ctx.line_w;
+    let pen_knots = c.head.pen;
     cv.add(
         compound(
             ring_path(&c.head.poly, 3, |t| {
-                line_w * (1.0 + 0.34 * cos(TAU * (t - heavy)))
+                let w = line_w * (1.0 + 0.34 * cos(TAU * (t - heavy)));
+                match &pen_knots {
+                    None => w,
+                    Some(k) => {
+                        // Eased from knot to knot round the closed outline.
+                        let v = t * 6.0;
+                        let i = (v.floor() as usize) % 6;
+                        let f = v - v.floor();
+                        let s = f * f * (3.0 - 2.0 * f);
+                        w * (1.0 + lerp(k[i], k[(i + 1) % 6], s))
+                    }
+                }
             }),
             FillRule::EvenOdd,
         ),
@@ -1218,7 +1230,13 @@ fn mouth(cv: &mut Canvas, c: &Creature, m: &MouthPose, ctx: &Ctx, halo: bool) {
 fn cheeks(cv: &mut Canvas, c: &Creature, pose: &Pose, ctx: &Ctx) {
     let k = &c.marks;
     let p = &c.palette;
-    let (cx, cy, rx, ry) = cheek_place(c);
+    let (mut cx, mut cy, mut rx, mut ry) = cheek_place(c);
+    if let Some(g) = &k.grown {
+        cx += g.blush[0];
+        cy += g.blush[1];
+        rx *= g.blush[2];
+        ry *= g.blush[2];
+    }
     let own = k.cheek & 1 == 1;
     let blush = own || pose.blush;
     let flush = pose.flush;

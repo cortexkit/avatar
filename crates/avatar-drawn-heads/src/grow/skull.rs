@@ -16,10 +16,20 @@ use crate::geom::{clamp, hyp, lerp, max, pt, segments, Pt, Seg};
 
 /// The fine gene that moves where the pen presses hardest round the outline.
 pub const HEAVY: usize = SKULL + 9;
+/// Six knots of the pen's pressure round the outline, from the crown.
+const PEN: usize = SKULL + 30;
 /// The first of the twelve knots down the side.
 const KNOTS: usize = SKULL + 16;
 /// How far a knot moves the outline, as a share of the half-width.
 const KNOT_REACH: f64 = 0.05;
+
+/// How much heavier (positive) or lighter the pen draws the outline at six
+/// places round it, from the crown clockwise: a hand-drawn line swells and
+/// thins as it goes.
+pub fn pen_knots(gr: &Grow) -> [f64; 6] {
+    let k = gr.knots(PEN, 6);
+    std::array::from_fn(|i| 0.3 * k[i])
+}
 
 /// The skull's broad genes, each as the factor or shift it applies.
 pub struct Broad {
@@ -35,6 +45,9 @@ pub struct Broad {
     pub chin: f64,
     /// Height over width.
     pub long: f64,
+    /// How round the top of the skull is, from -1 (flat, with square
+    /// shoulders) to 1 (a high dome).
+    pub dome: f64,
 }
 
 impl Broad {
@@ -48,6 +61,7 @@ impl Broad {
             chin_low: 0.3 * gr.signed(o + 4),
             long: 1.0 + 0.22 * gr.signed(o + 5),
             chin: 1.0 + 0.25 * gr.signed(o + 6),
+            dome: gr.signed(o + 8),
         }
     }
 

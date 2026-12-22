@@ -25,9 +25,10 @@ fn line_genes(kind: LineKind) -> (usize, f64, f64, f64) {
     }
 }
 
-/// Where the freckles' and the mole's genes start.
+/// Where the freckles', the mole's and the blush's genes start.
 const FRECKLES: usize = 51;
 const MOLE: usize = 65;
+const BLUSH: usize = 67;
 
 /// Bends a line through `pts` by `bend` across its middle, makes it `len`
 /// times as long about its middle, and moves it `move_by` across itself.
@@ -108,5 +109,10 @@ pub fn grow_marks(gr: &Grow, c: &Creature) -> GrownMarks {
         lines,
         freckles,
         mole,
+        blush: [
+            2.5 * sz * gr.signed(MARKS + BLUSH),
+            2.5 * sz * gr.signed(MARKS + BLUSH + 1),
+            lerp(0.85, 1.18, gr.unit(MARKS + BLUSH + 2)),
+        ],
     }
 }

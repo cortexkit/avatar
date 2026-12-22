@@ -1,5 +1,6 @@
 //! Eyes, lids, brows, nose and mouth: what each one is, and its pose.
 
+use crate::genes::grown::FACE;
 use crate::genes::{dna, Genes};
 use crate::geom::{clamp, cos, lerp, max, min, pt, sharp, sin, Profile, Pt};
 use crate::grow::{fine, step_of, tune, Grow};
@@ -134,7 +135,14 @@ pub struct Eyes {
 
 pub fn make_eyes(g: &Genes, hd: &Head, f: &FaceLayout, gr: Option<&Grow>) -> Eyes {
     let o = dna::EYES;
-    let k = EYE_KINDS[g.pick(o, 0, &EYE_KINDS.map(|k| k.w))];
+    let mut k = EYE_KINDS[g.pick(o, 0, &EYE_KINDS.map(|k| k.w))];
+    // A grown eye that is not a dot of ink is a little rounder or more
+    // pointed at its corners, and a little wider or narrower.
+    let mut wide = 1.0;
+    if let (Some(gr), false) = (gr, k.ink) {
+        k.round = clamp(k.round + 0.25 * gr.signed(FACE + 8), 0.0, 1.0);
+        wide = lerp(0.93, 1.07, gr.unit(FACE + 9));
+    }
     let size = tune(
         gr,
         fine::EYE_SIZE,
@@ -153,6 +161,9 @@ pub fn make_eyes(g: &Genes, hd: &Head, f: &FaceLayout, gr: Option<&Grow>) -> Eye
         )
     };
     let mut a = k.a * r;
+    if wide != 1.0 {
+        a *= wide;
+    }
     let mut bu = k.bu * r * tall;
     let mut bl = k.bl * r * tall;
     // Two eyes and the gap between them fit inside the outline at their height.
@@ -518,6 +529,10 @@ pub struct Brows {
     pub bow: f64,
     pub odd: f64,
     pub y: f64,
+    /// From version 4 on, how far the inner and the outer end sit lower
+    /// (positive) or higher, and how far towards the outer end the arch
+    /// peaks, as a share of the brow's half-length.
+    pub(crate) shape: Option<[f64; 3]>,
 }
 
 pub fn make_brows(g: &Genes, e: &Eyes, size: f64, gr: Option<&Grow>) -> Brows {
@@ -556,6 +571,13 @@ pub fn make_brows(g: &Genes, e: &Eyes, size: f64, gr: Option<&Grow>) -> Brows {
     };
     // The brow at rest clears the top of the eye.
     let y = e.y - e.bu - gap - w / 2.0;
+    let shape = gr.map(|gr| {
+        [
+            1.6 * size * gr.signed(FACE + 10),
+            2.0 * size * gr.signed(FACE + 11),
+            0.22 * gr.signed(FACE + 12),
+        ]
+    });
     Brows {
         kind: k.name,
         k,
@@ -566,6 +588,7 @@ pub fn make_brows(g: &Genes, e: &Eyes, size: f64, gr: Option<&Grow>) -> Brows {
         bow,
         odd,
         y,
+        shape,
     }
 }
 
@@ -585,11 +608,17 @@ pub fn brow_pts(b: &Brows, e: &Eyes, sd: f64, st: &BrowPose) -> [Pt; 3] {
     let bow = max(-0.12, b.bow + st.bow);
     let cx = sd * (e.x + h * 0.06 - st.pinch);
     let cy = b.y - st.raise - if b.odd == sd { 2.6 } else { 0.0 };
-    [
+    let mut pts = [
         pt(cx - sd * h, cy + slope * h),
         pt(cx + sd * h * 0.1, cy - bow * h - slope * h * 0.1),
         pt(cx + sd * h, cy - slope * h + h * 0.1),
-    ]
+    ];
+    if let Some(s) = b.shape {
+        pts[0].y += s[0];
+        pts[2].y += s[1];
+        pts[1].x += sd * s[2] * h;
+    }
+    pts
 }
 
 pub const NOSE_KINDS: [(&str, u32); 14] = [
@@ -906,6 +935,9 @@ pub struct Mouth {
     pub side: f64,
     pub dimples: bool,
     pub full: f64,
+    /// From version 4 on, how far the line between the middle and each
+    /// corner sags (positive) or lifts, as a share of the mouth's width.
+    pub(crate) sag: f64,
 }
 
 pub fn make_mouth(g: &Genes, hd: &Head, f: &FaceLayout, gr: Option<&Grow>) -> Mouth {
@@ -948,6 +980,7 @@ pub fn make_mouth(g: &Genes, hd: &Head, f: &FaceLayout, gr: Option<&Grow>) -> Mo
         side,
         dimples,
         full,
+        sag: gr.map_or(0.0, |gr| 0.06 * gr.signed(FACE + 13)),
     }
 }
 
@@ -1020,6 +1053,7 @@ pub struct MouthLine {
     c: f64,
     skew: f64,
     wavy: bool,
+    sag: f64,
 }
 
 impl MouthLine {
@@ -1031,12 +1065,18 @@ impl MouthLine {
             c: pose.c,
             skew: pose.skew.unwrap_or(m.skew) * m.side,
             wavy: pose.form == MouthForm::Wavy,
+            sag: m.sag,
         }
     }
 
     pub fn y(&self, u: f64) -> f64 {
         let w = self.w;
-        self.my + self.c * w * (0.17 - 0.5 * u * u) - self.skew * u * w * 0.2
+        let sag = if self.sag != 0.0 {
+            self.sag * w * 4.0 * u * u * (1.0 - u * u)
+        } else {
+            0.0
+        };
+        sag + self.my + self.c * w * (0.17 - 0.5 * u * u) - self.skew * u * w * 0.2
             + if self.wavy {
                 sin(u * PI * 1.5) * w * 0.09
             } else {

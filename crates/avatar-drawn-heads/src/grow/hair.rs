@@ -51,7 +51,7 @@ pub struct Volume {
 /// as a helmet or a mushroom, so it keeps its volume on top.
 fn volume_range(style: HairStyle) -> (f64, f64, f64) {
     match style {
-        HairStyle::Buzz => (0.1, 0.4, 0.6),
+        HairStyle::Buzz => (0.22, 0.4, 0.6),
         HairStyle::Slick => (0.26, 0.5, 0.75),
         HairStyle::Crop | HairStyle::Quiff => (0.4, 0.6, 0.75),
         HairStyle::Spikes | HairStyle::Mullet => (0.4, 0.6, 0.75),
@@ -63,9 +63,10 @@ fn volume_range(style: HairStyle) -> (f64, f64, f64) {
         // ears it reads as earmuffs.
         HairStyle::Horseshoe | HairStyle::Combover => (0.06, 0.5, 0.0),
         // Long hair never lies quite flat on top: a flat crown over two
-        // falls of hair reads as a hood.
+        // falls of hair reads as a hood. Nor does it stand far out over the
+        // top and sides, where a big dome reads as a helmet.
         HairStyle::Curtains | HairStyle::Bob | HairStyle::Long | HairStyle::Wavy => {
-            (0.45, 0.35, 0.0)
+            (0.32, 0.35, 0.7)
         }
         HairStyle::Bald | HairStyle::Wisps | HairStyle::Mohawk => (0.0, 0.0, 0.0),
     }
@@ -335,7 +336,7 @@ pub fn curl(gr: &Grow, i: usize) -> (f64, f64, f64) {
     let o = CURLS + 2 * (i % 48);
     let b = gr.byte(o + 1);
     (
-        lerp(0.76, 1.3, gr.unit(o)),
+        lerp(0.7, 1.4, gr.unit(o)),
         0.32 * (f64::from(b & 0x0f) / 15.0 * 2.0 - 1.0),
         lerp(0.86, 1.14, f64::from(b >> 4) / 15.0),
     )
