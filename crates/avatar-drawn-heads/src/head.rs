@@ -241,25 +241,13 @@ pub fn make_head(g: &Genes, style: HairStyle, gr: Option<&Grow>) -> Head {
     } else {
         (k.tx, k.ty)
     };
-    // A grown skull's top is fuller, its shoulders out and up, or more
-    // tapered. Only a head under a full crop of hair tapers: a tapered bare
-    // or close-cropped crown reads as a lemon or a bullet, and one under
-    // long hair as a hood.
-    let tapers = matches!(
-        style,
-        HairStyle::Crop
-            | HairStyle::Quiff
-            | HairStyle::Slick
-            | HairStyle::Spikes
-            | HairStyle::Tousle
-            | HairStyle::Mullet
-            | HairStyle::Curls
-            | HairStyle::Afro
-    );
+    // A grown skull's top is fuller, its shoulders out and up. It never
+    // tapers more than its kind's: a tapered crown reads as a lemon or a
+    // bullet when bare, and as a cone or a hood under hair.
     let (tx, ty) = match &broad {
         None => (tx, ty),
         Some(b) => {
-            let d = if tapers { b.dome } else { max(b.dome, 0.0) };
+            let d = max(b.dome, 0.0);
             (tx + 0.08 * d, ty * (1.0 - 0.3 * d))
         }
     };
@@ -389,6 +377,8 @@ pub fn make_neck(g: &Genes, hd: &Head, style: HairStyle, gr: Option<&Grow>) -> O
         widths[2] = lerp(widths[1], flare, 0.75);
         let longest = if b < 0.0 { lerp(1.4, 1.05, -b) } else { 1.4 };
         len *= lerp(0.7, longest, gr.unit(NECK + 4));
+        // Even under a narrow chin a neck is thick enough to hold the head.
+        w = max(w, 9.5 * hd.size);
     }
     let pts = vec![
         sharp(-w * widths[0], yt),

@@ -51,11 +51,11 @@ pub struct Volume {
 /// as a helmet or a mushroom, so it keeps its volume on top.
 fn volume_range(style: HairStyle) -> (f64, f64, f64) {
     match style {
-        HairStyle::Buzz => (0.22, 0.4, 0.6),
-        HairStyle::Slick => (0.26, 0.5, 0.75),
-        HairStyle::Crop | HairStyle::Quiff => (0.4, 0.6, 0.75),
-        HairStyle::Spikes | HairStyle::Mullet => (0.4, 0.6, 0.75),
-        HairStyle::Tousle => (0.4, 0.6, 0.6),
+        HairStyle::Buzz => (0.22, 0.4, 0.7),
+        HairStyle::Slick => (0.26, 0.5, 0.85),
+        HairStyle::Crop | HairStyle::Quiff => (0.4, 0.6, 0.85),
+        HairStyle::Spikes | HairStyle::Mullet => (0.4, 0.6, 0.85),
+        HairStyle::Tousle => (0.4, 0.6, 0.7),
         HairStyle::Curls => (0.45, 0.5, 0.3),
         HairStyle::Afro => (0.35, 0.5, 0.0),
         HairStyle::Dreads => (0.3, 0.5, 0.3),
@@ -124,7 +124,7 @@ impl Volume {
     pub fn out(&self, base: f64, deg: f64) -> f64 {
         let k = clamp(between(&self.knots, -96.0, 16.0, deg), -1.0, 1.0);
         if k >= 0.0 {
-            let sides = 1.0 - self.sides * crate::geom::step(44.0, 88.0, deg.abs());
+            let sides = 1.0 - self.sides * crate::geom::step(34.0, 82.0, deg.abs());
             base + self.reach * k * sides
         } else {
             base * (1.0 + self.lie * k)

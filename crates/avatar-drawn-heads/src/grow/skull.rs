@@ -12,7 +12,7 @@
 
 use super::Grow;
 use crate::genes::grown::SKULL;
-use crate::geom::{clamp, hyp, lerp, max, pt, segments, Pt, Seg};
+use crate::geom::{clamp, hyp, lerp, max, min, pt, segments, Pt, Seg};
 
 /// The fine gene that moves where the pen presses hardest round the outline.
 pub const HEAVY: usize = SKULL + 9;
@@ -45,8 +45,8 @@ pub struct Broad {
     pub chin: f64,
     /// Height over width.
     pub long: f64,
-    /// How full the top of the skull is, from -1 (tapered) to 1 (full, its
-    /// shoulders out and up).
+    /// How full the top of the skull is, from -1 to 1: at 0 and below the
+    /// kind's own top, above 0 fuller, its shoulders out and up.
     pub dome: f64,
 }
 
@@ -114,6 +114,11 @@ pub fn grow_outline(gr: &Grow, half: &[Pt; 7], w: f64, h: f64, bare: bool) -> Ve
         let mut reach = k * KNOT_REACH * w;
         if bare && i < 4 {
             reach = max(reach, -0.012 * w);
+        }
+        // Nor does a bare crown come to a peak: a bare skull pushed up at
+        // its very top reads as a lemon or a bullet.
+        if bare && i == 0 {
+            reach = min(reach, 0.01 * w);
         }
         // The outward side of a curve that runs clockwise.
         let n = (dir.1, -dir.0);
