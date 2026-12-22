@@ -105,11 +105,9 @@ impl Grid {
     /// `cells` and every cell beside one of them.
     fn wider(&self, cells: &[bool]) -> Vec<bool> {
         let mut out = cells.to_vec();
-        for i in 0..cells.len() {
-            if cells[i] {
-                for j in self.near(i) {
-                    out[j] = true;
-                }
+        for (i, _) in cells.iter().enumerate().filter(|(_, &c)| c) {
+            for j in self.near(i) {
+                out[j] = true;
             }
         }
         out
