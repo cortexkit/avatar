@@ -330,3 +330,74 @@ fn probe_locks() {
         }
     }
 }
+
+#[test]
+#[ignore]
+fn probe_patches() {
+    let hex = std::fs::read_to_string(std::env::var("PROBE_HEX").unwrap()).unwrap();
+    let hex = hex.trim();
+    let mut g = Box::new([0u8; GENOME_LEN]);
+    for (j, b) in g.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&hex[2 * j..2 * j + 2], 16).unwrap();
+    }
+    let c = v4(&g);
+    if std::env::var("DBG").is_ok() {
+        for f in &c.hair.front.fills {
+            if let crate::hair::Fill::Shape { pts, .. } = f {
+                if pts.len() < 9 {
+                    println!(
+                        "DBG fin {:?}",
+                        pts.iter()
+                            .map(|p| (p.x.round(), p.y.round(), p.sharp))
+                            .collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
+        println!("DBG lop {}", c.head.lopsided.is_some());
+    }
+    for p in &c.hair.front.patches {
+        let b = crate::geom::box_of(p);
+        println!(
+            "patch {:.0},{:.0} to {:.0},{:.0}",
+            b[0] * c.fit.s + c.fit.x,
+            b[1] * c.fit.s + c.fit.y,
+            b[2] * c.fit.s + c.fit.x,
+            b[3] * c.fit.s + c.fit.y
+        );
+    }
+    for y in [58.0, 59.0, 60.0, 61.0, 62.0, 63.0] {
+        for x in [112.0, 118.0, 124.0, 128.0] {
+            let q = crate::geom::pt((x - c.fit.x) / c.fit.s, (y - c.fit.y) / c.fit.s);
+            let l: Vec<usize> = c
+                .hair
+                .front
+                .fills
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| match f {
+                    crate::hair::Fill::Shape { pts, .. } => {
+                        inside_poly(&crate::geom::sample(pts, true, 8), q)
+                    }
+                    _ => false,
+                })
+                .map(|(i, _)| i)
+                .collect();
+            print!("({x},{y}) {l:?}  ");
+        }
+        println!("at");
+    }
+    for p in &c.hair.front.pens {
+        println!(
+            "pen {:?} {:?}",
+            p.tone,
+            p.ctrl
+                .iter()
+                .map(|q| (
+                    (q.x * c.fit.s + c.fit.x).round(),
+                    (q.y * c.fit.s + c.fit.y).round()
+                ))
+                .collect::<Vec<_>>()
+        );
+    }
+}

@@ -230,7 +230,7 @@ pub fn make_head(g: &Genes, style: HairStyle, gr: Option<&Grow>) -> Head {
         // A bare crown narrower than its kind's reads as an acorn's cap, and
         // one much narrower than the face as a bullet.
         cw *= if bare {
-            max(b.cranium, 0.96)
+            lerp(0.96, 1.2, (b.cranium - 0.8) / 0.4)
         } else {
             b.cranium
         };

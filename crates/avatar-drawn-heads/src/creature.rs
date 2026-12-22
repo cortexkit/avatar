@@ -15,6 +15,7 @@ use crate::geom::{
 };
 use crate::grow::ears::{grow_ears, grow_shapes};
 use crate::grow::face::NoseGrow;
+use crate::grow::gaps::close_gaps;
 use crate::grow::lopsided::{floor, stray, Lopsided};
 use crate::grow::marks::grow_marks;
 use crate::grow::Grow;
@@ -101,6 +102,8 @@ pub(crate) fn decode_in(
         let gr = Grow::new(bytes);
         let mut c = parts(&g, palette, Some(&gr), Some(&like));
         bend(&mut c, &gr);
+        close_gaps(&mut c.hair.front);
+        close_gaps(&mut c.hair.back);
         c.marks.grown = Some(grow_marks(&gr, &c));
         c
     } else {

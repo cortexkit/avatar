@@ -60,7 +60,7 @@ fn volume_range(style: HairStyle) -> (f64, f64, f64) {
         HairStyle::Tousle => (0.4, 0.6, 0.7),
         // Rounds that leave the head beside the ear read as a string of
         // beads or a pompom, so curly hair grows out on top.
-        HairStyle::Curls => (0.45, 0.5, 0.85),
+        HairStyle::Curls => (0.26, 0.5, 0.85),
         HairStyle::Afro => (0.35, 0.5, 0.6),
         // The hair above a fall of dreads is parted into squares. Tall, it
         // reads as a knitted hat.
@@ -239,6 +239,24 @@ fn rotate(d: (f64, f64), deg: f64) -> (f64, f64) {
     (d.0 * c - d.1 * s, d.0 * s + d.1 * c)
 }
 
+/// The way a lock grows: `d`, turned by `turn` degrees, but never closer
+/// than about 37 degrees to the line of its root, `across`. A lock that ran
+/// along its own root would be twisted flat and stand off the hair as a twig.
+fn off_root(d: (f64, f64), across: (f64, f64), turn: f64) -> (f64, f64) {
+    // Straight out from the root, to the side the lock grows to.
+    let mut out = (across.1, -across.0);
+    if d.0 * out.0 + d.1 * out.1 < 0.0 {
+        out = (-out.0, -out.1);
+    }
+    let r = rotate(d, turn);
+    let along = r.0 * across.0 + r.1 * across.1;
+    if along.abs() <= 0.8 && r.0 * out.0 + r.1 * out.1 > 0.0 {
+        return r;
+    }
+    let k = if along < 0.0 { -0.8 } else { 0.8 };
+    (across.0 * k + out.0 * 0.6, across.1 * k + out.1 * 0.6)
+}
+
 /// A grown lock: the tongue version 3 draws from the root `ra`-`rb` to
 /// `tip`, swelled by `belly`, grown into a line of its own. Its root stays
 /// where it is, so that it still starts on the hair it grows from. Returns
@@ -247,18 +265,24 @@ fn rotate(d: (f64, f64), deg: f64) -> (f64, f64) {
 pub fn grown_lock(ra: Pt, rb: Pt, tip: Pt, belly: f64, lg: &LockGenes) -> (Vec<Pt>, [Pt; 4]) {
     let m = mix(ra, rb, 0.5);
     let hw = hyp(rb.x - ra.x, rb.y - ra.y) / 2.0;
-    let d = rotate(unit_of(m, tip), lg.turn);
-    let len = hyp(tip.x - m.x, tip.y - m.y) * lg.len;
     let across = unit_of(ra, rb);
+    let d = off_root(unit_of(m, tip), across, lg.turn);
+    let len = hyp(tip.x - m.x, tip.y - m.y) * lg.len;
     // Across the lock, towards the side `rb` is on.
     let mut n = (-d.1, d.0);
     if n.0 * across.0 + n.1 * across.1 < 0.0 {
         n = (-n.0, -n.1);
     }
+    // `off` to the side of its middle: along the root near the root, and
+    // straight across the lock near its end. A slanted lock then leans over
+    // its root, where offsets straight across all the way would push its
+    // side out past the root as a fin.
     let at = |t: f64, off: f64| {
+        let v = (lerp(across.0, n.0, t), lerp(across.1, n.1, t));
+        let l = hyp(v.0, v.1);
         pt(
-            m.x + d.0 * len * t + n.0 * off,
-            m.y + d.1 * len * t + n.1 * off,
+            m.x + d.0 * len * t + v.0 / l * off,
+            m.y + d.1 * len * t + v.1 / l * off,
         )
     };
     let b1 = lg.bend[0] * 0.16 * len;
@@ -355,8 +379,8 @@ pub fn curl(gr: &Grow, i: usize) -> (f64, f64, f64) {
 }
 
 /// Bends strand `i`, drawn through `pts`, by its own gene: its middle points
-/// move across it by up to a sixth of its length.
-pub fn bend_strand(gr: &Grow, i: usize, pts: &mut [Pt]) {
+/// move across it by up to a sixth of its length, times `share`.
+pub fn bend_strand(gr: &Grow, i: usize, share: f64, pts: &mut [Pt]) {
     let n = pts.len();
     if n < 3 {
         return;
@@ -364,7 +388,7 @@ pub fn bend_strand(gr: &Grow, i: usize, pts: &mut [Pt]) {
     let (a, b) = (pts[0], pts[n - 1]);
     let len = hyp(b.x - a.x, b.y - a.y);
     let d = unit_of(a, b);
-    let off = gr.signed(STRANDS + i % 32) * len / 6.0;
+    let off = gr.signed(STRANDS + i % 32) * share * len / 6.0;
     for (j, p) in pts.iter_mut().enumerate().take(n - 1).skip(1) {
         let t = j as f64 / (n - 1) as f64;
         let k = 4.0 * t * (1.0 - t);

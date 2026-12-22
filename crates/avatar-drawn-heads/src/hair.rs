@@ -5,10 +5,9 @@
 use crate::face::{Brows, Eyes};
 use crate::genes::{dna, Genes};
 use crate::geom::{
-    box_of, clamp, hump, hyp, lerp, max, min, mix, pt, sample, sharp, sin, step, unit_of, up_dir,
-    Profile, Pt, DEG,
+    box_of, clamp, hump, hyp, inside_poly, lerp, max, min, mix, pt, sample, sharp, sin, step,
+    unit_of, up_dir, Profile, Pt, DEG,
 };
-use crate::grow::gaps::close_gaps;
 use crate::grow::hair::{
     bend_strand, curl, grow_depth, grow_hair_line, grow_out, grown_lock, lock_genes, long_side,
     opening, Hairline, Volume,
@@ -175,7 +174,8 @@ pub struct Mass {
 
 impl Mass {
     /// Moves every point of the mass through `f`. A circle and a stroke keep
-    /// their size and direction; only where they are moves.
+    /// their size and direction; only where they are moves. The patches are
+    /// laid afterwards, where the moved shapes need them.
     pub(crate) fn map_pts(&mut self, f: impl Fn(Pt) -> Pt) {
         let each = |pts: &mut Vec<Pt>| {
             for p in pts.iter_mut() {
@@ -191,9 +191,6 @@ impl Mass {
                 }
             }
         }
-        for pts in &mut self.patches {
-            each(pts);
-        }
         for r in &mut self.rims {
             each(&mut r.pts);
         }
@@ -208,6 +205,35 @@ impl Mass {
             let q = f(pt(t[0], t[1]));
             (t[0], t[1]) = (q.x, q.y);
         }
+    }
+
+    /// Whether a strand through `ctrl` lies in the mass, with room beside it
+    /// for the pen. Its two ends may touch the edge.
+    fn holds(&self, ctrl: &[Pt]) -> bool {
+        const PEN: f64 = 1.6;
+        let line = sample(ctrl, false, 4);
+        let shapes: Vec<Vec<Pt>> = self
+            .fills
+            .iter()
+            .filter_map(|f| match f {
+                Fill::Shape {
+                    pts, skin: false, ..
+                } => Some(sample(pts, true, 3)),
+                _ => None,
+            })
+            .collect();
+        let inside = |p: Pt| {
+            self.fills.iter().any(|f| match f {
+                Fill::Circle { x, y, r, .. } => hyp(p.x - x, p.y - y) < *r,
+                _ => false,
+            }) || shapes.iter().any(|s| inside_poly(s, p))
+        };
+        line.windows(2).skip(1).all(|w| {
+            let u = unit_of(w[0], w[1]);
+            [-PEN, PEN]
+                .iter()
+                .all(|d| inside(pt(w[0].x - u.1 * d, w[0].y + u.0 * d)))
+        })
     }
 
     /// The points the mass reaches to, for measuring.
@@ -482,7 +508,16 @@ impl Kit<'_> {
 
     fn strand_in(&mut self, mut pts: Vec<Pt>, k: f64, which: Which) {
         if let Some(gr) = self.gr {
-            bend_strand(gr, self.strands, &mut pts);
+            // A strand bends as far as its gene says, or as far as keeps it
+            // in the hair.
+            let straight = pts.clone();
+            for share in [1.0, 0.6, 0.3, 0.0] {
+                pts.clone_from(&straight);
+                bend_strand(gr, self.strands, share, &mut pts);
+                if self.mass(which).holds(&pts) {
+                    break;
+                }
+            }
             self.strands += 1;
         }
         self.mass(which).pens.push(PenStroke {
@@ -816,10 +851,6 @@ pub fn make_hair(g: &Genes, c: &HairInputs, style: HairStyle, gr: Option<&Grow>)
         HairStyle::Mohawk => mohawk(&mut k),
         HairStyle::Mullet => mullet(&mut k, c),
         _ => long_hair(&mut k, c),
-    }
-    if gr.is_some() {
-        close_gaps(&mut k.hr.front);
-        close_gaps(&mut k.hr.back);
     }
     k.hr
 }
@@ -1499,13 +1530,7 @@ fn curls(k: &mut Kit) {
             reach - r * 0.55 + place * r
         } else {
             let o = r * 0.25 + piled * hump(deg, 0.0, 52.0);
-            // Short curls stand out no further than keeps them on the head:
-            // the inner edge of each round stays on the skull, or a gap
-            // opens between them and the curls along the hairline.
-            match volume {
-                None => o + place * r,
-                Some(v) => min(v.out(o, deg) + place * r, max(o, r + 1.0)),
-            }
+            volume.map_or(o, |v| v.out(o, deg)) + place * r
         };
         let p = hd.at(deg, off);
         k.mass(body).fills.push(Fill::Circle {
@@ -1536,8 +1561,16 @@ fn curls(k: &mut Kit) {
         ear_top + 6.0,
         28,
         // Under an afro the cap reaches past the head's outline, which would
-        // otherwise show through the cloud as an arc round the skull.
-        &|_| if afro { 5.0 } else { 1.6 },
+        // otherwise show through the cloud as an arc round the skull. Grown
+        // short curls stand on a cap that reaches out to them.
+        &|deg| match volume {
+            _ if afro => 5.0,
+            None => 1.6,
+            Some(v) => {
+                let o = rb * 0.25 + piled * hump(deg, 0.0, 52.0);
+                max(1.6, v.out(o, deg) - rb * 0.3)
+            }
+        },
         &depth,
         // Where no round covers it, at the temples, a grown hairline has a
         // line of its own, or its end reads as a scrap cut off square.
