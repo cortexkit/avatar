@@ -1,15 +1,18 @@
 //! The head's outline, its neck, its ears and where the features sit.
 
+use avatar_svg::wild::math::atan2;
+
+use crate::beard::BeardKind;
 use crate::genes::grown::NECK;
 use crate::genes::{dna, Genes};
 use crate::geom::{
-    clamp, curve, edges_at, half_width_at, lerp, max, min, pt, ray_hit, sample, sharp, up_dir,
-    Contour, Pt,
+    clamp, curve, edges_at, half_width_at, hyp, lerp, max, min, pt, ray_hit, sample, sharp, up_dir,
+    Contour, Pt, DEG,
 };
 use crate::grow::lopsided::Lopsided;
 use crate::grow::{fine, skull, step_of, tune, Grow};
 use crate::hair::HairStyle;
-use crate::palette::sparse as bare_crown;
+use crate::palette::sparse;
 
 /// One head shape. Widths are shares of the head's greatest half-width,
 /// heights shares of its height from the top; `long` is the range of height
@@ -159,6 +162,17 @@ impl Head {
         pt(u.0 * r, self.cy + u.1 * r)
     }
 
+    /// The point itself, or the nearest one straight out from the middle that
+    /// lies on the outline if the point lies inside it.
+    pub(crate) fn outside(&self, p: Pt) -> Pt {
+        let deg = atan2(p.x, self.cy - p.y) / DEG;
+        if hyp(p.x, p.y - self.cy) < self.rim(deg) {
+            self.at(deg, 0.0).with_sharp(p.sharp)
+        } else {
+            p
+        }
+    }
+
     /// The angle at which the outline at height `y` is seen, on the right side.
     pub fn angle_at(&self, y: f64) -> f64 {
         let mut lo = 0.0;
@@ -205,13 +219,16 @@ pub fn make_head(g: &Genes, style: HairStyle, gr: Option<&Grow>) -> Head {
     );
     let flat = tune(gr, fine::HEAD_FLAT, g.signed(o + 2, 6, 2), 2.0 * step_of(2));
     let broad = gr.map(skull::Broad::read);
+    // Whether the top of the skull shows. Beside a mohawk it does too, which
+    // only a grown skull takes into account.
+    let bare = sparse(style) || (gr.is_some() && style == HairStyle::Mohawk);
     let mut cw = k.cw * (1.0 + 0.06 * crown);
     let mut kw = k.kw * (1.0 + 0.035 * cheek);
     let mut jw = k.jw * (1.0 + 0.11 * jaw);
     let mut nw = k.nw * (1.0 + 0.3 * chin);
     if let Some(b) = &broad {
         // A bare crown narrower than its kind's reads as an acorn's cap.
-        cw *= if bare_crown(style) {
+        cw *= if bare {
             max(b.cranium, 0.96)
         } else {
             b.cranium
@@ -236,7 +253,7 @@ pub fn make_head(g: &Genes, style: HairStyle, gr: Option<&Grow>) -> Head {
     let at = |x: f64, y: f64| pt(x * w, -h + y * h);
     // Where the cranium's shoulder is. A skull with no hair over it is round
     // on top: a bare flat crown with square shoulders reads as a box.
-    let (tx, ty) = if bare_crown(style) {
+    let (tx, ty) = if bare {
         (min(k.tx, 0.62), max(k.ty, 0.3))
     } else {
         (k.tx, k.ty)
@@ -248,21 +265,36 @@ pub fn make_head(g: &Genes, style: HairStyle, gr: Option<&Grow>) -> Head {
         None => (tx, ty),
         Some(b) => {
             let d = max(b.dome, 0.0);
-            (tx + 0.08 * d, ty * (1.0 - 0.3 * d))
+            if bare {
+                // The shoulder of a bare one lies on a round arch from the
+                // crown to the cranium, or a very little outside it.
+                let arch = (1.0 - (1.0 - ty) * (1.0 - ty)).sqrt();
+                (max(tx, arch) + 0.02 * d, ty)
+            } else {
+                (tx + 0.08 * d, ty * (1.0 - 0.3 * d))
+            }
         }
+    };
+    // How far down the cranium lies: on a grown bare skull low enough for
+    // the arch above it to be nearly a half circle and not a flat lid.
+    let yc = if bare && broad.is_some() {
+        max(k.yc, min(0.9 * cw / (2.0 * long), k.yk - 0.12))
+    } else {
+        k.yc
     };
     let mut yj = k.yj + 0.02 * jaw;
     let mut yn = k.yn - 0.008 * chin;
     if let Some(b) = &broad {
         (yj, yn) = b.lower(k.yk, yj, yn);
+        nw = max(nw, skull::least_chin(jw, yj, yn));
     }
     let half = [
         pt(0.0, -h),
         at(
             cw * clamp(tx + 0.05 * flat, 0.4, 0.9),
-            ty * k.yc * (1.0 - 0.22 * flat),
+            ty * yc * (1.0 - 0.22 * flat),
         ),
-        at(cw, k.yc),
+        at(cw, yc),
         at(kw, k.yk),
         at(jw, yj),
         at(nw, yn),
@@ -274,7 +306,7 @@ pub fn make_head(g: &Genes, style: HairStyle, gr: Option<&Grow>) -> Head {
             pts.extend(half[1..6].iter().rev().map(|p| pt(-p.x, p.y)));
             pts
         }
-        Some(gr) => skull::grow_outline(gr, &half, w, h, bare_crown(style)),
+        Some(gr) => skull::grow_outline(gr, &half, w, h, bare),
     };
     let heavy = if g.flag(o + 3, 0) { 0.36 } else { 0.64 };
     let heavy = tune(gr, skull::HEAVY, heavy, 0.2);
@@ -337,7 +369,13 @@ impl Neck {
     }
 }
 
-pub fn make_neck(g: &Genes, hd: &Head, style: HairStyle, gr: Option<&Grow>) -> Option<Neck> {
+pub fn make_neck(
+    g: &Genes,
+    hd: &Head,
+    style: HairStyle,
+    beard: BeardKind,
+    gr: Option<&Grow>,
+) -> Option<Neck> {
     let o = dna::NECK;
     // Hair that hangs below the chin hangs behind a neck; under a head with
     // none it would run on under the chin.
@@ -379,6 +417,18 @@ pub fn make_neck(g: &Genes, hd: &Head, style: HairStyle, gr: Option<&Grow>) -> O
         len *= lerp(0.7, longest, gr.unit(NECK + 4));
         // Even under a narrow chin a neck is thick enough to hold the head.
         w = max(w, 9.5 * hd.size);
+        // A short neck has no room to flare: its foot would stick out from
+        // under the chin as a flat line.
+        flare = min(flare, 1.0 + 0.75 * len / w);
+        // Nor does a neck as wide as the jaw: it would read as a tree trunk.
+        flare = min(flare, max(1.0, 0.85 * hd.w / w));
+        // Behind a long beard the neck is hidden: at its sides only scraps
+        // of it would show.
+        if matches!(beard, BeardKind::Long | BeardKind::Wizard) {
+            w = min(w, 0.4 * hd.hw(-hd.h * 0.1));
+            flare = 1.0;
+        }
+        widths[2] = lerp(widths[1], flare, 0.75);
     }
     let pts = vec![
         sharp(-w * widths[0], yt),

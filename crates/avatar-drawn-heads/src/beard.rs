@@ -162,7 +162,16 @@ impl Builder<'_> {
     fn tuft(&self, i: usize, ra: Pt, rb: Pt, tip: Pt, belly: f64) -> Vec<Pt> {
         match &self.grow {
             None => lock_pts(ra, rb, tip, belly),
-            Some(gb) => grown_lock(ra, rb, tip, belly, gb.tuft(i)).0,
+            Some(gb) => {
+                let mut lg = *gb.tuft(i);
+                // The locks down the sides of a long beard lie along it.
+                if matches!(self.bd.kind, BeardKind::Long | BeardKind::Wizard) {
+                    lg.len = min(lg.len, 1.1);
+                    lg.turn *= 0.4;
+                    lg.flick *= 0.5;
+                }
+                grown_lock(ra, rb, tip, belly, &lg).0
+            }
         }
     }
 
@@ -424,7 +433,9 @@ fn jaw_beard(b: &mut Builder, c: &BeardInputs) {
         6.4,
         tune(gr, fine::BEARD_THICK, g.unit(O + 2, 0, 2), step_of(2)),
     ) * sz;
-    let v = grow.as_ref().map_or(v, |gb| v * gb.full);
+    let v = grow
+        .as_ref()
+        .map_or(v, |gb| v * if full { gb.full } else { min(gb.full, 1.0) });
     let shape = g.raw(O + 2, 2, 2);
     let cheek = tune(gr, fine::BEARD_CHEEK, g.unit(O + 2, 4, 2), step_of(2));
     let mut y_top = lerp(m.y * 0.5, m.y + 4.0, cheek);
@@ -456,14 +467,32 @@ fn jaw_beard(b: &mut Builder, c: &BeardInputs) {
     let out0 = |deg: f64| 1.4 + v * step(a_top, a_top + 26.0, min(deg, 360.0 - deg)) + below(deg);
     // A grown beard's lower edge rises and falls by its own knots, more the
     // further the beard stands out.
-    let edge_reach = 0.45 * v + 2.5 * sz + 0.12 * hang;
+    let edge_reach = 0.45 * v + 2.5 * sz + if full { 0.12 * hang } else { 0.0 };
+    // A long beard hangs from the jaw and is nowhere much wider than it:
+    // one that stands out beside a narrow jaw reads as a bib or a collar.
+    let edge_at = move |gb: &BeardGrow, deg: f64| {
+        let e = gb.edge_at(deg);
+        if full {
+            e
+        } else {
+            min(e, 0.35 * e)
+        }
+    };
     let out = |deg: f64| match &grow {
         None => out0(deg),
-        Some(gb) => max(
-            1.0,
-            out0(deg)
-                + edge_reach * gb.edge_at(deg) * step(a_top, a_top + 30.0, min(deg, 360.0 - deg)),
-        ),
+        Some(gb) => {
+            // Along the jaw the beard stays thick enough to be seen: a strip
+            // thinner than its own outline reads as a gap between the beard
+            // on the chin and what is left of it by the ears.
+            let begun = step(a_top, a_top + 20.0, min(deg, 360.0 - deg));
+            max(
+                1.0 + 0.6 * v * begun,
+                out0(deg)
+                    + edge_reach
+                        * edge_at(gb, deg)
+                        * step(a_top, a_top + 30.0, min(deg, 360.0 - deg)),
+            )
+        }
     };
     let mut outer = Vec::new();
     // Where a beard that hangs below the chin ends, for the strands drawn in it.
@@ -543,7 +572,8 @@ fn jaw_beard(b: &mut Builder, c: &BeardInputs) {
     // The inner edge: from where the beard begins on the jaw, in a line that
     // sags a little to the corner of the mouth, and close under the lower lip.
     let e0 = hd.at_depth(a_top, 0.0, 0.012);
-    let inside = |x: f64, y: f64| pt(min(x, hd.hw(y) - 2.0), y);
+    let strip = if grow.is_some() { 4.5 * sz } else { 2.0 };
+    let inside = |x: f64, y: f64| pt(min(x, hd.hw(y) - strip), y);
     let lip = MouthLine::new(
         m,
         &MouthPose {
@@ -593,7 +623,10 @@ fn jaw_beard(b: &mut Builder, c: &BeardInputs) {
             let bb = side.at(t + 0.1);
             let tip = side.at(t + 0.3);
             let n = unit_of(a, bb);
-            let reach = (2.2 + 3.4 * b.tuft_len(gi)) * sz;
+            let mut reach = (2.2 + 3.4 * b.tuft_len(gi)) * sz;
+            if grow.is_some() {
+                reach *= 0.6;
+            }
             let pts = b.tuft(
                 4 + i,
                 a,
@@ -625,7 +658,14 @@ fn jaw_beard(b: &mut Builder, c: &BeardInputs) {
     } else {
         // Tufts along the lower edge.
         for i in 0..4 {
-            let deg = 180.0 + (f64::from(i) - 1.5) * 24.0;
+            // On a narrow jaw a beard begins closer to the chin than version 3
+            // sets its outer tufts, which then stand on the bare jaw as lumps.
+            let gap = if grow.is_some() {
+                min(24.0, (180.0 - a_top) * 0.45)
+            } else {
+                24.0
+            };
+            let deg = 180.0 + (f64::from(i) - 1.5) * gap;
             let len = lerp(2.5, 6.0, b.tuft_len(i as usize)) * sz;
             let pts = b.tuft(
                 i as usize,
@@ -636,20 +676,24 @@ fn jaw_beard(b: &mut Builder, c: &BeardInputs) {
             );
             b.fill(pts, Edge::Thick);
         }
-        // The chin shows through the beard: its outline is drawn again on the hair.
-        let chin_to = min(34.0, 180.0 - a_top - 8.0);
         let span = 180.0 - a_top - 5.0;
         let floor = lip.y(0.0) + bare + 2.5;
         // The beard's own shape as a closed polyline, for telling what lies in it.
         let body = sample(&shape_pts, true, 4);
-        b.pen(
-            [-1.0, -0.5, 0.0, 0.5, 1.0]
-                .iter()
-                .map(|u| hd.at(180.0 + u * chin_to, -1.2))
-                .collect(),
-            1.1,
-            Tone::Line,
-        );
+        // At version 3 the chin shows through the beard: its outline is
+        // drawn again on the hair. Under a grown edge that line lies in the
+        // middle of the beard, where it reads as a slit in it.
+        if grow.is_none() {
+            let chin_to = min(34.0, 180.0 - a_top - 8.0);
+            b.pen(
+                [-1.0, -0.5, 0.0, 0.5, 1.0]
+                    .iter()
+                    .map(|u| hd.at(180.0 + u * chin_to, -1.2))
+                    .collect(),
+                1.1,
+                Tone::Line,
+            );
+        }
         // Strokes the way the hair grows, by turns high in the beard and at its lower edge.
         for (i, f) in [-0.92, -0.66, -0.4, -0.13, 0.16, 0.43, 0.7, 0.93]
             .into_iter()

@@ -16,6 +16,8 @@
 use super::Grow;
 use crate::genes::grown::LOPSIDED;
 use crate::geom::{box_of, edges_at, hump, lerp, max, min, pt, step, Pt};
+use crate::hair::HairStyle;
+use crate::palette::sparse as bare_crown;
 
 /// A head is lopsided when its gate byte is below this: 21 of 256, about one
 /// in twelve.
@@ -47,7 +49,18 @@ fn greatest(kind: FormKind) -> f64 {
 
 /// The least a lopsided outline strays from its own mirror image: see
 /// [`stray`]. A form that strays less is drawn stronger until it passes.
-pub const FLOOR: f64 = 0.07;
+/// Hair is never even, so a form it covers is taken for the way the hair
+/// falls, and has to stray further to be seen: a little further under short
+/// hair, and further still under hair that hides the skull.
+pub fn floor(style: HairStyle) -> f64 {
+    if bare_crown(style) {
+        0.078
+    } else if style.hides_skull() && style != HairStyle::Dreads {
+        0.105
+    } else {
+        0.085
+    }
+}
 
 /// How far a closed outline strays from being its own mirror image, as a
 /// person sees it: one less the share of it that its mirror image covers,
@@ -120,12 +133,15 @@ pub struct Lopsided {
     /// The head's height, and its greatest half-width before the bend.
     h: f64,
     w: f64,
+    /// Whether the hair hides the top of the skull, so that a bulge shows
+    /// only below it.
+    hidden: bool,
 }
 
 impl Lopsided {
-    /// The form of a head `h` units high and `w` units wide on each side, or
-    /// `None` for the eleven in twelve heads that are their own mirror image.
-    pub fn read(gr: &Grow, h: f64, w: f64) -> Option<Self> {
+    /// The form of a head `h` units high and `w` units wide on each side,
+    /// with hair in `style`, or `None` for the eleven in twelve heads that are their own mirror image.
+    pub fn read(gr: &Grow, style: HairStyle, h: f64, w: f64) -> Option<Self> {
         let o = LOPSIDED;
         if gr.byte(o) >= GATE {
             return None;
@@ -150,15 +166,29 @@ impl Lopsided {
                 at: gr.unit(o + 9),
             });
         }
-        Some(Self { forms, h, w })
+        Some(Self {
+            forms,
+            h,
+            w,
+            hidden: style.hides_skull(),
+        })
+    }
+
+    /// The same bend, the second form turned to the other side.
+    pub fn turned(&self) -> Self {
+        let mut s = self.clone();
+        for f in s.forms.iter_mut().skip(1) {
+            f.side = -f.side;
+        }
+        s
     }
 
     /// The same bend, every form `k` times as strong, but never past what a
-    /// cartoonist would dare at most: a third of the half-width.
+    /// cartoonist would dare at most: two fifths of the half-width.
     pub fn stronger(&self, k: f64) -> Self {
         let mut s = self.clone();
         for f in &mut s.forms {
-            f.amount = min(f.amount * k, 0.33 * self.w);
+            f.amount = min(f.amount * k, 0.4 * self.w);
         }
         s
     }
@@ -201,9 +231,12 @@ impl Lopsided {
                 // face is, moves half as far, as one piece. A bulge swells
                 // the jaw and cheek or the temple, never the eyes' own
                 // height, where the face moving over would crowd the far eye.
+                // Hair that hides the skull would hide a swollen temple too.
                 let far = if u > 0.0 { 1.0 } else { -1.0 } * step(0.45, 1.0, u.abs());
                 let share = 0.5 + 0.5 * far;
-                let at = if f.at < 0.5 {
+                let at = if self.hidden {
+                    lerp(0.14, 0.32, f.at)
+                } else if f.at < 0.5 {
                     lerp(0.14, 0.3, f.at * 2.0)
                 } else {
                     lerp(0.72, 0.86, f.at * 2.0 - 1.0)

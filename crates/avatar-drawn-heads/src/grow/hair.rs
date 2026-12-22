@@ -56,9 +56,13 @@ fn volume_range(style: HairStyle) -> (f64, f64, f64) {
         HairStyle::Crop | HairStyle::Quiff => (0.4, 0.6, 0.85),
         HairStyle::Spikes | HairStyle::Mullet => (0.4, 0.6, 0.85),
         HairStyle::Tousle => (0.4, 0.6, 0.7),
-        HairStyle::Curls => (0.45, 0.5, 0.3),
-        HairStyle::Afro => (0.35, 0.5, 0.0),
-        HairStyle::Dreads => (0.3, 0.5, 0.3),
+        // Rounds that leave the head beside the ear read as a string of
+        // beads or a pompom, so curly hair grows out on top.
+        HairStyle::Curls => (0.45, 0.5, 0.85),
+        HairStyle::Afro => (0.35, 0.5, 0.6),
+        // The hair above a fall of dreads is parted into squares. Tall, it
+        // reads as a knitted hat.
+        HairStyle::Dreads => (0.14, 0.3, 0.5),
         // Hair at the sides of a bare crown stays slim: grown out over the
         // ears it reads as earmuffs.
         HairStyle::Horseshoe | HairStyle::Combover => (0.06, 0.5, 0.0),

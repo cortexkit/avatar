@@ -12,7 +12,7 @@
 
 use super::Grow;
 use crate::genes::grown::SKULL;
-use crate::geom::{clamp, hyp, lerp, max, min, pt, segments, Pt, Seg};
+use crate::geom::{clamp, hyp, lerp, max, min, pt, segments, step, Pt, Seg};
 
 /// The fine gene that moves where the pen presses hardest round the outline.
 pub const HEAVY: usize = SKULL + 9;
@@ -96,9 +96,43 @@ fn along(s: &Seg, t: f64) -> (Pt, (f64, f64)) {
     (p, (dx / l, dy / l))
 }
 
+/// The least half-width of a chin at its corner, given the jaw's half-width
+/// `jw` and the heights of the two corners (shares of the head's height from
+/// its top): a little outside the straight line from the jaw to the base of
+/// the chin. A narrower chin would hang under the jaw as a drip.
+pub fn least_chin(jw: f64, yj: f64, yn: f64) -> f64 {
+    1.12 * jw * (1.0 - yn) / (1.0 - yj)
+}
+
+/// Moves the points between the jaw and the base of the chin out until the
+/// line through them never turns inwards. `right` runs from the crown to the
+/// chin's lower half, and its last three points lie below the jaw. A pointed
+/// chin then grows out of the jaw's own line instead of hanging from it. A
+/// broad chin may still stand a little proud of the jaw, as a strong chin
+/// does.
+fn full_chin(right: &mut [Pt], w: f64) {
+    let n = right.len();
+    let proud = 0.02 * w * step(0.34, 0.5, right[n - 2].x / w);
+    for _ in 0..4 {
+        for i in [n - 2, n - 3, n - 1] {
+            let a = right[i - 1];
+            let b = right.get(i + 1).copied().unwrap_or(pt(0.0, 0.0));
+            let l = max(hyp(b.x - a.x, b.y - a.y), 1e-9);
+            let d = ((b.x - a.x) / l, (b.y - a.y) / l);
+            let p = right[i];
+            // How far outside the chord from `a` to `b` the point lies.
+            let out = (p.x - a.x) * d.1 - (p.y - a.y) * d.0;
+            let more = 0.02 * l - proud - out;
+            if more > 0.0 {
+                right[i] = pt(p.x + d.1 * more, p.y - d.0 * more);
+            }
+        }
+    }
+}
+
 /// The grown outline of a head whose right half runs through `half`, from
 /// the crown to the base of the chin: `w` is its half-width and `h` its
-/// height. On a `bare` crown no knot near the top moves in, so that the
+/// height. On a `bare` crown the knots near the top hardly move, so that the
 /// skull stays round where no hair covers it.
 pub fn grow_outline(gr: &Grow, half: &[Pt; 7], w: f64, h: f64, bare: bool) -> Vec<Pt> {
     let mut pts = half.to_vec();
@@ -113,7 +147,7 @@ pub fn grow_outline(gr: &Grow, half: &[Pt; 7], w: f64, h: f64, bare: bool) -> Ve
         let (p, dir) = along(&segs[i / 2], if i % 2 == 0 { 0.0 } else { 0.5 });
         let mut reach = k * KNOT_REACH * w;
         if bare && i < 4 {
-            reach = max(reach, -0.012 * w);
+            reach = clamp(reach, -0.012 * w, 0.02 * w);
         }
         // Nor does a bare crown come to a peak: a bare skull pushed up at
         // its very top reads as a lemon or a bullet.
@@ -128,6 +162,7 @@ pub fn grow_outline(gr: &Grow, half: &[Pt; 7], w: f64, h: f64, bare: bool) -> Ve
             right.push(pt(p.x + n.0 * reach, p.y + n.1 * reach));
         }
     }
+    full_chin(&mut right, w);
     // A cleft: the middle of the base of the chin rises a little above the
     // two rounds beside it. Only the top fifth of the gene's range has one.
     let cleft = max(0.0, (gr.unit(SKULL + 7) - 0.8) / 0.2) * 0.03 * h;

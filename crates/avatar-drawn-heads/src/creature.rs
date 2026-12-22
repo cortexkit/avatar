@@ -15,7 +15,7 @@ use crate::geom::{
 };
 use crate::grow::ears::{grow_ears, grow_shapes};
 use crate::grow::face::NoseGrow;
-use crate::grow::lopsided::{stray, Lopsided, FLOOR};
+use crate::grow::lopsided::{floor, stray, Lopsided};
 use crate::grow::marks::grow_marks;
 use crate::grow::Grow;
 use crate::hair::{make_hair, Hair, HairInputs};
@@ -145,9 +145,10 @@ fn parts(g: &Genes, palette: Palette, gr: Option<&Grow>, like: Option<&Creature>
         ears.grown = Some(grow_shapes(gr, &ears, &head));
     }
     let style = palette.hair_style;
-    let neck = make_neck(g, &head, style, gr);
-    // Facial hair is chosen before the hair is built: sideburns stop short above a beard.
+    // Facial hair is chosen before the neck and the hair are built: a long
+    // beard hides a grown neck, and sideburns stop short above a beard.
     let beard_kind = beard_kind_of(g, style);
+    let neck = make_neck(g, &head, style, beard_kind, gr);
     let hair = make_hair(
         g,
         &HairInputs {
@@ -224,14 +225,26 @@ fn reach_of(c: &Creature) -> Vec<Pt> {
 /// the face moves sideways to the middle of the head at its height. The
 /// neck stays where it is.
 fn bend(c: &mut Creature, gr: &Grow) {
-    let Some(mut lop) = Lopsided::read(gr, c.head.h, c.head.w) else {
+    let Some(mut lop) = Lopsided::read(gr, c.hair.style, c.head.h, c.head.w) else {
         return;
     };
-    // A form too timid to see on the finished outline is drawn stronger, up
-    // to a little over twice as strong.
-    for _ in 0..7 {
+    // How lopsided the finished outline is, as a person sees it.
+    let seen = |lop: &Lopsided| {
         let bent: Vec<Pt> = c.head.pts.iter().map(|&p| lop.warp(p)).collect();
-        if stray(&sample(&bent, true, 8)) >= FLOOR {
+        stray(&sample(&bent, true, 8))
+    };
+    let floor = floor(c.hair.style);
+    // Two forms can cancel each other out. The second then turns to the
+    // other side.
+    if seen(&lop) < floor {
+        let turned = lop.turned();
+        if seen(&turned) > seen(&lop) {
+            lop = turned;
+        }
+    }
+    // A form too timid to see is drawn stronger, up to two and a half times.
+    for _ in 0..8 {
+        if seen(&lop) >= floor {
             break;
         }
         lop = lop.stronger(1.12);

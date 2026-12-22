@@ -148,16 +148,25 @@ fn probe_stray() {
         g[crate::genes::grown::LOPSIDED] = 255;
         let c = v4(&g);
         g[crate::genes::grown::LOPSIDED] = 0;
-        let lop = Lopsided::read(&Grow::new(&g), c.head.h, c.head.w).unwrap();
+        let lop = Lopsided::read(&Grow::new(&g), c.hair.style, c.head.h, c.head.w).unwrap();
         let m = |l: &Lopsided| {
             let bent: Vec<_> = c.head.pts.iter().map(|&p| l.warp(p)).collect();
             stray(&crate::geom::sample(&bent, true, 8))
         };
+        g[crate::genes::grown::LOPSIDED] = 0;
+        let bent = v4(&g);
+        let l2 = bent.head.lopsided.as_ref().unwrap();
         println!(
-            "cell {i}: {:?} old {:.3} new {:.3}",
+            "cell {i}: {:?} {} {:?} genes {:.3} final {:.3} amounts {:?}",
             lop.forms.iter().map(|f| f.kind).collect::<Vec<_>>(),
-            m(&lop.stronger(18.0 / 26.0)),
-            m(&lop)
+            bent.hair.style.name(),
+            bent.head.kind,
+            m(&lop),
+            stray(&bent.head.poly),
+            l2.forms
+                .iter()
+                .map(|f| (100.0 * f.amount / c.head.w).round())
+                .collect::<Vec<_>>(),
         );
     }
 }
@@ -291,6 +300,33 @@ fn version_4_never_reads_the_bytes_kept_for_depth_and_colour() {
                 base,
                 "byte {i}"
             );
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn probe_locks() {
+    let hex = std::fs::read_to_string(std::env::var("PROBE_HEX").unwrap()).unwrap();
+    let hex = hex.trim();
+    let mut g = Box::new([0u8; GENOME_LEN]);
+    for (j, b) in g.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&hex[2 * j..2 * j + 2], 16).unwrap();
+    }
+    let c = v4(&g);
+    println!("{:?} cy {} fit {:?}", c.hair.style, c.head.cy, c.fit);
+    for (i, f) in c.hair.front.fills.iter().enumerate() {
+        if let crate::hair::Fill::Shape { pts, edge, .. } = f {
+            print!("{i} {edge:?}:");
+            for p in pts.iter().take(9) {
+                print!(
+                    " ({:.0},{:.0}{})",
+                    p.x * c.fit.s + c.fit.x,
+                    p.y * c.fit.s + c.fit.y,
+                    if p.sharp { "s" } else { "" }
+                );
+            }
+            println!(" n={}", pts.len());
         }
     }
 }

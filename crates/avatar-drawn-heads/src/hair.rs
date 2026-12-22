@@ -8,6 +8,7 @@ use crate::geom::{
     box_of, clamp, hump, hyp, lerp, max, min, mix, pt, sample, sharp, sin, step, unit_of, up_dir,
     Profile, Pt, DEG,
 };
+use crate::grow::gaps::close_gaps;
 use crate::grow::hair::{
     bend_strand, curl, grow_depth, grow_hair_line, grow_out, grown_lock, lock_genes, long_side,
     Hairline, Volume,
@@ -73,6 +74,15 @@ impl HairStyle {
     /// Every style's name, in gene order.
     pub fn names() -> Vec<&'static str> {
         HAIR_STYLES.iter().map(|s| s.1).collect()
+    }
+
+    /// The styles so full that they hide the shape of the skull under them.
+    pub(crate) fn hides_skull(self) -> bool {
+        self.past_ears()
+            || matches!(
+                self,
+                HairStyle::Spikes | HairStyle::Tousle | HairStyle::Curls
+            )
     }
 
     /// The styles that fall past the ears.
@@ -149,6 +159,9 @@ pub struct PenStroke {
 #[derive(Clone, Debug, Default)]
 pub struct Mass {
     pub fills: Vec<Fill>,
+    /// Closed outlines that close the gaps between grown shapes, drawn over
+    /// the fills in the same colour. Always empty before version 4.
+    pub(crate) patches: Vec<Vec<Pt>>,
     pub rims: Vec<Rim>,
     pub pens: Vec<PenStroke>,
     /// Stubble dots as (x, y, r).
@@ -177,6 +190,9 @@ impl Mass {
                     (*x, *y) = (q.x, q.y);
                 }
             }
+        }
+        for pts in &mut self.patches {
+            each(pts);
         }
         for r in &mut self.rims {
             each(&mut r.pts);
@@ -545,6 +561,14 @@ impl Kit<'_> {
                         *p = self.clear.at(*p).with_sharp(p.sharp);
                     }
                 }
+                // One that stands off the hair may bend down onto it, but
+                // not across it onto the face, where it would hang over an
+                // eye or lie on the forehead like the tooth of a comb.
+                if edge == Edge::Thick && which == Which::Front {
+                    for p in pts.iter_mut() {
+                        *p = self.hd.outside(*p);
+                    }
+                }
                 let low = pts.iter().fold(f64::NEG_INFINITY, |y, p| max(y, p.y));
                 (pts, line, low)
             }
@@ -792,6 +816,10 @@ pub fn make_hair(g: &Genes, c: &HairInputs, style: HairStyle, gr: Option<&Grow>)
         HairStyle::Mohawk => mohawk(&mut k),
         HairStyle::Mullet => mullet(&mut k, c),
         _ => long_hair(&mut k, c),
+    }
+    if gr.is_some() {
+        close_gaps(&mut k.hr.front);
+        close_gaps(&mut k.hr.back);
     }
     k.hr
 }
@@ -1380,7 +1408,14 @@ fn tousle(k: &mut Kit) {
         let deg =
             -spread + i as f64 * gap + k.lock_lean(i + 2) * gap * 0.2 + k.start(i) * gap * 0.2;
         let len = lerp(5.0, 16.0, k.lock_len(i)) * sz;
-        let lean = k.lock_lean(i) * 26.0 + sweep;
+        let mut lean = k.lock_lean(i) * 26.0 + sweep;
+        // A grown lock at the side points no further down than the ear's
+        // top: a wide one that hangs past the ear reads as a scrap of hair
+        // that has come loose.
+        if k.gr.is_some() {
+            let lowest = k.ear_top + 4.0;
+            lean = clamp(deg + lean, -lowest, lowest) - deg;
+        }
         let half = gap * lerp(0.5, 0.74, k.lock_wide(i));
         k.lock(
             i,
@@ -1504,7 +1539,13 @@ fn curls(k: &mut Kit) {
         // otherwise show through the cloud as an arc round the skull.
         &|_| if afro { 5.0 } else { 1.6 },
         &depth,
-        CapRim::None,
+        // Where no round covers it, at the temples, a grown hairline has a
+        // line of its own, or its end reads as a scrap cut off square.
+        if k.gr.is_some() {
+            CapRim::Hairline
+        } else {
+            CapRim::None
+        },
     );
     let rh = (if afro {
         lerp(5.5, 7.5, k.lock_wide(1))
@@ -1594,7 +1635,9 @@ fn mohawk(k: &mut Kit) {
                     sd * lerp(fan + 20.0, k.ear_top - 4.0, f64::from(i) / 5.0),
                     -(if i % 2 == 1 { 6.0 } else { 13.0 }) * sz,
                 );
-                k.hr.front.dots.push((p.x, p.y, 1.1));
+                // Smaller at version 4: large ones read as a rash.
+                let r = if k.gr.is_some() { 0.75 } else { 1.1 };
+                k.hr.front.dots.push((p.x, p.y, r));
             }
         }
     }
@@ -1777,6 +1820,11 @@ fn long_hair(k: &mut Kit, c: &HairInputs) {
     let at = within(hd, k.clear, &out, &depth);
     k.parting(&at, part, 0.0);
     for s in [-1.0, 1.0] {
+        // The roots of ropes run straight up the cap. Grown strands across
+        // them would make a lattice, and the hair a knitted hat.
+        if ropes && k.gr.is_some() {
+            break;
+        }
         let near = part + s * 9.0;
         let far = s * (t_end - 16.0);
         k.strand(

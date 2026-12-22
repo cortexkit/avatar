@@ -544,6 +544,11 @@ fn mass(cv: &mut Canvas, c: &Creature, m: &Mass, ctx: &Ctx, tone: &MassTone) {
             }
         }
     }
+    for pts in &m.patches {
+        if let Some(d) = curve(pts, true) {
+            cv.add(path_shape(d), solid(tone.fill), "dh-hair");
+        }
+    }
     for s in &m.pens {
         // Single hairs are the hair itself and are always drawn; strands inside a mass are detail.
         if s.tone == Tone::Hair {

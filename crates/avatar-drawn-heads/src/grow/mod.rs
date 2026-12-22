@@ -22,6 +22,7 @@
 pub mod beard;
 pub mod ears;
 pub mod face;
+pub mod gaps;
 pub mod hair;
 pub mod lopsided;
 pub mod marks;
