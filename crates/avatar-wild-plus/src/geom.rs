@@ -143,7 +143,7 @@ fn gap(v: f64, a: f64, b: f64) -> f64 {
 
 impl Near {
     /// Whether nothing in the box from `a` to `b` can be nearer to a point
-    /// than what has been found. The hair of room covers rounding.
+    /// than what has been found. The small margin allows for rounding.
     fn beats(&self, a: P, b: P, x: f64, y: f64) -> bool {
         let (gx, gy) = (gap(x, a[0], b[0]), gap(y, a[1], b[1]));
         gx * gx + gy * gy > self.d2 * 1.000_001

@@ -223,7 +223,11 @@ fn round_top(head: &mut [P]) {
     for p in head.iter_mut() {
         let u = p[0].abs() / w;
         if u <= 1.3 {
-            p[1] = max(p[1], middle + fall * u * u);
+            // A corner comes in as it comes down: lowered alone it makes a
+            // brim beside the eyes.
+            let down = max(middle + fall * u * u - p[1], 0.0);
+            p[0] *= 1.0 - 0.2 * min(down / fall, 1.0);
+            p[1] += down;
         }
     }
 }

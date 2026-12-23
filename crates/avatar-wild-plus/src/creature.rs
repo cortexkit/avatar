@@ -389,6 +389,14 @@ pub fn finish(
     }
     if let Some(g) = grow {
         g.keep_fills(&mut built.parts);
+        // The two arms go in front of the body or behind it together: with
+        // one of each, a creature looks broken.
+        let arm = |p: &Part| p.name.starts_with("arm-") && !p.over;
+        if built.parts.iter().any(|p| arm(p) && !p.front) {
+            for part in built.parts.iter_mut().filter(|p| arm(p)) {
+                part.front = false;
+            }
+        }
     }
     built
 }

@@ -2,8 +2,8 @@
 //! in the eyes, how far the pupils look in, the arch of the brows, the
 //! blush, and each whisker's length and bend.
 //!
-//! The kinds, the eyes and the mouth stay version 3's, because they are what
-//! a creature is known by. These only take the stamped look off them.
+//! The kind of nose, brows and mouth and the size of the eyes stay version
+//! 3's, because a creature is known by them. These only take the stamped look off them.
 
 use super::genes::{FACE, WHISKERS};
 use super::Grow;
