@@ -49,6 +49,7 @@ pub struct Zone {
 }
 
 /// The body as composed in model space.
+#[derive(Clone)]
 pub struct Body {
     pub plan: usize,
     pub head: Vec<P>,

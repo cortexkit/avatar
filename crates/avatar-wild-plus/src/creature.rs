@@ -14,6 +14,7 @@ use crate::geom::{
     bbox_of, chain_length, clamp, dist, field, grow_box, js_round, lerp, max, min, mirror_half,
     resample_open, smooth_half, trace_half, P,
 };
+use crate::grow::hiding::Hiding;
 use crate::grow::lopsided::{Frame, Lopsided};
 use crate::grow::masses::{crown_width, is_domed};
 use crate::grow::skin::grow_skin;
@@ -54,6 +55,8 @@ pub struct Built {
     /// How the creature is lopsided, or `None` for one that is its own
     /// mirror image.
     pub lopsided: Option<Lopsided>,
+    /// How much its outline hid that before it was bent.
+    pub hiding: Hiding,
 }
 
 /// A face that sits low on its body is raised where the head has room.
@@ -108,6 +111,7 @@ fn reach_of(part: &Part) -> Vec<[f64; 3]> {
 }
 
 /// A creature's genes and the masses of its body, before the anatomy.
+#[derive(Clone)]
 pub struct Masses {
     w: Wild,
     pub b: Body,
@@ -371,8 +375,10 @@ pub fn finish(
         version,
         spread,
         lopsided: None,
+        hiding: Hiding::NONE,
     };
     if let Some(l) = lopsided {
+        built.hiding = Hiding::of(&built);
         let frame = Frame {
             axis: 120.0,
             ground: ground_y,

@@ -20,6 +20,7 @@ pub mod coat;
 pub mod crest;
 pub mod face;
 pub mod genes;
+pub mod hiding;
 pub mod limbs;
 pub mod lopsided;
 pub mod masses;
@@ -30,11 +31,12 @@ mod tests;
 
 use avatar_svg::wild::tog::TogColour;
 
-use crate::creature::{compose, creature, finish, Built};
+use crate::creature::{compose, creature, finish, Built, Masses};
 use crate::genes::Reader;
 use crate::geom::{clamp, lerp, max, min, smooth01};
 use crate::mood::Version;
 use crate::parts::Part;
+use hiding::Hiding;
 use picks::Picks;
 
 /// The genes that grow one creature, and what tempers them.
@@ -52,6 +54,8 @@ pub struct Grow<'a> {
     /// size, because a larger trunk or longer limbs make the head smaller in
     /// the frame.
     pub guard: bool,
+    /// How much the body hides that it is lopsided.
+    pub hiding: Hiding,
 }
 
 impl Grow<'_> {
@@ -133,6 +137,8 @@ impl Features {
 /// How much smaller than version 3's a grown creature's eyes may come out
 /// before its masses are grown less.
 const FACE_SLACK: f64 = 0.9;
+/// The same for a creature bent further than others to look lopsided.
+const BENT_SLACK: f64 = 0.8;
 /// How far the body's width over its height may move from version 3's before
 /// its masses are grown less.
 const BUILD_SLACK: f64 = 1.16;
@@ -159,15 +165,16 @@ pub fn grown(bytes: &[u8], tog: Option<TogColour>) -> Built {
         calm,
         ease: 1.0,
         guard: false,
+        hiding: Hiding::NONE,
     };
     for _ in 0..8 {
         let masses = compose(bytes, tog, Some(&g));
         if !g.same_build(masses.b.mass) {
             g.ease -= 0.2;
         } else {
-            let c = finish(bytes, masses, g.picks.spread, Version::V4, Some(&g));
+            let c = g.finish(bytes, masses.clone());
             if g.holds_face(&c) {
-                return c;
+                return g.shown(bytes, masses, c);
             }
             if g.guard {
                 g.ease -= 0.5;
@@ -180,10 +187,39 @@ pub fn grown(bytes: &[u8], tog: Option<TogColour>) -> Built {
     }
     g.ease = 0.0;
     let masses = compose(bytes, tog, Some(&g));
-    finish(bytes, masses, g.picks.spread, Version::V4, Some(&g))
+    let c = g.finish(bytes, masses.clone());
+    g.shown(bytes, masses, c)
 }
 
 impl Grow<'_> {
+    fn finish(&self, bytes: &[u8], masses: Masses) -> Built {
+        finish(bytes, masses, self.picks.spread, Version::V4, Some(self))
+    }
+
+    /// The creature `c` of `masses`, bent further where its finished outline
+    /// hides that it is lopsided. A stronger bend takes more room in the
+    /// frame, so it is held back where the drawing would shrink much.
+    fn shown(&mut self, bytes: &[u8], masses: Masses, c: Built) -> Built {
+        let Some(l) = &c.lopsided else {
+            return c;
+        };
+        let least = min(BENT_SLACK * self.picks.eye_size, 0.95 * eye_size(&c));
+        for share in [1.0, 0.7, 0.4] {
+            self.hiding = c.hiding.times(share);
+            if l.forms
+                .iter()
+                .all(|f| self.hiding.push(f.kind, f.at) < 1.02)
+            {
+                break;
+            }
+            let bent = self.finish(bytes, masses.clone());
+            if self.same_face(&bent) && eye_size(&bent) >= least {
+                return bent;
+            }
+        }
+        c
+    }
+
     /// Gives the parts the fills version 3 gave them. A limb that shows only
     /// as a low bump, or that has to go behind the body, takes a shade that
     /// fits there, and which limbs do depends on their size.
@@ -205,12 +241,15 @@ impl Grow<'_> {
         (1.0 / BUILD_SLACK..=BUILD_SLACK).contains(&k)
     }
 
-    /// Whether `c` is all in one piece and has version 3's eyes and mouth, at
-    /// nearly their size.
+    /// Whether `c` has version 3's face, at nearly its size.
     fn holds_face(&self, c: &Built) -> bool {
+        self.same_face(c) && eye_size(c) >= FACE_SLACK * self.picks.eye_size
+    }
+
+    /// Whether `c` is all in one piece and has version 3's eyes and mouth.
+    fn same_face(&self, c: &Built) -> bool {
         let f = &c.face;
         let k = &self.picks;
-        let size = if f.eye_plan == 1 { f.p.big } else { f.p.r };
         // The outline follows the piece the head belongs to. A mass that has
         // come loose from it leaves the outline hanging over the ground.
         let hangs = c.ground_y - c.bbox[3];
@@ -219,6 +258,14 @@ impl Grow<'_> {
             && f.p.mouth_fits == k.mouth_fits
             && f.mouth_plan == k.mouth_plan
             && f.eye_plan == k.eye_plan
-            && size >= FACE_SLACK * k.eye_size
+    }
+}
+
+/// The radius of a creature's main eyes.
+fn eye_size(c: &Built) -> f64 {
+    if c.face.eye_plan == 1 {
+        c.face.p.big
+    } else {
+        c.face.p.r
     }
 }

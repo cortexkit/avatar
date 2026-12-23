@@ -38,9 +38,10 @@ pub enum FormKind {
 
 const KINDS: [FormKind; 3] = [FormKind::Lean, FormKind::Bulge, FormKind::Rise];
 
-/// The most a form dares, as a share of the body's half-width: how far the
-/// top of the head moves over in a lean, or how much further one side
-/// reaches than the other in a bulge, about.
+/// The most a form dares on a smooth, broad body, as a share of the body's
+/// half-width: how far the top of the head moves over in a lean, or how much
+/// further one side reaches than the other in a bulge, about. A body that
+/// hides its form goes further ([`super::hiding`]).
 const MOST: f64 = 0.36;
 
 /// One form of a lopsided body.
@@ -116,21 +117,23 @@ impl Lopsided {
         };
         let kinds = if domed { &KINDS[..] } else { &KINDS[..2] };
         let main = kinds[usize::from(g.r.u8(o + 2)) * kinds.len() / 256];
+        let at = height(main, g.r.unit(o + 4));
         let mut forms = vec![Form {
             kind: main,
             side: side(o + 3),
-            amount: most,
-            at: height(main, g.r.unit(o + 4)),
+            amount: most * g.hiding.push(main, at),
+            at,
         }];
         // Two in five also have a second, weaker form of another kind.
         if g.r.u8(o + 5) < 102 {
             let others: Vec<FormKind> = kinds.iter().copied().filter(|&k| k != main).collect();
             let kind = others[usize::from(g.r.u8(o + 6)) * others.len() / 256];
+            let at = height(kind, g.r.unit(o + 9));
             forms.push(Form {
                 kind,
                 side: side(o + 7),
-                amount: most * lerp(0.2, 0.6, g.r.unit(o + 8)),
-                at: height(kind, g.r.unit(o + 9)),
+                amount: most * lerp(0.2, 0.6, g.r.unit(o + 8)) * g.hiding.push(kind, at),
+                at,
             });
         }
         Some(Self { forms })
@@ -345,7 +348,8 @@ impl Lopsided {
             // The rectangle a body-wide shade is painted on already reaches
             // past the body on every side.
             Shape::Rect { x, w, .. } => {
-                let more = (MOST * f.w * 100.0) as i64;
+                let far = self.forms.iter().fold(MOST, |m, form| max(m, form.amount));
+                let more = (far * f.w * 100.0) as i64;
                 *x -= more;
                 *w += 2 * more;
             }
@@ -391,8 +395,12 @@ fn bend(form: &Form, f: &Frame, p: P) -> P {
             let most = form.amount * min(f.w, 1.6 * f.crown);
             let rise = step(form.at, form.at + 0.34, t) * hill(u, 0.4, 1.12);
             let sink = step(form.at + 0.14, form.at + 0.44, t) * hill(u, -0.8, 0.9);
+            // A pointed or narrow crown that only rises gets taller and looks
+            // as even as before, so it tips over to that side.
+            let tip = 1.0 - smooth01((f.crown / f.head - 0.5) / 0.15);
+            let over = 0.7 * form.amount * f.head * step(form.at, form.at + 0.34, t);
             [
-                p[0] + 0.6 * form.side * most * rise,
+                p[0] + form.side * lerp(0.6 * most * rise, over, tip),
                 p[1] - most * (1.2 * rise - 0.4 * sink),
             ]
         }

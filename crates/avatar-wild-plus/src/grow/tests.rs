@@ -2,10 +2,12 @@
 //! creatures that draw in every mood and size, what version 4 keeps from
 //! version 3, and the bytes it must never read.
 
+use avatar_svg::wild::math::{cos, sin};
 use avatar_svg::wild::GENOME_LEN;
 use avatar_svg::Mood;
 
-use super::{genes, grown, ratio};
+use super::hiding::{outline as ring, smoothed};
+use super::{eye_size, genes, grown, ratio};
 use crate::creature::{creature, Built};
 use crate::face::FaceEye;
 use crate::face_draw::rests_with_brows;
@@ -40,14 +42,6 @@ fn at_strength(seed: u64, byte: u8) -> Built {
 fn outline(c: &Built) -> Vec<P> {
     let ends = c.body_segs.iter().map(|s| s.end());
     std::iter::once(c.body_start).chain(ends).collect()
-}
-
-fn eye_size(c: &Built) -> f64 {
-    if c.face.eye_plan == 1 {
-        c.face.p.big
-    } else {
-        c.face.p.r
-    }
 }
 
 #[test]
@@ -89,20 +83,53 @@ fn at_strength_1_the_eyes_are_level_and_inside_the_outline() {
     }
 }
 
+/// How lopsided the mass of a body looks: the farthest any point of its
+/// outline lies from the outline's mirror image, as a share of half the
+/// body's size. The outline is smoothed over a tenth of its height first,
+/// because a move of the tips of its spikes is not what one sees.
+fn looks_lopsided(c: &Built) -> f64 {
+    let [x0, y0, x1, y1] = c.bbox;
+    let mass = smoothed(&ring(c), 0.1 * (y1 - y0));
+    let most = mass.iter().fold(0.0, |m: f64, p| {
+        m.max(poly_sdf(&mass, 240.0 - p[0], p[1]).abs())
+    });
+    2.0 * most / ((x1 - x0) * (y1 - y0)).sqrt()
+}
+
 #[test]
-fn the_strongest_lopsidedness_shows_on_the_finished_outline() {
-    let mut weak = 0;
+fn the_strongest_lopsidedness_shows_on_the_mass_of_every_kind_of_body() {
+    // Restless or narrow bodies, which hide it, and all the others.
+    let (mut hiding, mut plain) = (Vec::new(), Vec::new());
     for seed in 0..150 {
         let c = at_strength(seed, 255);
-        let points = outline(&c);
-        let half = (c.bbox[2] - c.bbox[0]) / 2.0;
-        // The farthest any point's mirror image lies from the outline.
-        let most = points.iter().fold(0.0, |m: f64, p| {
-            m.max(poly_sdf(&points, 240.0 - p[0], p[1]).abs())
-        });
-        weak += usize::from(most < 0.2 * half);
+        let hides = c.hiding.restless.max(c.hiding.narrow) > 0.5;
+        if hides { &mut hiding } else { &mut plain }.push(looks_lopsided(&c));
     }
-    assert!(weak <= 7, "{weak} of 150 hardly look lopsided");
+    let weak = hiding.iter().chain(&plain).filter(|v| **v < 0.35).count();
+    let median = |set: &mut Vec<f64>| {
+        set.sort_by(f64::total_cmp);
+        set[set.len() / 2]
+    };
+    let (hiding, plain) = (median(&mut hiding), median(&mut plain));
+    assert!(
+        weak <= 9 && hiding >= plain,
+        "{weak} of 150 hardly look lopsided; median {hiding:.2} where it hides, {plain:.2} elsewhere"
+    );
+}
+
+#[test]
+fn smoothing_an_outline_takes_its_spikes_off() {
+    let star: Vec<P> = (0..=80)
+        .map(|i| {
+            let a = std::f64::consts::PI * f64::from(i % 80) / 40.0;
+            let r = if i % 2 == 0 { 110.0 } else { 90.0 };
+            [r * cos(a), r * sin(a)]
+        })
+        .collect();
+    for p in smoothed(&star, 20.0) {
+        let r = dist(p[0], p[1], 0.0, 0.0);
+        assert!((r - 100.0).abs() < 4.0, "{r}");
+    }
 }
 
 #[test]
