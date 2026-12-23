@@ -16,6 +16,7 @@ use crate::geom::{
     resample, scl, sin, sq, sub, unit, Pt, PI, TAU,
 };
 use crate::grow::tubes::Blob;
+use crate::grow::yarn::Rounds;
 use crate::palette::Yarn;
 use crate::parts::HAND;
 use crate::piece::{Piece, Tube};
@@ -158,7 +159,9 @@ fn round_count(sides: &[Vec<Pt>; 2], rh: f64) -> usize {
 /// spaced along the outline as crocheted rounds are; rounds spaced by height
 /// alone leave a flat crown with a dark gap between its first two. On a
 /// lopsided piece the two sides differ, and its rounds tilt with them.
-fn rounds(outline: &[Pt], rh: f64, curve: f64) -> Vec<Row> {
+///
+/// `hand` says how tight each stretch is worked and how its rounds bow.
+fn rounds(outline: &[Pt], hand: &Rounds, rh: f64, curve: f64) -> Vec<Row> {
     let sides = sides(outline);
     let n = round_count(&sides, rh);
     let [right, left] = sides.map(|side| {
@@ -167,7 +170,7 @@ fn rounds(outline: &[Pt], rh: f64, curve: f64) -> Vec<Row> {
         let mut i = 0;
         (0..=n)
             .map(|r| {
-                let s = total * r as f64 / n as f64;
+                let s = total * hand.round_at(r as f64 / n as f64);
                 while i + 2 < side.len() && run[i + 1] < s {
                     i += 1;
                 }
@@ -182,10 +185,12 @@ fn rounds(outline: &[Pt], rh: f64, curve: f64) -> Vec<Row> {
     right
         .iter()
         .zip(&left)
-        .map(|(a, b)| {
+        .enumerate()
+        .map(|(r, (a, b))| {
+            let (_, bow) = hand.hang(r as f64 / n as f64);
             let rho = max(0.0, (a[0] - b[0]) / 2.0);
             let y = (a[1] + b[1]) / 2.0;
-            let sag = max(rho * curve, prev + least - y);
+            let sag = max(rho * curve * bow, prev + least - y);
             prev = y + sag;
             Row {
                 y,
@@ -205,7 +210,7 @@ fn rounds(outline: &[Pt], rh: f64, curve: f64) -> Vec<Row> {
 /// The edge of a grown piece, as [`scallop_edge`] makes it for the others:
 /// a bump where each round turns away at the side, and one for each stitch
 /// where the edge runs level.
-fn piece_edge(outline: &[Pt], rh: f64, sw: f64) -> Vec<Pt> {
+fn piece_edge(outline: &[Pt], hand: &Rounds, rh: f64, sw: f64) -> Vec<Pt> {
     let sides = sides(outline);
     let n = round_count(&sides, rh) as f64;
     let x0 = outline[0][0];
@@ -214,7 +219,7 @@ fn piece_edge(outline: &[Pt], rh: f64, sw: f64) -> Vec<Pt> {
         let run = runs(&pts);
         let total = max(run[pts.len() - 1], 1e-9);
         pts.into_iter()
-            .zip(run.into_iter().map(|s| n * s / total))
+            .zip(run.into_iter().map(|s| n * hand.rounds_by(s / total)))
             .collect::<Vec<(Pt, f64)>>()
     });
     pts.extend(left[1..left.len() - 1].iter().rev());
@@ -233,9 +238,16 @@ fn piece_edge(outline: &[Pt], rh: f64, sw: f64) -> Vec<Pt> {
         .collect()
 }
 
-fn piece_rows(p: &Piece, outline: &[Pt], rh: f64, sw: f64, curve: f64) -> Vec<Row> {
-    if p.grown.is_some() {
-        return with_columns(rounds(outline, rh, curve), sw);
+fn piece_rows(
+    p: &Piece,
+    outline: &[Pt],
+    hand: Option<&Rounds>,
+    rh: f64,
+    sw: f64,
+    curve: f64,
+) -> Vec<Row> {
+    if let Some(hand) = hand {
+        return with_columns(rounds(outline, hand, rh, curve), sw);
     }
     let y0 = p.y_top;
     let y1 = p.y_bot;
@@ -390,9 +402,17 @@ fn towards(a: Pt, b: Pt, max_len: f64) -> Pt {
 
 /// The stitches of one part. `drift` turns the columns a little each round,
 /// the spiral a crocheted piece shows.
-fn stitches_of(rows: &[Row], rh: f64, drift: f64, rnd: &mut Stream) -> Vec<Stitch> {
+fn stitches_of(
+    rows: &[Row],
+    rh: f64,
+    drift: f64,
+    hand: Option<&Rounds>,
+    rnd: &mut Stream,
+) -> Vec<Stitch> {
     let mut out = Vec::new();
     let max_len = rh * 1.4;
+    // How many columns a grown piece's columns have wandered by each row.
+    let mut wandered = 0.0;
     for r in 1..rows.len() {
         let row = &rows[r];
         let prev = &rows[r - 1];
@@ -406,7 +426,8 @@ fn stitches_of(rows: &[Row], rh: f64, drift: f64, rnd: &mut Stream) -> Vec<Stitc
         let shift = if row.closed {
             0.0
         } else {
-            (r as f64 * drift * PI / row.cols) % d
+            wandered += hand.map_or(0.0, |h| h.hang(r as f64 / (rows.len() - 1) as f64).0);
+            ((r as f64 * drift + wandered) * PI / row.cols) % d
         };
         for j in -1..=n as i64 {
             let phi = start + (j as f64 + 0.5) * d + shift;
@@ -439,20 +460,27 @@ fn row_yarns(g: &Toy, part: &Part, n_rows: usize) -> Vec<Yarn> {
     let main = part.yarn().clone();
     let mut out = vec![main.clone(); n_rows];
     let second = pal.second.as_ref().unwrap_or(&pal.accent);
+    let form = g.t.grown.as_ref().map(|grown| &grown.yarn);
     if part.tip_rows != 0.0 {
         let ty = if part.tip_yarn == Some("accent") {
             &pal.accent
         } else {
             second
         };
-        let k = max(1.0, js_round(n_rows as f64 * part.tip_rows)) as usize;
+        let own = form.map_or(1.0, |f| match part.group {
+            "ears" => f.tips[0],
+            "tail" => f.tips[1],
+            _ => f.tips[2],
+        });
+        let k = max(1.0, js_round(n_rows as f64 * part.tip_rows * own)) as usize;
         for slot in out.iter_mut().take(k) {
             *slot = ty.clone();
         }
     }
     if let Some(ringed) = &part.ringed {
+        let own = form.map(|f| f.ringed(n_rows));
         for (r, slot) in out.iter_mut().enumerate() {
-            if r % 3 == 1 {
+            if own.as_ref().map_or(r % 3 == 1, |own| own[r]) {
                 *slot = ringed.clone();
             }
         }
@@ -467,11 +495,18 @@ fn row_yarns(g: &Toy, part: &Part, n_rows: usize) -> Vec<Yarn> {
     {
         return out;
     }
-    let rows: Vec<usize> = (0..n_rows)
+    let regular: Vec<usize> = (0..n_rows)
         .filter(|&r| (r as u32 + st.phase).is_multiple_of(st.period) && out[r] == main)
         .collect();
-    // A part shows stripes only with at least three.
-    if rows.len() < 3 {
+    let rows = match form {
+        None => regular.clone(),
+        Some(f) => {
+            let own = f.striped(n_rows, st.period, st.phase);
+            (0..n_rows).filter(|&r| own[r] && out[r] == main).collect()
+        }
+    };
+    // A part shows stripes only with room for at least three.
+    if regular.len() < 3 {
         return out;
     }
     for r in rows {
@@ -489,10 +524,19 @@ pub fn knit_all(g: &mut Toy) {
     for i in 0..g.parts.len() {
         let part = &g.parts[i];
         let mut rnd = Stream::new(hash_str(&part.id, HAND));
+        // The body of a two-piece toy is the second piece; everything else
+        // that is stuffed carries the face.
+        let second = usize::from(g.head.is_some() && part.id == "body");
+        let hand =
+            g.t.grown
+                .as_ref()
+                .filter(|_| part.kind == "piece")
+                .map(|grown| grown.rounds[second]);
         let rows = match part.kind {
             "piece" => piece_rows(
                 part.piece.as_ref().expect("a piece part has its piece"),
                 &part.outline,
+                hand.as_ref(),
                 rh,
                 sw,
                 g.t.curve,
@@ -512,13 +556,13 @@ pub fn knit_all(g: &mut Toy) {
             Vec::new()
         };
         let yarns = row_yarns(g, part, rows.len());
-        let stitches = stitches_of(&rows, rh, g.t.drift, &mut rnd);
+        let stitches = stitches_of(&rows, rh, g.t.drift, hand.as_ref(), &mut rnd);
         let part = &mut g.parts[i];
         part.rows = rows;
         part.rows_y = rows_y;
         part.yarns = yarns;
         part.stitches = stitches;
-        part.edge = scallop_edge(part, rh, sw);
+        part.edge = scallop_edge(part, hand.as_ref(), rh, sw);
     }
 }
 
@@ -533,9 +577,9 @@ fn frac(v: f64) -> f64 {
 /// The edge of a knitted part as fabric has it: a row of small bumps, one
 /// where each round turns away at the side of a piece or a tube, and one for
 /// each stitch along a crown, a base or the rim of a flat round.
-fn scallop_edge(part: &Part, rh: f64, sw: f64) -> Vec<Pt> {
-    if part.piece.as_ref().is_some_and(|p| p.grown.is_some()) {
-        return piece_edge(&part.outline, rh, sw);
+fn scallop_edge(part: &Part, hand: Option<&Rounds>, rh: f64, sw: f64) -> Vec<Pt> {
+    if let (Some(hand), true) = (hand, part.kind == "piece") {
+        return piece_edge(&part.outline, hand, rh, sw);
     }
     let r = resample(&part.outline, rh / 4.5, true);
     let n = closed_normals(&r);

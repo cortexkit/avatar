@@ -297,7 +297,8 @@ pub fn build_ears(g: &mut Toy) {
         specs = specs_at(k);
         let wb = specs[0].w;
         let step = 0.008 * PI;
-        th = lerp(range[0], range[1], x.pos) * PI;
+        let pos = x.pos + form.as_ref().map_or(0.0, |f| f.place);
+        th = lerp(range[0], range[1], pos) * PI;
         if !ear_frames(x.kind) && g.mount_spec.is_none() {
             let mut it = 0;
             while it < 40
@@ -484,6 +485,22 @@ pub fn build_ears(g: &mut Toy) {
     });
 }
 
+/// The right one of a pair of tubes on the crown, made by `make` for a
+/// starting angle, `a` at first. A grown pair may bend together, so it is
+/// turned outwards until neither the tubes nor what they carry at their
+/// tips, `room` to each side, meet in the middle.
+fn apart(grown: bool, a: f64, room: f64, make: &dyn Fn(f64) -> Tube) -> Tube {
+    let mut tb = make(a);
+    for k in 1..=9 {
+        let tip = tb.spine[tb.spine.len() - 1][0];
+        if !grown || (tip > room && min_of(tb.outline.iter().map(|q| q[0])) > 0.8) {
+            break;
+        }
+        tb = make(a + 0.12 * f64::from(k));
+    }
+    tb
+}
+
 /// The lining of a grown ear: a narrower piece down the middle of the ear.
 /// `share` holds its length, its width and how far up the ear it starts, as
 /// multiples of the usual ones.
@@ -518,7 +535,8 @@ pub fn build_top(g: &mut Toy) {
     let horn_yarn = g.pal.horn(yarn_name).clone();
     // Keep paired top parts clear of the ears.
     let ear_th = g.ear_spec.map_or(PI, |e| e.th);
-    let spread = hd.spread.unwrap_or(0.0);
+    let form = limbs(g).map(|l| l.top);
+    let spread = hd.spread.unwrap_or(0.0) + form.as_ref().map_or(0.0, |f| f.spread);
     let curl = hd.curl.unwrap_or(0.0);
     let pair_at = |lo: f64, hi: f64| min(lerp(lo, hi, spread) * PI, ear_th - 0.11 * PI);
     let up_ang = |n: Pt, k: f64| {
@@ -535,7 +553,6 @@ pub fn build_top(g: &mut Toy) {
         }
         p.at(th)
     };
-    let form = limbs(g).map(|l| l.top);
     // The small part `i` of a grown top (a tine, a loop, a leaf): its four
     // numbers from -1 to 1.
     let small = |i: usize| form.as_ref().map(|f| f.small[i]);
@@ -564,35 +581,37 @@ pub fn build_top(g: &mut Toy) {
             for side in [1.0, -1.0] {
                 let a = up_ang(n, if nubs { 0.4 } else { 0.55 });
                 let w = sz * if nubs { 0.1 } else { 0.105 };
-                let mut tb = if nubs {
-                    tube(
-                        form.as_ref().map(|f| &f.tubes[0]),
-                        Course {
-                            base: sub(pt, scl(dir_of(a), w * 0.6)),
-                            ang: a,
-                            len: sz * 0.2,
-                            curl: 0.0,
-                            n: None,
-                            late: 0.0,
-                        },
-                        &|t| pw16(1.0 - t, 12) * 0.85 + 0.15,
-                        w,
-                    )
-                } else {
-                    tube(
-                        form.as_ref().map(|f| &f.tubes[0]),
-                        Course {
-                            base: sub(pt, scl(dir_of(a), w * 0.6)),
-                            ang: a,
-                            len: sz * 0.5,
-                            curl: 0.5 + curl * 0.9,
-                            n: None,
-                            late: 0.0,
-                        },
-                        &|t| pw16(1.0 - t, 14) * 0.93 + 0.07,
-                        w,
-                    )
-                };
+                let mut tb = apart(grown, a, w, &|a| {
+                    if nubs {
+                        tube(
+                            form.as_ref().map(|f| &f.tubes[0]),
+                            Course {
+                                base: sub(pt, scl(dir_of(a), w * 0.6)),
+                                ang: a,
+                                len: sz * 0.2,
+                                curl: 0.0,
+                                n: None,
+                                late: 0.0,
+                            },
+                            &|t| pw16(1.0 - t, 12) * 0.85 + 0.15,
+                            w,
+                        )
+                    } else {
+                        tube(
+                            form.as_ref().map(|f| &f.tubes[0]),
+                            Course {
+                                base: sub(pt, scl(dir_of(a), w * 0.6)),
+                                ang: a,
+                                len: sz * 0.5,
+                                curl: 0.5 + curl * 0.9,
+                                n: None,
+                                late: 0.0,
+                            },
+                            &|t| pw16(1.0 - t, 14) * 0.93 + 0.07,
+                            w,
+                        )
+                    }
+                });
                 if side < 0.0 {
                     tb = mirror_tube(&tb);
                 }
@@ -631,24 +650,26 @@ pub fn build_top(g: &mut Toy) {
             for side in [1.0, -1.0] {
                 let a = up_ang(n, 0.7);
                 let w = max(1.3, sz * 0.03);
-                let mut tb = tube(
-                    form.as_ref().map(|f| &f.tubes[0]),
-                    Course {
-                        base: sub(pt, scl(dir_of(a), 2.0)),
-                        ang: a,
-                        len: sz * 0.5,
-                        curl: 0.7 * curl + 0.25,
-                        n: None,
-                        late: 0.0,
-                    },
-                    &|_| 1.0,
-                    w,
-                );
+                let ball = sz * 0.11 * small(0).map_or(1.0, |v| 1.0 + 0.32 * v[0]);
+                let mut tb = apart(grown, a, ball * 1.08, &|a| {
+                    tube(
+                        form.as_ref().map(|f| &f.tubes[0]),
+                        Course {
+                            base: sub(pt, scl(dir_of(a), 2.0)),
+                            ang: a,
+                            len: sz * 0.5,
+                            curl: 0.7 * curl + 0.25,
+                            n: None,
+                            late: 0.0,
+                        },
+                        &|_| 1.0,
+                        w,
+                    )
+                });
                 if side < 0.0 {
                     tb = mirror_tube(&tb);
                 }
                 let tip = tb.spine[tb.spine.len() - 1];
-                let ball = sz * 0.11 * small(0).map_or(1.0, |v| 1.0 + 0.32 * v[0]);
                 parts.push(Part {
                     id: (if side > 0.0 { "antenna-r" } else { "antenna-l" }).into(),
                     cls: "antenna",
@@ -802,19 +823,21 @@ pub fn build_top(g: &mut Toy) {
                 let a = up_ang(n, 0.6);
                 let w = sz * 0.062;
                 let sfx = if side > 0.0 { "r" } else { "l" };
-                let beam = tube(
-                    form.as_ref().map(|f| &f.tubes[0]),
-                    Course {
-                        base: sub(pt, scl(dir_of(a), w * 0.6)),
-                        ang: a,
-                        len: sz * 0.62,
-                        curl: 0.35 + curl * 0.3,
-                        n: Some(20),
-                        late: 0.0,
-                    },
-                    &|t| 1.0 - 0.3 * t,
-                    w,
-                );
+                let beam = apart(grown, a, sz * 0.12, &|a| {
+                    tube(
+                        form.as_ref().map(|f| &f.tubes[0]),
+                        Course {
+                            base: sub(pt, scl(dir_of(a), w * 0.6)),
+                            ang: a,
+                            len: sz * 0.62,
+                            curl: 0.35 + curl * 0.3,
+                            n: Some(20),
+                            late: 0.0,
+                        },
+                        &|t| 1.0 - 0.3 * t,
+                        w,
+                    )
+                });
                 let at: &[f64] = if hd.tines == Some(3) {
                     &[0.3, 0.55, 0.78]
                 } else {
@@ -889,6 +912,16 @@ pub fn build_top(g: &mut Toy) {
                 }
                 ths.push(th);
             }
+            // A grown crest gives each pair its own height, but always falls
+            // away from the middle: spikes of one height read as a crown.
+            let mut crest_forms = form.as_ref().map(|f| f.tubes);
+            if let Some(f) = &mut crest_forms {
+                f[0] = f[0].straighter(0.0);
+                for j in 1..3 {
+                    let most = 0.7 * tall[j - 1] * f[j - 1].len / tall[j];
+                    f[j].len = min(f[j].len, most);
+                }
+            }
             for i in -half..=half {
                 let j = i.unsigned_abs() as usize;
                 let id = format!("{}{}", if felt { "plate-" } else { "spine-" }, i + half);
@@ -903,11 +936,6 @@ pub fn build_top(g: &mut Toy) {
                 let nn = if i < 0 { flip_x(n) } else { n };
                 let a0 = atan2(nn[1], nn[0]);
                 let a = a0 + ang_delta(a0, -PI / 2.0) * 0.3;
-                // Each pair of a crest has its own height; the middle one
-                // stays straight.
-                let own = form
-                    .as_ref()
-                    .map(|f| f.tubes[j].straighter(if j == 0 { 0.0 } else { 1.0 }));
                 let l = sz * if felt { 0.4 } else { 0.36 } * tall[j];
                 let w = width_of(j);
                 let course = Course {
@@ -922,7 +950,8 @@ pub fn build_top(g: &mut Toy) {
                 let cone = |t: f64| pw16(1.0 - t, 14) * 0.92 + 0.08;
                 let prof: &dyn Fn(f64) -> f64 = if felt { &plate } else { &cone };
                 // The left one of a pair bends the other way.
-                let own = own.map(|f| if i < 0 { f.straighter(-1.0) } else { f });
+                let turn = if i < 0 { -1.0 } else { 1.0 };
+                let own = crest_forms.map(|f| f[j].straighter(turn));
                 let tb = tube(own.as_ref(), course, prof, w);
                 if felt {
                     parts.push(Part {
@@ -1210,7 +1239,7 @@ pub fn build_legs(g: &mut Toy) {
         let fb = fa * 0.78 * foot.as_ref().map_or(1.0, |f| f.tall);
         let fy = yb - fb * 0.42;
         let fx = max(
-            fa * 0.95,
+            fa * if foot.is_some() { 1.04 } else { 0.95 },
             min(
                 span_at(yb - fb) - fa * 0.35,
                 lerp(0.3, 0.62, spread) * span_at(yb - fb * 1.2),
@@ -1315,19 +1344,37 @@ pub fn build_legs(g: &mut Toy) {
         );
         for side in [1.0, -1.0] {
             let ang = PI / 2.0 - lerp(0.0, 0.18, spread);
-            let mut tb = tube(
-                leg,
-                Course {
-                    base: [x, yb - w * 1.6],
-                    ang: ang,
-                    len: l + w * 1.6,
-                    curl: 0.0,
-                    n: None,
-                    late: 0.0,
-                },
-                &|t| 1.0 + 0.22 * smooth(clamp((t - 0.72) / 0.28, 0.0, 1.0)),
-                w,
-            );
+            let make = |x: f64, own: Option<TubeForm>| {
+                tube(
+                    own.as_ref(),
+                    Course {
+                        base: [x, yb - w * 1.6],
+                        ang: ang,
+                        len: l + w * 1.6,
+                        curl: 0.0,
+                        n: None,
+                        late: 0.0,
+                    },
+                    &|t| 1.0 + 0.22 * smooth(clamp((t - 0.72) / 0.28, 0.0, 1.0)),
+                    w,
+                )
+            };
+            let mut tb = make(x, own);
+            // Two legs that bend together are moved apart, then
+            // straightened, until they stand clear of each other.
+            if let Some(mut form) = own {
+                let mut x = x;
+                for _ in 0..8 {
+                    let over = 1.2 - min_of(tb.outline.iter().map(|q| q[0]));
+                    if over <= 0.0 {
+                        break;
+                    }
+                    x = min(x + over, max(x, span_at(yb - w) - w));
+                    form = form.straighter(0.75);
+                    tb = make(x, Some(form));
+                }
+            }
+
             if side < 0.0 {
                 tb = mirror_tube(&tb);
             }

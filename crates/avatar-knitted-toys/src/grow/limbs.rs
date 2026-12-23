@@ -33,10 +33,10 @@ fn ear_reach(kind: &str) -> Reach {
 fn top_reach(kind: &str) -> Reach {
     match kind {
         "nubs" => reach([0.7, 1.9], 0.35, 0.35, [-0.4, 0.7]),
-        "horns" => reach([0.6, 1.5], 0.35, 0.8, [0.0, 0.5]),
+        "horns" => reach([0.6, 1.5], 0.35, 0.8, [0.0, 0.22]),
         // One horn stands on the axis and stays nearly straight.
         "unicorn" => reach([0.65, 1.35], 0.32, 0.22, [0.0, 0.3]),
-        "antlers" => reach([0.7, 1.35], 0.3, 0.5, [0.0, 0.4]),
+        "antlers" => reach([0.7, 1.35], 0.3, 0.5, [0.0, 0.3]),
         "antennae" => reach([0.6, 1.5], 0.3, 0.8, [0.0, 0.0]),
         "sprout" => reach([0.6, 1.6], 0.3, 0.5, [0.0, 0.0]),
         _ => reach([0.72, 1.35], 0.3, 0.3, [0.0, 0.3]),
@@ -75,6 +75,9 @@ pub struct EarForm {
     pub tubes: [TubeForm; 3],
     /// How far the ears lean out (positive) or in, in radians.
     pub lean: f64,
+    /// How far down the side of the head they are sewn on: added to the
+    /// place gene, which runs from 0 to 1.
+    pub place: f64,
     /// The lining's length, its width and how far up the ear it starts, as
     /// multiples of the kind's.
     pub inner: [f64; 3],
@@ -84,6 +87,9 @@ pub struct EarForm {
 #[derive(Clone, Debug)]
 pub struct TopForm {
     pub tubes: [TubeForm; 3],
+    /// How far apart a pair stands: added to the spread gene, which runs
+    /// from 0 to 1.
+    pub spread: f64,
     /// Four numbers from -1 to 1 for each tine, loop, leaf or ball.
     pub small: [[f64; 4]; 3],
 }
@@ -180,6 +186,7 @@ pub fn read(bytes: &[u8; avatar_svg::wild::GENOME_LEN], t: &Traits) -> Limbs {
         ears: EarForm {
             tubes: three(genes::EARS, ear_reach(t.ears.kind)),
             lean: 0.32 * ears.signed(24),
+            place: 0.4 * ears.signed(28),
             inner: [
                 about_1(ears.signed(25), 0.2),
                 about_1(ears.signed(26), 0.28),
@@ -188,6 +195,7 @@ pub fn read(bytes: &[u8; avatar_svg::wild::GENOME_LEN], t: &Traits) -> Limbs {
         },
         top: TopForm {
             tubes: three(genes::TOP, top_reach(t.top.kind)),
+            spread: 0.6 * top.signed(36),
             small: [0, 1, 2].map(|k| [0, 1, 2, 3].map(|j| top.signed(24 + 4 * k + j))),
         },
         stalks: TubeForm::read(

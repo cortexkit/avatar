@@ -8,9 +8,10 @@ use crate::build::{EyeSpot, Part, Seam, ONE_EYE_BROW};
 use crate::draw::{drop_shadow, make_ctx, part_svg, running_stitch, Ctx};
 use crate::emit::{circle, ellipse, eye_gloss, poly, seg, stitches, Style, WHITE};
 use crate::geom::{
-    add, bbox_of, clamp, cos, crossings, dir_of, dist, ellipse_pts, flip_x, max, min, mixp, perp,
-    poly_len, quad, rot, scl, sin, spline, sq, sub, unit, Pt, PI, TAU,
+    add, atan2, bbox_of, clamp, cos, crossings, dir_of, dist, ellipse_pts, flip_x, max, min, mixp,
+    perp, poly_len, quad, rot, scl, sin, spline, sq, sub, unit, Pt, PI, TAU,
 };
+use crate::grow::face::{FaceForm, PLAIN};
 use crate::ink::primitives_bounds;
 use crate::palette::{hsl, rgb, Palette};
 use crate::pose::FRAME;
@@ -233,7 +234,13 @@ fn draw_eyes(c: &mut Ctx) {
     }
 }
 
+/// The small amounts of its own a toy's face has: none before version 4.
+fn form_of(c: &Ctx) -> FaceForm {
+    c.g.t.grown.as_ref().map_or(PLAIN, |grown| grown.face)
+}
+
 pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
+    let own = form_of(c).eyes;
     let g = c.g;
     let f = g.face();
     let t = &g.t;
@@ -245,8 +252,8 @@ pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
     let beaming = mood == "happy" && t.temper.happy == "open";
     let closed = (mood == "happy" && !beaming) || mood == "sleepy";
     let rest = match ek.lid {
-        "half" => 0.3,
-        "heavy" => 0.44,
+        "half" => 0.3 + own.lid,
+        "heavy" => 0.44 + own.lid,
         _ => 0.0,
     };
     let lid_spec = if beaming {
@@ -257,7 +264,7 @@ pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
             l[1],
         ]
     } else {
-        [rest, 0.0]
+        [rest, own.lid_slant]
     };
     let side = if e.side != 0.0 { e.side } else { t.mood_side };
     // In an icon an eye keeps a least size on screen, and a pair moves apart
@@ -313,10 +320,18 @@ pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
     }
     if ek.kind == "felt" {
         let wr = r * 1.12;
+        let [wide, tall] = own.white;
+        let tilt = side * own.tilt;
         let shape = match ek.felt {
-            Some("oval") => ellipse_pts(ctr, wr * 0.88, wr * 1.12, 32, 0.0),
-            Some("drop") => ellipse_pts(ctr, wr * 0.86, wr * 1.14, 32, side * 0.38),
-            _ => ellipse_pts(ctr, wr, wr, 32, 0.0),
+            Some("oval") => ellipse_pts(ctr, wr * 0.88 * wide, wr * 1.12 * tall, 32, tilt),
+            Some("drop") => ellipse_pts(
+                ctr,
+                wr * 0.86 * wide,
+                wr * 1.14 * tall,
+                32,
+                side * 0.38 + tilt,
+            ),
+            _ => ellipse_pts(ctr, wr * wide, wr * tall, 32, tilt),
         };
         felt_shape(
             c,
@@ -327,7 +342,7 @@ pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
             true,
         );
         lid_r = wr * 1.16;
-        dome_r = r * 0.6;
+        dome_r = r * 0.6 * own.pupil;
         // A waiting toy with felt eyes looks up and aside; a stuck one
         // glances aside to the other side, barely lowered.
         let off = if mood == "waiting" {
@@ -341,7 +356,10 @@ pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
                 _ => [0.0, 0.22],
             }
         };
-        dome = [ctr[0] + off[0] * r, ctr[1] + off[1] * r];
+        dome = [
+            ctr[0] + (off[0] + side * own.look[0]) * r,
+            ctr[1] + (off[1] + own.look[1]) * r,
+        ];
     }
     if closed {
         closed_eye(c, ctr, r, mood);
@@ -352,6 +370,7 @@ pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
     // is clear of the lid's cut.
     let [cov, slant] = lid_spec;
     let lid_a = side * slant;
+    let bow = 0.2 * own.lid_bow;
     let cut_y = |x: f64| {
         if cov <= 0.02 {
             return f64::NEG_INFINITY;
@@ -360,7 +379,7 @@ pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
         lid_c[1] - lid_r
             + 2.0 * lid_r * cov
             + sin(lid_a) * u
-            + cos(lid_a) * lid_r * 0.2 * (0.4 - sq(u / lid_r))
+            + cos(lid_a) * lid_r * bow * (0.4 - sq(u / lid_r))
     };
     let glint = |about: Pt, from: Pt, hy: f64| {
         let mut p = from;
@@ -413,8 +432,8 @@ pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
                         sx,
                         clamp(cut_y(sx) + r * 0.23, ctr[1] - r * 0.3, ctr[1] + r * 0.3),
                     ],
-                    r * 0.14,
-                    r * 0.18,
+                    r * 0.14 * own.shine,
+                    r * 0.18 * own.shine * own.shine_tall,
                 ),
                 Style::fill(white).with_opacity(0.92),
                 None,
@@ -446,14 +465,18 @@ pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
                 let pupil = rgb(0x0c0b0e);
                 if ek.pupil == Some("slit") {
                     c.out.push(
-                        ellipse(dome, dome_r * 0.17, dome_r * 0.72),
+                        ellipse(
+                            dome,
+                            dome_r * 0.17 * sq(own.pupil),
+                            dome_r * 0.72 * own.pupil,
+                        ),
                         Style::fill(pupil),
                         None,
                         "pupil",
                     );
                 } else {
                     c.out.push(
-                        circle(dome, dome_r * 0.52),
+                        circle(dome, dome_r * 0.52 * own.pupil),
                         Style::fill(pupil),
                         None,
                         "pupil",
@@ -467,8 +490,11 @@ pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
                     "eye-dome",
                 );
             }
-            let shine_ry = dome_r * max(0.22, if c.detail == 0 { 0.32 } else { 0.0 });
-            let shine_at = [dome[0] - dome_r * 0.32, dome[1] - dome_r * 0.34];
+            let shine_ry = dome_r * max(0.22, if c.detail == 0 { 0.32 } else { 0.0 }) * own.shine;
+            let mut shine_at = [dome[0] - dome_r * 0.32, dome[1] - dome_r * 0.34];
+            if own.shine_turn != 0.0 {
+                shine_at = rot(shine_at, own.shine_turn, Some(dome));
+            }
             let at = if ek.kind == "felt" {
                 shine_at
             } else {
@@ -477,8 +503,8 @@ pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
             c.out.push(
                 ellipse(
                     at,
-                    dome_r * max(0.27, if c.detail == 0 { 0.36 } else { 0.0 }),
-                    shine_ry,
+                    dome_r * max(0.27, if c.detail == 0 { 0.36 } else { 0.0 }) * own.shine,
+                    shine_ry * own.shine_tall,
                 ),
                 Style::fill(white).with_opacity(0.93),
                 None,
@@ -488,7 +514,7 @@ pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
                 c.out.push(
                     circle(
                         [dome[0] + dome_r * 0.3, dome[1] + dome_r * 0.32],
-                        dome_r * 0.09,
+                        dome_r * 0.09 * own.glint,
                     ),
                     Style::fill(white).with_opacity(0.55),
                     None,
@@ -504,7 +530,7 @@ pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
         let a = side * slant;
         let dir = [cos(a), sin(a)];
         let n = [-dir[1], dir[0]];
-        let bulge = lid_r * 0.2;
+        let bulge = lid_r * bow;
         let p0 = sub(
             [lid_c[0], lid_c[1] - lid_r + 2.0 * lid_r * cov],
             scl(n, bulge * 0.6),
@@ -568,6 +594,7 @@ fn draw_brows(c: &mut Ctx) {
     let g = c.g;
     let f = g.face();
     let b = &g.t.brows;
+    let own = form_of(c).brows;
     let mood = c.face_mood();
     let pal = &g.pal;
     let has = b.rest != "none";
@@ -584,7 +611,8 @@ fn draw_brows(c: &mut Ctx) {
     } else {
         pal.thread_dark
     };
-    let w = max(f.line_r() * 0.22 * b.weight, 1.5 / g.fit.s) * if felt { 1.7 } else { 1.0 };
+    let w = max(f.line_r() * 0.22 * b.weight * own.weight, 1.5 / g.fit.s)
+        * if felt { 1.7 } else { 1.0 };
     let one = f.eyes.len() == 1;
     for side in [-1.0, 1.0] {
         let p = if mood == "waiting" {
@@ -596,13 +624,24 @@ fn draw_brows(c: &mut Ctx) {
         } else {
             brows(mood)
         };
-        let [dy, ang, arch] = p;
-        let hl = f.brow_len * 0.5 * if one { ONE_EYE_BROW } else { 1.0 };
-        let cx = f.eyes_x + if one { side * hl * 0.95 } else { side * f.ex };
+        // The halves of a single eye's brow meet over it, so they keep
+        // their slant and their place.
+        let [dy, ang, arch] = if one {
+            [p[0] + own.drop, p[1], p[2] + own.arch]
+        } else {
+            [p[0] + own.drop, p[1] + own.slant, p[2] + own.arch]
+        };
+        let hl = f.brow_len * 0.5 * own.length * if one { ONE_EYE_BROW } else { 1.0 };
+        let cx = f.eyes_x
+            + if one {
+                side * hl * 0.95
+            } else {
+                side * (f.ex + own.apart * f.r)
+            };
         let cy = f.brow_y + dy * f.r;
         let inner = [cx - side * hl * cos(ang), cy + hl * sin(ang)];
         let outer = [cx + side * hl * cos(ang), cy - hl * sin(ang)];
-        let mid = [cx, cy - arch * hl * 0.6];
+        let mid = [cx + side * own.peak * hl * 0.5, cy - arch * hl * 0.6];
         let pts = quad(
             inner,
             [
@@ -626,7 +665,8 @@ fn draw_brows(c: &mut Ctx) {
                 let q = pts[(i + 1).min(last)];
                 let o = pts[i.saturating_sub(1)];
                 let n = unit(perp(sub(q, o)));
-                let k = ww * (0.55 + 0.45 * sin(PI * i as f64 / last as f64));
+                let along = i as f64 / last as f64;
+                let k = ww * (0.55 + 0.45 * sin(PI * along)) * (1.0 + own.heavy * (0.5 - along));
                 l.push(add(p, scl(n, k)));
                 r.push(sub(p, scl(n, k)));
             }
@@ -653,7 +693,9 @@ fn draw_nose(c: &mut Ctx) {
         return;
     };
     let pal = &g.pal;
-    let (ctr, s) = (n.c, n.s);
+    let own = form_of(c).nose;
+    let s = n.s;
+    let ctr = [n.c[0], n.c[1] + own.down * s];
     let [x, y] = ctr;
     let shape = match n.shape {
         "oval" => ellipse_pts(ctr, s, s * 0.7, 28, 0.0),
@@ -670,6 +712,18 @@ fn draw_nose(c: &mut Ctx) {
             true,
             5,
         ),
+    };
+    // A grown nose reaches farther or less far from its middle all round.
+    let shape: Vec<Pt> = match &own.edge {
+        None => shape,
+        Some(edge) => shape
+            .iter()
+            .map(|p| {
+                let d = sub(*p, ctr);
+                let k = edge.at(atan2(d[1], d[0]));
+                [x + d[0] * k * own.wide, y + d[1] * k * own.tall]
+            })
+            .collect(),
     };
     match n.kind {
         "felt" => felt_shape(c, &shape, pal.blush, pal.blush_edge, "nose-felt", true),
@@ -745,13 +799,14 @@ fn draw_mouth(c: &mut Ctx) {
     let mo = f.mouth;
     let pal = &g.pal;
     let mood = c.face_mood();
+    let own = form_of(c).mouth;
     let (y, w) = (mo.y, mo.w);
     let col = if pal.dark {
         pal.thread
     } else {
         pal.thread_dark
     };
-    let tw = max(max(f.line_r() * 0.2, w * 0.13), 1.5 / g.fit.s);
+    let tw = max(max(f.line_r() * 0.2, w * 0.13) * own.weight, 1.5 / g.fit.s);
     // The line from a muzzle's nose down to the mouth.
     if let (Some(nose), Some(snout)) = (f.nose, f.snout) {
         if (mood == "neutral" || mood == "waiting")
@@ -787,6 +842,7 @@ fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
     let white = pal.felt.white;
     let white_edge = pal.felt.white_edge;
     match mood {
+        "neutral" if g.t.grown.is_some() => grown_mouth(c, col, tw),
         "neutral" => {
             let k0 = mo.curve;
             match mo.kind {
@@ -1037,6 +1093,113 @@ fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
     }
 }
 
+/// The point at `t` of the quadratic Bézier through `p`.
+fn on_quad(p: [Pt; 3], t: f64) -> Pt {
+    let u = 1.0 - t;
+    [0, 1].map(|j| u * u * p[0][j] + 2.0 * u * t * p[1][j] + t * t * p[2][j])
+}
+
+/// A grown toy's resting mouth: its kind's line with corners at heights of
+/// their own, a curve of its own depth that may lean to one side, and teeth
+/// of their own sizes.
+fn grown_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
+    let g = c.g;
+    let mo = g.face().mouth;
+    let own = form_of(c).mouth;
+    let (white, white_edge) = (g.pal.felt.white, g.pal.felt.white_edge);
+    let (x, y, w) = (mo.x, mo.y, mo.w);
+    let [cl, cr] = own.corners.map(|v| v * w);
+    let lean = own.lean * w;
+    let k0 = mo.curve * own.depth;
+    let line = |c: &mut Ctx, pts: &[Pt]| thread(c, pts, tw, col, "mouth-line");
+    match mo.kind {
+        "w" => {
+            // The two halves meet under the nose, in the middle; the lean
+            // makes one of them deeper than the other.
+            let half = |side: f64, lift: f64| {
+                let deep = 1.0 + side * own.lean;
+                quad(
+                    [x + side * w, y - 0.18 * w * k0 + lift],
+                    [x + side * w * 0.5, y + 0.62 * w * k0 * deep],
+                    [x, y],
+                    8,
+                )
+            };
+            let mut pts = half(-1.0, cl);
+            pts.extend(half(1.0, cr).into_iter().rev().skip(1));
+            line(c, &pts);
+        }
+        "v" => line(
+            c,
+            &[
+                [x - w * 0.55, y - w * 0.12 + cl],
+                [x + lean * 0.6, y + w * 0.28 * own.depth],
+                [x + w * 0.55, y - w * 0.12 + cr],
+            ],
+        ),
+        // A flat mouth stays flat, but not ruled.
+        "line" => {
+            let bow = w * 0.5 * (own.depth - 1.0);
+            let pts = quad(
+                [x - w * 0.62, y + cl * 0.45],
+                [x + lean, y + bow],
+                [x + w * 0.62, y + cr * 0.45],
+                10,
+            );
+            line(c, &pts);
+        }
+        kind => {
+            let k = match kind {
+                "smile" => k0,
+                "fangs" => k0 * 0.6,
+                _ => 0.3 * own.depth,
+            };
+            let ends = [
+                [x - w, y - w * 0.08 + cl],
+                [x + lean, y + w * 0.8 * k],
+                [x + w, y - w * 0.08 + cr],
+            ];
+            line(c, &quad(ends[0], ends[1], ends[2], 12));
+            for (sx, long) in [-1.0, 1.0].into_iter().zip(own.teeth) {
+                if kind == "fangs" {
+                    let half = w * 0.14 * own.tooth;
+                    let [tx, ty] = on_quad(ends, 0.5 + sx * 0.21 * own.apart);
+                    felt_shape(
+                        c,
+                        &[[tx - half, ty], [tx + half, ty], [tx, ty + w * 0.34 * long]],
+                        white,
+                        white_edge,
+                        "fang",
+                        false,
+                    );
+                }
+                if kind == "teeth" {
+                    // The two front teeth stand side by side.
+                    let wide = w * 0.28 * own.tooth;
+                    let gap = w * 0.02 * own.apart;
+                    let x0 = x + lean * 0.4 + if sx > 0.0 { gap } else { -gap - wide };
+                    let ty = on_quad(ends, 0.5 + lean / w * 0.2)[1] - w * 0.04;
+                    let tall = w * 0.3 * long;
+                    felt_shape(
+                        c,
+                        &[
+                            [x0, ty],
+                            [x0 + wide, ty],
+                            [x0 + wide, ty + tall],
+                            [x0 + wide * 0.5, ty + tall * 1.2],
+                            [x0, ty + tall],
+                        ],
+                        white,
+                        white_edge,
+                        "tooth",
+                        false,
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// How many talking openings a face draws beyond the mood's own mouth.
 pub const TALK_STEPS: u8 = 3;
 
@@ -1110,17 +1273,26 @@ fn draw_snout_marks(c: &mut Ctx) {
     } else {
         g.pal.thread_dark
     };
+    let own = g.t.grown.as_ref().map(|grown| grown.sewn.snout.nostrils);
     for sx in [-1.0, 1.0] {
-        c.out.push(
-            ellipse(
+        let shape = match own {
+            None => ellipse(
                 [s.c[0] + sx * s.rx * 0.34, s.c[1]],
                 s.rx * 0.12,
                 s.ry * 0.26,
             ),
-            Style::fill(col),
-            None,
-            "nostril",
-        );
+            Some([apart, wide, tall, up, slant]) => poly(
+                &ellipse_pts(
+                    [s.c[0] + sx * s.rx * 0.34 * apart, s.c[1] - s.ry * up],
+                    s.rx * 0.12 * wide,
+                    s.ry * 0.26 * tall,
+                    20,
+                    sx * slant,
+                ),
+                true,
+            ),
+        };
+        c.out.push(shape, Style::fill(col), None, "nostril");
     }
 }
 
@@ -1133,6 +1305,7 @@ fn draw_cheeks(c: &mut Ctx) {
         return;
     };
     let kind = g.t.cheeks.kind;
+    let own = form_of(c).cheeks;
     let show = kind != "none" || mood == "happy" || mood == "blocked" || f.off_face;
     if !show || mood == "sad" {
         return;
@@ -1148,23 +1321,29 @@ fn draw_cheeks(c: &mut Ctx) {
         (pal.blush, pal.blush_edge)
     };
     for sx in [-1.0, 1.0] {
-        let ctr = [ck.middle + sx * ck.x, ck.y];
+        let ctr = [
+            ck.middle + sx * (ck.x + own.shift[0] * ck.rx),
+            ck.y + own.shift[1] * ck.rx,
+        ];
         if kind == "stitched" && mood != "blocked" && c.detail >= 1 {
-            for j in [-1.0, 0.0, 1.0] {
-                let d = [
-                    [
-                        ctr[0] + j * ck.rx * 0.5 - ck.rx * 0.18,
-                        ctr[1] + ck.ry * 0.45,
-                    ],
-                    [
-                        ctr[0] + j * ck.rx * 0.5 + ck.rx * 0.18,
-                        ctr[1] - ck.ry * 0.45,
-                    ],
-                ];
+            for (j, own_len) in [-1.0, 0.0, 1.0].into_iter().zip(own.stitches) {
+                let at = ctr[0] + j * ck.rx * 0.5 * own.spread;
+                let lean = ck.rx * (0.18 + own.slant * 0.36);
+                let high = ck.ry * 0.45 * own_len;
+                let d = [[at - lean, ctr[1] + high], [at + lean, ctr[1] - high]];
                 thread(c, &d, ck.ry * 0.32, pal.blush_deep, "blush-stitch");
             }
         } else {
-            let shape = ellipse_pts(ctr, ck.rx * k, ck.ry * k, 26, 0.0);
+            let shape = match &own.edge {
+                None => ellipse_pts(ctr, ck.rx * k, ck.ry * k, 26, 0.0),
+                Some(edge) => {
+                    let (rx, ry) = (ck.rx * k * own.size, ck.ry * k * own.size * own.tall);
+                    edge.points([0.0, 0.0], rx, ry, 26, own.tilt)
+                        .into_iter()
+                        .map(|q| [ctr[0] + sx * q[0], ctr[1] + q[1]])
+                        .collect()
+                }
+            };
             felt_shape(c, &shape, fill, edge, "blush", true);
         }
     }

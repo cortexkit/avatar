@@ -45,7 +45,15 @@ pub const SNOUT: usize = 2608;
 pub const BELLY: usize = 2624;
 /// Up to five pairs of spots, eight bytes each, then the heart. 48 bytes.
 pub const SPOTS: usize = 2640;
-/// The first byte after version 4's genes.
+/// The yarn: the stripes' rhythm, tips and rings. 48 bytes.
+pub const YARN: usize = 2688;
+/// The face: eyes, brows, mouth, nose and cheeks. 96 bytes.
+pub const FACE: usize = 2736;
+/// How the rounds of each stuffed piece are worked: 24 bytes for the piece
+/// that carries the face, then 24 for a two-piece toy's body.
+pub const ROUNDS: usize = 2832;
+/// The first byte after version 4's genes. What lies between the rounds'
+/// region and here is free.
 pub const END: usize = 3072;
 
 /// The genes of one region, read by their place in it: whole bytes.
@@ -85,16 +93,17 @@ impl<'a> Genes<'a> {
     }
 
     /// `N` knots from -1 to 1, one byte each from `i` on. Each byte's value
-    /// is cubed first, so that most knots stay small and only the few bytes
-    /// near either end of their range give a clear event: knots that are all
-    /// equally strong make every outline the same wobbly pebble. Then each
+    /// is first squared, keeping its sign, so that most knots stay small and
+    /// only the bytes nearer either end of their range give a clear event:
+    /// knots that are all equally strong make every outline the same wobbly
+    /// pebble. Then each
     /// knot takes a quarter of each neighbour, so that noise cannot make a
     /// saw edge. A knot at an end counts itself in place of the neighbour it
     /// lacks.
     pub fn knots<const N: usize>(&self, i: usize) -> [f64; N] {
         let raw: [f64; N] = std::array::from_fn(|k| {
             let v = self.signed(i + k);
-            v * v * v
+            v * v.abs()
         });
         std::array::from_fn(|k| {
             let left = raw[k.saturating_sub(1)];

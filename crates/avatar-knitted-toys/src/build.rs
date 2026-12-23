@@ -738,10 +738,11 @@ fn face_at(g: &Toy, raise: f64) -> Face {
     };
     // A face whose eyes are elsewhere is carried by its mouth, so it is
     // wider.
+    let own_width = t.grown.as_ref().map_or(1.0, |grown| grown.face.mouth.width);
     let mut mouth = MouthSpot {
         x: 0.0,
         y: my,
-        w: mw_base * t.mouth.width * if off_face { 1.3 } else { 1.0 },
+        w: mw_base * t.mouth.width * if off_face { 1.3 } else { 1.0 } * own_width,
         kind: t.mouth.kind,
         curve: t.mouth.curve.unwrap_or(0.6),
     };

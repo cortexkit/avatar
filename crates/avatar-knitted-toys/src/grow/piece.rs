@@ -47,6 +47,12 @@ pub struct PieceForm {
     /// hips are.
     broad: [f64; 3],
     knots: [f64; KNOTS],
+    /// How far below the middle of the piece the crown gives way to the hips
+    /// (positive) or above it, as an angle.
+    waist: f64,
+    /// How much wider (positive) or narrower the lowest part is, just above
+    /// where the piece is pressed flat: a square seat or a rounded one.
+    seat: f64,
     /// Height over width, as a multiple of the plan's.
     pub tall: f64,
     /// The band of the piece kept wide for the face, when the piece grown
@@ -72,7 +78,7 @@ fn step(lo: f64, hi: f64, x: f64) -> f64 {
 
 impl PieceForm {
     /// Reads a piece's region: bytes 0 to 2 the broad genes, 3 height over
-    /// width, 8 to 23 the knots.
+    /// width, 4 where the waist is, 5 the seat, 8 to 23 the knots.
     pub fn read(g: Genes) -> Self {
         let knots = g.knots::<KNOTS>(8);
         let mut broad = [0, 1, 2].map(|i| BROAD * g.signed(i));
@@ -82,6 +88,8 @@ impl PieceForm {
         Self {
             broad,
             knots: std::array::from_fn(|i| knots[i] * KNOT * REACH[i]),
+            waist: 0.1 * PI * g.signed(4),
+            seat: 0.16 * g.signed(5),
             tall: 1.0 + BROAD * g.signed(3),
             guard: None,
             flat: 0.32,
@@ -93,6 +101,7 @@ impl PieceForm {
     /// pressed on a table. A wide flat hem over two legs reads as a dress.
     pub fn stand(&mut self) {
         self.broad[2] = min(self.broad[2], 0.03);
+        self.seat = min(self.seat, 0.0);
         self.flat = 0.62;
     }
 
@@ -115,10 +124,16 @@ impl PieceForm {
     /// How much wider than its plan's shape the genes make the piece at the
     /// angle `t` from its crown.
     fn width(&self, t: f64) -> f64 {
-        let crown = 1.0 - step(0.24 * PI, 0.5 * PI, t);
-        let hips = step(0.5 * PI, 0.76 * PI, t);
+        let waist = 0.5 * PI + self.waist;
+        let crown = 1.0 - step(waist - 0.26 * PI, waist, t);
+        let hips = step(waist, waist + 0.26 * PI, t);
         let [c, m, h] = self.broad;
-        let k = 1.0 + c * crown + m * (1.0 - crown - hips) + h * hips + self.knot_at(t);
+        let k = 1.0
+            + c * crown
+            + m * (1.0 - crown - hips)
+            + h * hips
+            + self.seat * step(0.7 * PI, 0.88 * PI, t)
+            + self.knot_at(t);
         match self.guard {
             None => k,
             Some(Guard { at, least }) => {

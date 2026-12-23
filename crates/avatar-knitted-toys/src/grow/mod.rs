@@ -19,6 +19,7 @@
 //! Every shape is worked out when the toy is decoded and built; the drawing
 //! code only draws it.
 
+pub mod face;
 pub mod genes;
 pub mod kept;
 pub mod limbs;
@@ -29,6 +30,7 @@ pub mod sewn;
 #[cfg(test)]
 mod tests;
 pub mod tubes;
+pub mod yarn;
 
 use avatar_svg::wild::GENOME_LEN;
 
@@ -52,6 +54,10 @@ pub struct Grown {
     pub limbs: Limbs,
     /// The snout and the patches.
     pub sewn: Sewn,
+    pub yarn: yarn::YarnForm,
+    /// How the main piece's rounds are worked, then the body's.
+    pub rounds: [yarn::Rounds; 2],
+    pub face: face::FaceForm,
 }
 
 /// Reads version 4's genes for a toy whose traits `t` were decoded with
@@ -73,5 +79,8 @@ pub fn grow(bytes: &[u8; GENOME_LEN], t: &mut Traits) {
         lopsided: Lopsided::read(region(genes::LOPSIDED), t.eyes.mount != "face"),
         limbs: limbs::read(bytes, t),
         sewn: sewn::read(bytes),
+        yarn: yarn::read(bytes),
+        rounds: [0, 24].map(|i| yarn::Rounds::read(region(genes::ROUNDS + i))),
+        face: face::read(bytes),
     }));
 }
