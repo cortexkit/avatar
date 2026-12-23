@@ -36,7 +36,7 @@ const KINDS: [FormKind; 3] = [FormKind::Lean, FormKind::Bulge, FormKind::Rise];
 
 /// The most a form dares, as a share of the head's half-width. Lean is
 /// measured at the crown, and is a quarter as much at the eyes.
-const MOST: f64 = 0.36;
+const MOST: f64 = 0.18;
 
 /// One form of a lopsided head.
 #[derive(Clone, Copy, Debug)]

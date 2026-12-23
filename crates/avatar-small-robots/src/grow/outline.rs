@@ -392,7 +392,7 @@ pub(crate) struct Lopsided {
 
 /// The greatest lean, swelling or rise a lopsided head is given, as a share
 /// of its half-width.
-const LOP_MOST: f64 = 0.36;
+const LOP_MOST: f64 = 0.18;
 
 impl Lopsided {
     /// Reads the lopsided region, or `None` for a robot that is even: byte 0

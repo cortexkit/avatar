@@ -37,9 +37,9 @@ pub(crate) enum FormKind {
     Rise,
 }
 
-/// The most a form dares, as a share of the body's half-width: about three
-/// cells.
-const MOST: f64 = 0.36;
+/// The most a form dares, as a share of the body's half-width: one or
+/// two cells.
+const MOST: f64 = 0.18;
 
 /// One form of a lopsided creature.
 #[derive(Clone, Copy, Debug)]

@@ -78,7 +78,7 @@ fn at_strength_1_the_eyes_are_level_and_inside_the_outline() {
 }
 
 #[test]
-fn a_creature_at_strength_1_is_plainly_crooked() {
+fn a_creature_at_strength_1_shows_that_it_is_lopsided() {
     // The middle of the outline, row by row, wanders from the axis of the
     // even creature, or one side of the top rises over the other's.
     for seed in 0..200 {
@@ -92,7 +92,7 @@ fn a_creature_at_strength_1_is_plainly_crooked() {
                 Some((rows.first()?.0 + rows.last()?.1).abs())
             })
             .fold(0.0, f64::max);
-        let least = 0.12 * (right - left).min(bottom - top) * lopsided.scale;
+        let least = 0.06 * (right - left).min(bottom - top) * lopsided.scale;
         assert!(shown > least, "seed {seed}: {shown} of {least}");
     }
 }

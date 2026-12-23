@@ -34,7 +34,7 @@ pub enum FormKind {
 const KINDS: [FormKind; 3] = [FormKind::Lean, FormKind::Bulge, FormKind::Shoulders];
 
 /// The most a form dares, as a share of the trunk's half-width.
-const MOST: f64 = 0.36;
+const MOST: f64 = 0.18;
 
 /// One form of a lopsided creature.
 #[derive(Clone, Copy, Debug)]

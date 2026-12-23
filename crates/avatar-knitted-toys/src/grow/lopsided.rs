@@ -34,7 +34,7 @@ const KINDS: [FormKind; 3] = [FormKind::Lean, FormKind::Bulge, FormKind::Rise];
 /// The most a form dares, as a share of the toy's half-width. Each form
 /// stretches it a little ([`Bend::warp`]), so that the most lopsided toys
 /// of every form look equally crooked.
-const MOST: f64 = 0.36;
+const MOST: f64 = 0.18;
 
 /// One form as the genome gives it: its share of the greatest amount, its
 /// side (-1 left, 1 right) and where on the piece it is, from 0 to 1.

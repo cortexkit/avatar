@@ -15,7 +15,9 @@ A stored avatar names the version it was drawn at, and each version keeps drawin
 
 - **Version 1** (`render_tree`) draws every creature in today's colours, built from wild's colour recipes.
 - **Version 2** (`render_tree_v2`) draws exactly the creature version 1 draws, in the colours bit 0 of genome byte 16,002 picks. When the bit is 0 they are today's colours, so the drawing is version 1's. When it is 1 they are the TOG colours: the body colour comes from the classic creature's curated palette table, the cheeks are made from the body colour and mixed into the body cells they sit on, and the other colours follow from the body colour and the wild colour recipe nearest it. No other bit of bytes 16,000 to 16,002 changes the drawing.
+- **Version 3** (`render_tree_v3`) draws exactly the critter version 2 draws in every mood but Blocked. Blocked is worried waiting there instead of anger: worried brows, lids lowered about a third and a small flat mouth.
+- **Version 4** (`render_tree_v4`) draws the critter version 3 draws, in the same colours and moods, with every part grown from more of the genome. Version 3 draws many parts from short lists; version 4 decides the rows of the body's outline and the cells of ears, limbs, tail and markings one by one, from bytes 2,048 to 3,071, which no earlier version reads. A critter may also be lopsided: it leans, swells to one side or rises on one side, most by a cell or not at all.
 
-`decode` describes the version 1 creature, and `VERSION` is the version `render_tree` draws. `cortexkit-avatar` still writes new avatars at version 1.
+`decode` describes the version 1 creature, and `VERSION` is the version `render_tree` draws. [`cortexkit-avatar`](https://crates.io/crates/cortexkit-avatar)'s `types()` says which version a new avatar is written at.
 
 This crate is part of [avatar](https://github.com/cortexkit/avatar), which draws deterministic creatures from a stored genome. Licensed under MIT.

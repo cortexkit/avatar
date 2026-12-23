@@ -105,7 +105,7 @@ fn the_strongest_lopsidedness_shows_on_the_mass_of_every_kind_of_body() {
         let hides = c.hiding.restless.max(c.hiding.narrow) > 0.5;
         if hides { &mut hiding } else { &mut plain }.push(looks_lopsided(&c));
     }
-    let weak = hiding.iter().chain(&plain).filter(|v| **v < 0.35).count();
+    let weak = hiding.iter().chain(&plain).filter(|v| **v < 0.18).count();
     let median = |set: &mut Vec<f64>| {
         set.sort_by(f64::total_cmp);
         set[set.len() / 2]

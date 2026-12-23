@@ -42,7 +42,7 @@ const KINDS: [FormKind; 3] = [FormKind::Lean, FormKind::Bulge, FormKind::Rise];
 /// half-width: how far the top of the head moves over in a lean, or how much
 /// further one side reaches than the other in a bulge, about. A body that
 /// hides its form goes further ([`super::hiding`]).
-const MOST: f64 = 0.36;
+const MOST: f64 = 0.18;
 
 /// One form of a lopsided body.
 #[derive(Clone, Copy, Debug)]
