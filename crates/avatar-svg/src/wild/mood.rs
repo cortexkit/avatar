@@ -170,13 +170,14 @@ pub fn spec(m: Mood) -> MoodSpec {
 /// a milder shape than [`Brows::Worry`]'s, a little less steep and raised a
 /// little: fretting while stuck rather than grief. The returned spec names
 /// them [`Brows::Worry`], the nearest public kind, and the generator draws
-/// the milder shape itself, so adding it changes no public type.
+/// the milder shape itself, so adding it changes no public type. Version 6
+/// has version 5's moods.
 pub fn spec_at(m: Mood, generation: Generation) -> MoodSpec {
     let spec = spec(m);
     let (waits_with_resting_mouth, blocked_frets) = match generation {
         Generation::V1 | Generation::V2 | Generation::V3 => (false, false),
         Generation::V4 => (true, false),
-        Generation::V5 => (true, true),
+        Generation::V5 | Generation::V6 => (true, true),
     };
     if m == Mood::Waiting && waits_with_resting_mouth {
         MoodSpec {
@@ -199,12 +200,12 @@ pub fn spec_at(m: Mood, generation: Generation) -> MoodSpec {
 }
 
 /// How far `generation` moves the pupils aside in mood `m`, as fractions of
-/// the eye's radius: right, then down. Only version 5's Blocked moves them,
-/// glancing aside and a little down at whatever the creature waits on; every
-/// other mood and version looks straight ahead.
+/// the eye's radius: right, then down. Only the Blocked of versions 5 and 6
+/// moves them, glancing aside and a little down at whatever the creature
+/// waits on; every other mood and version looks straight ahead.
 pub fn gaze_at(m: Mood, generation: Generation) -> (f64, f64) {
     match generation {
-        Generation::V5 if m == Mood::Blocked => (0.22, 0.06),
+        Generation::V5 | Generation::V6 if m == Mood::Blocked => (0.22, 0.06),
         _ => (0.0, 0.0),
     }
 }
@@ -311,10 +312,10 @@ pub fn brow(kind: Brows, x: f64, y: f64, r: f64, side: f64, ink: &str) -> Vec<Pr
 }
 
 /// Whether `generation` draws mood `m`'s brows as the fretting shape
-/// ([`fret_brow`]) rather than as the kind its spec names. Only version 5's
-/// Blocked does.
+/// ([`fret_brow`]) rather than as the kind its spec names. Only the Blocked
+/// of versions 5 and 6 does.
 pub(crate) fn frets(m: Mood, generation: Generation) -> bool {
-    matches!(generation, Generation::V5) && m == Mood::Blocked
+    matches!(generation, Generation::V5 | Generation::V6) && m == Mood::Blocked
 }
 
 /// Version 5's Blocked brows: angled inward-up like [`Brows::Worry`], a

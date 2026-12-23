@@ -1,0 +1,122 @@
+//! Where a grown creature wears its face.
+//!
+//! The face stays where version 5 put it and as large as version 5 drew it,
+//! because the eyes are what a creature is recognised by. It only gives way
+//! a little where the grown outline leaves less room. On a lopsided
+//! creature nothing in the face is bent: the eyes move sideways together, to
+//! halfway between the two edges of the body at their height, so they stay
+//! level, and the mouth moves to halfway between the edges at its own.
+
+use super::lopsided::Lopsided;
+use super::Pt;
+use crate::wild::merge::Poly;
+use crate::wild::{shape as wild, FacePlacement};
+
+/// The eyes must clear the outline by this many of their radii, as in the
+/// face search of the earlier versions.
+const CLEAR: f64 = 1.22;
+
+/// How a version 5 face maps onto the grown body.
+pub(super) struct Wanted {
+    /// Version 5's face, moved to the grown body's scale and height.
+    pub(super) face: FacePlacement,
+    /// The grown creature's height.
+    pub(super) height: f64,
+    /// The creature's mouth size, across and down.
+    pub(super) mouth: (f64, f64),
+}
+
+/// Whether a mouth of size `mouth` fits inside `poly` below eyes of radius
+/// `r` at height `y`, centred on `x`. It tests the points the earlier
+/// versions' search tests.
+fn mouth_fits(poly: &Poly, x: f64, y: f64, r: f64, mouth: (f64, f64)) -> bool {
+    let line = y + r * 2.71;
+    let half = r * 0.8 * mouth.0;
+    let deep = r * 0.62 * mouth.1;
+    poly.sdf(x - half, line) < -1.0
+        && poly.sdf(x + half, line) < -1.0
+        && poly.sdf(x, line + deep) < -1.0
+}
+
+/// The face on the even body `outline`, near where version 5 has it, or
+/// `None` when no place near there holds one.
+pub(super) fn on_even_body(outline: &[Pt], wanted: &Wanted) -> Option<FacePlacement> {
+    let poly = Poly::new(outline, 1);
+    let old = wanted.face;
+    let mut best: Option<(f64, FacePlacement)> = None;
+    for step in 0..=8 {
+        // 0, then a little up and a little down, further each time.
+        let away = f64::from((step + 1) / 2) * if step % 2 == 0 { 1.0 } else { -1.0 };
+        let y = old.eye_y + 0.015 * wanted.height * away;
+        for apart in [1.0, 0.93, 1.07, 0.86] {
+            let ex = old.ipd * apart;
+            let depth = -poly.sdf(ex, y);
+            let r = (depth / CLEAR).min(old.r).min(ex / 1.45);
+            if r <= 0.0 {
+                continue;
+            }
+            let score = r * (1.0 - 0.012 * away.abs()) * (1.0 - 0.25 * (apart - 1.0).abs());
+            if best.as_ref().is_some_and(|(s, _)| score <= *s) {
+                continue;
+            }
+            if old.mouth_fits && !mouth_fits(&poly, 0.0, y, r, wanted.mouth) {
+                continue;
+            }
+            let half_w = old.half_w * apart;
+            best = Some((
+                score,
+                FacePlacement {
+                    fx: 0.0,
+                    eye_y: y,
+                    half_w,
+                    ipd: ex,
+                    r,
+                    mouth_fits: old.mouth_fits,
+                },
+            ));
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// The middle of the body at height `y`: half way between the two edges of
+/// the stretch that holds the bent axis point `x`.
+fn middle(outline: &[Pt], x: f64, y: f64) -> f64 {
+    wild::extents_at(outline, y)
+        .into_iter()
+        .find(|&(l, r)| l <= x && x <= r)
+        .map_or(x, |(l, r)| (l + r) / 2.0)
+}
+
+/// The face `even` moved onto the bent body `outline`, and how far to the
+/// right of the eyes' middle the mouth sits.
+pub(super) fn on_bent_body(
+    outline: &[Pt],
+    even: FacePlacement,
+    lopsided: &Lopsided,
+) -> (FacePlacement, f64) {
+    let poly = Poly::new(outline, 1);
+    let y = even.eye_y;
+    // Where the bend takes the axis, and the middle of the body as drawn.
+    // They differ where a limb or a horn is part of the outline at this
+    // height; the middle counts unless the eyes would not fit there.
+    let axis = lopsided.bend((0.0, y)).0;
+    let wanted = middle(outline, axis, y);
+    let depth = |fx: f64| -poly.sdf(fx - even.ipd, y).max(poly.sdf(fx + even.ipd, y));
+    let need = even.r * CLEAR;
+    let mut fx = wanted;
+    for share in [0.25, 0.5, 0.75, 1.0] {
+        if depth(fx) >= need {
+            break;
+        }
+        let nearer = wanted + (axis - wanted) * share;
+        if depth(nearer) > depth(fx) {
+            fx = nearer;
+        }
+    }
+    let r = even.r.min((depth(fx) / 1.08).max(0.6 * even.r));
+    let mouth_y = y + r * 1.9;
+    let mouth = middle(outline, lopsided.bend((0.0, mouth_y)).0, mouth_y);
+    let shift = (mouth - fx).clamp(-0.55 * r, 0.55 * r);
+    (FacePlacement { fx, r, ..even }, shift)
+}

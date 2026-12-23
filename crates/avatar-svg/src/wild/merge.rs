@@ -88,7 +88,7 @@ impl Poly {
 }
 
 /// Polynomial smooth minimum: fillet weld of two SDFs with radius `k`.
-fn smin(a: f64, b: f64, k: f64) -> f64 {
+pub(super) fn smin(a: f64, b: f64, k: f64) -> f64 {
     if k <= 0.0 {
         return a.min(b);
     }
@@ -329,6 +329,25 @@ pub fn merged_outline_mirrored(
             field[j * stride + i] = v;
         }
     }
+    let half = trace_half(&field, columns, y0, (dx, dy))?;
+    Some(mirror_resample_smooth(&half, 160))
+}
+
+/// The longest contour of a field sampled over the right half of the plane
+/// that runs from the axis `x = 0` back to it: half of a silhouette that is
+/// mirror-symmetric about the axis. `field` holds rows of `columns + 1`
+/// samples, the first of each on the axis, `step` apart across and down, the
+/// top row at height `y0`; it is negative inside. `None` when no contour
+/// leaves the axis and comes back to it.
+pub(super) fn trace_half(
+    field: &[f64],
+    columns: usize,
+    y0: f64,
+    step: (f64, f64),
+) -> Option<Vec<(f64, f64)>> {
+    let (dx, dy) = step;
+    let stride = columns + 1;
+    let n = field.len() / stride - 1;
     let at = |i: usize, j: usize| field[j * stride + i];
     let mut segs: Vec<Segment> = Vec::new();
     for j in 0..n {
@@ -385,14 +404,14 @@ pub fn merged_outline_mirrored(
             best_half = Some(chain);
         }
     }
-    best_half.map(|half| mirror_resample_smooth(&half, 160))
+    best_half
 }
 
 /// Resamples a half silhouette, which runs from the axis `x = 0` back to it,
 /// and smooths it as [`resample_smooth`] does a whole loop, then appends its
 /// mirror image. The result has `target` points (an even number), and each
 /// point on the left is exactly the mirror image of one on the right.
-fn mirror_resample_smooth(half: &[(f64, f64)], target: usize) -> Vec<(f64, f64)> {
+pub(super) fn mirror_resample_smooth(half: &[(f64, f64)], target: usize) -> Vec<(f64, f64)> {
     let k = target / 2;
     let n = half.len();
     let mut cum = Vec::with_capacity(n);

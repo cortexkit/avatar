@@ -71,7 +71,7 @@ static TYPES: [TypeInfo; 7] = [
     TypeInfo {
         wire: WILD,
         current_version: 5,
-        versions: &[1, 2, 3, 4, 5],
+        versions: &[1, 2, 3, 4, 5, 6],
         label: "Wild",
     },
     TypeInfo {
@@ -578,6 +578,7 @@ fn route<'a>(
             3 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V3)),
             4 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V4)),
             5 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V5)),
+            6 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V6)),
             requested => Err(DispatchError::UnsupportedVersion {
                 avatar_type: avatar_type.to_owned(),
                 requested,
