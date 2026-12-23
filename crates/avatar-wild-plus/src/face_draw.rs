@@ -335,7 +335,13 @@ pub fn face_prims_with(c: &Built, mood: Mood, how: FaceDraw) -> FaceOut {
     // A brow that would land outside the head has no room above its eye.
     let room_over = |e: &FaceEye| match brow_of(e, false) {
         None => true,
-        Some(b) => b.on_stalk || f.inside(b.over[0], b.over[1]) >= 2.0,
+        // A grown head may curve down beside the eyes, so there both ends of
+        // the brow have to lie on it as well.
+        Some(b) => {
+            let on_head = |q: &P| f.inside(q[0], q[1]) >= 2.0;
+            b.on_stalk
+                || (on_head(&b.over) && (f.rest_brows.is_none() || b.pts.iter().all(on_head)))
+        }
     };
     // On a face with extra eyes no brow may pass an extra eye closer than
     // half an eye radius, nor touch the head's outline.

@@ -57,6 +57,8 @@ pub struct Picks {
     pub eye_line: f64,
     /// How far over the ground its outline ends, in frame units.
     pub hangs: f64,
+    /// The hide pattern found no room.
+    pub unmarked: bool,
     /// The belly has a patch, and creases across it.
     pub belly: bool,
     pub plated: bool,
@@ -100,6 +102,7 @@ impl Picks {
             eye_size: if f.eye_plan == 1 { f.p.big } else { f.p.r },
             eye_line: (f.p.eye_y - hb[1]) / (hb[3] - hb[1]),
             hangs: c.ground_y - c.bbox[3],
+            unmarked: c.surface.unmarked,
             belly: !c.surface.belly.is_empty(),
             plated: c.surface.belly.len() > 1,
             fills: c

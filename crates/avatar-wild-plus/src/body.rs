@@ -609,7 +609,11 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
             // Each toe's length, and how high the knee is.
             let [inner, outer, spur] = [2, 3, 4].map(|i| toe * ways.times(i, 0.3));
             let bent = 0.5 + 0.12 * ways.piece[5];
-            let fx = hx + cw * r.lin(1255, -0.1, 0.2);
+            let mut fx = hx + cw * r.lin(1255, -0.1, 0.2);
+            if grow.is_some() {
+                // The two feet stand side by side, not across each other.
+                fx = max(fx, inner + 1.5 * mw);
+            }
             let leg = spline_open(
                 &[
                     [hx, hip_y - ch * 0.06],

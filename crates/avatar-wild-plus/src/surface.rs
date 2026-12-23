@@ -46,6 +46,8 @@ pub struct Surface {
     pub notes: Vec<String>,
     pub kind: usize,
     pub second: usize,
+    /// The hide pattern found no room and nothing of it is drawn.
+    pub unmarked: bool,
 }
 
 /// Clips a polygon to the half plane nearer `a` than `b`.
@@ -747,6 +749,14 @@ pub fn build_surface(
         draw(k, &mut stream, &mut pattern, &mut flat);
         notes.push(SURFACES[k].to_owned());
     }
+    let unmarked = flat.is_empty() && pattern.is_empty();
+
+    // A pattern that found no room on version 3's body is not drawn here
+    // either, or the creature would gain a mark.
+    if c.grow.is_some_and(|g| g.picks.unmarked) {
+        flat.clear();
+        pattern.clear();
+    }
 
     // ---- skin marks: small flecks scattered over the hide, each placed by
     // its own three genes and not mirrored, as birthmarks are not ----
@@ -961,5 +971,6 @@ pub fn build_surface(
         notes,
         kind,
         second,
+        unmarked,
     }
 }

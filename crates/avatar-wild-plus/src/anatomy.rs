@@ -14,8 +14,8 @@ use crate::grow::limbs::{fluff, foot_poly, LimbGrow, LIMB_GENES};
 use crate::grow::picks::SlotPick;
 use crate::grow::Grow;
 use crate::parts::{
-    build_limb, curl_cap, limb_shape, mirror_part, part_points, reach_scale, scale_part, Eye,
-    Layer, LimbOpts, Part, Reach, Shape, Weld, LIMB_KINDS, LIMB_WEIGHTS,
+    build_limb, curl_cap, limb_shape, map_part, mirror_part, part_points, reach_scale, scale_part,
+    Eye, Layer, LimbOpts, Part, Reach, Shape, Weld, LIMB_KINDS, LIMB_WEIGHTS,
 };
 
 pub const CRESTS: [&str; 8] = [
@@ -686,7 +686,10 @@ pub fn compose_anatomy(
                     if cx.shows(&part) >= 0.72 * g.picks.crest_shows {
                         break;
                     }
-                    part = scale_part(&part, 1.18);
+                    // Only its height: a wider foot would stick out past a
+                    // narrow crown.
+                    let foot = part.root[1];
+                    part = map_part(&part, &|p| [p[0], foot + (p[1] - foot) * 1.18], 1.0);
                 }
             }
             let part = cx.fitted(&part, false);
@@ -1138,19 +1141,30 @@ pub fn compose_anatomy(
         let dir = unit(side * 0.9, -r.lin(1493, 0.0, 0.6));
         let one = |_: f64| 1.0;
         // A grown body may hide most of a tail, whose end then floats beside
-        // it. Version 4 moves the root out until the tail shows from before
-        // its middle.
-        let mut out = 0.6;
-        while grow.is_some() && out < 0.9 {
-            let s = limb_shape(
-                &LimbOpts::new([side * edge * out, root_y], dir, len, curl, 0.0, &one)
-                    .grown(own.as_ref()),
-            );
-            if field(&b.shapes, s.spine[5][0], s.spine[5][1]) > tw * 0.6 {
-                break;
+        // it. Version 4 moves the root out, and if need be eases the curl,
+        // until the tail shows from its middle on.
+        let (mut out, mut ease) = (0.6, 1.0);
+        if grow.is_some() {
+            for (o, e) in [
+                (0.6, 1.0),
+                (0.7, 1.0),
+                (0.8, 1.0),
+                (0.95, 1.0),
+                (0.95, 0.7),
+                (0.95, 0.45),
+            ] {
+                (out, ease) = (o, e);
+                let s = limb_shape(
+                    &LimbOpts::new([side * edge * o, root_y], dir, len, curl * e, 0.0, &one)
+                        .grown(own.as_ref()),
+                );
+                let clear = |q: &P| field(&b.shapes, q[0], q[1]) > tw * 0.6;
+                if s.spine[7..].iter().all(clear) {
+                    break;
+                }
             }
-            out += 0.1;
         }
+        let curl = curl * ease;
         let root = [side * edge * out, root_y];
         let tint = r.u8(1494);
         let fill = ["body", "part", "toneDown", "toneUp"][usize::from(tint % 4)];
