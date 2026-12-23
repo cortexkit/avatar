@@ -63,7 +63,8 @@ impl Ctx<'_> {
             .filter(|_| self.calm.tame[limb as usize] != Tame::Plain)
     }
 
-    /// The walk of a limb, less what the fit took back.
+    /// The walk of a limb, less what it gave back to fit the frame
+    /// ([`crate::grow::frame`]).
     fn genes_of(&self, grown: &Grown, limb: Limb) -> Walk {
         let mut walk = grown.walk(limb).clone();
         if self.calm.tame[limb as usize] == Tame::Reaching {
@@ -78,7 +79,7 @@ impl Ctx<'_> {
         walk
     }
 
-    /// The numbers of a grown ear, less what the fit took back.
+    /// The numbers of a grown ear, less what it gave back to fit the frame.
     fn ear(&self) -> Option<Ear> {
         let mut ear = self.grows(Limb::Top)?.ear.clone();
         if self.calm.tame[Limb::Top as usize] == Tame::Reaching {

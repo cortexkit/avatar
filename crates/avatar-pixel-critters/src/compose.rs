@@ -163,7 +163,7 @@ fn shade_part(p: &Part, grown: Option<&Shade>) -> Vec<u8> {
 
 /// Walks the inner edges of the light and of the shade on a grown body: the
 /// light's from its first row down and the shade's from its last row up. A
-/// row that either doesn't reach stays without.
+/// row that a band doesn't reach gets none of it.
 fn widen_bands(lv: &mut [u8], p: &Part, grown: &Shade) {
     let Some(b) = p.mask.bounds() else {
         return;

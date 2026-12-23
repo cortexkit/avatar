@@ -1,8 +1,9 @@
 //! Fitting a grown critter into its frame.
 //!
-//! Version 3's critter of the same genome fits, so a grown one that does not
-//! has grown out of the frame somewhere. That part gives back what it grew,
-//! then a limb gives a cell or two, and last the lopsided form gives a cell.
+//! The critter version 3 draws from the same genome (the crate's docs list
+//! the versions) fits, so a grown one that does not has grown out of the
+//! frame somewhere. That part gives back what it grew, then a limb gives a
+//! cell or two, and last the lopsided form gives a cell.
 //! No part is left off that version 3 draws, and the body, which carries the
 //! face, never shrinks.
 
@@ -245,7 +246,8 @@ fn give(memo: &mut Memo, built: &Built, wide: bool, first: Lim, lim: &mut Lim) -
         if limb == Limb::Top && !std::mem::replace(&mut calm.top, true) {
             return true;
         }
-        // A limb version 3 left off stays off, and 9 would leave one off.
+        // A limb version 3 left off stays off, and one that gives 9 cells is
+        // left off ([`Lim`]), so it stops at 8.
         if *now < was + GIVES[0] && *now < 8 {
             *now += 1;
             return true;

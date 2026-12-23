@@ -6,9 +6,9 @@
 //! of its own ([`genes`] says where they are):
 //!
 //! - the body's outline moves a cell in or out row by row ([`outline`]);
-//! - ears, horns, arms, legs and tails are walks over cells, each step with
-//!   its own turn and thickness ([`walk`]), and ears rows of numbers
-//!   ([`ears`]);
+//! - long ears, horns, arms, legs and tails are walks over cells, each step
+//!   with its own turn and thickness ([`walk`]), and short ears are rows of
+//!   numbers ([`ears`]);
 //! - markings are patches of a map, and the belly, the light and the shade
 //!   end where the genome says ([`coat`]);
 //! - round the eyes, the face moves by single cells ([`look`]);

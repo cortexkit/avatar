@@ -124,8 +124,9 @@ impl Map {
             }
             patches(&m).iter().map(Vec::len).max().unwrap_or(0)
         };
-        // Large patches are looked for first, at every level, and spots of
-        // four cells only where there is no room for a larger one.
+        // Large patches are looked for first, down to blocks that hardly want
+        // a marking, and spots of four cells only where there is no room for
+        // a larger one.
         let tries = [6, 4]
             .into_iter()
             .flat_map(|cells| (0..=kind.first).rev().map(move |least| (cells, least)));

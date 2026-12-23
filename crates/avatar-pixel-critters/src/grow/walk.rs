@@ -176,9 +176,14 @@ impl Walk {
             }
         }
         // How far the tip may drift from its root: a round ear that drifts
-        // more than a cell is no longer round.
-        let stout = b.w >= rows.len() as i32;
-        let most = if stout { 1 } else { 1 + rows.len() as i32 / 4 };
+        // more than a cell is no longer round, and a long one that drifts more
+        // than two is a hook.
+        let tall = rows.len() as i32;
+        let most = if b.w >= tall {
+            1
+        } else {
+            (1 + tall / 4).min(2)
+        };
         let mut off = 0;
         // The row below, as placed: its first and its last cell.
         let mut below: Option<(i32, i32)> = None;
@@ -187,9 +192,9 @@ impl Walk {
             let (Some(&first), Some(&last)) = (row.first(), row.last()) else {
                 continue;
             };
-            // Two cells stay free
-            // between a pair, and a row rests on two cells of the row below
-            // or on all it has: one that touches it at a corner looks loose.
+            // Two cells stay free between a pair, and a row rests on two
+            // cells of the row below or on all it has: one that touches it at
+            // a corner looks loose.
             let fits = |o: i32| {
                 let (x0, x1) = (first + o, last + o);
                 let rests = below.is_none_or(|(b0, b1)| {
