@@ -8,6 +8,7 @@ use crate::geom::{
     bbox_of, circle_shape, clamp, dist, ellipse_poly, field, js_round, lerp, max, min, or,
     poly_sdf, poly_shape, ray_hit, rot, span_through, spline_open, thin, unit, WShape, P,
 };
+use crate::grow::crest::CrestGrow;
 use crate::grow::genes::{ARMS, FEET, LIMBS, STALKS, TAIL};
 use crate::grow::limbs::{fluff, foot_poly, LimbGrow, LIMB_GENES};
 use crate::grow::picks::SlotPick;
@@ -422,6 +423,8 @@ pub fn compose_anatomy(
         let hard = ["bone", "dark", "bone", "toneDown"][usize::from(tint % 4)];
         let lean = r.sgn(1437);
         let wide = r.unit(1438);
+        let own = grow.map_or(CrestGrow::PLAIN, |g| CrestGrow::read(g, crest == 5));
+        let stem = grow.map(|_| &own.stem);
         let mut layers = Vec::new();
         let mut sway = 0.5;
         let mut root = [0.0, top_y + ch * 0.06];
@@ -431,9 +434,9 @@ pub fn compose_anatomy(
             // ridge: plates in single file along the midline.
             let plates = 3 + (cnt % 3) as usize;
             let shared = lerp(0.35, 0.5, wide);
-            let reach_x = cw * lerp(0.24, 0.44, spr);
+            let reach_x = cw * lerp(0.24, 0.44, spr) * own.wide;
             let bb = reach_x / (1.0 + (1.0 - shared) * (plates as f64 - 1.0));
-            let hh = min(bb * lerp(1.7, 2.8, tall), u * lerp(0.2, 0.46, tall));
+            let hh = min(bb * lerp(1.7, 2.8, tall), u * lerp(0.2, 0.46, tall)) * own.tall;
             let peak = lean * 0.6;
             let mut polys = Vec::with_capacity(plates);
             for j in 0..plates {
@@ -445,10 +448,12 @@ pub fn compose_anatomy(
                 // much as the crown curves under them.
                 let up = rot(
                     [0.0, -1.0],
-                    lean * 0.14 + uu * (reach_x - bb) / top_hit * 0.5,
+                    lean * 0.14 + uu * (reach_x - bb) / top_hit * 0.5 + own.pieces[j][2],
                 );
                 let off = (uu - peak) / (1.0 + peak.abs());
-                let h = hh * (1.0 - 0.62 * off * off) * r.lin(1428 + j, 0.6, 1.1);
+                let h =
+                    hh * (1.0 - 0.62 * off * off) * r.lin(1428 + j, 0.6, 1.1) * own.pieces[j][0];
+                let bb = bb * own.pieces[j][1];
                 let at = |along: f64, across: f64| -> P {
                     [
                         o[0] + up[0] * h * along - up[1] * bb * across,
@@ -469,10 +474,14 @@ pub fn compose_anatomy(
             sway = 0.2;
         } else if crest == 2 {
             // one horn on the axis, with spiral ridges
-            let l = u * lerp(0.5, 1.15, tall);
-            let bw = u * lerp(0.08, 0.17, wide);
+            let l = u * lerp(0.5, 1.15, tall) * own.tall;
+            let bw = u * lerp(0.08, 0.17, wide) * own.wide;
             let prof = |t: f64| (1.0 - t) * (1.0 + 0.4 * t);
-            let s = limb_shape(&LimbOpts::new(root, [0.0, -1.0], l, 0.0, bw, &prof).cap(bw * 0.1));
+            let s = limb_shape(
+                &LimbOpts::new(root, [0.0, -1.0], l, 0.0, bw, &prof)
+                    .cap(bw * 0.1)
+                    .grown(stem),
+            );
             layers.push(Layer::poly(s.outline.clone(), hard, true, "horn"));
             let mut i = 2;
             while i < 11 {
@@ -487,17 +496,20 @@ pub fn compose_anatomy(
             sway = 0.15;
         } else if crest == 3 {
             // lure: one stalk that leans, with a glowing bulb
-            let l = u * lerp(0.5, 1.2, tall);
-            let rr = u * lerp(0.08, 0.16, wide);
+            let l = u * lerp(0.5, 1.2, tall) * own.tall;
+            let rr = u * lerp(0.08, 0.16, wide) * own.wide;
             let one = |_: f64| 1.0;
-            let s = limb_shape(&LimbOpts::new(
-                root,
-                rot([0.0, -1.0], lean * 0.25),
-                l,
-                lean * lerp(0.4, 1.7, spr),
-                0.0,
-                &one,
-            ));
+            let s = limb_shape(
+                &LimbOpts::new(
+                    root,
+                    rot([0.0, -1.0], lean * 0.25),
+                    l,
+                    lean * lerp(0.4, 1.7, spr),
+                    0.0,
+                    &one,
+                )
+                .grown(stem),
+            );
             layers.push(Layer::tube(s.spine.clone(), u * 0.045, shade, "stalk"));
             layers.push(Layer::glow(s.tip[0], s.tip[1], rr * 2.6, "accent", "glow"));
             layers.push(Layer::disc(s.tip[0], s.tip[1], rr, "accent", true, "bulb"));
@@ -515,24 +527,28 @@ pub fn compose_anatomy(
             sway = 1.4;
         } else if crest == 4 {
             // sprout: a stem and two leaves
-            let stem = u * lerp(0.15, 0.45, tall);
+            let stem = u * lerp(0.15, 0.45, tall) * own.tall;
             let l = u * lerp(0.35, 0.75, spr);
             let bw = u * lerp(0.1, 0.2, wide);
             let tip = [0.0, root[1] - stem - ch * 0.06];
             layers.push(Layer::tube(vec![root, tip], u * 0.045, shade, "stem"));
             let open = lerp(0.55, 1.2, f64::from(cnt % 16) / 15.0);
-            for sgn in [1.0, -1.0] {
+            for (leaf, sgn) in [1.0, -1.0].into_iter().enumerate() {
+                let [long, broad, turn] = own.pieces[leaf];
+                let open = open + 1.6 * turn;
+                let bw = bw * broad;
                 let prof = |t: f64| (0.12 * (1.0 - t) + 3.6 * t * (1.0 - t)) / 0.96;
                 let s = limb_shape(
                     &LimbOpts::new(
                         tip,
                         rot([0.0, -1.0], sgn * open),
-                        l * (if sgn > 0.0 {
-                            1.0
-                        } else {
-                            lerp(0.6, 1.0, lean.abs())
-                        }),
-                        sgn * 0.7,
+                        l * long
+                            * (if sgn > 0.0 {
+                                1.0
+                            } else {
+                                lerp(0.6, 1.0, lean.abs())
+                            }),
+                        sgn * (0.7 + 2.0 * own.pieces[2 + leaf][2]),
                         bw,
                         &prof,
                     )
@@ -548,7 +564,7 @@ pub fn compose_anatomy(
             // lobes across the crown read as a shower cap, so a comb is a
             // deeper shade and its lobes stand taller than they are wide.
             let lobes = 3 + (cnt % 3) as usize;
-            let half = lerp(0.25, 0.6, spr);
+            let half = lerp(0.25, 0.6, spr) * own.wide;
             let comb_shade = if shade == "toneUp" { "toneDown" } else { shade };
             let mut polys = Vec::with_capacity(lobes);
             for j in 0..lobes {
@@ -556,16 +572,22 @@ pub fn compose_anatomy(
                 let rank = (j as f64 - (lobes as f64 - 1.0) / 2.0).abs();
                 let d = rot([0.0, -1.0], uu * half);
                 let hit = or(ray_hit(&head, 0.0, 0.0, d[0], d[1]).unwrap_or(0.0), top_hit);
+                let rise = if grow.is_some() {
+                    own.tall * own.pieces[j][0] * CrestGrow::rise(uu)
+                } else {
+                    1.0
+                };
                 let rr = u
                     * lerp(0.1, 0.19, wide)
+                    * own.pieces[j][1]
                     * (1.0 - 0.3 * uu * uu)
                     * r.lin(1428 + js_round(rank) as usize, 0.75, 1.15);
                 polys.push(ellipse_poly(
                     d[0] * (hit + rr * 0.35),
                     d[1] * (hit + rr * 0.35),
                     rr,
-                    rr * lerp(1.3, 1.8, tall),
-                    [d[1], -d[0]],
+                    rr * lerp(1.3, 1.8, tall) * rise,
+                    rot([d[1], -d[0]], own.pieces[j][2]),
                     16,
                 ));
             }
@@ -573,8 +595,8 @@ pub fn compose_anatomy(
             sway = 0.5;
         } else if crest == 6 {
             // sail: a fin standing on the crown
-            let hh = u * lerp(0.35, 0.85, tall);
-            let bw = cw * lerp(0.2, 0.5, spr);
+            let hh = u * lerp(0.35, 0.85, tall) * own.tall;
+            let bw = cw * lerp(0.2, 0.5, spr) * own.wide;
             let tip_x = lean * bw * 0.9;
             let span = span_through(&head, top_y + ch * 0.12, 0.0);
             let bb = match span {
@@ -595,7 +617,7 @@ pub fn compose_anatomy(
                 };
                 edge.push([
                     lerp(x, tip_x, bump * 0.55),
-                    base - hh * (0.15 + 0.85 * bump) * k,
+                    base - hh * (0.15 + 0.85 * bump) * k * own.pieces[j][0].sqrt(),
                 ]);
             }
             let mut pts = vec![[-bb, base]];
@@ -614,8 +636,8 @@ pub fn compose_anatomy(
             sway = 0.4;
         } else {
             // peak: the crown drawn up into a point
-            let l = u * lerp(0.3, 0.8, tall);
-            let bw = u * lerp(0.13, 0.28, wide);
+            let l = u * lerp(0.3, 0.8, tall) * own.tall;
+            let bw = u * lerp(0.13, 0.28, wide) * own.wide;
             let prof = |t: f64| (1.0 - t) * (1.0 + 0.9 * t);
             let s = limb_shape(
                 &LimbOpts::new([0.0, top_y + ch * 0.1], [0.0, -1.0], l, 0.0, bw, &prof)

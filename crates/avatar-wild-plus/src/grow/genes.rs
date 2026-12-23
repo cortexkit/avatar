@@ -38,6 +38,15 @@ pub const STALKS: usize = 3464;
 /// The coat: how long it is and how it leans down the side of the body. 24
 /// bytes.
 pub const COAT: usize = 3488;
+/// The crest: its height and spread, each piece's height, width and tilt,
+/// and how its stem bends. 48 bytes.
+pub const CREST: usize = 3512;
+/// The face's fine amounts. 24 bytes.
+pub const FACE: usize = 3560;
+/// The whiskers: each one's length, lean and bend. 16 bytes.
+pub const WHISKERS: usize = 3584;
+/// The belly patch and the markings' own amounts. 24 bytes.
+pub const HIDE: usize = 3600;
 /// The first byte after the regions.
 #[cfg(test)]
-pub const END: usize = 3512;
+pub const END: usize = 3624;

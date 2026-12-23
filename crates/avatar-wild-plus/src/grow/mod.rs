@@ -16,6 +16,9 @@
 //! pile of parts. New genes never add one, and the more a creature already
 //! has, the less they move ([`Grow::calm`]).
 
+pub mod coat;
+pub mod crest;
+pub mod face;
 pub mod genes;
 pub mod limbs;
 pub mod lopsided;
@@ -29,7 +32,7 @@ use avatar_svg::wild::tog::TogColour;
 
 use crate::creature::{compose, creature, finish, Built};
 use crate::genes::Reader;
-use crate::geom::{clamp, lerp, smooth01};
+use crate::geom::{clamp, lerp, max, smooth01};
 use crate::mood::Version;
 use crate::parts::Part;
 use picks::Picks;
@@ -43,7 +46,11 @@ pub struct Grow<'a> {
     calm: f64,
     /// How far broad genes reach: 1, or less where the full reach left the
     /// face too little room.
-    ease: f64,
+    pub ease: f64,
+    /// Whether the masses must leave the face its room: the head keeps its
+    /// width where the face is, and nothing under it grows, because a larger
+    /// trunk makes the head smaller in the frame.
+    pub guard: bool,
 }
 
 impl Grow<'_> {
@@ -73,37 +80,42 @@ impl Grow<'_> {
     /// moves a little undulates evenly and reads as melting; one with two or
     /// three clear features has a shoulder, a hump or a hip.
     pub fn features(&self, at: usize, n: usize, reach: f64) -> Features {
-        Features(
-            (at..at + n)
+        Features {
+            reach: reach * self.calm,
+            strengths: (at..at + n)
                 .map(|i| {
                     let s = self.r.sgn(i);
-                    let strong = smooth01((s.abs() - 0.7) / 0.3);
-                    reach * self.calm * strong * (if s < 0.0 { -1.0 } else { 1.0 })
+                    smooth01((s.abs() - 0.7) / 0.3) * (if s < 0.0 { -1.0 } else { 1.0 })
                 })
                 .collect(),
-        )
+        }
     }
 }
 
 /// A row of soft features along a curve, one for each gene, most of them 0.
-pub struct Features(Vec<f64>);
+pub struct Features {
+    reach: f64,
+    /// Each feature's strength, from -1 to 1.
+    strengths: Vec<f64>,
+}
 
 impl Features {
-    /// How far features reach to either side, in steps between genes.
+    /// How far a feature spreads to either side, in steps between genes.
     const SPREAD: f64 = 2.2;
 
     /// The features' height at `t`, from 0 at the curve's start to 1 at its
-    /// end.
+    /// end. Where several lie on each other they share the reach: a run of
+    /// strong genes makes a longer feature, not a deeper one.
     pub fn at(&self, t: f64) -> f64 {
-        let u = t * (self.0.len() - 1) as f64;
-        self.0
-            .iter()
-            .enumerate()
-            .map(|(i, v)| {
-                let away = clamp((u - i as f64).abs() / Self::SPREAD, 0.0, 1.0);
-                v * (1.0 - smooth01(away))
-            })
-            .sum()
+        let u = t * (self.strengths.len() - 1) as f64;
+        let (mut sum, mut weight) = (0.0, 0.0);
+        for (i, v) in self.strengths.iter().enumerate() {
+            let away = clamp((u - i as f64).abs() / Self::SPREAD, 0.0, 1.0);
+            let near = 1.0 - smooth01(away);
+            sum += near * v;
+            weight += near * v.abs();
+        }
+        self.reach * sum / max(weight, 1.0)
     }
 }
 
@@ -124,8 +136,9 @@ pub fn ratio(bx: [f64; 4]) -> f64 {
 ///
 /// A grown body must still hold a face as large as version 3's: where a
 /// heavy trunk or a narrow head leaves the eyes too small, the masses are
-/// grown again with less reach, and in the end at version 3's own sizes. So
-/// are masses that come out much wider or taller than version 3's.
+/// grown again with the face's room guarded, then with less reach, and in the
+/// end at version 3's own sizes. Masses that come out much wider or taller
+/// than version 3's are grown again with less reach too.
 pub fn grown(bytes: &[u8], tog: Option<TogColour>) -> Built {
     let picks = Picks::of(&creature(bytes, tog, Version::V3));
     let calm = clamp(1.12 - 0.11 * picks.busy, 0.5, 1.0);
@@ -134,20 +147,23 @@ pub fn grown(bytes: &[u8], tog: Option<TogColour>) -> Built {
         picks,
         calm,
         ease: 1.0,
+        guard: false,
     };
-    let mut full = 0;
-    for ease in [1.0, 0.8, 0.6, 0.4, 0.2] {
-        g.ease = ease;
+    for _ in 0..8 {
         let masses = compose(bytes, tog, Some(&g));
         if !g.same_build(masses.b.mass) {
-            continue;
+            g.ease -= 0.2;
+        } else {
+            let c = finish(bytes, masses, g.picks.spread, Version::V4, Some(&g));
+            if g.holds_face(&c) {
+                return c;
+            }
+            if g.guard {
+                g.ease -= 0.5;
+            }
+            g.guard = true;
         }
-        let c = finish(bytes, masses, g.picks.spread, Version::V4, Some(&g));
-        if g.holds_face(&c) {
-            return c;
-        }
-        full += 1;
-        if full == 2 {
+        if g.ease < 0.1 {
             break;
         }
     }

@@ -18,8 +18,8 @@ const COUNT: usize = 24;
 
 /// The right half of the outline (frame units, crown to base) with the skin
 /// every version gives it and the grown features on top. `depth(x, y)` is how
-/// far inside the body a point lies: a thin limb welded into the outline
-/// moves less than a broad flank, so it never closes on itself. A coat hides
+/// far inside the body a point lies: a thin limb or a small lobe moves less
+/// than a broad flank, so it never closes on itself or becomes a wing. A coat hides
 /// most of what the skin does, and what still shows under it only looks
 /// untidy, so there the skin stays calmer.
 pub fn grow_skin(
@@ -42,7 +42,7 @@ pub fn grow_skin(
             let b = skin[(i + 2).min(n - 1)];
             let t = unit(b[0] - a[0], b[1] - a[1]);
             let (nx, ny) = (t[1], -t[0]);
-            const PROBE: f64 = 14.0;
+            const PROBE: f64 = 24.0;
             let thick = clamp(
                 depth(q[0] - nx * PROBE, q[1] - ny * PROBE) / PROBE,
                 0.0,

@@ -62,19 +62,20 @@ impl Masses {
             return Self::PLAIN;
         };
         let t = TRUNK;
+        let less = |f: f64| if g.guard { min(f, 1.0) } else { f };
         let three = |at: usize, lo: f64, hi: f64| -> [f64; 3] {
             std::array::from_fn(|i| g.broad(at + i, lo, hi))
         };
         Self {
             head_ratio: g.broad(HEAD + 3, 0.84, 1.18),
-            under_h: g.broad(t, 0.68, 1.3),
-            under_w: g.broad(t + 1, 0.68, 1.27),
+            under_h: less(g.broad(t, 0.68, 1.3)),
+            under_w: less(g.broad(t + 1, 0.68, 1.27)),
             shoulders: g.broad(t + 2, 0.6, 1.27),
             chest: g.broad(t + 3, 0.72, 1.24),
             belly: g.broad(t + 4, 0.76, 1.25),
             hips: g.broad(t + 5, 0.72, 1.27),
             base: g.broad(t + 6, 0.9, 1.08),
-            neck_len: g.broad(t + 7, 0.6, 1.35),
+            neck_len: less(g.broad(t + 7, 0.6, 1.35)),
             neck: three(t + 8, 0.7, 1.35),
             size: three(t + 11, 0.72, 1.25),
             flat: three(t + 14, 0.76, 1.25),
@@ -113,7 +114,7 @@ impl HeadForm {
         let top = 1.0 - smooth01(t / 0.55);
         let low = smooth01((t - 0.45) / 0.55);
         let broad = self.crown * top + self.base * low + self.middle * (1.0 - top - low);
-        clamp(broad * (1.0 + self.features.at(t)), 0.76, 1.2)
+        clamp(broad * (1.0 + self.features.at(t)), 0.76, 1.16)
     }
 }
 
@@ -126,14 +127,41 @@ pub fn along(knots: &[f64], t: f64) -> f64 {
     lerp(knots[i], knots[i + 1], smooth01(u - i as f64))
 }
 
-/// Grows a head polygon that is its own mirror image: each height keeps its
-/// place and gets a width of its own.
-pub fn grow_head(g: &Grow, head: &mut [P]) {
+/// Grows version 3's finished head, a polygon that is its own mirror image:
+/// its width over its height changes by the factor `ratio`, and each height
+/// gets a width of its own.
+pub fn grow_head(g: &Grow, ratio: f64, head: &mut [P]) {
     let form = HeadForm::read(g);
+    let wide = ratio.sqrt();
+    for p in head.iter_mut() {
+        *p = [p[0] * wide, p[1] / wide];
+    }
     let bx = bbox_of(head);
     let h = max(bx[3] - bx[1], 1e-9);
+    // How much of the face lies at a height: a guarded head keeps its width
+    // there.
+    let eyes = g.picks.eye_line;
+    let face = |t: f64| {
+        if g.guard {
+            smooth01((t - eyes + 0.34) / 0.14) * (1.0 - smooth01((t - eyes - 0.34) / 0.14))
+        } else {
+            0.0
+        }
+    };
     for p in head.iter_mut() {
-        p[0] *= form.at((p[1] - bx[1]) / h);
+        let t = (p[1] - bx[1]) / h;
+        let f = form.at(t);
+        // Lumps stand out already. A place that is narrow for this head is
+        // not made much narrower, nor its widest place much wider, or a
+        // small cheek becomes a wing.
+        let share = p[0].abs() / bx[2];
+        let k = if f < 1.0 {
+            smooth01((share - 0.3) / 0.55)
+        } else {
+            1.0 - 0.45 * smooth01((share - 0.75) / 0.25)
+        };
+        let f = lerp(1.0, f, k);
+        p[0] *= if f < 1.0 { lerp(f, 1.0, face(t)) } else { f };
     }
     round_top(head);
 }

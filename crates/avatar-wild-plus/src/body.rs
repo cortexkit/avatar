@@ -151,16 +151,16 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
         },
         if stalked { 1.0 } else { 0.0 },
     );
-    let ratio = own.head_ratio * clamp(wanted, narrowest, if plan == 5 { 1.05 } else { 1.5 });
+    let ratio = clamp(wanted, narrowest, if plan == 5 { 1.05 } else { 1.5 });
     let sx = (ratio / natural).sqrt();
     let sy = 1.0 / sx;
-    let mut raw_head = wild_body(&w.spokes, dom, sx, sy, grounded);
-    if let Some(g) = grow {
-        grow_head(g, &mut raw_head);
-    }
+    let raw_head = wild_body(&w.spokes, dom, sx, sy, grounded);
     let traced =
         traced_loop(&[poly_shape(thin(&raw_head, 2), 0.0, false)], 96.0, 110).unwrap_or(raw_head);
     let mut head = with_face_room(traced, None, stalked);
+    if let Some(g) = grow {
+        grow_head(g, own.head_ratio, &mut head);
+    }
     let hb = bbox_of(&head);
     let cw = max(-hb[0], hb[2]);
     let (ct, cb) = (hb[1], hb[3]);

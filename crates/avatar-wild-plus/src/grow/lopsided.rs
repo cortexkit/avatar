@@ -86,9 +86,10 @@ fn hill(x: f64, at: f64, wide: f64) -> f64 {
 
 impl Lopsided {
     /// The form of the creature `g` grows, or `None` for one that is its own
-    /// mirror image. `eyes` is the height of its eye line as a share of the
-    /// body's height above the ground.
-    pub fn read(g: &Grow, eyes: f64) -> Option<Self> {
+    /// mirror image. `eyes` is the height of its eye line and `foot` that of
+    /// the underside of its body, as shares of the body's height above the
+    /// ground.
+    pub fn read(g: &Grow, eyes: f64, foot: f64) -> Option<Self> {
         let o = LOPSIDED;
         let most = strength(g.r.u8(o), g.r.u8(o + 1)) * MOST;
         if most == 0.0 {
@@ -100,11 +101,12 @@ impl Lopsided {
         let height = |kind: FormKind, x: f64| match kind {
             FormKind::Lean => 0.0,
             FormKind::Bulge => {
-                let (low, high) = (max(eyes - 0.26, 0.14), eyes + 0.26);
+                let from = foot + 0.14;
+                let (low, high) = (max(eyes - 0.24, from), eyes + 0.26);
                 if high < 0.95 && x > 0.7 {
                     lerp(high, 0.95, (x - 0.7) / 0.3)
                 } else {
-                    lerp(0.14, low, x / 0.7)
+                    lerp(from, low, x / 0.7)
                 }
             }
             FormKind::Rise => clamp(eyes + lerp(0.0, 0.1, x), 0.45, 0.75),

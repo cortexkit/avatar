@@ -54,6 +54,8 @@ pub struct Built {
     /// How the creature is lopsided, or `None` for one that is its own
     /// mirror image.
     pub lopsided: Option<Lopsided>,
+    /// How far version 4's broad genes reached (`grow::Grow`), 0 before it.
+    pub ease: f64,
 }
 
 /// A face that sits low on its body is raised where the head has room.
@@ -138,7 +140,7 @@ pub fn finish(
     let r = Reader::new(bytes);
     let Masses { w, mut b, eye_plan } = masses;
     compose_anatomy(&r, &w, &mut b, eye_plan, spread, grow);
-    let g = coat_genes(&r);
+    let g = coat_genes(&r, grow);
     let mut p = build_palette(&r, &w);
     let ow = r.lin(1830, 1.4, 2.5);
     let coat_kind = g.kind;
@@ -186,7 +188,10 @@ pub fn finish(
     };
     let lopsided = grow.and_then(|g| {
         let eyes = lerp(b.ct, b.ct + b.ch, g.picks.eye_line);
-        Lopsided::read(g, (b.ground - eyes) / frame_m.h)
+        // A head on legs or tentacles swells above them.
+        let foot = if b.plan >= 5 { b.ct + b.ch } else { b.ground };
+        let share = |y: f64| (b.ground - y) / frame_m.h;
+        Lopsided::read(g, share(eyes), share(foot))
     });
     if let Some(l) = &lopsided {
         for part in b.parts.iter_mut() {
@@ -217,8 +222,9 @@ pub fn finish(
     // A tail makes the creature lopsided. The drawing is then centred on
     // its whole extent, by at most 20 units.
     let hgt = bx[3] - bx[1];
-    let w_box = 176.0 - 1.7 * g.reach;
-    let h_box = 198.0 - 1.2 * g.reach;
+    let [over, aside] = g.room();
+    let w_box = 176.0 - 1.7 * aside;
+    let h_box = 198.0 - 1.2 * over;
     let fit = |mid: f64| min(w_box / 2.0 / max(bx[2] - mid, mid - bx[0]), h_box / hgt);
     let mut mid = (bx[0] + bx[2]) / 2.0;
     for _ in 0..5 {
@@ -365,6 +371,7 @@ pub fn finish(
         version,
         spread,
         lopsided: None,
+        ease: grow.map_or(0.0, |g| g.ease),
     };
     if let Some(l) = lopsided {
         let frame = Frame {

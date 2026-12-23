@@ -69,35 +69,79 @@ fn version_4_keeps_version_3_kinds_counts_and_colours() {
 
 #[test]
 #[ignore]
-fn debug_slots() {
-    let hex = std::fs::read_to_string("../../vectors/wild/wild-port-0009.hex").unwrap();
+fn debug_ratio() {
+    let show = |name: String, b: &[u8]| -> f64 {
+        let a = creature(b, None, Version::V3);
+        let c = grown(b, None);
+        let k = crate::grow::ratio(c.bbox) / crate::grow::ratio(a.bbox);
+        let m = crate::grow::ratio(c.b.mass) / crate::grow::ratio(a.b.mass);
+        let eye = |x: &Built| {
+            if x.face.eye_plan == 1 {
+                x.face.p.big
+            } else {
+                x.face.p.r
+            }
+        };
+        println!(
+            "{name} plan {} coat {} outline {k:.2} mass {m:.2} eyes {:.2} -> {:.2} ease {:.1}",
+            a.b.plan,
+            a.coat_kind,
+            eye(&a),
+            eye(&c),
+            c.ease,
+        );
+        k
+    };
+    for n in [
+        "0000", "0001", "0002", "0005", "0007", "0009", "0016", "0021", "0022", "0031", "0043",
+        "0077",
+    ] {
+        let hex = std::fs::read_to_string(format!("../../vectors/wild/wild-port-{n}.hex")).unwrap();
+        let b: Vec<u8> = (0..GENOME_LEN)
+            .map(|i| u8::from_str_radix(&hex.trim()[2 * i..2 * i + 2], 16).unwrap())
+            .collect();
+        show(n.to_string(), &b);
+    }
+    let mut all: Vec<f64> = (2000..2300)
+        .map(|s| show(format!("seed {s}"), &genome(s)[..]))
+        .collect();
+    all.sort_by(f64::total_cmp);
+    println!(
+        "ratio of ratios: {:?}",
+        [0, 15, 75, 150, 225, 285, 299].map(|i| all[i])
+    );
+}
+
+#[test]
+#[ignore]
+fn debug_head() {
+    let hex = std::fs::read_to_string("../../vectors/wild/wild-port-0005.hex").unwrap();
     let b: Vec<u8> = (0..GENOME_LEN)
         .map(|i| u8::from_str_radix(&hex.trim()[2 * i..2 * i + 2], 16).unwrap())
         .collect();
     let a = creature(&b, None, Version::V3);
     let c = grown(&b, None);
+    println!("bytes {:?} knots {:?}", &b[3088..3105], &b[2432..2457]);
     for x in [&a, &c] {
-        println!(
-            "ct {} ch {} cw {} u {} ratio {}",
-            x.b.ct,
-            x.b.ch,
-            x.b.cw,
-            x.b.u,
-            crate::grow::ratio(x.b.mass)
-        );
-        for s in &x.b.slots {
+        let hb = crate::geom::bbox_of(&x.b.head);
+        let ob = x.bbox;
+        let mut out = vec![x.body_start];
+        out.extend(x.body_segs.iter().map(|s| s.end()));
+        println!("ct {} ch {} cw {} s {} busy", x.b.ct, x.b.ch, x.b.cw, x.s);
+        for i in 0..=20 {
+            let t = (f64::from(i) + 0.5) / 21.0;
+            let w = |p: &[crate::geom::P], b: [f64; 4]| {
+                let y = b[1] + t * (b[3] - b[1]);
+                crate::geom::spans_at(p, y)
+                    .iter()
+                    .map(|s| format!("{:.2}..{:.2}", s[0], s[1]))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
             println!(
-                "  {} d {:?} len {} near {} shows {}",
-                s.drawn, s.d, s.e.len, s.near, s.shows
-            );
-        }
-        for p in &x.parts {
-            println!(
-                "  {} {} root {:?} box {:?}",
-                p.name,
-                p.kind,
-                p.root,
-                crate::geom::bbox_of(&crate::parts::part_points(p))
+                "  {t:.2} head {}   outline {}",
+                w(&x.b.head, hb),
+                w(&out, ob)
             );
         }
     }

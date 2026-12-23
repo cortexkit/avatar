@@ -4,6 +4,7 @@ use std::cell::Cell;
 
 use crate::genes::{Reader, Wild};
 use crate::geom::{bbox_of, clamp, dist, lerp, max, min, poly_sdf, span_through, thin, P};
+use crate::grow::face::FaceGrow;
 use crate::grow::Grow;
 use crate::parts::Part;
 
@@ -158,6 +159,8 @@ pub struct Face {
     /// version 4 draws them if version 3 does. `None` leaves it to the room
     /// above the eyes.
     pub rest_brows: Option<bool>,
+    /// Version 4's fine amounts.
+    pub fine: FaceGrow,
 }
 
 impl Face {
@@ -868,5 +871,6 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
         mouth_over: 0.0,
         extras_moved: lower.get(),
         rest_brows: c.grow.map(|g| g.picks.rest_brows),
+        fine: c.grow.map_or(FaceGrow::PLAIN, FaceGrow::read),
     }
 }

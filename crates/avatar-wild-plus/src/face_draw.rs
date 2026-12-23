@@ -302,7 +302,8 @@ pub fn face_prims_with(c: &Built, mood: Mood, how: FaceDraw) -> FaceOut {
             0.8
         } else {
             0.95 * max(1.0, outer[1])
-        }) * ux;
+        }) * ux
+            * f.fine.brow;
         let brim = cy - (outer[2] - outer[0]) * uy;
         let top = if on_stalk {
             brim + 0.12 * e.r - cfg[2] * r
@@ -391,8 +392,10 @@ pub fn face_prims_with(c: &Built, mood: Mood, how: FaceDraw) -> FaceOut {
         // which holds the dark shade's colour and so always picks the first.
         let rim = pal.outline;
         let derp = e.derp.unwrap_or([0.0, 0.0]);
+        // A share of the look moves a pupil by about a third of a radius.
+        let look = -side * 3.0 * f.fine.look;
         let g = [
-            clamp(sp.gaze[0] * c.temper.side + derp[0], -1.0, 1.0),
+            clamp(sp.gaze[0] * c.temper.side + derp[0] + look, -1.0, 1.0),
             clamp(sp.gaze[1] + derp[1], -1.0, 1.0),
         ];
         let mut eye: Vec<Primitive> = Vec::new();
@@ -422,6 +425,7 @@ pub fn face_prims_with(c: &Built, mood: Mood, how: FaceDraw) -> FaceOut {
             )
         };
         let shine = |dx: f64, dy: f64, rr: f64, op: f64| {
+            let rr = rr * f.fine.shine;
             filled(el(dx, dy, rr, rr), WHITE, Some(op), "wp-shine")
         };
         if style == 2 {
@@ -724,6 +728,11 @@ pub fn face_prims_with(c: &Built, mood: Mood, how: FaceDraw) -> FaceOut {
                 for (i, q) in b.pts.iter().enumerate() {
                     if i == 0 {
                         d.m2(q[0], q[1]);
+                    } else if f.fine.arch != 0.0 && b.pts.len() == 2 {
+                        // A brow of version 4 arches or dips in its middle.
+                        let a = b.pts[0];
+                        let over = (a[1] + q[1]) / 2.0 - f.fine.arch * r;
+                        d.quad_to(a[0], a[1], (a[0] + q[0]) / 2.0, over, q[0], q[1]);
                     } else {
                         d.l2(q[0], q[1]);
                     }
@@ -753,13 +762,19 @@ pub fn face_prims_with(c: &Built, mood: Mood, how: FaceDraw) -> FaceOut {
         p.eye_y + p.big * 0.75
     } else {
         p.eye_y + r * 1.3
-    };
+    } + f.fine.blush_down * r;
     let glow = if mood == Mood::Happy { 1.2 } else { 1.0 };
     for s in [-1.0, 1.0] {
-        let bx = fx + s * cheek_x;
+        let bx = fx + s * (cheek_x + f.fine.blush_out * r);
+        let [wide, tall] = f.fine.blush;
         if f.blush == 0 {
             out.skin.push(filled(
-                ellipse(q1(bx), q1(cheek_y), q2(r * 0.82 * glow), q2(r * 0.5 * glow)),
+                ellipse(
+                    q1(bx),
+                    q1(cheek_y),
+                    q2(r * 0.82 * glow * wide),
+                    q2(r * 0.5 * glow * tall),
+                ),
                 pal.blush,
                 Some(n2(min(1.0, pal.blush_alpha * glow))),
                 "wp-blush",
@@ -768,8 +783,14 @@ pub fn face_prims_with(c: &Built, mood: Mood, how: FaceDraw) -> FaceOut {
             for i in -1..=1 {
                 let i = f64::from(i);
                 let mut d = PathB::new();
-                d.m2(bx + i * r * 0.36 - r * 0.12, cheek_y + r * 0.3);
-                d.l2(bx + i * r * 0.36 + r * 0.12, cheek_y - r * 0.3);
+                d.m2(
+                    bx + i * r * 0.36 * wide - r * 0.12,
+                    cheek_y + r * 0.3 * tall,
+                );
+                d.l2(
+                    bx + i * r * 0.36 * wide + r * 0.12,
+                    cheek_y - r * 0.3 * tall,
+                );
                 out.skin
                     .push(stroked(d.shape(), pal.blush, 1.5, "wp-blush", None));
             }
@@ -801,12 +822,17 @@ pub fn face_prims_with(c: &Built, mood: Mood, how: FaceDraw) -> FaceOut {
                 let v = f64::from(i) - (f64::from(f.whiskers) - 1.0) / 2.0;
                 let x0 = fx + f.mouth_over + s * max(p.ipd * 0.85, r * 0.95);
                 let y0 = p.mouth_y - r * 0.35 + v * r * 0.3;
+                let [longer, lean, bend] = f.fine.whiskers[i as usize % 3];
+                let len = r * f.whisker_len * longer;
+                let (x1, y1) = (x0 + s * len, y0 + len * (v * 0.22 + f.whisker_droop + lean));
                 let mut d = PathB::new();
                 d.m2(x0, y0);
-                d.l2(
-                    x0 + s * r * f.whisker_len,
-                    y0 + r * f.whisker_len * (v * 0.22 + f.whisker_droop),
-                );
+                if bend == 0.0 {
+                    d.l2(x1, y1);
+                } else {
+                    let up = (y0 + y1) / 2.0 - len * bend;
+                    d.quad_to(x0, y0, x0 + s * len * 0.55, up, x1, y1);
+                }
                 out.extra
                     .push(stroked(d.shape(), pen, 1.1, "wp-whisker", Some(0.75)));
             }
@@ -1420,7 +1446,7 @@ fn mouth(c: &Built, sp: &MoodSpec, talk: u8, out: &mut FaceOut) {
             }
         } else if plan == 4 {
             let y0 = if shown_kind == 7 { 0.12 } else { 0.06 };
-            let y1 = y0 + 0.42 + 0.25 * z;
+            let y1 = y0 + 0.42 + 0.25 * z + 0.45 * (f.fine.teeth - 1.0);
             m.push(tooth(
                 &[[-0.27, y0], [0.27, y0], [0.25, y1], [-0.25, y1]],
                 "wp-tooth",
@@ -1432,7 +1458,7 @@ fn mouth(c: &Built, sp: &MoodSpec, talk: u8, out: &mut FaceOut) {
                     &[
                         [s * 0.18, 0.2],
                         [s * 0.42, 0.16],
-                        [s * 0.31, -0.2 - 0.2 * z],
+                        [s * 0.31, (-0.2 - 0.2 * z) * f.fine.teeth],
                     ],
                     "wp-tooth",
                 ));
@@ -1444,7 +1470,12 @@ fn mouth(c: &Built, sp: &MoodSpec, talk: u8, out: &mut FaceOut) {
     // Muzzle or whisker pads sit under the mouth, on the skin.
     if plan == 1 {
         out.skin.push(filled(
-            ellipse(q1(fx), q2(p.mouth_y - r * 0.12), q2(r * 1.5), q2(r * 1.12)),
+            ellipse(
+                q1(fx),
+                q2(p.mouth_y - r * 0.12),
+                q2(r * 1.5 * f.fine.muzzle[0]),
+                q2(r * 1.12 * f.fine.muzzle[1]),
+            ),
             pal.ink(f.patch),
             None,
             "wp-muzzle",
@@ -1453,7 +1484,11 @@ fn mouth(c: &Built, sp: &MoodSpec, talk: u8, out: &mut FaceOut) {
     if plan == 7 {
         for s in [-1.0, 1.0] {
             out.skin.push(filled(
-                circle(q2(fx + s * r * 0.52), q2(p.mouth_y - r * 0.1), q2(r * 0.56)),
+                circle(
+                    q2(fx + s * r * 0.52 * f.fine.muzzle[1]),
+                    q2(p.mouth_y - r * 0.1),
+                    q2(r * 0.56 * f.fine.muzzle[0]),
+                ),
                 pal.ink(f.patch),
                 None,
                 "wp-pad",
@@ -1473,19 +1508,25 @@ fn mouth(c: &Built, sp: &MoodSpec, talk: u8, out: &mut FaceOut) {
             )
         };
         let tone = pal.ink(f.nose_tone);
+        let [nw, nh] = f.fine.nose;
         let nx = |v: f64| fx + v;
         let nyf = |v: f64| ny + v;
         let mut n: Vec<Primitive> = Vec::new();
         match f.nose {
             1 => n.push(filled(
-                ellipse(q1(fx), q2(ny), q2(min(r * 0.2, room)), q2(r * 0.14)),
+                ellipse(
+                    q1(fx),
+                    q2(ny),
+                    q2(min(r * 0.2 * nw, room)),
+                    q2(r * 0.14 * nh),
+                ),
                 pal.ink,
                 None,
                 "wp-nose",
             )),
             2 => {
-                let wd = min(r * 0.36, room);
-                let h = r * 0.24;
+                let wd = min(r * 0.36 * nw, room);
+                let h = r * 0.24 * nh;
                 n.push(prim(
                     local_shape(
                         &[
@@ -1506,9 +1547,9 @@ fn mouth(c: &Built, sp: &MoodSpec, talk: u8, out: &mut FaceOut) {
                 ));
             }
             3 => {
-                let wd = min(r * 0.44, room);
+                let wd = min(r * 0.44 * nw, room);
                 n.push(filled(
-                    ellipse(q1(fx), q2(ny), q2(wd), q2(r * 0.28)),
+                    ellipse(q1(fx), q2(ny), q2(wd), q2(r * 0.28 * nh)),
                     tone,
                     None,
                     "wp-nose",
@@ -1529,10 +1570,10 @@ fn mouth(c: &Built, sp: &MoodSpec, talk: u8, out: &mut FaceOut) {
                 for s in [-1.0, 1.0] {
                     n.push(filled(
                         ellipse(
-                            q2(fx + s * min(r * 0.18, room * 0.7)),
+                            q2(fx + s * min(r * 0.18 * nw, room * 0.7)),
                             q2(ny),
                             q2(max(0.6, r * 0.07)),
-                            q2(max(0.8, r * 0.1)),
+                            q2(max(0.8, r * 0.1 * nh)),
                         ),
                         pal.ink,
                         None,
@@ -1541,7 +1582,7 @@ fn mouth(c: &Built, sp: &MoodSpec, talk: u8, out: &mut FaceOut) {
                 }
             }
             _ => {
-                let wd = min(r * 0.42, room);
+                let wd = min(r * 0.42 * nw, room);
                 let fill = pal.ink(if f.nose_tone == "ink" {
                     "accent"
                 } else {

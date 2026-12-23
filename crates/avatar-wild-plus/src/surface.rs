@@ -15,6 +15,7 @@ use crate::genes::{Reader, Wild};
 use crate::geom::{
     bbox_of, centroid, dist, js_round, lerp, max, min, smooth01, span_through, spline_closed_pts, P,
 };
+use crate::grow::genes::HIDE;
 use crate::palette::Palette;
 
 pub const SURFACES: [&str; 12] = [
@@ -842,7 +843,14 @@ pub fn build_surface(
         let mut left: Vec<P> = Vec::new();
         let mut right: Vec<P> = Vec::new();
         // Six genes swell or pinch the patch down its length.
+        // Version 4 lets them move it further, and moves the patch's widest
+        // place, so that no two bellies are the same drop.
         let swell: Vec<f64> = (0..6).map(|i| r.sgn(2402 + i)).collect();
+        let reach = c
+            .grow
+            .map_or(0.13, |g| 0.13 + 0.09 * g.fine(HIDE, 0.0, 2.0));
+        let full = c.grow.map_or(1.0, |g| g.fine(HIDE + 1, 0.82, 1.14));
+        let peak = c.grow.map_or(0.0, |g| g.signed(HIDE + 2));
         if bottom > top_y {
             for i in 0..=40 {
                 let t = f64::from(i) / 40.0;
@@ -855,10 +863,13 @@ pub fn build_surface(
                 let hw = min(120.0 - span[0], span[1] - 120.0)
                     * min(
                         0.97,
-                        scale * (1.0 + 0.13 * lerp(swell[k], swell[k + 1], smooth01(u - k as f64))),
+                        scale
+                            * full
+                            * (1.0 + reach * lerp(swell[k], swell[k + 1], smooth01(u - k as f64))),
                     )
                     * t.sqrt()
-                    * (1.0 - 0.3 * t * t * t);
+                    * (1.0 - 0.3 * t * t * t)
+                    * (1.0 + 0.3 * peak * (2.0 * t - 1.0) * (1.0 - t));
                 left.push([120.0 - hw, y]);
                 right.push([120.0 + hw, y]);
             }
