@@ -237,11 +237,162 @@ impl LeafOwn {
         lop: 0.0,
     };
 
-    fn of(c: &Creature, o: &Organ) -> Self {
+    pub(crate) fn of(c: &Creature, o: &Organ) -> Self {
         match (&c.plant, o.slot) {
             (Some(plant), Some(slot)) => plant.leaves[slot % plant.leaves.len()],
             _ => Self::PLAIN,
         }
+    }
+}
+
+/// How one flower differs from the flower its plant's genes describe.
+#[derive(Clone, Debug)]
+pub(crate) struct FlowerOwn {
+    /// The size of the whole flower and of its middle, each a factor.
+    pub(crate) size: f64,
+    pub(crate) centre: f64,
+    /// How far round the ring of petals is turned, in steps from one petal
+    /// to the next.
+    pub(crate) phase: f64,
+    /// How wide a tulip or a bell opens, a factor.
+    pub(crate) flare: f64,
+    /// How far the flower is turned on its stem.
+    pub(crate) turn: f64,
+    /// Each petal's length and width, as factors.
+    pub(crate) petals: Vec<[f64; 2]>,
+}
+
+impl FlowerOwn {
+    fn plain() -> Self {
+        Self {
+            size: 1.0,
+            centre: 1.0,
+            phase: 0.0,
+            flare: 1.0,
+            turn: 0.0,
+            petals: vec![[1.0, 1.0]],
+        }
+    }
+
+    fn of(c: &Creature, o: &Organ) -> Self {
+        match (&c.plant, o.slot) {
+            (Some(plant), Some(slot)) => plant.flower(slot).clone(),
+            _ => Self::plain(),
+        }
+    }
+
+    fn petal(&self, j: usize) -> [f64; 2] {
+        self.petals[j % self.petals.len()]
+    }
+
+    /// Five knots round the rim of a flower drawn as one round shape, or
+    /// `None` for an exact circle.
+    fn rim(&self) -> Option<[f64; 5]> {
+        (self.petals.len() > 5).then(|| std::array::from_fn(|i| 0.6 * (self.petals[i][0] - 1.0)))
+    }
+}
+
+/// How one fruit differs from the fruit its plant's genes describe.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FruitOwn {
+    pub(crate) size: f64,
+    /// Its stalk's length, a factor.
+    pub(crate) stalk: f64,
+    /// How far it is turned on its stem.
+    pub(crate) turn: f64,
+    /// How far its outline stands out at five places round it, as shares of
+    /// its radius, or `None` for an exact circle.
+    pub(crate) edge: Option<[f64; 5]>,
+}
+
+impl FruitOwn {
+    const PLAIN: Self = Self {
+        size: 1.0,
+        stalk: 1.0,
+        turn: 0.0,
+        edge: None,
+    };
+
+    /// The blade `form` of a long fruit, widest at a place of its own and
+    /// fuller on one side.
+    fn form(&self, form: BladeForm) -> BladeForm {
+        let Some(e) = self.edge else { return form };
+        BladeForm {
+            peak: form.peak * (1.0 + 3.0 * e[0]),
+            lop: 1.4 * e[1],
+            ..form
+        }
+    }
+
+    /// A long fruit's length and width, as factors, and its bend.
+    fn stretch(&self) -> [f64; 2] {
+        self.edge.map_or([1.0, 1.0], |e| [1.0 + e[2], 1.0 + e[3]])
+    }
+
+    fn bend(&self) -> f64 {
+        self.edge.map_or(0.0, |e| 4.0 * e[4])
+    }
+}
+
+/// How one thorn differs from the thorn its plant's genes describe.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ThornOwn {
+    pub(crate) len: f64,
+    pub(crate) wide: f64,
+    pub(crate) hook: f64,
+    pub(crate) turn: f64,
+}
+
+impl ThornOwn {
+    const PLAIN: Self = Self {
+        len: 1.0,
+        wide: 1.0,
+        hook: 0.0,
+        turn: 0.0,
+    };
+}
+
+/// How one tendril differs from the tendril its plant's genes describe.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TendrilOwn {
+    pub(crate) size: f64,
+    pub(crate) coil: f64,
+    /// How much more it coils near its foot and less near its tip, or the
+    /// other way round.
+    pub(crate) early: f64,
+    /// How far it waves before it coils.
+    pub(crate) sway: f64,
+    pub(crate) turn: f64,
+}
+
+impl TendrilOwn {
+    const PLAIN: Self = Self {
+        size: 1.0,
+        coil: 1.0,
+        early: 0.0,
+        sway: 0.0,
+        turn: 0.0,
+    };
+}
+
+/// A round shape whose radius `r` changes round its rim by the shares
+/// `edge`, the first of them at the top.
+fn blob(c: V, r: f64, edge: &[f64; 5]) -> Vec<Pt> {
+    (0..10)
+        .map(|i| {
+            let (a, b) = (edge[i / 2], edge[((i + 1) / 2) % 5]);
+            let k = r * (1.0 + (a + b) / 2.0);
+            let v = rot(UP, TAU * i as f64 / 10.0);
+            pt(c[0] + v[0] * k, c[1] + v[1] * k)
+        })
+        .collect()
+}
+
+/// A disc, or a round shape with its own rim.
+fn round_item(c: V, r: f64, edge: Option<[f64; 5]>, style: Style) -> Node {
+    match edge {
+        None => disc(c[0], c[1], r, style),
+        Some(edge) => shape(&blob(c, r, &edge), style),
     }
 }
 
@@ -498,17 +649,19 @@ fn petal_ring(
     wid: f64,
     round: f64,
     phase: f64,
+    own: &FlowerOwn,
     style: Style,
 ) -> Node {
     let mut d = PathD::default();
     let mut bx = None;
     for j in 0..n {
-        let v = rot(dir, TAU * (f64::from(j) + phase) / f64::from(n));
+        let v = rot(dir, TAU * (f64::from(j) + phase + own.phase) / f64::from(n));
+        let [long, wide] = own.petal(j as usize);
         let (zd, _, zb) = lens_parts(
             [c[0] + v[0] * inner, c[1] + v[1] * inner],
             v,
-            len,
-            wid,
+            len * long,
+            wid * wide,
             round,
         );
         d.append(zd);
@@ -1006,15 +1159,17 @@ fn ring_lenses(
     wid: f64,
     round: f64,
     phase: f64,
+    own: &FlowerOwn,
 ) -> Vec<Lens> {
     (0..n)
         .map(|j| {
-            let v = rot(dir, TAU * (f64::from(j) + phase) / f64::from(n));
+            let v = rot(dir, TAU * (f64::from(j) + phase + own.phase) / f64::from(n));
+            let [long, wide] = own.petal(j as usize);
             fr.lens(
                 [c[0] + v[0] * inner, c[1] + v[1] * inner],
                 v,
-                len,
-                wid,
+                len * long,
+                wid * wide,
                 round,
             )
         })
@@ -1031,7 +1186,8 @@ fn flower_parts(
 ) -> (Node, Option<OrganShape>) {
     let f = c.o.flower.expect("a flower organ has a flower form");
     let p = &c.p;
-    let s = f.size * o.size;
+    let own = FlowerOwn::of(c, o);
+    let s = f.size * o.size * own.size;
     let mut items = Vec::new();
     // A flower close to the ground is lifted clear of it.
     let op = if o.p[1] > m.floor - s * 1.2 {
@@ -1041,7 +1197,7 @@ fn flower_parts(
     };
     // How far open: a late flower is still a bud when its twin blooms.
     let b = clamp(m.bloom * if o.late { 0.3 } else { 1.0 }, 0.0, 1.1);
-    let mut dir = o.h;
+    let mut dir = turned(o.h, own.turn);
     if m.droop > 0.0 {
         dir = toward(dir, DOWN, m.droop * 0.8, o.sign);
     }
@@ -1102,44 +1258,44 @@ fn flower_parts(
             wid,
             round,
             0.5,
+            &own,
             petal(),
         ));
         items.push(disc(
             cc[0],
             cc[1],
-            s * f.centre,
+            s * f.centre * own.centre,
             Style::filled(p.centre, p.petal_dark, 1.0, "sp-flower-centre"),
         ));
         if let (Some(fr), Some(shape)) = (frame, shape_of.as_mut()) {
             shape.heads.push(FlowerHead {
                 centre: fr.point(cc),
-                petals: ring_lenses(fr, cc, dir, n, s * 0.22, len, wid, round, 0.5),
-                disc: Some(fr.disc(cc, s * f.centre)),
+                petals: ring_lenses(fr, cc, dir, n, s * 0.22, len, wid, round, 0.5, &own),
+                disc: Some(fr.disc(cc, s * f.centre * own.centre)),
             });
         }
     } else if f.form == "tulip" {
-        let open = 0.1 + 0.5 * b;
+        let open = (0.1 + 0.5 * b) * own.flare;
         let l = s * 1.7;
-        for a in [-open, open] {
-            items.push(with_style(
-                lens(op, rot(dir, a), l, l * 0.3, PETAL_CUP),
-                petal(),
-            ));
+        let cup = |j: usize, a: f64, k: f64| {
+            let [long, wide] = own.petal(j);
+            (rot(dir, a), l * k * long, l * 0.3 * wide)
+        };
+        let cups = [cup(0, -open, 1.0), cup(1, open, 1.0), cup(2, 0.0, 1.04)];
+        for (v, long, wide) in &cups[..2] {
+            items.push(with_style(lens(op, *v, *long, *wide, PETAL_CUP), petal()));
         }
         let mut light = petal();
         light.fill = Some(p.petal_light);
-        items.push(with_style(
-            lens(op, dir, l * 1.04, l * 0.3, PETAL_CUP),
-            light,
-        ));
+        let (v, long, wide) = cups[2];
+        items.push(with_style(lens(op, v, long, wide, PETAL_CUP), light));
         if let (Some(fr), Some(shape)) = (frame, shape_of.as_mut()) {
             shape.heads.push(FlowerHead {
                 centre: fr.point(op),
-                petals: vec![
-                    fr.lens(op, rot(dir, -open), l, l * 0.3, PETAL_CUP),
-                    fr.lens(op, rot(dir, open), l, l * 0.3, PETAL_CUP),
-                    fr.lens(op, dir, l * 1.04, l * 0.3, PETAL_CUP),
-                ],
+                petals: cups
+                    .iter()
+                    .map(|&(v, long, wide)| fr.lens(op, v, long, wide, PETAL_CUP))
+                    .collect(),
                 disc: None,
             });
         }
@@ -1152,9 +1308,9 @@ fn flower_parts(
             m.floor - 2.0,
         );
         let n = [-g[1], g[0]];
-        let l = s * 1.5;
-        let w = s * 0.62;
-        let wide = w + s * 0.42 * b;
+        let l = s * 1.5 * own.petal(0)[0];
+        let w = s * 0.62 * own.petal(1)[0];
+        let wide = w + s * 0.42 * b * own.flare;
         let at = |u: f64, v: f64| pt(op[0] + g[0] * u + n[0] * v, op[1] + g[1] * u + n[1] * v);
         let att = |u: f64, v: f64, t: f64| Pt {
             t: Some(t),
@@ -1178,10 +1334,16 @@ fn flower_parts(
             shape.bell = Some(fr.spline(&outline, true));
         }
     } else if f.form == "cluster" {
-        for [a, k, far] in [[-2.0, 0.55, 0.62], [2.0, 0.55, 0.62], [0.0, 0.62, 0.8]] {
-            let v = rot(dir, a);
+        for (j, [a, k, far]) in [[-2.0, 0.55, 0.62], [2.0, 0.55, 0.62], [0.0, 0.62, 0.8]]
+            .into_iter()
+            .enumerate()
+        {
+            // Each head of the cluster has its own size and place.
+            let [near, big] = own.petal(5 + j);
+            let v = rot(dir, a + 1.2 * (own.petal(8 + j)[0] - 1.0));
+            let far = far * near;
             let cc = [op[0] + v[0] * s * far, op[1] + v[1] * s * far];
-            let rr = s * k;
+            let rr = s * k * big;
             let len = rr * (0.45 + 0.5 * b);
             items.push(petal_ring(
                 cc,
@@ -1192,33 +1354,49 @@ fn flower_parts(
                 len * 0.46,
                 PETAL,
                 0.5,
+                &own,
                 petal(),
             ));
             items.push(disc(
                 cc[0],
                 cc[1],
-                rr * f.centre * 0.85,
+                rr * f.centre * 0.85 * own.centre,
                 Style::filled(p.centre, p.petal_dark, 0.9, "sp-flower-centre"),
             ));
             if let (Some(fr), Some(shape)) = (frame, shape_of.as_mut()) {
                 shape.heads.push(FlowerHead {
                     centre: fr.point(cc),
-                    petals: ring_lenses(fr, cc, dir, 5, rr * 0.2, len, len * 0.46, PETAL, 0.5),
-                    disc: Some(fr.disc(cc, rr * f.centre * 0.85)),
+                    petals: ring_lenses(
+                        fr,
+                        cc,
+                        dir,
+                        5,
+                        rr * 0.2,
+                        len,
+                        len * 0.46,
+                        PETAL,
+                        0.5,
+                        &own,
+                    ),
+                    disc: Some(fr.disc(cc, rr * f.centre * 0.85 * own.centre)),
                 });
             }
         }
     } else {
         let cc = along(0.4);
         let rr = s * (0.5 + 0.35 * b);
-        items.push(disc(cc[0], cc[1], rr, petal()));
-        let swirl = [
-            pt(cc[0] - rr * 0.55, cc[1] + rr * 0.1),
-            pt(cc[0] - rr * 0.1, cc[1] - rr * 0.5),
-            pt(cc[0] + rr * 0.5, cc[1] - rr * 0.15),
-            pt(cc[0] + rr * 0.2, cc[1] + rr * 0.4),
-            pt(cc[0] - rr * 0.15, cc[1] + rr * 0.15),
-        ];
+        items.push(round_item(cc, rr, own.rim(), petal()));
+        // The swirl of its petals, turned its own way and wound its own way.
+        let coil = own.phase * TAU;
+        let swirl: [Pt; 5] = [
+            [-0.55, 0.1],
+            [-0.1, -0.5],
+            [0.5, -0.15],
+            [0.2, 0.4],
+            [-0.15, 0.15],
+        ]
+        .map(|v| turned(v, coil))
+        .map(|v| pt(cc[0] + rr * v[0], cc[1] + rr * v[1]));
         items.push(curve(
             &swirl,
             Style::line(p.petal_dark, 1.1, "sp-petal-line"),
@@ -1243,7 +1421,11 @@ fn fruit_parts(
 ) -> (Node, Option<OrganShape>) {
     let f = c.o.fruit.expect("a fruit organ has a fruit form");
     let p = &c.p;
-    let r = f.size * o.size;
+    let own = match (&c.plant, o.slot) {
+        (Some(plant), Some(slot)) => plant.fruit[slot % plant.fruit.len()],
+        _ => FruitOwn::PLAIN,
+    };
+    let r = f.size * o.size * own.size;
     let mut items = Vec::new();
     let op = if o.p[1] > m.floor - r * 2.4 {
         [o.p[0], m.floor - r * 2.4]
@@ -1256,18 +1438,20 @@ fn fruit_parts(
         r * 3.4,
         m.floor - 2.0,
     );
+    let g = turned(g, own.turn);
     let skin = || Style::filled(p.fruit, p.fruit_dark, 1.1, "sp-fruit-skin").round_join();
     // Each berry as its stalk's two ends, its centre and radius, and its
     // highlight's centre and radius.
     let mut berries: Vec<([V; 2], V, f64, V, f64)> = Vec::new();
     let mut berry = |dir: V, rr: f64| {
-        let cc = [op[0] + dir[0] * (rr + 3.0), op[1] + dir[1] * (rr + 3.0)];
+        let far = rr + 3.0 * own.stalk;
+        let cc = [op[0] + dir[0] * far, op[1] + dir[1] * far];
         let stalk = [op, [cc[0] - dir[0] * rr, cc[1] - dir[1] * rr]];
         items.push(curve_v(
             &stalk,
             Style::line(p.outline, 1.4, "sp-fruit-stalk"),
         ));
-        items.push(disc(cc[0], cc[1], rr, skin()));
+        items.push(round_item(cc, rr, own.edge, skin()));
         let shine = [cc[0] - rr * 0.32, cc[1] - rr * 0.34];
         items.push(disc(
             shine[0],
@@ -1281,22 +1465,27 @@ fn fruit_parts(
     match f.form {
         "berry" => berry(g, r),
         "pair" => {
-            berry(rot(g, -0.5), r * 0.9);
-            berry(rot(g, 0.5), r * 0.9);
+            // The two differ as far as their rims do.
+            let k = own.edge.map_or(0.0, |e| 0.8 * e[0]);
+            berry(rot(g, -0.5), r * (0.9 + k));
+            berry(rot(g, 0.5), r * (0.9 - k));
         }
         "drop" => {
-            let b = blade(op, g, r * 2.5, r, &bf(6, 1.7, 1.0, 1.0, 0.4), 0.0, 0.0, 0.0);
+            let form = own.form(bf(6, 1.7, 1.0, 1.0, 0.4));
+            let [long, wide] = own.stretch();
+            let b = blade(op, g, r * 2.5 * long, r * wide, &form, own.bend(), 0.0, 0.0);
             items.push(shape(&b.out, skin()));
             outline = Some(b.out);
         }
         _ => {
+            let [long, wide] = own.stretch();
             let b = blade(
                 op,
                 g,
-                r * 3.2,
-                r * 0.62,
-                &bf(6, 1.0, 0.9, 0.5, 0.4),
-                0.5 * o.sign,
+                r * 3.2 * long,
+                r * 0.62 * wide,
+                &own.form(bf(6, 1.0, 0.9, 0.5, 0.4)),
+                0.5 * o.sign + own.bend(),
                 0.0,
                 0.0,
             );
@@ -1332,22 +1521,28 @@ fn thorn_parts(
     frame: Option<&Frame>,
 ) -> (Node, Option<OrganShape>) {
     let t = c.o.thorn.expect("a thorn organ has a thorn form");
-    let l = t.len * o.size * m.bristle;
-    let n = [-o.h[1], o.h[0]];
-    let w = t.len * o.size * 0.3;
+    let own = match (&c.plant, o.slot) {
+        (Some(plant), Some(slot)) => plant.thorns[slot % plant.thorns.len()],
+        _ => ThornOwn::PLAIN,
+    };
+    let l = t.len * o.size * m.bristle * own.len;
+    let h = turned(o.h, own.turn);
+    let n = [-h[1], h[0]];
+    let w = t.len * o.size * 0.3 * own.wide;
+    let hook = t.hook + own.hook;
     let tip = [
-        o.p[0] + o.h[0] * l + n[0] * t.hook * l * o.sign,
-        o.p[1] + o.h[1] * l + n[1] * t.hook * l * o.sign,
+        o.p[0] + h[0] * l + n[0] * hook * l * o.sign,
+        o.p[1] + h[1] * l + n[1] * hook * l * o.sign,
     ];
     let corners = [
         [
-            o.p[0] - n[0] * w - o.h[0] * 2.0,
-            o.p[1] - n[1] * w - o.h[1] * 2.0,
+            o.p[0] - n[0] * w - h[0] * 2.0,
+            o.p[1] - n[1] * w - h[1] * 2.0,
         ],
         tip,
         [
-            o.p[0] + n[0] * w - o.h[0] * 2.0,
-            o.p[1] + n[1] * w - o.h[1] * 2.0,
+            o.p[0] + n[0] * w - h[0] * 2.0,
+            o.p[1] + n[1] * w - h[1] * 2.0,
         ],
     ];
     let node = polygon(
@@ -1375,6 +1570,12 @@ fn tendril_parts(
     frame: Option<&Frame>,
 ) -> (Node, Option<OrganShape>) {
     let t = c.o.tendril.expect("a tendril organ has a tendril form");
+    let own = match (&c.plant, o.slot) {
+        (Some(plant), Some(slot)) => plant.tendrils[slot % plant.tendrils.len()],
+        _ => TendrilOwn::PLAIN,
+    };
+    let size = t.size * own.size;
+    let start = turned(o.h, own.turn);
     let n = 14;
     let mut pts = vec![o.p];
     // A tendril coils tighter for the night and hangs slack when the
@@ -1384,10 +1585,11 @@ fn tendril_parts(
             1.0 + 0.5 * m.fold - 0.45 * max(0.0, m.droop) + if m.droop < 0.0 { 0.15 } else { 0.0 },
             0.35,
             1.7,
-        );
-    let low = o.p[1] > m.floor - t.size * o.size * 1.2;
+        )
+        * own.coil;
+    let low = o.p[1] > m.floor - size * o.size * 1.2;
     let turn = if low {
-        if o.h[0] > 0.0 {
+        if start[0] > 0.0 {
             -1.0
         } else {
             1.0
@@ -1396,15 +1598,19 @@ fn tendril_parts(
         o.sign
     };
     let mut h = if low {
-        grounded(o.p, o.h, t.size * o.size, m.floor - 3.0)
+        grounded(o.p, start, size * o.size, m.floor - 3.0)
     } else {
-        o.h
+        start
     };
     let mut q = o.p;
     for i in 1..=n {
         let tt = f64::from(i) / f64::from(n);
-        let step = t.size * o.size * 0.22 * (1.0 - 0.55 * tt);
-        h = rot(h, turn * coil * (0.1 + 0.62 * tt));
+        let step = size * o.size * 0.22 * (1.0 - 0.55 * tt);
+        h = rot(
+            h,
+            turn * coil * (0.1 + 0.62 * tt) * (1.0 + own.early * (1.0 - 2.0 * tt))
+                - turn * own.sway * (1.0 - tt),
+        );
         if m.droop > 0.0 && !low {
             h = toward(h, DOWN, 0.12 * m.droop, o.sign);
         }

@@ -27,6 +27,9 @@ const KNOTS: usize = 12;
 /// The height over the width of a squat body: none gets squatter than this
 /// by growing.
 const SQUAT: f64 = 0.72;
+/// How far a body's height over its width may move from version 3's, as a
+/// factor either way.
+const SAME: f64 = 1.18;
 /// How many heights the stretch across is tabled at.
 const ROWS: usize = 64;
 
@@ -123,7 +126,6 @@ impl Warp {
         ];
         if hold == Hold::Face {
             belly = 0.0;
-            tall = max(tall, 1.0);
             crown = max(crown, 0.0);
         }
         let mut across: Vec<f64> = (0..=ROWS)
@@ -150,7 +152,22 @@ impl Warp {
         for s in &mut across[..split] {
             *s = min(*s, below * 1.05);
         }
+        // However the genes add up, the whole body stays about as tall for
+        // its width as version 3 draws it: one much narrower or squatter
+        // would be another sprout.
+        let widest = across
+            .iter()
+            .enumerate()
+            .map(|(i, s)| s * old.hw(old.top + old.h * i as f64 / ROWS as f64))
+            .fold(0.0, max);
+        let change = tall * old.w / widest;
+        let excess = (change / clamp(change, 1.0 / SAME, SAME)).sqrt();
+        tall /= excess;
+        for s in across.iter_mut() {
+            *s *= excess;
+        }
         if hold == Hold::Face {
+            tall = max(tall, 1.0);
             for (i, s) in across.iter_mut().enumerate() {
                 let t = i as f64 / ROWS as f64;
                 let near = step(band[0] - 0.14, band[0] - 0.02, t)
@@ -221,17 +238,23 @@ pub(crate) fn grow_body(r: &Reader<'_>, gr: &Grow, old: &Creature) -> Grown {
         brow: old.f.brow,
         r: old.f.r,
         cheek: old.f.cheek.is_some(),
+        own: super::face::read(gr),
+        sure: false,
     };
     let build = |hold: Hold| {
         let warp = Warp::read(gr, &old.b, &old.f, hold);
         let b = warped(gr, &old.b, &warp);
         let lobes = old.lobes.as_ref().map(|x| grow_lobes(gr, x, &warp, &b));
         let quads = lobes.as_ref().map_or(&[][..], |x| x.quads.as_slice());
+        let kept = Kept {
+            sure: hold == Hold::Still,
+            ..kept
+        };
         let f = build_face(r, &b, quads, Some(&kept));
         Grown { b, f, lobes, warp }
     };
     let holds = |g: &Grown| {
-        g.f.r >= 0.97 * kept.r
+        g.f.r >= 0.96 * kept.r
             && g.f.plan == kept.plan
             && g.f.brow == kept.brow
             && g.f.cheek.is_some() == kept.cheek
@@ -255,8 +278,16 @@ fn warped(gr: &Grow, old: &Body, warp: &Warp) -> Body {
     let mut half = Vec::with_capacity(pieces * 2 + 1);
     for i in (0..pieces * old.per).step_by(old.per / 2) {
         let q = warp.map(old.poly[i]);
+        // The rim of a bulb's neck stays inside the trunk that grows out of
+        // it: once the trunk bends, a wider rim sticks out as a spike.
+        let t = (old.poly[i][1] - old.top) / old.h;
+        let slim = if old.kind == Kind::Bulb {
+            lerp(0.72, 1.0, step(0.0, 0.13, t))
+        } else {
+            1.0
+        };
         half.push(Pt {
-            x: q[0],
+            x: q[0] * slim,
             y: q[1],
             t: if i % old.per == 0 {
                 old.half[i / old.per].t
@@ -278,6 +309,9 @@ fn warped(gr: &Grow, old: &Body, warp: &Warp) -> Body {
     b.ear = band(old.ear);
     b.arm = band(old.arm);
     b.apex_w = old.apex_w * warp.across(0.06);
+    if old.kind == Kind::Bulb {
+        b.apex_deep = 0.07 * b.h;
+    }
     b.welds = grow_welds(gr, old, warp, b.bottom);
     b.lobes = b
         .welds
@@ -363,7 +397,7 @@ fn grow_lobes(gr: &Grow, old: &Lobes, warp: &Warp, b: &Body) -> Lobes {
             let under = old.at[j][1] > 0.0 - 0.3 * b.h && old.at[j][0].abs() < 0.35 * b.w;
             LobeOwn {
                 len: if under {
-                    gr.lin(o + 4 * j, 0.66, 0.84)
+                    gr.lin(o + 4 * j, 0.4, 0.55)
                 } else {
                     gr.lin(o + 4 * j, 0.76, 1.24)
                 },

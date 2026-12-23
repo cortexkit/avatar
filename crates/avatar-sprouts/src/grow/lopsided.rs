@@ -20,8 +20,9 @@ use avatar_svg::wild::lopsided::strength;
 use super::{genes, hump, step, Grow};
 use crate::body::{measure, Body, Kind, Weld};
 use crate::creature::Creature;
+use crate::face::Face;
 use crate::geometry::Pt;
-use crate::maths::{lerp, max, min, unit, V};
+use crate::maths::{clamp, cos, lerp, max, min, sin, unit, TAU, V};
 
 /// The three ways a sprout is lopsided.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +37,10 @@ pub(crate) enum Form {
 
 const FORMS: [Form; 3] = [Form::Lean, Form::Bulge, Form::Rise];
 
-/// The most a form dares, as a share of the body's half-width.
+/// The most a form dares, as a share of the body's half-width: about a
+/// third of it, and more where a third would hardly show. A tall body has to
+/// lean further before it looks bent, and a swelling has to stand out from
+/// the curve the body has anyway.
 const MOST: f64 = 0.36;
 
 /// One form of a lopsided sprout.
@@ -88,7 +92,7 @@ impl Lopsided {
                     } else if b.kind == Kind::Taproot {
                         lerp(0.4, 0.5, min(1.0, 2.0 * u))
                     } else {
-                        lerp(0.18, max(0.24, eye - 0.2), min(1.0, 2.0 * u))
+                        lerp(0.24, max(0.32, eye - 0.16), min(1.0, 2.0 * u))
                     }
                 }
                 Form::Rise => lerp(0.46, 0.6, u),
@@ -96,20 +100,27 @@ impl Lopsided {
             Bend {
                 form,
                 side: if gr.byte(side) >= 128 { 1.0 } else { -1.0 },
-                // A swelling is in proportion to the part that swells.
-                amount: if form == Form::Bulge {
-                    amount * (0.3 + 0.7 * half(place) / b.w)
-                } else {
-                    amount
-                },
+                amount: amount
+                    * match form {
+                        Form::Lean => clamp(b.h / (1.6 * b.w), 1.35, 1.75),
+                        // A swelling is in proportion to the part that
+                        // swells.
+                        Form::Bulge => 1.9 * (0.4 + 0.6 * half(place) / b.w),
+                        // A lumpy edge hides a small rise.
+                        Form::Rise if matches!(b.kind, Kind::Berry | Kind::Bush) => 1.6,
+                        Form::Rise => 1.2,
+                    },
                 at: place,
             }
         };
-        let main = usize::from(gr.byte(o + 1)) * 3 / 256;
+        // A body that comes to a point has no shoulders to raise.
+        let pointed = matches!(b.kind, Kind::Bulb | Kind::Cone | Kind::Gourd | Kind::Pod);
+        let forms = if pointed { 2 } else { 3 };
+        let main = usize::from(gr.byte(o + 1)) * forms / 256;
         let mut bends = vec![bend(FORMS[main], o + 2, o + 4, most)];
         // Two in five also have a second, weaker form of another kind.
         if gr.byte(o + 5) < 102 {
-            let second = (main + 1 + usize::from(gr.byte(o + 6)) * 2 / 256) % 3;
+            let second = (main + 1 + usize::from(gr.byte(o + 6)) * (forms - 1) / 256) % forms;
             bends.push(bend(
                 FORMS[second],
                 o + 7,
@@ -150,12 +161,12 @@ impl Lopsided {
             }
             Form::Bulge => {
                 // The swelling side moves out by the whole amount and the
-                // other side not at all; the middle, where the face is,
-                // moves half as far.
+                // other side in by a fifth of it; the middle, where the face
+                // is, moves halfway between the two.
                 let u = x / self.w;
                 let far = if u > 0.0 { 1.0 } else { -1.0 } * step(0.3, 0.8, u.abs());
-                let share = 0.5 + 0.5 * far;
-                [p[0] + f.side * f.amount * hump(t, f.at, 0.32) * share, p[1]]
+                let share = 0.6 + 0.4 * far;
+                [p[0] + f.side * f.amount * hump(t, f.at, 0.42) * share, p[1]]
             }
             Form::Rise => {
                 // One shoulder stands higher and a little wider. The top is
@@ -186,6 +197,62 @@ impl Lopsided {
     }
 }
 
+/// Moves the face sideways until both eyes lie on the bent body `b`. The
+/// edge slants across the height of an eye, so the middle of the body at
+/// the eyes' own height is not always where they fit; where no place is wide
+/// enough, they move a little closer together or get a little smaller.
+fn settle_eyes(f: &mut Face, b: &Body) {
+    for _ in 0..12 {
+        // How far the eyes reach over the left and the right edge.
+        let mut over = [f64::NEG_INFINITY; 2];
+        for e in &f.eyes {
+            for k in 0..12 {
+                let a = TAU * f64::from(k) / 12.0;
+                let x = e.x + 1.05 * f.rx * e.k * cos(a);
+                let y = e.y + 1.05 * f.ry * e.k * sin(a);
+                let [left, right] = edges(&b.poly, y);
+                over[0] = max(over[0], left + 1.0 - x);
+                over[1] = max(over[1], x + 1.0 - right);
+            }
+        }
+        if max(over[0], over[1]) <= 0.0 {
+            return;
+        }
+        let short = (over[0] + over[1]) / 2.0;
+        let move_by = (over[0] - over[1]) / 2.0;
+        let closer = if short > 0.0 && f.ex > 0.0 {
+            max(1.0 - (short + 0.2) / f.ex, min(1.0, 1.06 * f.rx / f.ex))
+        } else {
+            1.0
+        };
+        f.ex *= closer;
+        // Eyes that already stand close get smaller instead.
+        if short > 0.0 && closer > 1.0 - 0.5 * short / max(f.ex, 1.0) {
+            f.rx *= 0.97;
+            f.ry *= 0.97;
+            f.r *= 0.97;
+        }
+        let dx = f.dx;
+        for e in f.eyes.iter_mut() {
+            e.x = dx + move_by + (e.x - dx) * closer;
+        }
+        f.dx += move_by;
+    }
+}
+
+/// The left and the right edge of the outline `poly` at the height `y`.
+fn edges(poly: &[V], y: f64) -> V {
+    let mut out = [f64::INFINITY, f64::NEG_INFINITY];
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+        if (a[1] > y) != (b[1] > y) {
+            let x = a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]);
+            out = [min(out[0], x), max(out[1], x)];
+        }
+    }
+    out
+}
+
 /// Bends a whole sprout that was built even.
 pub(crate) fn bend(c: &mut Creature, l: &Lopsided) {
     c.f.shift_by(l.shift(&c.b, c.f.ey), l.shift(&c.b, c.f.my));
@@ -202,11 +269,15 @@ pub(crate) fn bend(c: &mut Creature, l: &Lopsided) {
     b.poly = m.poly;
     b.d = m.d;
     b.bx = m.bx;
+    settle_eyes(&mut c.f, b);
     for w in b.welds.iter_mut() {
         match w {
             Weld::Disc(d) => {
+                // The lumps on the side it bends to are larger too.
+                let main = &l.bends[0];
+                let k = 0.55 * main.amount / l.w * main.side * clamp(d[0] / l.w, -1.0, 1.0);
                 let q = l.map([d[0], d[1]]);
-                *d = [q[0], q[1], d[2]];
+                *d = [q[0], q[1], d[2] * (1.0 + k)];
             }
             Weld::Axis(axis) => {
                 for p in axis.iter_mut() {
@@ -217,7 +288,14 @@ pub(crate) fn bend(c: &mut Creature, l: &Lopsided) {
         }
     }
     if let Some(lobes) = c.lobes.as_mut() {
-        for p in lobes.at.iter_mut() {
+        // Round and ringed with lobes, a rosette hides what its body does:
+        // its lobes grow longer on the side it bends to, and shorter on the
+        // other.
+        let main = &l.bends[0];
+        for (p, own) in lobes.at.iter_mut().zip(lobes.own.iter_mut()) {
+            let k = 0.75 * main.amount / l.w * main.side * p[0] / l.w;
+            own.len *= 1.0 + k;
+            own.wide *= 1.0 + 0.4 * k;
             *p = l.map(*p);
         }
         for q in lobes.quads.iter_mut().flatten() {
@@ -232,13 +310,14 @@ pub(crate) fn bend(c: &mut Creature, l: &Lopsided) {
             // One direction serves both sides, so it stays as it is.
             s.root_l = Some(l.map(left));
         } else {
-            // Only part of the way: a trunk that tips further than the neck
-            // it grows from leaves one edge of the neck sticking out.
-            let turned = l.turn(root, s.dir);
-            s.dir = unit(
-                s.dir[0] + 0.4 * (turned[0] - s.dir[0]),
-                s.dir[1] + 0.4 * (turned[1] - s.dir[1]),
-            );
+            // It bends to the new direction on its way up, as it does to
+            // its own lean, and does not tip at its foot.
+            let more = l.turn(root, s.dir)[0] - s.dir[0];
+            if let Some(own) = s.own.as_mut() {
+                for stem in own.stems.iter_mut().filter_map(|s| s.first_mut()) {
+                    stem.bend[0] += more;
+                }
+            }
         }
     }
     for leg in c.rt.legs.iter_mut() {

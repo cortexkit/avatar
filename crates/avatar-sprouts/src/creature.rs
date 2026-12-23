@@ -12,7 +12,7 @@ use crate::geometry::{
 use crate::grow::body::{grow_body, Grown};
 use crate::grow::lopsided::{self, Lopsided};
 use crate::grow::plant::{self, Plant};
-use crate::grow::Grow;
+use crate::grow::{self, Grow};
 use crate::growth::{build_habit, build_rules, build_sites, interpret, Axis, Habit, Organ, Site};
 use crate::layout::shapes::{DrawOrder, Frame, OrganShape};
 use crate::limits::{
@@ -156,7 +156,7 @@ fn build(
     };
     let mut s = build_sites(&r, &b, &f, &g, shy, lone, bare);
     if old.is_some() {
-        plant::place(&mut s);
+        plant::shape_shoots(&gr, &mut s, &b, &f);
     }
     // Which organs the plant bears decides which genes for their forms and
     // colours are read at all.
@@ -174,7 +174,8 @@ fn build(
     let least = lobes
         .as_ref()
         .map_or(0.0, |x| b.w * x.len * x.longest() * 1.15 + 5.0);
-    let rt = build_roots(&r, &b, least);
+    let long = old.map_or(1.0, |_| grow::roots::length(&gr));
+    let mut rt = build_roots(&r, &b, least, long);
     // The coat and the skin's marks are version 3's, carried along when the
     // body is grown from it.
     let first = old.map_or(&b, |old| &old.b);
@@ -182,6 +183,15 @@ fn build(
     build_accents(&r, &mut p, has.u, has.k, has.t || k.kind == "thorns");
     let mut skin = build_skin(&r, first, &p);
     if let Some(warp) = &warp {
+        grow::roots::shape_legs(&gr, &mut rt);
+        grow::coat::shape(&gr, &mut k);
+        let lumps: Vec<f64> = b
+            .lobes
+            .iter()
+            .zip(&first.lobes)
+            .map(|(new, old)| new[2] / old[2])
+            .collect();
+        grow::skin::shape(&gr, &mut skin, first, &lumps);
         k.stretch(|q| warp.map(q));
         for item in skin.items.iter_mut() {
             item.map(&|q| warp.map(q));
@@ -211,6 +221,21 @@ fn build(
         },
         version,
     };
+    if old.is_some() {
+        // Leaves that grow along a bending arm are no bunch to hold out,
+        // but a flower or a fruit still keeps its distance from the face.
+        plant::free_arms(&mut c);
+        limit_ears(&mut c);
+        limit_reach(&mut c, None);
+        limit_bunches(&mut c);
+        limit_held(&mut c);
+        keep_clear(&mut c);
+        c.lopsided = Lopsided::read(&gr, &c.b, c.f.ey);
+        if let Some(l) = c.lopsided.clone() {
+            lopsided::bend(&mut c, &l);
+        }
+        return Ok(c);
+    }
     limit_ears(&mut c);
     limit_reach(&mut c, None);
     // Single leaves are held out before their flower is judged.
@@ -219,18 +244,6 @@ fn build(
     }
     limit_bunches(&mut c);
     limit_held(&mut c);
-    if old.is_some() {
-        if !lone && hold_out(&mut c) {
-            limit_bunches(&mut c);
-            limit_held(&mut c);
-        }
-        keep_clear(&mut c);
-        c.lopsided = Lopsided::read(&gr, &c.b, c.f.ey);
-        if let Some(l) = c.lopsided.clone() {
-            lopsided::bend(&mut c, &l);
-        }
-        return Ok(c);
-    }
     if !shy && blooms_too_close(&c) {
         return Err(Again::Shy);
     }

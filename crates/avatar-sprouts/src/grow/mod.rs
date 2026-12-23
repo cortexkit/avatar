@@ -26,8 +26,14 @@
 //! structures; the drawing code only draws what is there.
 
 pub(crate) mod body;
+pub(crate) mod coat;
+pub(crate) mod face;
 pub(crate) mod lopsided;
 pub(crate) mod plant;
+pub(crate) mod roots;
+pub(crate) mod skin;
+#[cfg(test)]
+mod tests;
 
 use crate::reader::GENOME_LEN;
 
@@ -52,6 +58,24 @@ pub(crate) mod genes {
     /// Eight bytes for every organ of the plant ([`super::plant::SLOTS`]):
     /// the shape of one leaf, fruit, thorn or tendril. 208 bytes.
     pub(crate) const ORGANS: usize = 2208;
+    /// Eight bytes for every stem ([`super::plant`]). 96 bytes.
+    pub(crate) const STEMS: usize = 2416;
+    /// How far below its node each organ grows. 26 bytes, and 6 to spare.
+    pub(crate) const BELOW: usize = 2512;
+    /// How the arms are held: both together, and where each leaves the
+    /// body. 8 bytes.
+    pub(crate) const ARMS: usize = 2544;
+    /// The flowers of the top shoot, the right side, the left side and the
+    /// tail: five bytes for each flower, then nineteen for its petals, half
+    /// a byte for a petal's length and half for its width. 96 bytes.
+    pub(crate) const FLOWERS: usize = 2552;
+    /// The legs: for each of up to four pairs, twenty bytes, then how long
+    /// they all are. 88 bytes.
+    pub(crate) const ROOTS: usize = 2648;
+    /// The coat. 160 bytes.
+    pub(crate) const COAT: usize = 2736;
+    /// The skin's marks. 160 bytes.
+    pub(crate) const SKIN: usize = 2896;
     /// The first byte after the regions: everything up to 3,071 is free.
     #[allow(dead_code)]
     pub(crate) const END: usize = 3072;

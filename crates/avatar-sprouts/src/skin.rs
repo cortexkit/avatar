@@ -22,14 +22,19 @@ pub(crate) struct CoatSite {
     pub(crate) p: V,
     pub(crate) n: V,
     pub(crate) k: f64,
+    /// How far it leans from the direction its kind grows in, clockwise.
+    pub(crate) lean: f64,
+    /// How broad it is, a factor.
+    pub(crate) wide: f64,
 }
 
 impl CoatSite {
-    fn mirrored(self) -> Self {
+    pub(crate) fn mirrored(self) -> Self {
         Self {
             p: [-self.p[0], self.p[1]],
             n: [-self.n[0], self.n[1]],
-            k: self.k,
+            lean: -self.lean,
+            ..self
         }
     }
 }
@@ -47,7 +52,7 @@ impl Coat {
     /// Moves every place on an even body's edge by `map`, which keeps the
     /// body even, and turns the outward directions to fit.
     pub(crate) fn stretch(&mut self, map: impl Fn(V) -> V) {
-        for s in self.sites.iter_mut() {
+        for s in self.sites.iter_mut().chain(self.left.iter_mut().flatten()) {
             let (e, p) = ([-s.n[1], s.n[0]], s.p);
             let a = map([p[0] - 2.0 * e[0], p[1] - 2.0 * e[1]]);
             let b = map([p[0] + 2.0 * e[0], p[1] + 2.0 * e[1]]);
@@ -113,6 +118,8 @@ pub(crate) fn build_coat(r: &Reader<'_>, b: &Body) -> Coat {
             } else {
                 r.lin(o + 8 + (i % 40), 0.55, 1.45)
             },
+            lean: 0.0,
+            wide: 1.0,
         });
         i += 1;
     }
@@ -168,6 +175,7 @@ pub(crate) fn coat_parts(
                 _ => *s,
             };
             let (q, n) = (s.p, s.n);
+            let lean = |v: V| if s.lean == 0.0 { v } else { rot(v, s.lean) };
             let l = len * s.k;
             // Each element as its root, direction, tip and half-width.
             let mut elements: Vec<(V, V, V, f64)> = Vec::new();
@@ -177,8 +185,9 @@ pub(crate) fn coat_parts(
                 } else {
                     unit(n[0], n[1] - 0.25)
                 };
+                let v = lean(v);
                 let t = [-v[1], v[0]];
-                let w = coat.len * if coat.kind == "bracts" { 0.62 } else { 0.4 };
+                let w = coat.len * if coat.kind == "bracts" { 0.62 } else { 0.4 } * s.wide;
                 let base = [q[0] - n[0] * 2.5, q[1] - n[1] * 2.5];
                 let tri = [
                     [base[0] - t[0] * w, base[1] - t[1] * w],
@@ -195,14 +204,14 @@ pub(crate) fn coat_parts(
                     &[0.0]
                 };
                 for &a in angles {
-                    let v = rot(
+                    let v = lean(rot(
                         if coat.kind == "spines" {
                             n
                         } else {
                             unit(n[0], n[1] + 0.15)
                         },
-                        a,
-                    );
+                        a * s.wide,
+                    ));
                     let k = if a != 0.0 { 0.8 } else { 1.0 };
                     let e = [q[0] + v[0] * l * k, q[1] + v[1] * l * k];
                     let root = [q[0] - n[0], q[1] - n[1]];
@@ -248,6 +257,8 @@ pub(crate) fn coat_parts(
 pub(crate) struct Skin {
     pub(crate) kind: &'static str,
     pub(crate) items: Vec<Node>,
+    /// Whether the last item is a soft highlight.
+    pub(crate) gloss: bool,
 }
 
 /// The skin's marks. They are the same in every mood, clipped to the body
@@ -570,7 +581,8 @@ pub(crate) fn build_skin(r: &Reader<'_>, b: &Body, p: &Palette) -> Skin {
         }
     }
     // A soft highlight on a glossy skin.
-    if r.chance(o + 5, 0.4) {
+    let gloss = r.chance(o + 5, 0.4);
+    if gloss {
         let y = y_at(if b.kind == Kind::Bulb || b.kind == Kind::Gourd {
             0.5
         } else {
@@ -585,5 +597,5 @@ pub(crate) fn build_skin(r: &Reader<'_>, b: &Body, p: &Palette) -> Skin {
             Style::fill(WHITE, "sp-gloss").op(0.22),
         ));
     }
-    Skin { kind, items }
+    Skin { kind, items, gloss }
 }

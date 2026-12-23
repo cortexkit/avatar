@@ -553,6 +553,16 @@ impl Node {
     }
 }
 
+/// Where a piece of path data ends, in the body's units.
+pub(crate) fn end_of(s: &Segment) -> V {
+    let (x, y) = match s {
+        Segment::MoveTo { x, y } | Segment::LineTo { x, y } | Segment::CubicTo { x, y, .. } => {
+            (*x, *y)
+        }
+    };
+    [x as f64 / 100.0, y as f64 / 100.0]
+}
+
 impl Node {
     /// Moves every point the item is drawn from by `map`. A circle or an
     /// oval keeps its size, and a curve keeps its handles, moved like its

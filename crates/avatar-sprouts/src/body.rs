@@ -260,6 +260,8 @@ pub(crate) struct Body {
     pub(crate) arm: Option<[f64; 2]>,
     pub(crate) apex_w: f64,
     pub(crate) apex_chance: f64,
+    /// How far below the top a trunk starts.
+    pub(crate) apex_deep: f64,
     pub(crate) arm_scale: Option<f64>,
     pub(crate) welds: Vec<Weld>,
     pub(crate) seeds: usize,
@@ -740,6 +742,7 @@ pub(crate) fn build_body(r: &Reader<'_>) -> Body {
         arm,
         apex_w: extras.apex_w,
         apex_chance: min(1.0, k.apex + extras.apex_boost),
+        apex_deep: 5.0,
         arm_scale: extras.arm_scale,
         welds: Vec::new(),
         seeds: extras.seeds,
