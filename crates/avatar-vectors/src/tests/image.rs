@@ -94,7 +94,7 @@ const MORE_GENOME_VERSIONS: [(&str, u32); 7] = [
 ];
 /// The reference genomes with a golden neutral image at the version in
 /// [`MORE_GENOME_VERSIONS`]: the first four in corpus order, and two that
-/// several types draw clearly lopsided there.
+/// several types draw more lopsided there than the others.
 const MORE_GENOME_IMAGES: [&str; 6] = [
     "wild-port-0005",
     "wild-port-0031",
