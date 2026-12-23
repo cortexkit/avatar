@@ -914,7 +914,7 @@ fn build_eye_mounts(g: &mut Toy) {
             form,
             Course {
                 base: sub(pt, scl(dir_of(ang), w * 0.7)),
-                ang: ang,
+                ang,
                 len: l,
                 curl: 0.12,
                 n: None,

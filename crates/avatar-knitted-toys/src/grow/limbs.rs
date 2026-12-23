@@ -235,6 +235,7 @@ pub fn read(bytes: &[u8; avatar_svg::wild::GENOME_LEN], t: &Traits) -> Limbs {
             high: 0.1 * tail.signed(8),
             turn: match t.tail.kind {
                 "bushy" => tail.lin(9, -0.12, 0.45),
+                "curly" => 0.25 * tail.signed(9),
                 _ => 0.45 * tail.signed(9),
             },
             ball: about_1(tail.signed(10), 0.3),

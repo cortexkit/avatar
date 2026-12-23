@@ -1437,7 +1437,7 @@ pub fn build_legs(g: &mut Toy) {
                     own.as_ref(),
                     Course {
                         base: [x, yb - w * 1.6],
-                        ang: ang,
+                        ang,
                         len: l + w * 1.6,
                         curl: 0.0,
                         n: None,
@@ -1498,7 +1498,7 @@ pub fn build_legs(g: &mut Toy) {
                 leg,
                 Course {
                     base: [x, yb - w * 2.2],
-                    ang: ang,
+                    ang,
                     len: l,
                     curl: -(1.1 + 0.6 * f),
                     n: None,
@@ -1539,7 +1539,18 @@ pub fn build_tail(g: &mut Toy) {
     let form = limbs(g).map(|l| l.tail);
     let mut turn = form.map_or(0.0, |f| f.turn);
     let mut own = form.map(|f| f.tube);
-    let y = b.y_bot - b.h * (0.24 + form.map_or(0.0, |f| f.high));
+    let mut high = 0.24 + form.map_or(0.0, |f| f.high);
+    // A grown body may be narrow low down; a tail tube sewn on there would
+    // hide behind the flank above it, so it is sewn on where the flank is
+    // wide.
+    while form.is_some()
+        && tl.kind != "pompom"
+        && high < 0.5
+        && b.half_w(b.y_bot - b.h * high) < 0.86 * b.w
+    {
+        high += 0.02;
+    }
+    let y = b.y_bot - b.h * high;
     let x = b.half_w(y);
     let pivot = if tl.kind == "pompom" {
         [x * 0.7, y]
@@ -1553,7 +1564,10 @@ pub fn build_tail(g: &mut Toy) {
     );
     if tl.kind == "pompom" {
         let r = rf * 0.24 * sz * form.map_or(1.0, |f| f.ball);
-        let c = [x + r * 0.15, y + r * 0.2];
+        let c = [
+            x + r * if form.is_some() { 0.35 } else { 0.15 },
+            y + r * 0.2,
+        ];
         let cc = if side > 0.0 { c } else { flip_x(c) };
         let clumps = form.map(|f| f.clumps);
         let yarn = if g.pal.accent.y > 0.75 {
@@ -1586,7 +1600,7 @@ pub fn build_tail(g: &mut Toy) {
                 // A grown one is longer: it runs out from the body first and
                 // then winds up on itself, all of it in view.
                 let (len, curl, late) = if tail.is_some() {
-                    (1.3, 6.4 + 0.9 * curl, 0.3)
+                    (1.08, 6.9 + 0.8 * curl, 0.3)
                 } else {
                     (0.62, 3.6 + 1.2 * curl, 0.0)
                 };

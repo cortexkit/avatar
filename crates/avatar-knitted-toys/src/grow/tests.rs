@@ -126,11 +126,10 @@ fn the_most_lopsided_toys_keep_their_eyes_level_and_inside_them() {
             let holder = toy
                 .parts
                 .iter()
-                .filter(|p| match e.rig {
+                .rfind(|p| match e.rig {
                     None => p.kind == "piece",
                     Some(rig) => p.rig == rig && p.kind == "ring",
                 })
-                .next_back()
                 .expect("something holds the eye");
             sdist([e.x, e.y], &holder.outline) < -e.r
         };
