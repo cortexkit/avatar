@@ -62,7 +62,7 @@ use crate::draw::{n2, q1, q2};
 use crate::face_draw::{face_prims_with, FaceDraw, TALK_STEPS};
 use crate::geom::{max, Sdf};
 use crate::ink::{ink_bounds, union};
-use crate::mood::{mood_turn, spec_at, way_of, Version, MOODS};
+use crate::mood::{mood_turn, spec_at, way_for, Version, MOODS};
 use crate::parts::{Part, Shape as LShape};
 use crate::render::{body_shape, face_group, outer_ops, surface_prims, with_ops};
 use crate::PLANS;
@@ -559,7 +559,7 @@ impl Layout {
     pub fn from_genome(bytes: &[u8; GENOME_LEN], version: Version) -> Self {
         let scheme = match version {
             Version::V1 => Scheme::Today,
-            Version::V2 | Version::V3 => Scheme::of_genome(bytes),
+            Version::V2 | Version::V3 | Version::V4 => Scheme::of_genome(bytes),
         };
         Self::of(crate::built(bytes, version), scheme)
     }
@@ -691,7 +691,7 @@ impl Layout {
                 let mut turns = [0.0; 7];
                 for (turn, mood) in turns.iter_mut().zip(MOODS) {
                     let sp = spec_at(mood, c.version);
-                    let way = way_of(part.root[0]);
+                    let way = way_for(part);
                     let deg = mood_turn(part, sp.droop, &c.temper, way) * 180.0 / PI;
                     // The drawing leaves a turn this small out.
                     if deg.abs() > 0.05 {
@@ -773,9 +773,11 @@ impl Layout {
     /// depends on the colour scheme alone, and version 1 and version 2 in
     /// today's colours share it. Version 3's box holds version 2's.
     fn measure_face_box(&self) -> Option<Bounds> {
-        let versions: &[Version] = match self.version {
+        let version = self.version;
+        let versions: &[Version] = match version {
             Version::V1 | Version::V2 => &[Version::V1, Version::V2],
-            Version::V3 => &[Version::V1, Version::V2, Version::V3],
+            // Version 4's moods are version 3's.
+            Version::V3 | Version::V4 => &[Version::V1, Version::V2, version],
         };
         let mut boxes = Vec::new();
         for mood in MOODS {

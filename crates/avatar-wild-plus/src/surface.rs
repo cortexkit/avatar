@@ -15,6 +15,7 @@ use crate::genes::{Reader, Wild};
 use crate::geom::{
     bbox_of, centroid, dist, js_round, lerp, max, min, smooth01, span_through, spline_closed_pts, P,
 };
+use crate::grow::genes::HIDE;
 use crate::palette::Palette;
 
 pub const SURFACES: [&str; 12] = [
@@ -45,6 +46,8 @@ pub struct Surface {
     pub notes: Vec<String>,
     pub kind: usize,
     pub second: usize,
+    /// The hide pattern found no room and nothing of it is drawn.
+    pub unmarked: bool,
 }
 
 /// Clips a polygon to the half plane nearer `a` than `b`.
@@ -746,6 +749,14 @@ pub fn build_surface(
         draw(k, &mut stream, &mut pattern, &mut flat);
         notes.push(SURFACES[k].to_owned());
     }
+    let unmarked = flat.is_empty() && pattern.is_empty();
+
+    // A pattern that found no room on version 3's body is not drawn here
+    // either, or the creature would gain a mark.
+    if c.grow.is_some_and(|g| g.picks.unmarked) {
+        flat.clear();
+        pattern.clear();
+    }
 
     // ---- skin marks: small flecks scattered over the hide, each placed by
     // its own three genes and not mirrored, as birthmarks are not ----
@@ -806,7 +817,8 @@ pub fn build_surface(
     } else {
         r.pick(2400, &[5.0, 2.0, 2.0, 2.0, 2.0])
     };
-    if belly_kind != 1 {
+    let kept = c.grow.map(|g| &g.picks);
+    if belly_kind != 1 && kept.is_none_or(|k| k.belly) {
         // The wild belly patch: below the face, as wide as a share of the
         // body at each height, tapering to a point at the top. On legs the
         // head is the whole body and carries it. Under a long neck's head
@@ -838,10 +850,17 @@ pub fn build_surface(
                 bottom = y;
             }
         }
-        let mut left = Vec::new();
-        let mut right = Vec::new();
+        let mut left: Vec<P> = Vec::new();
+        let mut right: Vec<P> = Vec::new();
         // Six genes swell or pinch the patch down its length.
+        // Version 4 lets them move it further, and moves the patch's widest
+        // place, so that no two bellies are the same drop.
         let swell: Vec<f64> = (0..6).map(|i| r.sgn(2402 + i)).collect();
+        let reach = c
+            .grow
+            .map_or(0.13, |g| 0.13 + 0.09 * g.fine(HIDE, 0.0, 2.0));
+        let full = c.grow.map_or(1.0, |g| g.fine(HIDE + 1, 0.82, 1.14));
+        let peak = c.grow.map_or(0.0, |g| g.signed(HIDE + 2));
         if bottom > top_y {
             for i in 0..=40 {
                 let t = f64::from(i) / 40.0;
@@ -854,12 +873,25 @@ pub fn build_surface(
                 let hw = min(120.0 - span[0], span[1] - 120.0)
                     * min(
                         0.97,
-                        scale * (1.0 + 0.13 * lerp(swell[k], swell[k + 1], smooth01(u - k as f64))),
+                        scale
+                            * full
+                            * (1.0 + reach * lerp(swell[k], swell[k + 1], smooth01(u - k as f64))),
                     )
                     * t.sqrt()
-                    * (1.0 - 0.3 * t * t * t);
+                    * (1.0 - 0.3 * t * t * t)
+                    * (1.0 + 0.3 * peak * (2.0 * t - 1.0) * (1.0 - t));
                 left.push([120.0 - hw, y]);
                 right.push([120.0 + hw, y]);
+            }
+        }
+        if kept.is_some() && !left.is_empty() {
+            // Version 4 draws the patch wherever version 3 does; one that
+            // would come out as a flat band is drawn narrower instead.
+            let widest = right.iter().fold(0.0, |w, q| max(w, q[0] - 120.0));
+            let tall = left[left.len() - 1][1] - left[0][1];
+            let k = min(1.0, tall / (0.8 * max(widest, 1e-9)));
+            for q in left.iter_mut().chain(&mut right) {
+                q[0] = 120.0 + (q[0] - 120.0) * k;
             }
         }
         let patch: Vec<P> = if left.len() >= 3 {
@@ -876,14 +908,16 @@ pub fn build_surface(
         };
         // A patch less than a third as tall as it is wide is a band across
         // the body, which reads as a belt or a waistband.
-        if !patch.is_empty()
-            && pb[2] - pb[0] >= (rb[2] - rb[0]) * 0.1
+        let reads = pb[2] - pb[0] >= (rb[2] - rb[0]) * 0.1
             && pb[3] - pb[1] >= (rb[3] - rb[1]) * 0.08
-            && pb[3] - pb[1] >= (pb[2] - pb[0]) * 0.35
-        {
+            && pb[3] - pb[1] >= (pb[2] - pb[0]) * 0.35;
+        if !patch.is_empty() && (reads || kept.is_some()) {
             // Creases across a patch less than half as tall as it is wide
             // read as the stripes of a belt, so a flat patch stays plain.
-            let plated = belly_kind == 2 && pb[3] - pb[1] >= (pb[2] - pb[0]) * 0.5;
+            let plated = match kept {
+                Some(k) => k.plated,
+                None => belly_kind == 2 && pb[3] - pb[1] >= (pb[2] - pb[0]) * 0.5,
+            };
             if belly_kind == 4 {
                 // A round spot on the belly in place of the patch.
                 belly.push(filled(
@@ -937,5 +971,6 @@ pub fn build_surface(
         notes,
         kind,
         second,
+        unmarked,
     }
 }

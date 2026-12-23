@@ -1,7 +1,11 @@
 //! The face: where it sits on the head and what it is made of.
 
+use std::cell::Cell;
+
 use crate::genes::{Reader, Wild};
 use crate::geom::{bbox_of, clamp, dist, lerp, max, min, poly_sdf, span_through, thin, P};
+use crate::grow::face::FaceGrow;
+use crate::grow::Grow;
 use crate::parts::Part;
 
 pub const EYE_PLANS: [&str; 7] = [
@@ -145,6 +149,23 @@ pub struct Face {
     pub whisker_droop: f64,
     pub freckles: Vec<[f64; 2]>,
     pub mole: f64,
+    /// How far to the right of the eyes' middle the nose and mouth sit: 0
+    /// but on a lopsided creature.
+    pub mouth_over: f64,
+    /// How far to the right of their eyes the brows sit, likewise.
+    pub brow_over: f64,
+    /// The extra eyes found no room in their own place and took the second
+    /// one, nearer the pair.
+    pub extras_moved: bool,
+    /// Which extra eyes found room: a first pair, a second pair and one on
+    /// the axis.
+    pub extras: [bool; 3],
+    /// Whether the resting brows are drawn, where that is settled already:
+    /// version 4 draws them if version 3 does. `None` leaves it to the room
+    /// above the eyes.
+    pub rest_brows: Option<bool>,
+    /// Version 4's fine amounts.
+    pub fine: FaceGrow,
 }
 
 impl Face {
@@ -163,6 +184,7 @@ pub struct FaceInput<'a> {
     pub parts: &'a [Part],
     pub eye_plan: usize,
     pub recipe: u32,
+    pub grow: Option<&'a Grow<'a>>,
 }
 
 struct Opts {
@@ -176,6 +198,18 @@ struct Opts {
     top: f64,
     lowest: f64,
     ratios: &'static [f64],
+    /// The eye line version 3's face has, as a share of the head's height,
+    /// for a version 4 face: of two places nearly as good, the one nearer to
+    /// it is taken, so that the face stays where it was.
+    keep: Option<f64>,
+}
+
+impl Opts {
+    /// What the score of a face with its eyes at the share `at` of the
+    /// head's height is multiplied by.
+    fn nearness(&self, at: f64) -> f64 {
+        self.keep.map_or(1.0, |k| 1.0 - 0.9 * (at - k).abs())
+    }
 }
 
 fn better_face(a: &Place, b: &Place) -> bool {
@@ -253,7 +287,8 @@ fn place_face(head: &[P], inside: &dyn Fn(f64, f64) -> f64, o: &Opts) -> Option<
                     1.0
                 } else {
                     0.5 + 0.5 * span2 / o.want
-                });
+                })
+                * o.nearness((y - min_y) / h);
             let my = y + r * o.room[0];
             let fits = inside(120.0 - r * o.room[1], my) > 1.0
                 && inside(120.0 + r * o.room[1], my) > 1.0
@@ -303,7 +338,9 @@ fn place_cyclops(head: &[P], inside: &dyn Fn(f64, f64) -> f64, o: &Opts) -> Opti
             continue;
         }
         let r = big / 1.85;
-        let score = big * (1.0 - ((y - (min_y + h * o.band)) / h).abs() * 0.5);
+        let score = big
+            * (1.0 - ((y - (min_y + h * o.band)) / h).abs() * 0.5)
+            * o.nearness((y - min_y) / h);
         let my = y + big + r * 0.8;
         let fits = inside(120.0 - r * o.room[1], my) > 1.0
             && inside(120.0 + r * o.room[1], my) > 1.0
@@ -381,7 +418,10 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
     let gain = r.lin(2465, 0.8, 1.45);
     let band = r.lin(2466, 0.27, 0.48);
     let ipd_bias = r.lin(2467, -0.35, 0.6);
-    let mut mouth_plan = r.pick(2528, &[8.0, 3.0, 3.0, 2.0, 1.0, 1.0, 2.0, 2.0]);
+    let mut mouth_plan = match c.grow {
+        Some(g) => g.picks.mouth_plan,
+        None => r.pick(2528, &[8.0, 3.0, 3.0, 2.0, 1.0, 1.0, 2.0, 2.0]),
+    };
     let mut eye_plan = c.eye_plan;
     let scale_mouth = (w.mouth_w - 1.0).abs() > 0.02 || (w.mouth_d - 1.0).abs() > 0.02;
     let mw = if scale_mouth { w.mouth_w } else { 1.0 };
@@ -430,6 +470,7 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
             } else {
                 &[0.52, 0.44, 0.36, 0.28, 0.21]
             },
+            keep: c.grow.map(|g| g.picks.eye_line),
         };
         if eye_plan == 1 {
             return place_cyclops(head, &inside, &o);
@@ -447,6 +488,20 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
     let search = |raise: bool, eye_plan: usize| -> (Option<Place>, usize) {
         let mut p = place(mouth_plan, gain, raise, eye_plan);
         let mut plan = mouth_plan;
+        if c.grow.is_some() {
+            // Version 4 keeps version 3's mouth, and gives it eyes as small
+            // as it needs to fit under them.
+            for g in [0.92, 0.84, 0.76, 0.68, 0.6, 0.5] {
+                if p.is_some_and(|p| p.mouth_fits) {
+                    break;
+                }
+                let q = place(plan, gain * g, raise, eye_plan);
+                if p.is_none() || q.is_some_and(|q| q.mouth_fits) {
+                    p = q;
+                }
+            }
+            return (p, plan);
+        }
         if p.is_none_or(|p| !p.mouth_fits) {
             for (tried, g) in [(0, gain), (0, gain * 0.7), (0, gain * 0.5)] {
                 let q = place(tried, g, raise, eye_plan);
@@ -464,6 +519,11 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
     };
     let settle = |raise: bool| -> (Option<Place>, usize, usize) {
         let mut ep = c.eye_plan;
+        if let Some(g) = c.grow {
+            ep = g.picks.eye_plan;
+            let found = search(raise, ep);
+            return (found.0, found.1, ep);
+        }
         let mut found = search(raise, ep);
         // One eye is only as wide as the head is deep on its axis; under
         // 0.28 of the body's width the creature has a pair instead, if a
@@ -489,6 +549,23 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
             clamp(1.0 - w.eye_wonk.abs(), 0.55, 1.0)
         }
     };
+    // Extra eyes that find no room in their own place take a second one
+    // nearer the pair. Version 4 keeps the place version 3 found for them.
+    let skip_first = c.grow.is_some_and(|g| g.picks.extras_moved);
+    let lower = Cell::new(false);
+    // Which extra eyes find room: a first pair, a second pair and one on the
+    // axis. A grown head may have room for an eye that version 3's had none
+    // for, but the creature has the eyes it had.
+    let extras = Cell::new([false; 3]);
+    let placed = |which: usize, yes: bool| {
+        let mut now = extras.get();
+        now[which] = yes;
+        extras.set(now);
+    };
+    let wants = |which: usize| c.grow.is_none_or(|g| g.picks.extras[which]);
+    // How often an extra eye without room is tried smaller, and its least
+    // size. Version 4 has every eye version 3 has, so it tries longer.
+    let (tries, least) = if c.grow.is_some() { (8, 0.2) } else { (4, 0.3) };
     // ---- the eyes of a face placed at `p` ----
     let eyes_at = |p: &Place, eye_plan: usize| -> Vec<FaceEye> {
         let fx = p.fx;
@@ -510,8 +587,8 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
             derp: None,
         };
         let add_pair = |eyes: &mut Vec<FaceEye>, dx: f64, dy: f64, mut rr: f64| -> bool {
-            for _ in 0..4 {
-                if rr >= rr0 * 0.3
+            for _ in 0..tries {
+                if rr >= rr0 * least
                     && dx >= rr * outk * 1.04
                     && fits(eyes, fx + dx, p.eye_y + dy, rr)
                     && fits(eyes, fx - dx, p.eye_y + dy, rr)
@@ -525,8 +602,8 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
             false
         };
         let add_mid = |eyes: &mut Vec<FaceEye>, dy: f64, mut rr: f64| -> bool {
-            for _ in 0..4 {
-                if rr >= rr0 * 0.3 && fits(eyes, fx, p.eye_y + dy, rr) {
+            for _ in 0..tries {
+                if rr >= rr0 * least && fits(eyes, fx, p.eye_y + dy, rr) {
                     eyes.push(eye(fx, p.eye_y + dy, rr, 0.0, false));
                     return true;
                 }
@@ -539,13 +616,7 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
         } else if eye_plan == 5 {
             for part in c.parts {
                 if let Some(e) = part.eye {
-                    let mut fe = eye(
-                        e.x,
-                        e.y,
-                        e.r / outk,
-                        if e.x < 120.0 { -1.0 } else { 1.0 },
-                        true,
-                    );
+                    let mut fe = eye(e.x, e.y, e.r / outk, part.side, true);
                     fe.part = Some(part.name.clone());
                     eyes.push(fe);
                 }
@@ -560,38 +631,49 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
                 eyes.push(eye(fx - p.ipd, p.eye_y, r * wonk(false), -1.0, true));
                 eyes.push(eye(fx + p.ipd, p.eye_y, r * wonk(true), 1.0, true));
             }
-            if eye_plan == 2 {
-                if !add_mid(
-                    &mut eyes,
-                    -r * reader.lin(2478, 1.9, 2.6),
-                    r * reader.lin(2479, 0.6, 0.95),
-                ) {
-                    add_mid(&mut eyes, -r * 1.3, r * 0.45);
-                }
-            } else if eye_plan == 3 {
-                if !add_pair(
-                    &mut eyes,
-                    p.ipd * reader.lin(2478, 1.5, 1.95),
-                    -r * reader.lin(2479, 0.8, 1.7),
-                    r * reader.lin(2480, 0.45, 0.72),
-                ) {
-                    add_pair(&mut eyes, p.ipd * 0.45, -r * 1.95, r * 0.5);
-                }
+            if eye_plan == 2 && wants(2) {
+                let own = !skip_first
+                    && add_mid(
+                        &mut eyes,
+                        -r * reader.lin(2478, 1.9, 2.6),
+                        r * reader.lin(2479, 0.6, 0.95),
+                    );
+                lower.set(!own);
+                placed(2, own || add_mid(&mut eyes, -r * 1.3, r * 0.45));
+            } else if eye_plan == 3 && wants(0) {
+                let own = !skip_first
+                    && add_pair(
+                        &mut eyes,
+                        p.ipd * reader.lin(2478, 1.5, 1.95),
+                        -r * reader.lin(2479, 0.8, 1.7),
+                        r * reader.lin(2480, 0.45, 0.72),
+                    );
+                lower.set(!own);
+                placed(
+                    0,
+                    own || add_pair(&mut eyes, p.ipd * 0.45, -r * 1.95, r * 0.5),
+                );
             } else if eye_plan == 4 {
-                add_pair(
-                    &mut eyes,
-                    p.ipd * reader.lin(2478, 1.5, 1.9),
-                    -r * reader.lin(2479, 0.7, 1.5),
-                    r * reader.lin(2480, 0.4, 0.62),
-                );
-                add_pair(
-                    &mut eyes,
-                    p.ipd * reader.lin(2481, 0.4, 0.75),
-                    -r * reader.lin(2482, 1.6, 2.2),
-                    r * reader.lin(2483, 0.35, 0.55),
-                );
-                if eyes.len() < 6 {
-                    add_mid(&mut eyes, -r * 2.4, r * 0.5);
+                if wants(0) {
+                    let added = add_pair(
+                        &mut eyes,
+                        p.ipd * reader.lin(2478, 1.5, 1.9),
+                        -r * reader.lin(2479, 0.7, 1.5),
+                        r * reader.lin(2480, 0.4, 0.62),
+                    );
+                    placed(0, added);
+                }
+                if wants(1) {
+                    let added = add_pair(
+                        &mut eyes,
+                        p.ipd * reader.lin(2481, 0.4, 0.75),
+                        -r * reader.lin(2482, 1.6, 2.2),
+                        r * reader.lin(2483, 0.35, 0.55),
+                    );
+                    placed(1, added);
+                }
+                if eyes.len() < 6 && wants(2) {
+                    placed(2, add_mid(&mut eyes, -r * 2.4, r * 0.5));
                 }
             }
         }
@@ -643,6 +725,8 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
     };
     let low = eye_plan != 5 && p.mid.is_some_and(|m| m > lowest);
     let (fx, rr) = (p.fx, p.r);
+    lower.set(false);
+    extras.set([false; 3]);
     let mut eyes = eyes_at(&p, eye_plan);
     // Googly eyes each look their own way.
     if style == 5 {
@@ -692,6 +776,9 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
     } else {
         [0, 1, 4][r.pick(2416, &[12.0, 4.0, 2.0])]
     };
+    if let Some(g) = c.grow {
+        marking = g.picks.marking;
+    }
     let mark_tone = [
         if c.recipe == 3 { "lift" } else { "toneDown" },
         "markPale",
@@ -706,7 +793,7 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
         }
         biggest *= outk;
         mark_size = min(mark_size, 0.9 * p.ipd / biggest);
-        if mark_size < 1.3 {
+        if mark_size < 1.3 && c.grow.is_none() {
             marking = 0;
         }
     }
@@ -797,5 +884,11 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
         whisker_droop,
         freckles,
         mole,
+        mouth_over: 0.0,
+        brow_over: 0.0,
+        extras_moved: lower.get(),
+        extras: extras.get(),
+        rest_brows: c.grow.map(|g| g.picks.rest_brows),
+        fine: c.grow.map_or(FaceGrow::PLAIN, FaceGrow::read),
     }
 }

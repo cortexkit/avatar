@@ -16,7 +16,7 @@ use crate::draw::{
 };
 use crate::face_draw::{face_prims, FaceOut};
 use crate::geom::{bbox_of, clamp, max, P};
-use crate::mood::{mood_turn, spec_at, way_of};
+use crate::mood::{mood_turn, spec_at, way_for};
 use crate::palette::{hex, Palette};
 use crate::parts::{Layer, Shape as LShape};
 
@@ -370,7 +370,7 @@ pub fn render(c: &Built, mood: Mood) -> RenderTree {
         }
         // A mood turns a limb about its root: down and outward when it
         // droops.
-        let deg = mood_turn(part, sp.droop, tm, way_of(part.root[0])) * 180.0 / PI;
+        let deg = mood_turn(part, sp.droop, tm, way_for(part)) * 180.0 / PI;
         let mut ops = pose.clone();
         if deg.abs() > 0.05 {
             ops.push(rotate(deg, q1(part.root[0]), q1(part.root[1])));

@@ -129,35 +129,140 @@ pub fn centroid(poly: &[P]) -> P {
     [cx / (3.0 * a2), cy / (3.0 * a2)]
 }
 
-/// Signed distance to a closed polygon: negative inside by winding number,
-/// so a self-overlapping outline still counts as one solid shape.
-pub fn poly_sdf(pts: &[P], x: f64, y: f64) -> f64 {
-    let n = pts.len();
-    let mut d2 = f64::INFINITY;
-    let mut wn = 0i32;
-    let mut p1 = pts[n - 1];
-    for &p2 in pts {
-        let (x1, y1) = (p1[0], p1[1]);
-        let (ex, ey) = (p2[0] - x1, p2[1] - y1);
-        let (px, py) = (x - x1, y - y1);
+/// The nearest edge of a polygon to one point so far, and how often the
+/// edges wind round the point.
+struct Near {
+    d2: f64,
+    winds: i32,
+}
+
+/// The distance from `v` to the range between `a` and `b`, 0 inside it.
+fn gap(v: f64, a: f64, b: f64) -> f64 {
+    max(max(min(a, b) - v, v - max(a, b)), 0.0)
+}
+
+impl Near {
+    /// Whether nothing in the box from `a` to `b` can be nearer to a point
+    /// than what has been found. The small margin allows for rounding.
+    fn beats(&self, a: P, b: P, x: f64, y: f64) -> bool {
+        let (gx, gy) = (gap(x, a[0], b[0]), gap(y, a[1], b[1]));
+        gx * gx + gy * gy > self.d2 * 1.000_001
+    }
+
+    /// Measures the edge from `p1` to `p2`.
+    fn distance(&mut self, p1: P, p2: P, x: f64, y: f64) {
+        // An edge whose bounding box is farther away than the nearest edge
+        // so far cannot be nearer. Leaving it out saves most of the work and
+        // changes nothing.
+        if self.beats(p1, p2, x, y) {
+            return;
+        }
+        let (ex, ey) = (p2[0] - p1[0], p2[1] - p1[1]);
+        let (px, py) = (x - p1[0], y - p1[1]);
         let mut t = (px * ex + py * ey) / or(ex * ex + ey * ey, 1e-12);
         t = clamp(t, 0.0, 1.0);
         let (qx, qy) = (px - ex * t, py - ey * t);
         let q = qx * qx + qy * qy;
-        if q < d2 {
-            d2 = q;
+        if q < self.d2 {
+            self.d2 = q;
         }
-        let cross = ex * py - ey * px;
-        if y1 <= y {
-            if p2[1] > y && cross > 0.0 {
-                wn += 1;
+    }
+
+    /// Counts the edge from `p1` to `p2` if it passes the point's height.
+    fn wind(&mut self, p1: P, p2: P, x: f64, y: f64) {
+        if (p1[1] <= y) == (p2[1] <= y) {
+            return;
+        }
+        let cross = (p2[0] - p1[0]) * (y - p1[1]) - (p2[1] - p1[1]) * (x - p1[0]);
+        if p1[1] <= y {
+            if cross > 0.0 {
+                self.winds += 1;
             }
-        } else if p2[1] <= y && cross < 0.0 {
-            wn -= 1;
+        } else if cross < 0.0 {
+            self.winds -= 1;
         }
+    }
+
+    fn signed(&self) -> f64 {
+        (if self.winds != 0 { -1.0 } else { 1.0 }) * self.d2.sqrt()
+    }
+}
+
+/// Signed distance to a closed polygon: negative inside by winding number,
+/// so a self-overlapping outline still counts as one solid shape.
+pub fn poly_sdf(pts: &[P], x: f64, y: f64) -> f64 {
+    let mut near = Near {
+        d2: f64::INFINITY,
+        winds: 0,
+    };
+    let mut p1 = pts[pts.len() - 1];
+    for &p2 in pts {
+        near.distance(p1, p2, x, y);
+        near.wind(p1, p2, x, y);
         p1 = p2;
     }
-    (if wn != 0 { -1.0 } else { 1.0 }) * d2.sqrt()
+    near.signed()
+}
+
+/// How many edges of a polygon share a box in [`edge_runs`].
+const RUN: usize = 8;
+
+/// The bounding box of each run of edges of a closed polygon. Edge `i` ends
+/// at point `i`.
+fn edge_runs(pts: &[P]) -> Vec<[f64; 4]> {
+    let n = pts.len();
+    (0..n)
+        .step_by(RUN)
+        .map(|i| {
+            let mut b = bbox_of(&pts[i..(i + RUN).min(n)]);
+            grow_box(&mut b, &[pts[(i + n - 1) % n]]);
+            b
+        })
+        .collect()
+}
+
+/// [`poly_sdf`], to the last bit, for a polygon whose runs of edges are
+/// known: a run too far away to hold the nearest edge is passed over at
+/// once. The weld asks this thousands of times for each creature.
+fn poly_sdf_in_runs(pts: &[P], runs: &[[f64; 4]], x: f64, y: f64) -> f64 {
+    let n = pts.len();
+    let edges = |k: usize| {
+        let from = k * RUN;
+        (from..(from + RUN).min(n)).map(move |i| (pts[(i + n - 1) % n], pts[i]))
+    };
+    // The run that looks nearest goes first, so that it rules out most of
+    // the others.
+    let mut first = 0;
+    let mut least = f64::INFINITY;
+    for (k, b) in runs.iter().enumerate() {
+        let (gx, gy) = (gap(x, b[0], b[2]), gap(y, b[1], b[3]));
+        let away = gx * gx + gy * gy;
+        if away < least {
+            least = away;
+            first = k;
+        }
+    }
+    let mut near = Near {
+        d2: f64::INFINITY,
+        winds: 0,
+    };
+    for (p1, p2) in edges(first) {
+        near.distance(p1, p2, x, y);
+    }
+    for (k, b) in runs.iter().enumerate() {
+        if k != first && !near.beats([b[0], b[1]], [b[2], b[3]], x, y) {
+            for (p1, p2) in edges(k) {
+                near.distance(p1, p2, x, y);
+            }
+        }
+        // Only a run that spans the point's height can wind round it.
+        if b[1] <= y && y <= b[3] {
+            for (p1, p2) in edges(k) {
+                near.wind(p1, p2, x, y);
+            }
+        }
+    }
+    near.signed()
 }
 
 /// Polynomial smooth minimum: shapes closer than `k` blend into each other.
@@ -512,6 +617,8 @@ pub enum Sdf {
 #[derive(Clone)]
 pub struct WShape {
     pub sdf: Sdf,
+    /// The boxes of a polygon's runs of edges ([`edge_runs`]).
+    runs: Vec<[f64; 4]>,
     pub bx: [f64; 4],
     pub k: f64,
     pub pair: bool,
@@ -520,7 +627,7 @@ pub struct WShape {
 impl WShape {
     pub fn eval(&self, x: f64, y: f64) -> f64 {
         match &self.sdf {
-            Sdf::Poly(pts) => poly_sdf(pts, x, y),
+            Sdf::Poly(pts) => poly_sdf_in_runs(pts, &self.runs, x, y),
             Sdf::Circle { cx, cy, r } => ((x - cx) * (x - cx) + (y - cy) * (y - cy)).sqrt() - r,
             Sdf::Capsule {
                 ax,
@@ -542,6 +649,7 @@ impl WShape {
 pub fn poly_shape(pts: Vec<P>, k: f64, pair: bool) -> WShape {
     let bx = bbox_of(&pts);
     WShape {
+        runs: edge_runs(&pts),
         sdf: Sdf::Poly(pts),
         bx,
         k,
@@ -552,6 +660,7 @@ pub fn poly_shape(pts: Vec<P>, k: f64, pair: bool) -> WShape {
 pub fn circle_shape(cx: f64, cy: f64, r: f64, k: f64, pair: bool) -> WShape {
     WShape {
         sdf: Sdf::Circle { cx, cy, r },
+        runs: Vec::new(),
         bx: [cx - r, cy - r, cx + r, cy + r],
         k,
         pair,
@@ -583,6 +692,7 @@ pub fn capsule_shape(
             ra,
             rb,
         },
+        runs: Vec::new(),
         bx: [
             min(ax, bx) - rm,
             min(ay, by) - rm,

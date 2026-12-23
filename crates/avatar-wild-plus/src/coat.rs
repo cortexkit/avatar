@@ -3,6 +3,8 @@
 
 use crate::genes::Reader;
 use crate::geom::{clamp, dist, js_round, lerp, max, min, or, smooth01, unit, P};
+use crate::grow::coat::Course;
+use crate::grow::Grow;
 
 pub const COATS: [&str; 6] = ["smooth", "woolly", "shaggy", "spiny", "warty", "lumpy"];
 const COAT_WEIGHTS: [f64; 6] = [8.0, 3.0, 3.0, 2.0, 2.0, 2.0];
@@ -30,9 +32,59 @@ pub struct CoatGenes {
     pub reach: f64,
     pub region: usize,
     pub lean: f64,
+    /// How version 4's coat runs down the body.
+    pub course: Option<Course>,
 }
 
-pub fn coat_genes(r: &Reader) -> CoatGenes {
+impl CoatGenes {
+    /// The largest scale at which a grown coat still fits the frame.
+    /// `half` is the right half of the outline and `both` the whole one, bent
+    /// if the creature is lopsided, in model units. The drawing is centred on
+    /// the vertical line at `mid` and may reach `side` frame units to either
+    /// side of it and `tall` above its base.
+    ///
+    /// The room is measured where the coat grows: long locks over a waist
+    /// need none, and counting them would only make the creature smaller.
+    pub fn grown_fit(&self, half: &[P], both: &[P], mid: f64, side: f64, tall: f64) -> f64 {
+        let Some(course) = &self.course else {
+            return f64::INFINITY;
+        };
+        let cum = cumulative(half);
+        let n = half.len();
+        let total = cum[n - 1];
+        let (top, base) = (half[0][1], half[n - 1][1]);
+        let mut fit = f64::INFINITY;
+        for i in 1..n - 1 {
+            let v = (half[i][1] - top) / (base - top);
+            let long = course.length(cum[i] / total) * region_share(self.region, v);
+            let t = unit(
+                half[i + 1][0] - half[i - 1][0],
+                half[i + 1][1] - half[i - 1][1],
+            );
+            let out = long * self.reach;
+            for p in [both[i], both[both.len() - i]] {
+                let away = max((p[0] - mid).abs(), 1e-9);
+                fit = min(fit, (side - 0.85 * out * max(t[1], 0.0)) / away);
+            }
+            let up = max(base - half[i][1], 1e-9);
+            fit = min(fit, (tall - 1.2 * out * max(t[0], 0.0)) / up);
+        }
+        fit
+    }
+}
+
+/// How much of the coat grows at the share `v` of the body's height, from 0
+/// at the crown: all of it, or only over the crown (region 1) or on the lower
+/// body (region 2).
+fn region_share(region: usize, v: f64) -> f64 {
+    match region {
+        1 => 1.0 - smooth01((v - 0.3) / 0.2),
+        2 => smooth01((v - 0.4) / 0.2),
+        _ => 1.0,
+    }
+}
+
+pub fn coat_genes(r: &Reader, grow: Option<&Grow>) -> CoatGenes {
     let kind = r.pick(1552, &COAT_WEIGHTS);
     if kind == 0 {
         return CoatGenes {
@@ -42,6 +94,7 @@ pub fn coat_genes(r: &Reader) -> CoatGenes {
             reach: 0.0,
             region: 0,
             lean: 0.0,
+            course: None,
         };
     }
     let size = r.unit(1553);
@@ -67,17 +120,20 @@ pub fn coat_genes(r: &Reader) -> CoatGenes {
             ][kind],
     );
     // everywhere, the crown only, or the lower body only
+    let region = r.pick(1555, &[5.0, 2.0, 2.0]);
     CoatGenes {
         kind,
         chord,
         amp,
         reach: amp * 1.3,
-        region: r.pick(1555, &[5.0, 2.0, 2.0]),
+        region,
         lean: r.lin(1556, 0.1, 0.9),
+        course: grow.map(|g| Course::read(g, region)),
     }
 }
 
-fn cumulative(pts: &[P]) -> Vec<f64> {
+/// The length of a chain up to each of its points.
+pub fn cumulative(pts: &[P]) -> Vec<f64> {
     let mut cum = vec![0.0];
     for i in 1..pts.len() {
         cum.push(cum[i - 1] + dist(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));
@@ -108,7 +164,12 @@ fn chain_at(pts: &[P], cum: &[f64], d: f64) -> P {
 /// or in by a unit or two along its length. The base, where the body rests,
 /// is left flat. Works on the right half; the left mirrors it.
 pub fn wobble_half(r: &Reader, half: &[P], bottom_y: f64) -> Vec<P> {
-    let amp = r.lin(2432, 0.7, 2.4);
+    skin_half(r, half, bottom_y, 1.0)
+}
+
+/// [`wobble_half`] with the genes' reach multiplied by `share`.
+pub fn skin_half(r: &Reader, half: &[P], bottom_y: f64, share: f64) -> Vec<P> {
+    let amp = r.lin(2432, 0.7, 2.4) * share;
     let knots: Vec<f64> = (0..24).map(|i| r.sgn(2433 + i)).collect();
     let cum = cumulative(half);
     let total = or(cum[cum.len() - 1], 1.0);
@@ -159,14 +220,26 @@ pub fn coat_half(
     let (chord, amp, region, lean) = (g.chord, g.amp, g.region, g.lean);
     let cum = cumulative(half);
     let total = cum[cum.len() - 1];
-    let teeth = max(4.0, js_round(total / chord)) as usize;
-    let step = total / teeth as f64;
+    // Where each tooth of the coat begins and ends. Version 3's are all as
+    // wide.
+    let ends: Vec<f64> = match &g.course {
+        Some(c) => c.teeth(total, chord),
+        None => {
+            let teeth = max(4.0, js_round(total / chord)) as usize;
+            let step = total / teeth as f64;
+            (0..=teeth).map(|k| k as f64 * step).collect()
+        }
+    };
+    let teeth = ends.len() - 1;
     let top_y = half[0][1];
     let height = bottom_y - top_y;
     let mut at = 1usize;
     for k in 0..teeth {
-        let d0 = k as f64 * step;
-        let d1 = (k as f64 + 1.0) * step;
+        let (d0, d1) = (ends[k], ends[k + 1]);
+        let step = match &g.course {
+            Some(_) => d1 - d0,
+            None => total / teeth as f64,
+        };
         let p0 = chain_at(half, &cum, d0);
         let p1 = if k == teeth - 1 {
             half[half.len() - 1]
@@ -193,15 +266,23 @@ pub fn coat_half(
         if depth(pm[0] + n[0] * across, pm[1] + n[1] * across) > 0.0 {
             w = 0.0;
         }
+        // Version 4 leaves the stretches where its coat is shortest bare.
+        let course = g.course.as_ref();
+        if course.is_some_and(|c| c.length((d0 + d1) / 2.0 / total) < 0.36) {
+            w = 0.0;
+        }
         let v = (pm[1] - top_y) / height;
-        if region == 1 {
-            w *= 1.0 - smooth01((v - 0.3) / 0.2);
-        }
-        if region == 2 {
-            w *= smooth01((v - 0.4) / 0.2);
-        }
+        w *= region_share(region, v);
         let gene = r.u8(1568 + k % 256);
-        let a = amp * w * lerp(0.55, 1.3, f64::from(gene) / 255.0);
+        let own = f64::from(gene) / 255.0;
+        let (a, lean) = match &g.course {
+            Some(c) => {
+                let t = (d0 + d1) / 2.0 / total;
+                let long = min(amp * c.length(t), 25.0);
+                (long * w * lerp(0.5, 1.35, own), c.lean(t, lean))
+            }
+            None => (amp * w * lerp(0.55, 1.3, own), lean),
+        };
         while at < half.len() && cum[at] <= d0 + 1e-9 {
             at += 1;
         }

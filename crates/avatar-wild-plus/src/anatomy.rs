@@ -5,12 +5,17 @@ use avatar_svg::wild::math::{cos, sin};
 use crate::body::Body;
 use crate::genes::{Ext, Reader, Wild};
 use crate::geom::{
-    bbox_of, circle_shape, clamp, dist, ellipse_poly, field, fluff_poly, js_round, lerp, max, min,
-    or, poly_sdf, poly_shape, ray_hit, rot, span_through, spline_open, thin, unit, WShape, P,
+    bbox_of, circle_shape, clamp, dist, ellipse_poly, field, js_round, lerp, max, min, or,
+    poly_sdf, poly_shape, ray_hit, rot, span_through, spline_open, thin, unit, WShape, P,
 };
+use crate::grow::crest::CrestGrow;
+use crate::grow::genes::{ARMS, FEET, LIMBS, STALKS, TAIL};
+use crate::grow::limbs::{fluff, foot_poly, LimbGrow, LIMB_GENES};
+use crate::grow::picks::SlotPick;
+use crate::grow::Grow;
 use crate::parts::{
-    build_limb, curl_cap, limb_shape, mirror_part, part_points, reach_scale, scale_part, Eye,
-    Layer, LimbOpts, Part, Reach, Shape, Weld, LIMB_KINDS, LIMB_WEIGHTS,
+    build_limb, curl_cap, limb_shape, map_part, mirror_part, part_points, reach_scale, scale_part,
+    Eye, Layer, LimbOpts, Part, Reach, Shape, Weld, LIMB_KINDS, LIMB_WEIGHTS,
 };
 
 pub const CRESTS: [&str; 8] = [
@@ -67,6 +72,8 @@ struct Pose {
     own: f64,
     fan: bool,
     clear: f64,
+    /// How version 4 grows the limb.
+    grow: Option<LimbGrow>,
 }
 
 struct Ctx<'a> {
@@ -94,7 +101,16 @@ impl Ctx<'_> {
         let rr = ray_hit(self.head, 0.0, 0.0, v[0], v[1]).unwrap_or(self.u);
         pose.root = [v[0] * rr * 0.85, v[1] * rr * 0.85];
         pose.right = build_limb(
-            self.r, pose.at, pose.kind, &pose.e, pose.root, pose.d, self.u, pose.fill, false,
+            self.r,
+            pose.at,
+            pose.kind,
+            &pose.e,
+            pose.root,
+            pose.d,
+            self.u,
+            pose.fill,
+            false,
+            pose.grow.as_ref(),
         );
     }
 
@@ -155,6 +171,13 @@ impl Ctx<'_> {
         self.balls_of(part)
             .iter()
             .any(|c| c[1] + 1.33 * c[2] > self.ct)
+    }
+
+    /// How far a part stands out from the head, in limb units.
+    fn shows(&self, part: &Part) -> f64 {
+        part_points(part).iter().fold(0.0, |far, q| {
+            max(far, poly_sdf(&self.sparse_head, q[0], q[1]))
+        }) / self.u
     }
 
     /// Whether a part shows outside the head only as a low bump.
@@ -233,8 +256,27 @@ fn ball_over(balls: &[[f64; 4]], part: &Part, side: f64) -> bool {
     })
 }
 
+/// Raises the eye a stalk carries by `up`, and the stalk with it, more the
+/// nearer to the eye.
+fn raise_eye(part: &mut Part, up: f64) {
+    let Some(eye) = &mut part.eye else {
+        return;
+    };
+    eye.y -= up;
+    for layer in part.layers.iter_mut() {
+        if let Shape::Tube { pts, .. } = &mut layer.shape {
+            let last = (pts.len() - 1) as f64;
+            for (i, p) in pts.iter_mut().enumerate() {
+                p[1] -= up * i as f64 / last;
+            }
+        }
+    }
+}
+
 /// A limb slot settled on its pose, before it joins the drawing.
 struct Slot {
+    /// The slot's index.
+    i: usize,
     right: Part,
     left: Part,
     weld_it: bool,
@@ -243,7 +285,17 @@ struct Slot {
     skin: &'static str,
 }
 
-pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spread: bool) {
+/// Adds the anatomy to the body. `spread` turns the limbs on top outward,
+/// and `grow` holds the genes version 4 grows the parts with and the limbs
+/// version 3 drew.
+pub fn compose_anatomy(
+    r: &Reader,
+    w: &Wild,
+    b: &mut Body,
+    eye_plan: usize,
+    spread: bool,
+    grow: Option<&Grow>,
+) {
     let head = b.head.clone();
     let (u, cw, ch, plan) = (b.u, b.cw, b.ch, b.plan);
     let welded = w.topology == 0;
@@ -330,19 +382,16 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
         let re = face_basis(bbox_of(&head)) * r.lin(2474, 0.15, 0.2);
         let mw = re * r.lin(2472, 0.34, 0.6);
         let curl = r.lin(2473, -0.5, 0.6);
-        let mut len = hit * 0.07 + re * r.lin(2471, 0.7, 2.0);
+        // An eye on a stalk, a stalk being the thinnest kind of limb.
+        let own = grow.map(|g| LimbGrow::read(g, STALKS, 2));
+        let mut len = hit * 0.07 + re * r.lin(2471, 0.7, 2.0) * own.map_or(1.0, |g| g.len);
         let mut stalk: Option<Part> = None;
         // A stalk that reaches too far is shortened; the eye keeps its size.
-        for _ in 0..3 {
+        for _ in 0..(if grow.is_some() { 6 } else { 3 }) {
             let one = |_: f64| 1.0;
-            let mut s = limb_shape(&LimbOpts::new(
-                root,
-                rot(up, -a * 0.45),
-                len,
-                curl,
-                0.0,
-                &one,
-            ));
+            let mut s = limb_shape(
+                &LimbOpts::new(root, rot(up, -a * 0.45), len, curl, 0.0, &one).grown(own.as_ref()),
+            );
             let mut eye = Eye {
                 x: s.tip[0] + s.tip_dir[0] * re * 0.55,
                 y: s.tip[1] + s.tip_dir[1] * re * 0.55,
@@ -369,6 +418,12 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             part.eye = Some(eye);
             let f = reach_scale(&part, reach);
             stalk = Some(part);
+            // A grown stalk is never so short that the head covers its eye.
+            let hidden = 0.8 * re - poly_sdf(&head, eye.x, eye.y);
+            if grow.is_some() && hidden > 0.0 {
+                len += 1.2 * hidden;
+                continue;
+            }
             if f > 0.999 {
                 break;
             }
@@ -391,6 +446,8 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
         let hard = ["bone", "dark", "bone", "toneDown"][usize::from(tint % 4)];
         let lean = r.sgn(1437);
         let wide = r.unit(1438);
+        let own = grow.map_or(CrestGrow::PLAIN, |g| CrestGrow::read(g, crest == 5));
+        let stem = grow.map(|_| &own.stem);
         let mut layers = Vec::new();
         let mut sway = 0.5;
         let mut root = [0.0, top_y + ch * 0.06];
@@ -400,12 +457,12 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             // ridge: plates in single file along the midline.
             let plates = 3 + (cnt % 3) as usize;
             let shared = lerp(0.35, 0.5, wide);
-            let reach_x = cw * lerp(0.24, 0.44, spr);
+            let reach_x = cw * lerp(0.24, 0.44, spr) * own.wide;
             let bb = reach_x / (1.0 + (1.0 - shared) * (plates as f64 - 1.0));
-            let hh = min(bb * lerp(1.7, 2.8, tall), u * lerp(0.2, 0.46, tall));
+            let hh = min(bb * lerp(1.7, 2.8, tall), u * lerp(0.2, 0.46, tall)) * own.tall;
             let peak = lean * 0.6;
             let mut polys = Vec::with_capacity(plates);
-            for j in 0..plates {
+            for (j, &[high, broad, turn]) in own.pieces.iter().enumerate().take(plates) {
                 let uu = j as f64 / (plates as f64 - 1.0) * 2.0 - 1.0;
                 let d = rot([0.0, -1.0], uu * (reach_x - bb) / top_hit);
                 let hit = or(ray_hit(&head, 0.0, 0.0, d[0], d[1]).unwrap_or(0.0), top_hit);
@@ -414,10 +471,11 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
                 // much as the crown curves under them.
                 let up = rot(
                     [0.0, -1.0],
-                    lean * 0.14 + uu * (reach_x - bb) / top_hit * 0.5,
+                    lean * 0.14 + uu * (reach_x - bb) / top_hit * 0.5 + turn,
                 );
                 let off = (uu - peak) / (1.0 + peak.abs());
-                let h = hh * (1.0 - 0.62 * off * off) * r.lin(1428 + j, 0.6, 1.1);
+                let h = hh * (1.0 - 0.62 * off * off) * r.lin(1428 + j, 0.6, 1.1) * high;
+                let bb = bb * broad;
                 let at = |along: f64, across: f64| -> P {
                     [
                         o[0] + up[0] * h * along - up[1] * bb * across,
@@ -438,10 +496,14 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             sway = 0.2;
         } else if crest == 2 {
             // one horn on the axis, with spiral ridges
-            let l = u * lerp(0.5, 1.15, tall);
-            let bw = u * lerp(0.08, 0.17, wide);
+            let l = u * lerp(0.5, 1.15, tall) * own.tall;
+            let bw = u * lerp(0.08, 0.17, wide) * own.wide;
             let prof = |t: f64| (1.0 - t) * (1.0 + 0.4 * t);
-            let s = limb_shape(&LimbOpts::new(root, [0.0, -1.0], l, 0.0, bw, &prof).cap(bw * 0.1));
+            let s = limb_shape(
+                &LimbOpts::new(root, [0.0, -1.0], l, 0.0, bw, &prof)
+                    .cap(bw * 0.1)
+                    .grown(stem),
+            );
             layers.push(Layer::poly(s.outline.clone(), hard, true, "horn"));
             let mut i = 2;
             while i < 11 {
@@ -456,17 +518,20 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             sway = 0.15;
         } else if crest == 3 {
             // lure: one stalk that leans, with a glowing bulb
-            let l = u * lerp(0.5, 1.2, tall);
-            let rr = u * lerp(0.08, 0.16, wide);
+            let l = u * lerp(0.5, 1.2, tall) * own.tall;
+            let rr = u * lerp(0.08, 0.16, wide) * own.wide;
             let one = |_: f64| 1.0;
-            let s = limb_shape(&LimbOpts::new(
-                root,
-                rot([0.0, -1.0], lean * 0.25),
-                l,
-                lean * lerp(0.4, 1.7, spr),
-                0.0,
-                &one,
-            ));
+            let s = limb_shape(
+                &LimbOpts::new(
+                    root,
+                    rot([0.0, -1.0], lean * 0.25),
+                    l,
+                    lean * lerp(0.4, 1.7, spr),
+                    0.0,
+                    &one,
+                )
+                .grown(stem),
+            );
             layers.push(Layer::tube(s.spine.clone(), u * 0.045, shade, "stalk"));
             layers.push(Layer::glow(s.tip[0], s.tip[1], rr * 2.6, "accent", "glow"));
             layers.push(Layer::disc(s.tip[0], s.tip[1], rr, "accent", true, "bulb"));
@@ -484,24 +549,28 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             sway = 1.4;
         } else if crest == 4 {
             // sprout: a stem and two leaves
-            let stem = u * lerp(0.15, 0.45, tall);
+            let stem = u * lerp(0.15, 0.45, tall) * own.tall;
             let l = u * lerp(0.35, 0.75, spr);
             let bw = u * lerp(0.1, 0.2, wide);
             let tip = [0.0, root[1] - stem - ch * 0.06];
             layers.push(Layer::tube(vec![root, tip], u * 0.045, shade, "stem"));
             let open = lerp(0.55, 1.2, f64::from(cnt % 16) / 15.0);
-            for sgn in [1.0, -1.0] {
+            for (leaf, sgn) in [1.0, -1.0].into_iter().enumerate() {
+                let [long, broad, turn] = own.pieces[leaf];
+                let open = open + 1.6 * turn;
+                let bw = bw * broad;
                 let prof = |t: f64| (0.12 * (1.0 - t) + 3.6 * t * (1.0 - t)) / 0.96;
                 let s = limb_shape(
                     &LimbOpts::new(
                         tip,
                         rot([0.0, -1.0], sgn * open),
-                        l * (if sgn > 0.0 {
-                            1.0
-                        } else {
-                            lerp(0.6, 1.0, lean.abs())
-                        }),
-                        sgn * 0.7,
+                        l * long
+                            * (if sgn > 0.0 {
+                                1.0
+                            } else {
+                                lerp(0.6, 1.0, lean.abs())
+                            }),
+                        sgn * (0.7 + 2.0 * own.pieces[2 + leaf][2]),
                         bw,
                         &prof,
                     )
@@ -517,7 +586,7 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             // lobes across the crown read as a shower cap, so a comb is a
             // deeper shade and its lobes stand taller than they are wide.
             let lobes = 3 + (cnt % 3) as usize;
-            let half = lerp(0.25, 0.6, spr);
+            let half = lerp(0.25, 0.6, spr) * own.wide;
             let comb_shade = if shade == "toneUp" { "toneDown" } else { shade };
             let mut polys = Vec::with_capacity(lobes);
             for j in 0..lobes {
@@ -525,16 +594,25 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
                 let rank = (j as f64 - (lobes as f64 - 1.0) / 2.0).abs();
                 let d = rot([0.0, -1.0], uu * half);
                 let hit = or(ray_hit(&head, 0.0, 0.0, d[0], d[1]).unwrap_or(0.0), top_hit);
+                let rise = if grow.is_some() {
+                    own.tall * own.pieces[j][0] * CrestGrow::rise(uu)
+                } else {
+                    1.0
+                };
                 let rr = u
                     * lerp(0.1, 0.19, wide)
+                    * own.pieces[j][1]
                     * (1.0 - 0.3 * uu * uu)
                     * r.lin(1428 + js_round(rank) as usize, 0.75, 1.15);
+                // A lobe is seated deeper in a grown head, whose skin may
+                // lie a little further in than the head it was built on.
+                let out = hit + rr * (if grow.is_some() { -0.1 } else { 0.35 });
                 polys.push(ellipse_poly(
-                    d[0] * (hit + rr * 0.35),
-                    d[1] * (hit + rr * 0.35),
+                    d[0] * out,
+                    d[1] * out,
                     rr,
-                    rr * lerp(1.3, 1.8, tall),
-                    [d[1], -d[0]],
+                    rr * lerp(1.3, 1.8, tall) * rise,
+                    rot([d[1], -d[0]], own.pieces[j][2]),
                     16,
                 ));
             }
@@ -542,18 +620,25 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             sway = 0.5;
         } else if crest == 6 {
             // sail: a fin standing on the crown
-            let hh = u * lerp(0.35, 0.85, tall);
-            let bw = cw * lerp(0.2, 0.5, spr);
+            let hh = u * lerp(0.35, 0.85, tall) * own.tall;
+            let bw = cw * lerp(0.2, 0.5, spr) * own.wide;
             let tip_x = lean * bw * 0.9;
             let span = span_through(&head, top_y + ch * 0.12, 0.0);
             let bb = match span {
                 Some(s) => min(bw, s[1] * 0.95),
                 None => bw,
             };
+            // A sail taller than half its foot stands on a grown crown as a
+            // pointed hat.
+            let hh = if grow.is_some() {
+                min(hh, 1.05 * bb)
+            } else {
+                hh
+            };
             let base = top_y + ch * 0.1;
             let rays = 3 + (cnt % 3) as usize;
             let mut edge = Vec::with_capacity(rays + 1);
-            for j in 0..=rays {
+            for (j, piece) in own.pieces.iter().enumerate().take(rays + 1) {
                 let uu = j as f64 / rays as f64;
                 let x = lerp(-bb, bb, uu);
                 let bump = 4.0 * uu * (1.0 - uu);
@@ -564,7 +649,7 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
                 };
                 edge.push([
                     lerp(x, tip_x, bump * 0.55),
-                    base - hh * (0.15 + 0.85 * bump) * k,
+                    base - hh * (0.15 + 0.85 * bump) * k * (0.65 + 0.35 * piece[0]),
                 ]);
             }
             let mut pts = vec![[-bb, base]];
@@ -583,8 +668,8 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             sway = 0.4;
         } else {
             // peak: the crown drawn up into a point
-            let l = u * lerp(0.3, 0.8, tall);
-            let bw = u * lerp(0.13, 0.28, wide);
+            let l = u * lerp(0.3, 0.8, tall) * own.tall;
+            let bw = u * lerp(0.13, 0.28, wide) * own.wide;
             let prof = |t: f64| (1.0 - t) * (1.0 + 0.9 * t);
             let s = limb_shape(
                 &LimbOpts::new([0.0, top_y + ch * 0.1], [0.0, -1.0], l, 0.0, bw, &prof)
@@ -593,8 +678,23 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             crest_weld = Some(poly_shape(s.outline, u * lerp(0.08, 0.25, spr), false));
         }
         if !layers.is_empty() {
-            let part = Part::new("crest", CRESTS[crest], 0.0, root, sway, layers);
-            crest_part = Some(cx.fitted(&part, false));
+            let mut part = Part::new("crest", CRESTS[crest], 0.0, root, sway, layers);
+            // A crest that a grown crown covers stands taller, until it
+            // shows about as much of itself as version 3's does.
+            if let Some(g) = grow {
+                for _ in 0..4 {
+                    if cx.shows(&part) >= 0.72 * g.picks.crest_shows {
+                        break;
+                    }
+                    // Only its height: a wider foot would stick out past a
+                    // narrow crown.
+                    let foot = part.root[1];
+                    part = map_part(&part, &|p| [p[0], foot + (p[1] - foot) * 1.18], 1.0);
+                }
+            }
+            let part = cx.fitted(&part, false);
+            b.crest_shows = cx.shows(&part);
+            crest_part = Some(part);
         }
     }
 
@@ -615,7 +715,12 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             };
             let kind = r.pick(1296 + 32 * slot, &LIMB_WEIGHTS);
             let fill = limb_fill_of(&e);
-            let d = [cos(e.theta), sin(e.theta)];
+            // Version 4 starts from the pose version 3 settled on, so that
+            // limbs keep their places among each other, and turns a limb
+            // further only where the grown head asks for it.
+            let pick = grow.map(|g| g.picks.slots[i]);
+            let d = pick.map_or([cos(e.theta), sin(e.theta)], |k| k.d);
+            let e = pick.map_or(e, |k| k.e);
             let own = if d[0] >= 0.0 { 1.0 } else { -1.0 };
             let fan = kind == 6 || kind == 11;
             // A limb keeps clear of the axis, so the two of a pair never
@@ -635,12 +740,13 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
                 root: [0.0, 0.0],
                 right: Part::new("", "", 1.0, [0.0, 0.0], 0.0, Vec::new()),
                 turned: false,
-                near: false,
+                near: pick.is_some_and(|k| k.near),
                 drawn: true,
                 settled: false,
                 own,
                 fan,
                 clear,
+                grow: grow.map(|g| LimbGrow::read(g, LIMBS + LIMB_GENES * i, kind)),
             };
             cx.build(&mut pose);
             let mut k = 0;
@@ -767,7 +873,36 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             }
             poses[pi].settled = true;
         }
+        if let Some(g) = grow {
+            // The same limbs as version 3's: one that finds no room on the
+            // grown head keeps the pose it had there.
+            for (pose, pick) in poses.iter_mut().zip(&g.picks.slots) {
+                if pick.drawn && !pose.drawn {
+                    cx.aim(pose, pick.d, pick.e);
+                    pose.near = pick.near;
+                }
+                pose.drawn = pick.drawn;
+                // A limb that a grown head covers is drawn longer, until it
+                // shows about as much of itself as version 3's does.
+                for _ in 0..3 {
+                    let hidden = 0.85 * pick.shows - cx.shows(&cx.fitted(&pose.right, pose.near));
+                    if !pose.drawn || hidden <= 0.0 {
+                        break;
+                    }
+                    let len = pose.e.len + 1.1 * hidden;
+                    cx.aim(pose, pose.d, Ext { len, ..pose.e });
+                }
+            }
+        }
         for pose in &poses {
+            b.slots.push(SlotPick {
+                drawn: pose.drawn,
+                d: pose.d,
+                e: pose.e,
+                near: pose.near || (pose.fan && pose.turned),
+                odd: false,
+                shows: cx.shows(&cx.fitted(&pose.right, pose.near)),
+            });
             if !pose.drawn {
                 continue;
             }
@@ -776,12 +911,25 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             let mut right = pose.right.clone();
             let weld_it = welded && right.weld.is_some();
             let mut left = mirror_part(&right);
-            if !weld_it && quirky(kind) && r.chance(at + 7, 0.24) {
-                let mut odd = build_limb(r, at, kind, &pose.e, root, d, u, fill, true);
+            let quirk = grow.is_none_or(|g| g.picks.slots[i].odd);
+            if !weld_it && quirky(kind) && r.chance(at + 7, 0.24) && quirk {
+                let mut odd = build_limb(
+                    r,
+                    at,
+                    kind,
+                    &pose.e,
+                    root,
+                    d,
+                    u,
+                    fill,
+                    true,
+                    pose.grow.as_ref(),
+                );
                 // An antenna that bends its own way still has to hold its
                 // ball above the head; one that would not is drawn like its
                 // twin.
-                if !cx.ball_beside(&odd) {
+                if !cx.ball_beside(&odd) || grow.is_some() {
+                    b.slots[i].odd = true;
                     if r.u8(at + 7) & 1 == 1 {
                         left = mirror_part(&odd);
                     } else {
@@ -824,6 +972,7 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
                 }
             }
             slots.push(Slot {
+                i,
                 right,
                 left,
                 weld_it,
@@ -857,6 +1006,10 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             .iter()
             .enumerate()
             .map(|(i, s)| {
+                // Version 4 has already left out what version 3 leaves out.
+                if grow.is_some() {
+                    return false;
+                }
                 (s.kind == 4 && Some(i) != top_ear)
                     || (bladed(s.kind)
                         && slots
@@ -866,6 +1019,7 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             .collect();
         for (s, skipped) in slots.into_iter().zip(skip) {
             if skipped {
+                b.slots[s.i].drawn = false;
                 continue;
             }
             // A fan is several blades whatever its length, never one patch.
@@ -930,6 +1084,7 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
                 fill: 2,
             };
             let kind = [0, 13, 14][r.pick(1527, &[5.0, 2.0, 2.0])];
+            let own = grow.map(|g| LimbGrow::read(g, ARMS, kind));
             let mut right = build_limb(
                 r,
                 1530,
@@ -940,6 +1095,7 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
                 u,
                 if w.topology == 2 { "part" } else { "torso" },
                 false,
+                own.as_ref(),
             );
             // An arm that carries rings is the body's colour, as its rings
             // are a shade of the body.
@@ -977,11 +1133,39 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             Some(s) => min(-s[0], s[1]),
             None => low.half * 0.5,
         };
-        let root = [side * edge * 0.6, root_y];
-        let len = u * r.lin(1490, 0.8, 1.7);
+        let own = grow.map(|g| LimbGrow::read(g, TAIL, 8));
+        let ways = own.unwrap_or(LimbGrow::PLAIN);
+        let len = u * r.lin(1490, 0.8, 1.7) * ways.len;
         let curl = -side * r.lin(1491, 0.5, 2.3);
         let tw = u * r.lin(1492, 0.07, 0.2);
         let dir = unit(side * 0.9, -r.lin(1493, 0.0, 0.6));
+        let one = |_: f64| 1.0;
+        // A grown body may hide most of a tail, whose end then floats beside
+        // it. Version 4 moves the root out, and if need be eases the curl,
+        // until the tail shows from its middle on.
+        let (mut out, mut ease) = (0.6, 1.0);
+        if grow.is_some() {
+            for (o, e) in [
+                (0.6, 1.0),
+                (0.7, 1.0),
+                (0.8, 1.0),
+                (0.95, 1.0),
+                (0.95, 0.7),
+                (0.95, 0.45),
+            ] {
+                (out, ease) = (o, e);
+                let s = limb_shape(
+                    &LimbOpts::new([side * edge * o, root_y], dir, len, curl * e, 0.0, &one)
+                        .grown(own.as_ref()),
+                );
+                let clear = |q: &P| field(&b.shapes, q[0], q[1]) > tw * 0.6;
+                if s.spine[7..].iter().all(clear) {
+                    break;
+                }
+            }
+        }
+        let curl = curl * ease;
+        let root = [side * edge * out, root_y];
         let tint = r.u8(1494);
         let fill = ["body", "part", "toneDown", "toneUp"][usize::from(tint % 4)];
         let tip_fill = ["light", "accent", "dark", "bone"][usize::from((tint >> 2) % 4)];
@@ -992,14 +1176,14 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             tip_fill
         };
         let mut layers = Vec::new();
-        let one = |_: f64| 1.0;
         if kind == 0 {
             let curl_at = |t: f64| 0.3 + 1.7 * t;
             let curled = |ease: f64| {
                 limb_shape(
                     &LimbOpts::new(root, dir, len * 1.2, curl * 1.4 * ease, 0.0, &one)
                         .curl_at(&curl_at)
-                        .steps(18),
+                        .steps(18)
+                        .grown(own.as_ref()),
                 )
             };
             // A curl whose end runs back behind the body joins the body at
@@ -1012,7 +1196,12 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
                 }
                 s = curled(ease);
             }
-            layers.push(Layer::tube(s.spine, tw * 0.55, fill, "tail"));
+            layers.push(Layer::tube(
+                s.spine,
+                tw * 0.55 * ways.width[1],
+                fill,
+                "tail",
+            ));
         } else if kind == 1 {
             let prof = |t: f64| 1.0 - 0.85 * t;
             let s = limb_shape(
@@ -1024,7 +1213,8 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
                     min(tw * 1.3, curl_cap(len, curl)),
                     &prof,
                 )
-                .round(),
+                .round()
+                .grown(own.as_ref()),
             );
             layers.push(Layer::poly(s.outline, fill, true, "tail"));
         } else if kind == 2 {
@@ -1038,33 +1228,39 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
                     min(tw * 2.2, curl_cap(len, curl * 0.7) * 0.9),
                     &prof,
                 )
-                .round(),
+                .round()
+                .grown(own.as_ref()),
             );
             layers.push(Layer::poly(s.outline.clone(), fill, true, "tail"));
-            let mut tip: Vec<P> = s.left[10..].to_vec();
+            // Where the end's own colour begins.
+            let from = (10.0 + 2.4 * ways.piece[0]).round() as usize;
+            let mut tip: Vec<P> = s.left[from..].to_vec();
             tip.extend_from_slice(&s.outline[15..s.outline.len() - 15]);
-            tip.extend(s.right[10..].iter().rev());
+            tip.extend(s.right[from..].iter().rev());
             layers.push(Layer::poly(tip, brush_fill, true, "tail-tip"));
         } else if kind == 3 {
-            let s = limb_shape(&LimbOpts::new(root, dir, len, curl, 0.0, &one));
-            let a = tw * 1.3;
+            let s = limb_shape(&LimbOpts::new(root, dir, len, curl, 0.0, &one).grown(own.as_ref()));
+            let a = tw * 1.3 * ways.times(1, 0.25);
+            let long = 1.9 * ways.times(2, 0.3);
+            let notch = 0.35 * ways.times(3, 0.8);
             let (t, p) = (s.tip_dir, s.tip);
             layers.push(Layer::tube(s.spine.clone(), tw * 0.5, fill, "tail"));
             layers.push(Layer::poly(
                 vec![
                     [p[0] - t[1] * a, p[1] + t[0] * a],
-                    [p[0] + t[0] * a * 1.9, p[1] + t[1] * a * 1.9],
+                    [p[0] + t[0] * a * long, p[1] + t[1] * a * long],
                     [p[0] + t[1] * a, p[1] - t[0] * a],
-                    [p[0] + t[0] * a * 0.35, p[1] + t[1] * a * 0.35],
+                    [p[0] + t[0] * a * notch, p[1] + t[1] * a * notch],
                 ],
                 tip_fill,
                 true,
                 "tail-tip",
             ));
         } else {
-            let rr = u * r.lin(1495, 0.17, 0.32);
+            let rr = u * r.lin(1495, 0.17, 0.32) * ways.len;
             layers.push(Layer::poly(
-                fluff_poly(
+                fluff(
+                    own.as_ref(),
                     side * (edge + rr * 0.3),
                     root_y,
                     rr,
@@ -1122,30 +1318,33 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
                 ["toneDown", "dark", "body", "toneUp"][usize::from(tint % 4)]
             };
             let gy = b.ground;
+            let own = grow.map(|g| LimbGrow::read(g, FEET, 0));
+            let ways = own.unwrap_or(LimbGrow::PLAIN);
             for side in [1.0, -1.0] {
-                let mut polys = vec![ellipse_poly(
-                    side * fx,
-                    gy - fry * 0.2,
-                    frx,
-                    fry,
-                    [1.0, 0.0],
-                    18,
-                )];
+                let mut polys = vec![match &own {
+                    Some(g) => foot_poly(g, [side * fx, gy - fry * 0.2], frx, fry, side),
+                    None => ellipse_poly(side * fx, gy - fry * 0.2, frx, fry, [1.0, 0.0], 18),
+                }];
                 if kind == 2 {
                     for j in -1..=1 {
-                        let tx = side * fx + f64::from(j) * frx * 0.6;
+                        // The big toe is the same one on both feet.
+                        let which = (1.0 + side * f64::from(j)) as usize;
+                        let size = ways.times(which, 0.3);
+                        let tx = side * fx
+                            + f64::from(j) * frx * 0.6
+                            + side * frx * 0.08 * ways.piece[3 + which];
                         if tint & 16 != 0 {
                             polys.push(vec![
                                 [tx - frx * 0.16, gy + fry * 0.45],
-                                [tx, gy + fry * 1.25],
+                                [tx, gy + fry * 1.25 * size],
                                 [tx + frx * 0.16, gy + fry * 0.45],
                             ]);
                         } else {
                             polys.push(ellipse_poly(
                                 tx,
                                 gy + fry * 0.62,
-                                frx * 0.24,
-                                frx * 0.24,
+                                frx * 0.24 * size,
+                                frx * 0.24 * size,
                                 [1.0, 0.0],
                                 10,
                             ));
@@ -1185,7 +1384,25 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
     if eye_plan == 5 {
         for part in b.parts.iter_mut().filter(|p| p.over) {
             part.layers
-                .retain(|l| !(l.cls == "inner" && matches!(l.shape, Shape::Disc { .. })));
+                .retain(|l| !(l.cls == "inner" && part.kind == LIMB_KINDS[4]));
+        }
+    }
+
+    // The eyes on stalks stand clear of everything welded onto a grown
+    // head, ears and stubs as well as the head itself, or it covers them.
+    if grow.is_some() {
+        let mut up = 0.0;
+        for part in b.parts.iter().filter(|p| p.side > 0.0) {
+            if let Some(e) = part.eye {
+                while up < 3.0 * e.r && field(&b.shapes, e.x, e.y - up) < 0.75 * e.r {
+                    up += 0.15 * e.r;
+                }
+            }
+        }
+        if up > 0.0 {
+            for part in b.parts.iter_mut() {
+                raise_eye(part, up);
+            }
         }
     }
 
