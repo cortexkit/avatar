@@ -11,9 +11,13 @@ use crate::geom::{
     add, atan2, dir_of, ellipse_pts, flip_x, lerp, max, max_of, min, min_of, scl, sdist, sub, Pt,
     PI,
 };
+use crate::grow::kept::{measure, Kept};
+use crate::grow::lopsided::Bend;
+use crate::grow::piece::angle_of;
+use crate::grow::tubes::{tube, Blob, Course};
 use crate::knit::{Row, Stitch};
 use crate::palette::{palette, Palette, Yarn};
-use crate::piece::{arc_spine, make_piece, make_tube, mirror_tube, Piece, Tube};
+use crate::piece::{make_piece, mirror_tube, Piece, Tube};
 
 /// The seven moods. Poses and drawings index them in this order.
 pub const MOODS: [&str; 7] = [
@@ -56,6 +60,8 @@ pub struct Part {
     pub c: Pt,
     pub rx: f64,
     pub ry: f64,
+    /// The outline a grown round has instead of a plain ellipse.
+    pub blob: Option<Blob>,
     pub r: f64,
     pub felt: Option<Rgb>,
     pub felt_edge: Option<Rgb>,
@@ -125,6 +131,8 @@ pub struct NoseSpot {
 
 #[derive(Clone, Copy, Debug)]
 pub struct MouthSpot {
+    /// The mouth's middle. Only a lopsided toy's is not 0.
+    pub x: f64,
     pub y: f64,
     pub w: f64,
     pub kind: &'static str,
@@ -133,6 +141,9 @@ pub struct MouthSpot {
 
 #[derive(Clone, Copy, Debug)]
 pub struct CheekSpot {
+    /// The middle between the two cheeks. Only a lopsided toy's is not 0.
+    pub middle: f64,
+    /// How far each cheek is from that middle.
     pub x: f64,
     pub y: f64,
     pub rx: f64,
@@ -146,6 +157,9 @@ pub struct Face {
     pub ex: f64,
     pub fw: f64,
     pub eyes: Vec<EyeSpot>,
+    /// The middle between the eyes on the face. Only a lopsided toy's is
+    /// not 0.
+    pub eyes_x: f64,
     pub off_face: bool,
     pub snout: Option<SnoutSpot>,
     pub nose: Option<NoseSpot>,
@@ -234,6 +248,11 @@ pub struct Toy {
     /// draws it, rather than as anger. Nothing else reads it: the pieces,
     /// parts, poses and fit are the same either way.
     pub blocked_waits: bool,
+    /// What version 4's toy keeps of version 3's. Earlier versions have
+    /// none.
+    pub kept: Option<Kept>,
+    /// How a lopsided toy is bent. An even one has no bend.
+    pub bend: Option<Bend>,
 }
 
 impl Toy {
@@ -282,8 +301,74 @@ impl Toy {
 
 /// Builds a toy from its traits.
 pub fn build(t: Traits) -> Toy {
+    let mut g = build_shapes(t, None);
+    finish(&mut g);
+    g
+}
+
+/// The most a grown piece's width may be of its height, as it stands. A
+/// flatter toy reads as a beret or a cushion.
+const FLATTEST: f64 = 1.5;
+
+/// Builds version 4's toy from its traits `t`, given the traits `three`
+/// version 3 reads from the same genome.
+///
+/// Version 3's toy is built first, for the decisions that depend on how much
+/// room a part has and for the size of its face. A grown piece that is too
+/// narrow at the face to hold it at that size is built again with the face's
+/// band kept as wide as its plan's shape, or a little wider, and one that is
+/// too flat is built again taller: the outline gives way, not the eyes.
+pub fn build_grown(three: Traits, t: &Traits) -> Toy {
+    let kept = Kept::of(&build_shapes(three, None));
+    let mut t = t.clone();
+    let mut g = build_shapes(t.clone(), Some(kept.clone()));
+    let mut least = 1.0;
+    for _ in 0..6 {
+        let p = g.face_piece();
+        let f = g.face();
+        let small = f.r < 0.95 * kept.r * measure(&g);
+        let flat = 2.0 * p.w / p.h / FLATTEST;
+        // Feet sewn on over the front may not cover the mouth: large ones
+        // are made smaller.
+        let covered = !t.stacked && face_floor(f) > feet_top(&g);
+        if !small && flat <= 1.0 && !covered {
+            break;
+        }
+        // How much taller for its width the piece becomes.
+        let mut taller = max(flat, 1.0);
+        if small {
+            // The band is centred a little below the eyes, so that it holds
+            // the snout and the mouth too.
+            let at = angle_of(|a| p.curve(a), f.brow_y + (f.mouth.y - f.brow_y) * 0.45);
+            let grown = t.grown.as_mut().expect("version 4's traits have forms");
+            grown.main.guard(at, least);
+            least += 0.08;
+            // Little room over the brows asks for a taller piece, and enough
+            // of it means that the sides are too close.
+            let over = f.brow_y - p.y_top;
+            taller *= if over < 0.9 * f.r + 6.0 { 1.07 } else { 0.94 };
+        }
+        t.main.aspect /= taller;
+        t.main.a /= taller;
+        if covered {
+            // Half by smaller feet, half by more room above them.
+            t.main.aspect /= 1.05;
+            t.main.a /= 1.05;
+            let grown = t.grown.as_mut().expect("version 4's traits have forms");
+            grown.limbs.feet.size = max(grown.limbs.feet.size * 0.9, 0.72);
+        }
+        g = build_shapes(t.clone(), Some(kept.clone()));
+    }
+    crate::grow::settle::settle(&mut g);
+    finish(&mut g);
+    g
+}
+
+/// Builds a toy's pieces, face and parts, even and at rest.
+fn build_shapes(t: Traits, kept: Option<Kept>) -> Toy {
     let pal = palette(&t);
     let mut g = build_pieces(t, pal);
+    g.kept = kept;
     // Legs first: they set the ground the toy stands on, which no hanging
     // arm, tentacle or tail may reach below.
     crate::parts::build_legs(&mut g);
@@ -304,21 +389,27 @@ pub fn build(t: Traits) -> Toy {
     crate::parts::build_tail(&mut g);
     crate::parts::build_snout(&mut g);
     crate::parts::build_patches(&mut g);
-    crate::pose::build_poses(&mut g);
-    crate::pose::fit_frame(&mut g);
-    crate::knit::knit_all(&mut g);
     g
+}
+
+/// Poses a built toy for its moods, fits it into its frame and knits it.
+fn finish(g: &mut Toy) {
+    crate::pose::build_poses(g);
+    crate::pose::fit_frame(g);
+    crate::knit::knit_all(g);
 }
 
 fn build_pieces(t: Traits, pal: Palette) -> Toy {
     let main_yarn = pal.main.clone();
     let mut parts = Vec::new();
+    let form = t.grown.as_ref().map(|g| &g.main);
+    let body_form = t.grown.as_ref().map(|g| &g.body);
     let (body, head, neck) = if !t.stacked {
-        let body = make_piece(&t.main, [0.0, 0.0], true);
+        let body = make_piece(&t.main, form, [0.0, 0.0], true);
         (body, None, None)
     } else {
         let bp = t.body_p.as_ref().expect("a two-piece toy has a body");
-        let body = make_piece(bp, [0.0, 0.0], true);
+        let body = make_piece(bp, body_form, [0.0, 0.0], true);
         // The head's half-width is the plan's share of the body's, measured
         // no narrower than 0.45 of the body's height.
         let measure = max(bp.a, 0.45 * (bp.b_t + bp.b_b));
@@ -327,11 +418,11 @@ fn build_pieces(t: Traits, pal: Palette) -> Toy {
         hp.a = t.main.a * k;
         hp.b_t = t.main.b_t * k;
         hp.b_b = t.main.b_b * k;
-        let probe = make_piece(&hp, [0.0, 0.0], false);
+        let probe = make_piece(&hp, form, [0.0, 0.0], false);
         // The head sits on the body, its lower edge reaching `overlap` of
         // the body's height down over it.
         let hy = body.y_top + t.overlap * body.h - probe.y_bot;
-        let head = make_piece(&hp, [0.0, hy], false);
+        let head = make_piece(&hp, form, [0.0, hy], false);
         let neck = [
             0.0,
             min(head.y_bot - head.h * 0.12, body.y_top + body.h * 0.5),
@@ -382,11 +473,31 @@ fn build_pieces(t: Traits, pal: Palette) -> Toy {
         rh: 0.0,
         sw: 0.0,
         blocked_waits: false,
+        kept: None,
+        bend: None,
     };
     g.add_rig("root", None, [0.0, 0.0]);
     let head_pivot = g.neck.unwrap_or([0.0, g.body.y_bot]);
     g.add_rig("head", Some("root"), head_pivot);
     g
+}
+
+/// The highest point of a toy's feet, or infinity without any.
+fn feet_top(g: &Toy) -> f64 {
+    min_of(
+        g.parts
+            .iter()
+            .filter(|q| q.cls == "foot limb")
+            .flat_map(|q| q.outline.iter().map(|v| v[1])),
+    )
+}
+
+/// The lowest point of the snout and the mouth.
+fn face_floor(face: &Face) -> f64 {
+    max(
+        face.mouth.y + face.mouth.w * 0.5,
+        face.snout.map_or(f64::NEG_INFINITY, |s| s.c[1] + s.ry),
+    )
 }
 
 /// The face sits on the head (or the upper part of a one-piece toy): eyes on
@@ -401,18 +512,9 @@ fn build_pieces(t: Traits, pal: Palette) -> Toy {
 /// reads as part of them.
 fn layout_face(g: &mut Toy) {
     let mut face = face_at(g, 0.0);
-    let feet_top = min_of(
-        g.parts
-            .iter()
-            .filter(|q| q.cls == "foot limb")
-            .flat_map(|q| q.outline.iter().map(|v| v[1])),
-    );
+    let feet_top = feet_top(g);
     if !g.t.stacked && feet_top.is_finite() {
-        let lowest = max(
-            face.mouth.y + face.mouth.w * 0.5,
-            face.snout.map_or(f64::NEG_INFINITY, |s| s.c[1] + s.ry),
-        );
-        let over = lowest - (feet_top - 2.0);
+        let over = face_floor(&face) - (feet_top - 2.0);
         if over > 0.0 {
             face = face_at(g, min(over, g.body.h * 0.1));
         }
@@ -432,7 +534,13 @@ fn face_at(g: &Toy, raise: f64) -> Face {
     } else {
         p.c[1] + p.p.b_b * (0.13 + 0.13 * t.face.y)
     } - raise;
-    let fw0 = p.half_w(ey);
+    // Version 4 sizes the face as version 3 did against the whole toy, so
+    // that a piece grown narrow or wide at the eyes doesn't shrink or swell
+    // the face.
+    let fw0 = match &g.kept {
+        None => p.half_w(ey),
+        Some(kept) => kept.fw * measure(g),
+    };
     let k = t.face.scale * pl.face_scale.unwrap_or(1.0);
     // A dark toy's eyes sit on light felt discs, which need more room. So
     // does a pair of dark eyes resting under lids.
@@ -516,6 +624,7 @@ fn face_at(g: &Toy, raise: f64) -> Face {
     let off_face = e.mount != "face";
     let lift = if off_face { r * 1.15 } else { 0.0 };
     let s = &t.snout;
+    let snout_form = t.grown.as_ref().map(|grown| grown.sewn.snout);
     let mut snout = None;
     let mut below = ey + r * 0.9 - lift;
     if s.kind != "none" {
@@ -558,6 +667,10 @@ fn face_at(g: &Toy, raise: f64) -> Face {
                 )
             }
         };
+        if let Some(form) = snout_form {
+            sa *= form.size;
+            sb *= form.size * form.tall;
+        }
         // A snout stays a part of the face.
         let widest =
             fw0 * match s.kind {
@@ -647,7 +760,11 @@ fn face_at(g: &Toy, raise: f64) -> Face {
                 ],
                 2.0,
             )
+            && g.kept.is_none()
         {
+            nose = None;
+        }
+        if g.kept.as_ref().is_some_and(|kept| !kept.nose) {
             nose = None;
         }
     }
@@ -659,9 +776,11 @@ fn face_at(g: &Toy, raise: f64) -> Face {
     };
     // A face whose eyes are elsewhere is carried by its mouth, so it is
     // wider.
+    let own_width = t.grown.as_ref().map_or(1.0, |grown| grown.face.mouth.width);
     let mut mouth = MouthSpot {
+        x: 0.0,
         y: my,
-        w: mw_base * t.mouth.width * if off_face { 1.3 } else { 1.0 },
+        w: mw_base * t.mouth.width * if off_face { 1.3 } else { 1.0 } * own_width,
         kind: t.mouth.kind,
         curve: t.mouth.curve.unwrap_or(0.6),
     };
@@ -696,8 +815,12 @@ fn face_at(g: &Toy, raise: f64) -> Face {
             it += 1;
         }
         // A face with no room beside the snout has no cheeks.
-        if cx >= beside - crx * 0.15 {
+        if match &g.kept {
+            None => cx >= beside - crx * 0.15,
+            Some(kept) => kept.cheeks,
+        } {
             cheeks = Some(CheekSpot {
+                middle: 0.0,
                 x: cx,
                 y: cy,
                 rx: crx,
@@ -727,6 +850,7 @@ fn face_at(g: &Toy, raise: f64) -> Face {
         ex,
         fw: fw0,
         eyes,
+        eyes_x: 0.0,
         off_face,
         snout,
         nose,
@@ -758,6 +882,8 @@ fn build_eye_mounts(g: &mut Toy) {
     let e = g.t.eyes.clone();
     let p = g.face_piece().clone();
     let stalks = e.mount == "stalks";
+    let own = g.t.grown.as_ref().map(|grown| grown.limbs.stalks);
+    let form = own.as_ref();
     let backed = g.pal.dark && e.kind != "felt";
     let r = g.face().r * if stalks { 0.92 } else { 1.0 };
     // The ball or bump must hold the eye, and a dark toy's eye its disc.
@@ -767,25 +893,42 @@ fn build_eye_mounts(g: &mut Toy) {
     } else {
         0.17
     }) * PI;
+    let base = min(p.w, p.h * 0.55);
+    // The bases of two grown stalks don't run into each other.
+    let mut th = th;
+    if let (Some(form), true) = (form, stalks) {
+        let w = max(hold * 0.4, base * 0.07) * form.widest();
+        while th < 0.3 * PI && p.at(th).0[0] < w * 1.2 {
+            th += 0.005 * PI;
+        }
+    }
     let (pt, n) = p.at(th);
     let n_ang = atan2(n[1], n[0]);
     let ang = n_ang + ang_delta(n_ang, -PI / 2.0) * if stalks { 0.72 } else { 0.35 };
-    let base = min(p.w, p.h * 0.55);
     let mut tb = None;
     let mut eye_c;
     if stalks {
         let w = max(hold * 0.4, base * 0.07);
         let l = base * 0.5 * e.stalk_len;
-        let t = make_tube(
-            arc_spine(sub(pt, scl(dir_of(ang), w * 0.7)), ang, l, 0.12, None, 0.0),
+        let t = tube(
+            form,
+            Course {
+                base: sub(pt, scl(dir_of(ang), w * 0.7)),
+                ang,
+                len: l,
+                curl: 0.12,
+                n: None,
+                late: 0.0,
+            },
             &|t| 1.0 - 0.12 * t,
             w,
-            false,
         );
-        eye_c = add(
-            t.spine[t.spine.len() - 1],
-            scl(dir_of(ang + 0.12), hold * 0.55),
-        );
+        let last = t.spine.len() - 1;
+        let on = match form {
+            None => dir_of(ang + 0.12),
+            Some(_) => t.tan[last],
+        };
+        eye_c = add(t.spine[last], scl(on, hold * 0.55));
         tb = Some(t);
     } else {
         // A bump is a ball sewn on behind the head, more than half of it
@@ -794,8 +937,12 @@ fn build_eye_mounts(g: &mut Toy) {
     }
     let ball_r = hold;
     // The two mounts must not meet in the middle.
-    if eye_c[0] < hold * 1.08 {
-        eye_c = [hold * 1.08, eye_c[1]];
+    let clear = hold * if form.is_some() { 1.2 } else { 1.08 };
+    if eye_c[0] < clear {
+        if let (Some(_), Some(t)) = (form, &mut tb) {
+            t.stretch([clear - eye_c[0], 0.0]);
+        }
+        eye_c = [clear, eye_c[1]];
     }
     let parent = g.head_rig();
     for side in [1.0, -1.0] {

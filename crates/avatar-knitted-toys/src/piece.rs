@@ -6,6 +6,7 @@ use crate::geom::{
     add, clamp, cos, crossings, flip_x, max, max_of, min_of, perp, scl, signed_area, sin, sq, sub,
     unit, Pt, PI, TAU,
 };
+use crate::grow::piece::{PieceForm, Widths};
 
 /// A piece's radius at angle t from its crown (t = 0) round the right side
 /// to its base (t = pi): an ellipse with a taper, made fuller or more
@@ -68,7 +69,7 @@ fn dev_at(p: &PieceGenes, t: f64) -> f64 {
         + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u * u * u)
 }
 
-pub fn piece_r(p: &PieceGenes, t: f64) -> f64 {
+fn piece_r(p: &PieceGenes, t: f64) -> f64 {
     base_r(p, t) * (1.0 + dev_at(p, t))
 }
 
@@ -85,9 +86,18 @@ pub struct Piece {
     /// For a piece that sits on its base, the height below which its
     /// outline is pressed flat against the table.
     pub flat_y: Option<f64>,
+    /// How much wider version 4's piece is than its plan's shape, by angle.
+    pub grown: Option<Widths>,
 }
 
 impl Piece {
+    /// The outline point at angle t from the crown, before the base is
+    /// flattened.
+    pub fn curve(&self, t: f64) -> Pt {
+        let q = curve_at(&self.p, self.grown.as_ref(), t);
+        [self.c[0] + q[0], self.c[1] + q[1]]
+    }
+
     /// The half-width of the outline at height y, from the piece's axis.
     pub fn half_w(&self, y: f64) -> f64 {
         let xs = crossings(&self.outline, y);
@@ -104,26 +114,32 @@ impl Piece {
     /// The outline point at angle t and its outward normal, from the
     /// unflattened function (parts are sewn above the flattened base).
     pub fn at(&self, t: f64) -> (Pt, Pt) {
-        let r = piece_r(&self.p, t);
-        let e = 1e-3;
-        let r2 = piece_r(&self.p, t + e);
-        let c = self.c;
-        let p = [c[0] + r * sin(t), c[1] - r * cos(t)];
-        let q = [c[0] + r2 * sin(t + e), c[1] - r2 * cos(t + e)];
+        let p = self.curve(t);
+        let q = self.curve(t + 1e-3);
         let tg = unit(sub(q, p));
         (p, [tg[1], -tg[0]])
     }
 }
 
-pub fn make_piece(p: &PieceGenes, c: Pt, sits: bool) -> Piece {
+/// The point at angle t of a piece's outline from its centre: the plan's
+/// shape, made wider or narrower at each height where the piece is grown.
+fn curve_at(p: &PieceGenes, grown: Option<&Widths>, t: f64) -> Pt {
+    let r = piece_r(p, t);
+    let x = r * sin(t);
+    [grown.map_or(x, |g| x * g.at(t)), -r * cos(t)]
+}
+
+pub fn make_piece(p: &PieceGenes, form: Option<&PieceForm>, c: Pt, sits: bool) -> Piece {
     const N: usize = 72;
+    let grown = form.map(|f| Widths::of(f, |t| curve_at(p, None, t)));
     let mut right: Vec<Pt> = (0..=N)
-        .map(|i| {
-            let t = i as f64 / N as f64 * PI;
-            let r = piece_r(p, t);
-            [r * sin(t), -r * cos(t)]
-        })
+        .map(|i| curve_at(p, grown.as_ref(), i as f64 / N as f64 * PI))
         .collect();
+    if grown.is_some() {
+        // The middle of the base lies on the axis, where the sine of a half
+        // turn leaves it a hair to one side.
+        right[N][0] = 0.0;
+    }
     let mut flat_y = None;
     if sits {
         // A sitting piece rests on its base, pressed flat where it meets the
@@ -131,9 +147,10 @@ pub fn make_piece(p: &PieceGenes, c: Pt, sits: bool) -> Piece {
         let y0 = min_of(right.iter().map(|p| p[1]));
         let y1 = max_of(right.iter().map(|p| p[1]));
         let yf = y1 - (y1 - y0) * 0.15;
+        let flat = form.map_or(0.32, |f| f.flat);
         for q in &mut right {
             if q[1] > yf {
-                q[1] = yf + (q[1] - yf) * 0.32;
+                q[1] = yf + (q[1] - yf) * flat;
             }
         }
         flat_y = Some(yf + c[1]);
@@ -156,6 +173,7 @@ pub fn make_piece(p: &PieceGenes, c: Pt, sits: bool) -> Piece {
         h: y_bot - y_top,
         w,
         flat_y,
+        grown,
     }
 }
 
@@ -194,6 +212,27 @@ pub fn arc_spine(base: Pt, ang: f64, l: f64, curl: f64, n: Option<usize>, late: 
         out.push(p);
     }
     out
+}
+
+impl Tube {
+    /// Moves the tube's tip by `by` and every other point of its spine by a
+    /// share of that, none at its base, keeping its widths.
+    pub fn stretch(&mut self, by: Pt) {
+        let last = (self.spine.len() - 1) as f64;
+        let spine: Vec<Pt> = self
+            .spine
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| add(p, scl(by, i as f64 / last)))
+            .collect();
+        let ws = self.ws.clone();
+        *self = make_tube(
+            spine,
+            &|t| ws[crate::geom::js_round(t * last) as usize],
+            1.0,
+            false,
+        );
+    }
 }
 
 pub fn make_tube(spine: Vec<Pt>, prof: &dyn Fn(f64) -> f64, w: f64, round_base: bool) -> Tube {

@@ -95,7 +95,7 @@ static TYPES: [TypeInfo; 7] = [
     TypeInfo {
         wire: KNITTED_TOYS,
         current_version: 3,
-        versions: &[1, 2, 3],
+        versions: &[1, 2, 3, 4],
         label: "Knitted toys",
     },
     TypeInfo {
@@ -537,6 +537,7 @@ enum Route<'a> {
     KnittedToysV1(&'a [u8; WILD_GENOME_BYTES]),
     KnittedToysV2(&'a [u8; WILD_GENOME_BYTES]),
     KnittedToysV3(&'a [u8; WILD_GENOME_BYTES]),
+    KnittedToysV4(&'a [u8; WILD_GENOME_BYTES]),
     SmallRobotsV1(&'a [u8; WILD_GENOME_BYTES]),
     SmallRobotsV2(&'a [u8; WILD_GENOME_BYTES]),
     SmallRobotsV3(&'a [u8; WILD_GENOME_BYTES]),
@@ -632,6 +633,9 @@ fn route<'a>(
             1 => Ok(Route::KnittedToysV1(genome_layout(genome_bytes)?)),
             2 => Ok(Route::KnittedToysV2(genome_layout(genome_bytes)?)),
             3 => Ok(Route::KnittedToysV3(genome_layout(genome_bytes)?)),
+            // Version 4 grows version 3's toy from bytes 2048 to 3071, in
+            // version 3's colours.
+            4 => Ok(Route::KnittedToysV4(genome_layout(genome_bytes)?)),
             requested => Err(unsupported_version(avatar_type, requested)),
         },
         SMALL_ROBOTS => match version {
@@ -714,6 +718,9 @@ impl Route<'_> {
             Self::KnittedToysV3(bytes) => {
                 Ok(avatar_knitted_toys::render_tree_v3(bytes, mood, detail_px))
             }
+            Self::KnittedToysV4(bytes) => {
+                Ok(avatar_knitted_toys::render_tree_v4(bytes, mood, detail_px))
+            }
             Self::SmallRobotsV1(bytes) => {
                 Ok(avatar_small_robots::render_tree(bytes, mood, detail_px))
             }
@@ -764,6 +771,7 @@ impl Route<'_> {
             | Self::PixelCrittersV4(bytes)
             | Self::KnittedToysV2(bytes)
             | Self::KnittedToysV3(bytes)
+            | Self::KnittedToysV4(bytes)
             | Self::SmallRobotsV2(bytes)
             | Self::SmallRobotsV3(bytes)
             | Self::SmallRobotsV4(bytes)
@@ -817,6 +825,7 @@ impl Route<'_> {
             | Self::KnittedToysV1(bytes)
             | Self::KnittedToysV2(bytes)
             | Self::KnittedToysV3(bytes)
+            | Self::KnittedToysV4(bytes)
             | Self::SmallRobotsV1(bytes)
             | Self::SmallRobotsV2(bytes)
             | Self::SmallRobotsV3(bytes)
@@ -1914,7 +1923,7 @@ mod tests {
                 (WILD_PLUS, "Wild++", 3, &[1, 2, 3, 4][..]),
                 (SPROUTS, "Sprouts", 3, &[1, 2, 3, 4][..]),
                 (PIXEL_CRITTERS, "Pixel critters", 3, &[1, 2, 3, 4][..]),
-                (KNITTED_TOYS, "Knitted toys", 3, &[1, 2, 3][..]),
+                (KNITTED_TOYS, "Knitted toys", 3, &[1, 2, 3, 4][..]),
                 (SMALL_ROBOTS, "Small robots", 3, &[1, 2, 3, 4][..]),
                 (DRAWN_HEADS, "Drawn heads", 3, &[1, 2, 3, 4][..]),
             ]

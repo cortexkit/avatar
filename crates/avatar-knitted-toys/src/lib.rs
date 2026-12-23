@@ -30,8 +30,10 @@
 //! describes, with the main yarn dyed the body colour from the classic
 //! creature's palette table. Version 3 ([`render_tree_v3`]) draws what
 //! version 2 draws in every mood but Blocked, which reads as worried waiting
-//! rather than anger. A stored row names its version, and each version
-//! keeps drawing what it drew when it shipped.
+//! rather than anger. Version 4 ([`render_tree_v4`]) grows version 3's toy
+//! from far more of the genome: the same kinds, counts, colours and moods,
+//! with each part's shape its own. A stored row names its version, and each
+//! version keeps drawing what it drew when it shipped.
 //!
 //! The small irregularities of the handwork (a stitch pulled a little off
 //! its column, the tufts of a pompom) come from fixed hashes of each part's
@@ -48,6 +50,7 @@ mod draw;
 mod emit;
 mod face;
 mod geom;
+mod grow;
 mod ink;
 mod knit;
 pub mod layout;
@@ -142,6 +145,23 @@ pub fn render_tree_v3(genome: &[u8; 16_384], mood: Mood, detail_px: Option<u32>)
     )
 }
 
+/// Draws a genome's toy in one mood as version 4 draws it: version 3's toy,
+/// the same kinds, counts, colours and moods, with its shapes grown from
+/// bytes 2,048 to 3,071.
+///
+/// Each stuffed piece gets its own outline and each sewn-on part its own
+/// form, every amount version 3 reads in steps moves between its steps, and
+/// a few toys are lopsided. The arguments mean what they mean for
+/// [`render_tree`].
+pub fn render_tree_v4(genome: &[u8; 16_384], mood: Mood, detail_px: Option<u32>) -> RenderTree {
+    let tog = picked_tog(genome);
+    let toy = build::build_grown(
+        decode::decode_in(genome, tog),
+        &decode::decode_grown(genome, tog),
+    );
+    draw_built(toy, mood, detail_px, true)
+}
+
 /// The TOG colours bit 0 of byte 16,002 picks, or `None` for today's.
 fn picked_tog(genome: &[u8; 16_384]) -> Option<TogColour> {
     match Scheme::of_genome(genome) {
@@ -153,7 +173,16 @@ fn picked_tog(genome: &[u8; 16_384]) -> Option<TogColour> {
 /// Builds and draws a toy from its traits, as [`render_tree`] documents,
 /// drawing Blocked as worried waiting when `blocked_waits` is set.
 fn draw_toy(traits: Traits, mood: Mood, detail_px: Option<u32>, blocked_waits: bool) -> RenderTree {
-    let mut toy = build::build(traits);
+    draw_built(build::build(traits), mood, detail_px, blocked_waits)
+}
+
+/// Draws a built toy, as [`draw_toy`] does.
+fn draw_built(
+    mut toy: build::Toy,
+    mood: Mood,
+    detail_px: Option<u32>,
+    blocked_waits: bool,
+) -> RenderTree {
     toy.blocked_waits = blocked_waits;
     // A drawing 0 pixels wide has no pixel to size lines by: a screen pixel
     // would be infinitely many frame units, which overflows when a length

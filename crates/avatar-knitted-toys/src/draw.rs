@@ -15,10 +15,10 @@ use crate::geom::{
     add, clamp, closed_normals, cos, dir_of, dist, js_round, lerp, max, min, mixp, resample, rot,
     scl, sdist, signed_area, sin, sub, unit, Pt, PI, TAU,
 };
+use crate::grow::lopsided::On;
 use crate::knit::band_poly;
 use crate::palette::{hsl, rgb, Yarn};
 use crate::parts::HAND;
-use crate::piece::piece_r;
 use crate::pose::FRAME;
 
 /// What one drawing needs besides the toy: the mood, the size it is shown
@@ -270,7 +270,8 @@ fn seam_svg(c: &mut Ctx, part: &Part) {
             for i in 0..n {
                 let a = i as f64 / n as f64 * TAU;
                 let (co, si) = (cos(a), sin(a));
-                let p = [part.c[0] + part.rx * co, part.c[1] + part.ry * si];
+                let k = part.blob.map_or(1.0, |edge| edge.at(a));
+                let p = [part.c[0] + part.rx * co * k, part.c[1] + part.ry * si * k];
                 let nn = unit([co / part.rx, si / part.ry]);
                 ds.push(seg(
                     sub(p, scl(nn, half * 1.1)),
@@ -371,12 +372,17 @@ fn pompom_svg(c: &mut Ctx, part: &Part) {
     let y = part.yarn();
     let (centre, r) = (part.c, part.r);
     let mut rnd = crate::dna::Stream::new(crate::dna::hash_str(&format!("{}fluff", part.id), HAND));
+    // A grown pompom's yarn stands out farther in some places.
+    let far = |a: f64| part.blob.map_or(1.0, |clumps| clumps.at(a));
+    let ball = match part.blob {
+        None => circle(centre, r),
+        Some(_) => poly(&part.outline, true),
+    };
     if c.detail == 0 {
-        c.out
-            .push(circle(centre, r), Style::fill(y.hex), None, part.cls);
+        c.out.push(ball.clone(), Style::fill(y.hex), None, part.cls);
         let rim = rim_width(c);
         c.out.push(
-            circle(centre, r),
+            ball,
             Style::paint(shade()).with_stroke(y.deep, rim),
             None,
             part.cls,
@@ -389,7 +395,7 @@ fn pompom_svg(c: &mut Ctx, part: &Part) {
     let mut edge = Vec::with_capacity(n);
     for i in 0..n {
         let a = i as f64 / n as f64 * TAU + rnd.draw() * 0.2;
-        let rr = r * (0.98 + rnd.draw() * 0.14);
+        let rr = r * (0.98 + rnd.draw() * 0.14) * far(a);
         edge.push([centre[0] + cos(a) * rr, centre[1] + sin(a) * rr]);
     }
     c.out
@@ -399,7 +405,7 @@ fn pompom_svg(c: &mut Ctx, part: &Part) {
     let count = js_round(clamp(r * r * 0.22, 20.0, 160.0)) as usize;
     for _ in 0..count {
         let a = rnd.draw() * TAU;
-        let rr = rnd.draw().sqrt() * r * 0.92;
+        let rr = rnd.draw().sqrt() * r * 0.92 * far(a);
         let p = [centre[0] + cos(a) * rr, centre[1] + sin(a) * rr];
         let da = a + (rnd.draw() - 0.5) * 1.6;
         let l = r * (0.12 + rnd.draw() * 0.14);
@@ -421,8 +427,7 @@ fn pompom_svg(c: &mut Ctx, part: &Part) {
             );
         }
     }
-    c.out
-        .push(circle(centre, r), Style::paint(shade()), None, "shade");
+    c.out.push(ball, Style::paint(shade()), None, "shade");
 }
 
 /// Yarn drawn as itself: a tuft's loops, an antenna's or a sprout's stalk.
@@ -618,8 +623,10 @@ fn neck_shadow(c: &mut Ctx, body_clip: &Shape) {
     let h = g.head.as_ref().expect("a two-piece toy has a head");
     let b = &g.body;
     let hw = h.half_w(h.y_bot - h.h * 0.12);
+    let y = h.y_bot - h.h * 0.02;
+    let x = g.bend.map_or(0.0, |bend| bend.warp(On::Face, [0.0, y])[0]);
     c.out.push(
-        ellipse([0.0, h.y_bot - h.h * 0.02], min(hw * 1.05, b.w), h.h * 0.09),
+        ellipse([x, y], min(hw * 1.05, b.w), h.h * 0.09),
         Style::paint(soft_shadow(rgb(0x1a1010), 0.32)),
         Some(body_clip),
         "contact-shadow",
@@ -637,8 +644,8 @@ fn neck_seam(c: &mut Ctx) {
     let mut pts = Vec::new();
     for i in 0..=60 {
         let t = lerp(0.62, 1.38, i as f64 / 60.0) * PI;
-        let r = piece_r(&h.p, t);
-        let p = [h.c[0] + r * sin(t), h.c[1] - r * cos(t)];
+        let p = h.curve(t);
+        let p = g.bend.map_or(p, |bend| bend.warp(On::Face, p));
         if sdist(p, &b.outline) < -1.5 {
             pts.push(p);
         }

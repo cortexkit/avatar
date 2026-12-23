@@ -38,6 +38,7 @@ use avatar_svg::wild::tog::TogColour;
 
 use crate::dna::Reader;
 use crate::geom::PI;
+use crate::grow::Grown;
 
 /// A body plan's shape ranges. Every plan is rounded: its pieces are
 /// ellipses at heart, made fuller or more pointed at the crown and the base
@@ -319,6 +320,9 @@ pub struct Traits {
     pub stock_saved: bool,
     pub mood_side: f64,
     pub temper: Temper,
+    /// The forms version 4's genes give the toy's parts. Earlier versions
+    /// have none.
+    pub(crate) grown: Option<Box<Grown>>,
 }
 
 /// How far each of six choice genes is turned (see [`Reader::pick`]): a
@@ -413,8 +417,19 @@ pub fn decode(bytes: &[u8; 16_384]) -> Traits {
 /// Reads a toy's traits, with its yarns dyed in the TOG colours `tog` when
 /// it is set and in today's colours when it is `None`.
 pub(crate) fn decode_in(bytes: &[u8; 16_384], tog: Option<TogColour>) -> Traits {
-    let r = Reader::new(bytes);
+    decode_with(&Reader::new(bytes), tog)
+}
 
+/// Reads a toy's traits as version 4 draws them: version 3's choices, with
+/// every amount moved by its fine gene, and the grown forms of its parts
+/// (see [`crate::grow`]).
+pub(crate) fn decode_grown(bytes: &[u8; 16_384], tog: Option<TogColour>) -> Traits {
+    let mut t = decode_with(&Reader::grown(bytes), tog);
+    crate::grow::grow(bytes, &mut t);
+    t
+}
+
+fn decode_with(r: &Reader, tog: Option<TogColour>) -> Traits {
     // Colour, as creature.wild reads it.
     let rsel = r.low(160, 3);
     let tone = match rsel {
@@ -465,10 +480,10 @@ pub(crate) fn decode_in(bytes: &[u8; 16_384], tog: Option<TogColour>) -> Traits 
     let size = r.lin(1028, 3, 0.83, 1.0);
 
     let (main, body_p, overlap, head_ratio) = if !stacked {
-        (decode_piece(&r, 1032, &pl, "one"), None, 0.0, 0.0)
+        (decode_piece(r, 1032, &pl, "one"), None, 0.0, 0.0)
     } else {
-        let main = decode_piece(&r, 1032, &pl, "head");
-        let body = decode_piece(&r, 1056, &pl, "body");
+        let main = decode_piece(r, 1032, &pl, "head");
+        let body = decode_piece(r, 1056, &pl, "body");
         let overlap = r.lin(1080, 3, pl.overlap[0], pl.overlap[1]);
         let head_ratio = r.lin(1081, 3, pl.head[0], pl.head[1]);
         (main, Some(body), overlap, head_ratio)
@@ -967,5 +982,6 @@ pub(crate) fn decode_in(bytes: &[u8; 16_384], tog: Option<TogColour>) -> Traits 
         stock_saved,
         mood_side,
         temper,
+        grown: None,
     }
 }
