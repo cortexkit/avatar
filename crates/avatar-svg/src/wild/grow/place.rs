@@ -89,7 +89,7 @@ fn middle(outline: &[Pt], x: f64, y: f64) -> f64 {
 }
 
 /// The face `even` moved onto the bent body `outline`, and how far to the
-/// right of the eyes' middle the mouth sits.
+/// right of the eyes' middle the brows and the mouth sit.
 ///
 /// The eyes go to the middle of the body as drawn. Where a limb or a horn
 /// is part of the outline at their height, that middle can lie where they
@@ -100,7 +100,7 @@ pub(super) fn on_bent_body(
     outline: &[Pt],
     even: FacePlacement,
     lopsided: &Lopsided,
-) -> (FacePlacement, f64) {
+) -> (FacePlacement, [f64; 2]) {
     let poly = Poly::new(outline, 1);
     let largest = even.r * lopsided.scale;
     let mut best: Option<(f64, FacePlacement)> = None;
@@ -133,8 +133,26 @@ pub(super) fn on_bent_body(
         }
     }
     let face = best.map_or(even, |(_, f)| f);
-    let line = face.eye_y + 1.9 * face.r;
-    let mouth = middle(outline, lopsided.axis_at(line), line);
-    let shift = (mouth - face.fx).clamp(-0.55 * face.r, 0.55 * face.r);
-    (face, shift)
+    let shift = |below: f64, most: f64| {
+        let y = face.eye_y + below * face.r;
+        let dx = middle(outline, lopsided.axis_at(y), y) - face.fx;
+        dx.clamp(-most * face.r, most * face.r)
+    };
+    (face, [shift(-1.8, 0.7), shift(1.9, 0.55)])
+}
+
+/// Whether at least a third of the left and of the right brow lies on the
+/// body `outline`, the pair `dx` to the right of the eyes' middle.
+pub(super) fn brows_show(outline: &[Pt], face: FacePlacement, dx: f64) -> [bool; 2] {
+    let poly = Poly::new(outline, 1);
+    [-1.0, 1.0].map(|side| {
+        let x = face.fx + dx + side * face.ipd;
+        let on_body = (-4..=4)
+            .filter(|&k| {
+                let along = f64::from(k) / 4.0 * 0.95 * face.r;
+                poly.sdf(x + along, face.eye_y - 1.7 * face.r) < 0.0
+            })
+            .count();
+        on_body >= 3
+    })
 }

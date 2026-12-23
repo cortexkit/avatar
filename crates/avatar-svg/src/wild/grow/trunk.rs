@@ -50,6 +50,9 @@ pub struct Knot {
     /// the half outline's length. A strong knot reaches further, as far as
     /// its flanks need.
     pub reach: f64,
+    /// Which flank is the longer one: the lower below 0, the upper above,
+    /// up to 1.
+    pub lean: f64,
 }
 
 /// The trunk's own genes.
@@ -72,7 +75,8 @@ impl TrunkGenes {
     }
 
     /// Bytes 0 to 5 of the region are the broad genes; each knot has three
-    /// bytes from byte 8 on: its size, its place and its softness.
+    /// bytes from byte 8 on, its size, its place and its softness, and one
+    /// from byte 68 on, its lean.
     pub(super) fn read(bytes: &[u8; crate::wild::GENOME_LEN]) -> Self {
         let g = Genes::new(bytes, TRUNK);
         let spacing = 1.0 / KNOTS as f64;
@@ -86,6 +90,7 @@ impl TrunkGenes {
                     at: spacing * (k as f64 + 0.5 + 0.8 * (g.unit(slot + 1) - 0.5)),
                     push: if k < 2 { 0.6 * push } else { push },
                     reach: spacing * (1.6 + 1.9 * soft * soft),
+                    lean: g.centred(8 + 3 * KNOTS + k),
                 }
             })
             .collect();
@@ -553,8 +558,11 @@ pub(super) fn grow(right: &[Pt], genes: &TrunkGenes, terms: Terms) -> Vec<Pt> {
         for k in &taken {
             // A knot near an end acts on the other side of the axis too, so
             // that the two halves meet smoothly.
-            for at in [k.at, -k.at, 2.0 - k.at] {
-                let d = (s - at) / k.reach;
+            for (at, down) in [(k.at, 1.0), (-k.at, -1.0), (2.0 - k.at, -1.0)] {
+                let d = (s - at) * down / k.reach;
+                // The longer flank is stretched; the other keeps its length,
+                // so that neither gets steeper.
+                let d = d / (1.0 + 0.7 * (-k.lean * d.signum()).max(0.0));
                 if d.abs() < 1.0 {
                     let w = 1.0 - d * d;
                     push += k.push * w * w;

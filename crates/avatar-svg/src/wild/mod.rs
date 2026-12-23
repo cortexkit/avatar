@@ -1194,8 +1194,16 @@ pub(crate) fn face_features(
             } else {
                 mood::brow_offsets(brows, f.r)
             };
-            offsets.map_or_else(Vec::new, |offsets| {
-                grow::face::brow(&g.form.brows, offsets, (x, f.y), f.r, side, &colors.ink)
+            let shows = g.brows_show[usize::from(side > 0.0)];
+            offsets.filter(|_| shows).map_or_else(Vec::new, |offsets| {
+                grow::face::brow(
+                    &g.form.brows,
+                    offsets,
+                    (x + g.brows_dx, f.y),
+                    f.r,
+                    side,
+                    &colors.ink,
+                )
             })
         } else if frets {
             mood::fret_brow(x, f.y, f.r, side, &colors.ink)

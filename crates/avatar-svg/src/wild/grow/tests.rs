@@ -129,11 +129,12 @@ fn version_6_keeps_version_5s_kinds_counts_and_colours() {
         };
         assert_eq!(picks(&new), picks(&old), "seed {seed}");
 
-        // The drawn parts: as many of each, in the same colours.
+        // The drawn parts: as many of each, in the same colours. Version 6
+        // leaves out a brow that the body would hide, which version 5 draws.
         let parts = |c: &Creature, generation| {
             let mut parts: Vec<String> = draw_full(c, Mood::Neutral, 120.0, 120.0, generation)
                 .iter()
-                .filter(|p| p.label != "wild-voronoi-cell")
+                .filter(|p| p.label != "wild-voronoi-cell" && p.label != "wild-mood-brow")
                 .map(|p| {
                     let stroke = p.stroke.as_ref().map(|s| s.color);
                     format!("{} {:?} {stroke:?}", p.label, p.paint)

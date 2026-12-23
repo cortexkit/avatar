@@ -69,6 +69,11 @@ pub struct Face {
     /// How far to the right of the middle between the eyes the mouth sits:
     /// 0 on an even creature.
     pub mouth_dx: f64,
+    /// The same for the brows.
+    pub brows_dx: f64,
+    /// Whether the left and the right brow are drawn: a body too narrow
+    /// above the eyes would show no more than a sliver of one.
+    pub brows_show: [bool; 2],
     pub form: FaceForm,
 }
 
@@ -181,13 +186,17 @@ fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
         None => Face {
             placement,
             mouth_dx: 0.0,
+            brows_dx: 0.0,
+            brows_show: place::brows_show(&outline, placement, 0.0),
             form: face_form,
         },
         Some(l) => {
-            let (placement, mouth_dx) = place::on_bent_body(&outline, placement, l);
+            let (placement, [brows_dx, mouth_dx]) = place::on_bent_body(&outline, placement, l);
             Face {
                 placement,
                 mouth_dx,
+                brows_dx,
+                brows_show: place::brows_show(&outline, placement, brows_dx),
                 form: face_form,
             }
         }

@@ -44,10 +44,10 @@ pub(super) fn belly(bytes: &[u8; GENOME_LEN], patch: &[Pt], body: &[Pt]) -> Vec<
     }
     let knots: [f64; KNOTS] = std::array::from_fn(|k| {
         let v = g.centred(3 + k);
-        0.3 * v * v.abs()
+        0.36 * v * v.abs()
     });
-    let size = (g.lin(0, 0.84, 1.2), g.lin(1, 0.84, 1.16));
-    let shift = 0.07 * tall * g.centred(2);
+    let size = (g.lin(0, 0.78, 1.28), g.lin(1, 0.78, 1.22));
+    let shift = 0.1 * tall * g.centred(2);
     let mut right: Vec<Pt> = (0..=POINTS)
         .map(|i| {
             let share = i as f64 / POINTS as f64;
