@@ -333,7 +333,7 @@ fn dark_colour_rows_extend_the_background_colour_rows_and_list_classic() {
     let rows = pairs();
     let classic = vector_specs().len();
     let wild = rows.len() - classic;
-    assert_eq!(wild, 24 * 23 + 2 * CONSTRUCTED_BYTES.len() * 23);
+    assert_eq!(wild, 24 * 30 + 2 * CONSTRUCTED_BYTES.len() * 30);
 
     let path = corpus_root().join("background-colour").join(PAIRS_FILE);
     let light: serde_json::Value = serde_json::from_slice(

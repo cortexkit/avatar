@@ -1,6 +1,7 @@
 //! The layout against the 2D drawing it describes, over the committed
 //! corpus: every genome of `vectors/sprouts/corpus.tsv` at the version its
-//! row names, in every mood.
+//! row names, in every mood. The rows at version 4, which the layout does
+//! not describe, are left out.
 //!
 //! The 2D tree is the reference throughout. Its primitives are matched to
 //! what the layout gives by their labels and their points on the canvas, so
@@ -87,21 +88,24 @@ fn corpus() -> Vec<Row> {
     let rows: Vec<Row> = text
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| {
+        .filter_map(|line| {
             let fields: Vec<&str> = line.split('\t').collect();
             let [id, _moods, version] = fields[..] else {
                 panic!("corpus row is not project_id, moods and version: {line:?}")
             };
-            Row {
+            let version = match version {
+                "1" => Version::V1,
+                "2" => Version::V2,
+                "3" => Version::V3,
+                // `Layout` describes versions 1 to 3 only.
+                "4" => return None,
+                other => panic!("corpus version {other}"),
+            };
+            Some(Row {
                 id: id.to_owned(),
-                version: match version {
-                    "1" => Version::V1,
-                    "2" => Version::V2,
-                    "3" => Version::V3,
-                    other => panic!("corpus version {other}"),
-                },
+                version,
                 genome: read_genome(id),
-            }
+            })
         })
         .collect();
     assert_eq!(

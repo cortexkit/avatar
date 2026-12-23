@@ -334,6 +334,7 @@ impl Row {
             1 => render_tree(genome, mood, None),
             2 => render_tree_v2(genome, mood, None),
             3 => render_tree_v3(genome, mood, None),
+            4 => render_tree_v4(genome, mood, None),
             version => panic!("creature.wild-plus has no version {version}"),
         }
     }
@@ -352,7 +353,8 @@ fn corpus() -> Vec<Row> {
                 "1" => 1,
                 "2" => 2,
                 "3" => 3,
-                other => panic!("creature.wild-plus has versions 1 to 3, not {other:?}"),
+                "4" => 4,
+                other => panic!("creature.wild-plus has versions 1 to 4, not {other:?}"),
             };
             Row {
                 project_id: project_id.to_owned(),
@@ -530,10 +532,10 @@ fn golden_directory_holds_exactly_the_corpus_trees() {
     let trees = golden_trees();
     assert_eq!(
         trees.len(),
-        54,
+        72,
         "at version 1, twelve genomes in neutral plus six more moods of one; at version 2, \
          the twelve genomes and the genome derived from each, in neutral; at version 3, the \
-         twelve genomes in Blocked"
+         twelve genomes in Blocked; at version 4, what version 1 draws"
     );
     let expected_root: BTreeSet<String> = ["corpus.tsv", "manifest.json", "tree", "tree-svg"]
         .into_iter()
@@ -579,8 +581,9 @@ fn golden_directory_holds_exactly_the_corpus_trees() {
 
 /// The version 2 rows draw, in neutral, each reference genome followed by
 /// its derived genome, read from their committed `.hex` files. The version
-/// 1 rows draw the reference genomes only, and the version 3 rows draw each
-/// of them in Blocked.
+/// 1 rows draw the reference genomes only, the version 3 rows draw each of
+/// them in Blocked, and the version 4 rows draw the version 1 rows' genomes
+/// and moods.
 #[test]
 fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
     let expected: Vec<String> = reference_and_derived_genomes()
@@ -617,6 +620,17 @@ fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
     for row in &version_3 {
         assert_eq!(row.moods, ["blocked"], "{}", row.project_id);
     }
+    let drawn_at = |version: u32| -> Vec<(&str, &[String])> {
+        rows.iter()
+            .filter(|row| row.version == version)
+            .map(|row| (row.project_id.as_str(), row.moods.as_slice()))
+            .collect()
+    };
+    assert_eq!(
+        drawn_at(4),
+        drawn_at(1),
+        "version 4 rows repeat version 1's"
+    );
 }
 
 /// The primitives that carry a role, masks included, with their labels.
@@ -654,8 +668,9 @@ fn only_the_ground_shadow_carries_the_ground_shadow_role() {
             count += 1;
         }
     }
-    // 48 rows: 12 at version 1, 24 at version 2 and 12 at version 3.
-    assert_eq!(count, 48 * 7);
+    // 60 rows: 12 at version 1, 24 at version 2, 12 at version 3 and 12 at
+    // version 4.
+    assert_eq!(count, 60 * 7);
 }
 
 #[test]

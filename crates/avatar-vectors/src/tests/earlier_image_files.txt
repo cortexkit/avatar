@@ -1,10 +1,11 @@
-# The golden images vectors/image/manifest.json listed before the Blocked
-# images of wild version 5 and the six newer types' version 3 were added, in
-# manifest order, one file name per line: the 139 images it listed before
-# wild version 4's, then wild version 4's 12, then wild-plus version 2's 12,
-# then sprouts version 2's 12, then pixel critters version 2's 12, then
-# knitted toys version 2's 12, then small robots version 2's 12, then drawn
-# heads version 2's 12.
+# The golden images vectors/image/manifest.json listed before the images of
+# wild version 6 and the six newer types' version 4 were added, in manifest
+# order, one file name per line: the 139 images it listed before wild version
+# 4's, then wild version 4's 12, then wild-plus version 2's 12, then sprouts
+# version 2's 12, then pixel critters version 2's 12, then knitted toys
+# version 2's 12, then small robots version 2's 12, then drawn heads version
+# 2's 12, then the 4 Blocked images of each type, wild version 5's first and
+# then each newer type's version 3's.
 # Each name spells out its manifest key: the type's stem, the genome, v and
 # the version, the mood, the size in px, the ground shadow option and the
 # alpha option. A later version adds images; it never removes or renames one
@@ -232,3 +233,31 @@ drawn-heads__wild-port-0000-flip__v2__neutral__256px__keep__premultiplied.png
 drawn-heads__wild-port-0001__v2__neutral__256px__keep__premultiplied.png
 drawn-heads__wild-port-0002__v2__neutral__256px__keep__premultiplied.png
 drawn-heads__wild-port-0007-flip__v2__neutral__256px__keep__premultiplied.png
+wild__wild-port-0005__v5__blocked__256px__keep__premultiplied.png
+wild__wild-port-0031__v5__blocked__256px__keep__premultiplied.png
+wild__wild-port-0009__v5__blocked__256px__keep__premultiplied.png
+wild__wild-port-0022__v5__blocked__256px__keep__premultiplied.png
+wild-plus__wild-port-0005__v3__blocked__256px__keep__premultiplied.png
+wild-plus__wild-port-0031__v3__blocked__256px__keep__premultiplied.png
+wild-plus__wild-port-0009__v3__blocked__256px__keep__premultiplied.png
+wild-plus__wild-port-0022__v3__blocked__256px__keep__premultiplied.png
+sprouts__wild-port-0005__v3__blocked__256px__keep__premultiplied.png
+sprouts__wild-port-0031__v3__blocked__256px__keep__premultiplied.png
+sprouts__wild-port-0009__v3__blocked__256px__keep__premultiplied.png
+sprouts__wild-port-0022__v3__blocked__256px__keep__premultiplied.png
+pixel-critters__wild-port-0005__v3__blocked__256px__keep__premultiplied.png
+pixel-critters__wild-port-0031__v3__blocked__256px__keep__premultiplied.png
+pixel-critters__wild-port-0009__v3__blocked__256px__keep__premultiplied.png
+pixel-critters__wild-port-0022__v3__blocked__256px__keep__premultiplied.png
+knitted-toys__wild-port-0005__v3__blocked__256px__keep__premultiplied.png
+knitted-toys__wild-port-0031__v3__blocked__256px__keep__premultiplied.png
+knitted-toys__wild-port-0009__v3__blocked__256px__keep__premultiplied.png
+knitted-toys__wild-port-0022__v3__blocked__256px__keep__premultiplied.png
+small-robots__wild-port-0005__v3__blocked__256px__keep__premultiplied.png
+small-robots__wild-port-0031__v3__blocked__256px__keep__premultiplied.png
+small-robots__wild-port-0009__v3__blocked__256px__keep__premultiplied.png
+small-robots__wild-port-0022__v3__blocked__256px__keep__premultiplied.png
+drawn-heads__wild-port-0005__v3__blocked__256px__keep__premultiplied.png
+drawn-heads__wild-port-0031__v3__blocked__256px__keep__premultiplied.png
+drawn-heads__wild-port-0009__v3__blocked__256px__keep__premultiplied.png
+drawn-heads__wild-port-0022__v3__blocked__256px__keep__premultiplied.png

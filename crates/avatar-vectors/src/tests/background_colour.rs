@@ -57,8 +57,9 @@ pub(super) const CONSTRUCTED_BYTES: [(u8, u8); 7] = [
 /// second draws the colours bit 0 of byte 16,002 picks: today's when it is
 /// 0, so the same colour as the first group, and the TOG colours, built from
 /// the classic creature's curated palette table, when it is 1. Wild 5 and
-/// the newer types at 3 change only how the Blocked mood is drawn, so they
-/// belong to the second group.
+/// the newer types at 3 change only how the Blocked mood is drawn, and wild
+/// 6 and the newer types at 4 only the creature's shapes, so they belong to
+/// the second group.
 const TODAY_GENERATION: [(&str, u32); 9] = [
     (WILD, 1),
     (WILD, 2),
@@ -70,21 +71,28 @@ const TODAY_GENERATION: [(&str, u32); 9] = [
     (SMALL_ROBOTS, 1),
     (DRAWN_HEADS, 1),
 ];
-const SCHEME_GENERATION: [(&str, u32); 14] = [
+const SCHEME_GENERATION: [(&str, u32); 21] = [
     (WILD, 4),
     (WILD, 5),
+    (WILD, 6),
     (WILD_PLUS, 2),
     (WILD_PLUS, 3),
+    (WILD_PLUS, 4),
     (SPROUTS, 2),
     (SPROUTS, 3),
+    (SPROUTS, 4),
     (PIXEL_CRITTERS, 2),
     (PIXEL_CRITTERS, 3),
+    (PIXEL_CRITTERS, 4),
     (KNITTED_TOYS, 2),
     (KNITTED_TOYS, 3),
+    (KNITTED_TOYS, 4),
     (SMALL_ROBOTS, 2),
     (SMALL_ROBOTS, 3),
+    (SMALL_ROBOTS, 4),
     (DRAWN_HEADS, 2),
     (DRAWN_HEADS, 3),
+    (DRAWN_HEADS, 4),
 ];
 
 const README: &str = "# Background colours
@@ -114,10 +122,10 @@ The rows are, in this order:
 - The 12 wild reference genomes in `vectors/wild/`, each followed by its
   derived genome `<id>-flip`. A derived genome differs from its reference
   genome only in bit 0 of byte 16,002, the bit that picks the colours of
-  `creature.wild` at 4 and 5 and the six newer types at 2 and 3. Each genome
+  `creature.wild` at 4 to 6 and the six newer types at 2 to 4. Each genome
   is listed, with no overrides, once for every type and version
-  `avatar::types` lists: `creature.wild` at 1 to 5 and the six newer types
-  at 1 to 3.
+  `avatar::types` lists: `creature.wild` at 1 to 6 and the six newer types
+  at 1 to 4.
 - The first reference genome and its derived genome again, at every type and
   version, each with seven pairs of values written into bytes 16,000 and
   16,001. Between them the pairs pick each background: the identity colour's
@@ -128,7 +136,7 @@ The rows are, in this order:
 The identity colour, and so the background, of a genome with the same bytes
 16,000 and 16,001 is the same for every type and version within one of two
 groups: `creature.wild` at 1 to 3 with the six newer types at 1, and
-`creature.wild` at 4 and 5 with the six newer types at 2 and 3. The two
+`creature.wild` at 4 to 6 with the six newer types at 2 to 4. The two
 groups share the colour when bit 0 of byte 16,002 is 0, and may differ when
 it is 1.
 
@@ -433,7 +441,7 @@ fn background_colour_rows_cover_every_type_and_version_and_every_background() {
     }
     // Every listed type reads the wild genome, and classic, the one type
     // with another genome, has no background.
-    assert_eq!(catalogue.len(), 23);
+    assert_eq!(catalogue.len(), 30);
     assert!(catalogue
         .iter()
         .all(|&(avatar_type, _)| avatar_type != CLASSIC));
@@ -509,8 +517,8 @@ fn background_colour_rows_cover_every_type_and_version_and_every_background() {
 }
 
 /// For every reference and derived genome, wild at 1 to 3 and the six newer
-/// types at 1 share one identity colour, and so one background; wild 4 and 5
-/// and the six newer types at 2 and 3 share another. The two are the same
+/// types at 1 share one identity colour, and so one background; wild 4 to 6
+/// and the six newer types at 2 to 4 share another. The two are the same
 /// colour when bit 0 of byte 16,002 is 0, and differ for at least one
 /// genome where it is 1.
 #[test]

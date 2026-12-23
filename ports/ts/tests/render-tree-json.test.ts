@@ -23,16 +23,29 @@ test("wild corpus carries version 2 trees beside version 1", () => {
   }
 });
 
+const references = [
+  "0005", "0031", "0009", "0022", "0077", "0043", "0016", "0021", "0000", "0001", "0002", "0007",
+];
+
 test("wild corpus carries version 5 Blocked trees for every reference genome", () => {
   // Version 5 draws only the Blocked mood differently from version 4, so its
   // trees are the twelve reference genomes in Blocked.
-  const references = [
-    "0005", "0031", "0009", "0022", "0077", "0043", "0016", "0021", "0000", "0001", "0002", "0007",
-  ];
   for (const id of references) {
     expect(treeFiles).toContain(`wild-port-${id}__v5__blocked.json`);
   }
   expect(treeFiles.filter((file) => file.includes("__v5__"))).toHaveLength(references.length);
+});
+
+test("wild corpus carries version 6 trees for every reference genome", () => {
+  // Version 6 draws every mood differently from version 5. Its trees are the
+  // twelve reference genomes in neutral and the first of them in all moods.
+  for (const id of references) {
+    expect(treeFiles).toContain(`wild-port-${id}__v6__neutral.json`);
+  }
+  for (const mood of ["working", "happy", "waiting", "blocked", "sad", "sleepy"]) {
+    expect(treeFiles).toContain(`wild-port-0005__v6__${mood}.json`);
+  }
+  expect(treeFiles.filter((file) => file.includes("__v6__"))).toHaveLength(references.length + 6);
 });
 
 function assertBytesEqual(name: string, actual: Uint8Array, expected: Uint8Array): void {

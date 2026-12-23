@@ -120,6 +120,9 @@ pub fn cases() -> Vec<Case> {
             "1" => Version::V1,
             "2" => Version::V2,
             "3" => Version::V3,
+            // 3D has no version 4 of Wild++ yet, so its rows are skipped.
+            // When 3D builds version 4, map these rows to it here.
+            "4" => continue,
             v => panic!("unknown version {v}"),
         };
         let label = format!("corpus/{id}/{version:?}");

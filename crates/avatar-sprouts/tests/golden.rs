@@ -1,15 +1,16 @@
 //! The committed golden corpus in `vectors/sprouts/`.
 //!
-//! The corpus is the 54 trees `vectors/sprouts/corpus.tsv` names: each genome
+//! The corpus is the 72 trees `vectors/sprouts/corpus.tsv` names: each genome
 //! is read from the committed `vectors/wild/<id>.hex` and drawn at its row's
 //! version in the listed moods. Version 1 draws twelve genomes in neutral and
 //! one of them in six more moods; version 2 draws, in neutral, each of those
 //! twelve genomes followed by its derived genome `<id>-flip`; version 3
-//! draws the twelve genomes in Blocked, the one mood it draws differently.
-//! Version 1 trees
-//! are named `<id>__<mood>`, and later versions add the version, as in
-//! `<id>__v2__<mood>`. `manifest.json`, `tree/<name>.json` and
-//! `tree-svg/<name>.svg` are written by the ignored `mint` test:
+//! draws the twelve genomes in Blocked, the one mood it draws differently;
+//! version 4, which draws every mood differently, draws the genomes and
+//! moods version 1 draws. Version 1 trees are named `<id>__<mood>`, and
+//! later versions add the version, as in `<id>__v2__<mood>`.
+//! `manifest.json`, `tree/<name>.json` and `tree-svg/<name>.svg` are written
+//! by the ignored `mint` test:
 //!
 //! ```sh
 //! UPDATE_GOLDEN=1 cargo test -p cortexkit-avatar-sprouts --test golden mint -- --ignored --nocapture
@@ -25,7 +26,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use avatar_sprouts::{render_tree, render_tree_v2, render_tree_v3, GENOME_LEN, TYPE};
+use avatar_sprouts::{
+    render_tree, render_tree_v2, render_tree_v3, render_tree_v4, GENOME_LEN, TYPE,
+};
 use avatar_svg::{serialize_tree, serialize_tree_json, Effect, Mood, Primitive, Role};
 
 const CORPUS: &str = include_str!("../../../vectors/sprouts/corpus.tsv");
@@ -328,6 +331,7 @@ impl Row {
             1 => render_tree(genome, mood),
             2 => render_tree_v2(genome, mood),
             3 => render_tree_v3(genome, mood),
+            4 => render_tree_v4(genome, mood),
             version => panic!("creature.sprouts has no version {version}"),
         }
     }
@@ -478,10 +482,10 @@ fn corpus_matches_committed_files() {
     let trees = trees();
     assert_eq!(
         trees.len(),
-        54,
+        72,
         "at version 1, twelve genomes in neutral plus six more moods of one; at version 2, \
          the twelve genomes and the genome derived from each, in neutral; at version 3, the \
-         twelve genomes in Blocked"
+         twelve genomes in Blocked; at version 4, what version 1 draws"
     );
     let names: BTreeSet<String> = trees.iter().map(|(name, _)| name.clone()).collect();
     let pinned: BTreeSet<String> = TREE_PINS
@@ -536,8 +540,9 @@ const SCHEME_BIT_BYTE: usize = 16_002;
 /// The version 2 rows draw, in neutral, each reference genome (a version 1
 /// row of `vectors/wild/corpus.tsv`) followed by its derived genome
 /// `<id>-flip`, which differs from it only in bit 0 of byte 16,002. The
-/// version 1 rows draw the reference genomes only, and the version 3 rows
-/// draw each of them in Blocked.
+/// version 1 rows draw the reference genomes only, the version 3 rows draw
+/// each of them in Blocked, and the version 4 rows draw the version 1 rows'
+/// genomes and moods.
 #[test]
 fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
     let path = vectors_root().join("wild").join("corpus.tsv");
@@ -588,10 +593,21 @@ fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
     for row in &version_3 {
         assert_eq!(row.moods, ["blocked"], "{}", row.project_id);
     }
+    let drawn_at = |version: u32| -> Vec<(&str, &[String])> {
+        rows.iter()
+            .filter(|row| row.version == version)
+            .map(|row| (row.project_id.as_str(), row.moods.as_slice()))
+            .collect()
+    };
+    assert_eq!(
+        drawn_at(4),
+        drawn_at(1),
+        "version 4 rows repeat version 1's"
+    );
     assert_eq!(
         rows.len(),
-        48,
-        "12 rows at version 1, 24 at version 2 and 12 at version 3"
+        60,
+        "12 rows at version 1, 24 at version 2, 12 at version 3 and 12 at version 4"
     );
 
     for id in &references {

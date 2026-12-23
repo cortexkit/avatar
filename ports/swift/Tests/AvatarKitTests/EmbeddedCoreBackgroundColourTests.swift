@@ -17,16 +17,16 @@ final class EmbeddedCoreBackgroundColourTests: XCTestCase {
             from: Data(contentsOf: root.appendingPathComponent("background-colour/pairs.json"))
         ).pairs
         // The 12 wild reference genomes and their 12 derived genomes under
-        // each of the 23 types and versions the core lists, then the first
+        // each of the 30 types and versions the core lists, then the first
         // reference genome and its derived genome again, each with seven
         // pairs of values written into bytes 16,000 and 16,001.
-        XCTAssertEqual(pairs.count, 24 * 23 + 2 * 7 * 23)
+        XCTAssertEqual(pairs.count, 24 * 30 + 2 * 7 * 30)
         // Every type and version a person can pick has rows, and nothing
         // else does: classic has no background.
         let listed = Set(avatarTypes().flatMap { info in
             info.versions.map { TypeAndVersion(type: info.wire, version: $0) }
         })
-        XCTAssertEqual(listed.count, 23)
+        XCTAssertEqual(listed.count, 30)
         XCTAssertEqual(
             Set(pairs.map { TypeAndVersion(type: $0.type, version: $0.version) }), listed)
 
@@ -102,7 +102,7 @@ final class EmbeddedCoreBackgroundColourTests: XCTestCase {
         let types = avatarTypes().map(\.wire)
             + ["creature.unknown", "creature.wild ", "", "creature.wild\0ignored"]
         for type in types {
-            for version: UInt32 in [0, 1, 2, 3, 4, 5, .max] {
+            for version: UInt32 in [0, 1, 2, 3, 4, 5, 6, 7, .max] {
                 for length in [
                     1, 1_023, 1_024, 1_025, 16_000, 16_001, 16_002, 16_383, 16_384, 16_385,
                 ] {
@@ -138,7 +138,7 @@ final class EmbeddedCoreBackgroundColourTests: XCTestCase {
         let short = [UInt8](repeating: 0x5a, count: 16_000)
         let cases: [(String, UInt32, CoreRenderError)] = [
             ("creature.unknown", 4, .unsupportedType),
-            ("creature.wild", 6, .unsupportedVersion),
+            ("creature.wild", 7, .unsupportedVersion),
             ("creature.wild", 4, .genomeLength),
             ("creature.drawn-heads", 2, .genomeLength),
         ]
