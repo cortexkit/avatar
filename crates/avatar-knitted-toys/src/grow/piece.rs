@@ -25,7 +25,7 @@ const KNOTS: usize = 16;
 const BROAD: f64 = 0.18;
 /// The most the knots widen or narrow a height, when several agree. One
 /// strong knot between two weak ones gives somewhat less than half of it.
-const KNOT: f64 = 0.3;
+const KNOT: f64 = 0.33;
 /// How far each knot reaches of [`KNOT`]. Near the crown a knot would make a
 /// teat, a notch or a flared rim, which read as an onion, a lid or a hat, so
 /// the top keeps the smooth fall its plan gives it.

@@ -1468,6 +1468,7 @@ pub fn build_tail(g: &mut Toy) {
         let r = rf * 0.24 * sz * form.map_or(1.0, |f| f.ball);
         let c = [x + r * 0.15, y + r * 0.2];
         let cc = if side > 0.0 { c } else { flip_x(c) };
+        let clumps = form.map(|f| f.clumps);
         let yarn = if g.pal.accent.y > 0.75 {
             g.pal.accent.clone()
         } else {
@@ -1482,7 +1483,8 @@ pub fn build_tail(g: &mut Toy) {
             layer: 10,
             c: cc,
             r,
-            outline: ellipse_pts(cc, r, r, 30, 0.0),
+            outline: round_pts(clumps.as_ref(), cc, r, r, 30),
+            blob: clumps,
             yarn: Some(yarn),
             ..Part::default()
         });

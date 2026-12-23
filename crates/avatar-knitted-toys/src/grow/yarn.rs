@@ -91,7 +91,7 @@ impl Rounds {
     pub fn read(g: Genes) -> Self {
         let mut tight = [0.0; TIGHT + 1];
         for i in 0..TIGHT {
-            tight[i + 1] = tight[i] + 1.0 + 0.24 * g.signed(i);
+            tight[i + 1] = tight[i] + 1.0 + 0.16 * g.signed(i);
         }
         let all = tight[TIGHT];
         Self {

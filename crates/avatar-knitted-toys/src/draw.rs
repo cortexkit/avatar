@@ -372,12 +372,17 @@ fn pompom_svg(c: &mut Ctx, part: &Part) {
     let y = part.yarn();
     let (centre, r) = (part.c, part.r);
     let mut rnd = crate::dna::Stream::new(crate::dna::hash_str(&format!("{}fluff", part.id), HAND));
+    // A grown pompom's yarn stands out farther in some places.
+    let far = |a: f64| part.blob.map_or(1.0, |clumps| clumps.at(a));
+    let ball = match part.blob {
+        None => circle(centre, r),
+        Some(_) => poly(&part.outline, true),
+    };
     if c.detail == 0 {
-        c.out
-            .push(circle(centre, r), Style::fill(y.hex), None, part.cls);
+        c.out.push(ball.clone(), Style::fill(y.hex), None, part.cls);
         let rim = rim_width(c);
         c.out.push(
-            circle(centre, r),
+            ball,
             Style::paint(shade()).with_stroke(y.deep, rim),
             None,
             part.cls,
@@ -390,7 +395,7 @@ fn pompom_svg(c: &mut Ctx, part: &Part) {
     let mut edge = Vec::with_capacity(n);
     for i in 0..n {
         let a = i as f64 / n as f64 * TAU + rnd.draw() * 0.2;
-        let rr = r * (0.98 + rnd.draw() * 0.14);
+        let rr = r * (0.98 + rnd.draw() * 0.14) * far(a);
         edge.push([centre[0] + cos(a) * rr, centre[1] + sin(a) * rr]);
     }
     c.out
@@ -400,7 +405,7 @@ fn pompom_svg(c: &mut Ctx, part: &Part) {
     let count = js_round(clamp(r * r * 0.22, 20.0, 160.0)) as usize;
     for _ in 0..count {
         let a = rnd.draw() * TAU;
-        let rr = rnd.draw().sqrt() * r * 0.92;
+        let rr = rnd.draw().sqrt() * r * 0.92 * far(a);
         let p = [centre[0] + cos(a) * rr, centre[1] + sin(a) * rr];
         let da = a + (rnd.draw() - 0.5) * 1.6;
         let l = r * (0.12 + rnd.draw() * 0.14);
@@ -422,8 +427,7 @@ fn pompom_svg(c: &mut Ctx, part: &Part) {
             );
         }
     }
-    c.out
-        .push(circle(centre, r), Style::paint(shade()), None, "shade");
+    c.out.push(ball, Style::paint(shade()), None, "shade");
 }
 
 /// Yarn drawn as itself: a tuft's loops, an antenna's or a sprout's stalk.

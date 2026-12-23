@@ -90,9 +90,9 @@ pub fn read(bytes: &[u8; avatar_svg::wild::GENOME_LEN]) -> Sewn {
         },
         belly: BellyForm {
             edge: Blob::read(belly, 0, 0.22),
-            wide: near(belly, 8, 0.2),
-            tall: near(belly, 9, 0.2),
-            down: 0.12 * belly.signed(10),
+            wide: near(belly, 8, 0.26),
+            tall: near(belly, 9, 0.24),
+            down: 0.18 * belly.signed(10),
         },
         spots: std::array::from_fn(|k| {
             let i = 8 * k;

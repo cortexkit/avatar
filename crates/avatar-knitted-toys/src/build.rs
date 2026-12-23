@@ -306,29 +306,48 @@ pub fn build(t: Traits) -> Toy {
     g
 }
 
+/// The most a grown piece's width may be of its height, as it stands. A
+/// flatter toy reads as a beret or a cushion.
+const FLATTEST: f64 = 1.5;
+
 /// Builds version 4's toy from its traits `t`, given the traits `three`
 /// version 3 reads from the same genome.
 ///
 /// Version 3's toy is built first, for the decisions that depend on how much
-/// room a part has and for the size of its face. A grown piece too narrow
-/// at the face to hold it at that size is built again with the face's band
-/// kept as wide as its plan's shape, or a little wider: the outline gives
-/// way, not the eyes.
+/// room a part has and for the size of its face. A grown piece that is too
+/// narrow at the face to hold it at that size is built again with the face's
+/// band kept as wide as its plan's shape, or a little wider, and one that is
+/// too flat is built again taller: the outline gives way, not the eyes.
 pub fn build_grown(three: Traits, t: &Traits) -> Toy {
     let kept = Kept::of(&build_shapes(three, None));
+    let mut t = t.clone();
     let mut g = build_shapes(t.clone(), Some(kept.clone()));
     let mut least = 1.0;
-    while g.face().r < 0.95 * kept.r * measure(&g) && least < 1.35 {
+    for _ in 0..5 {
         let p = g.face_piece();
         let f = g.face();
-        // The band is centred a little below the eyes, so that it holds
-        // the snout and the mouth too.
-        let at = angle_of(|a| p.curve(a), f.brow_y + (f.mouth.y - f.brow_y) * 0.45);
-        let mut t = t.clone();
-        let grown = t.grown.as_mut().expect("version 4's traits have forms");
-        grown.main.guard(at, least);
-        g = build_shapes(t, Some(kept.clone()));
-        least += 0.1;
+        let small = f.r < 0.95 * kept.r * measure(&g);
+        let flat = 2.0 * p.w / p.h / FLATTEST;
+        if !small && flat <= 1.0 {
+            break;
+        }
+        // How much taller for its width the piece becomes.
+        let mut taller = max(flat, 1.0);
+        if small {
+            // The band is centred a little below the eyes, so that it holds
+            // the snout and the mouth too.
+            let at = angle_of(|a| p.curve(a), f.brow_y + (f.mouth.y - f.brow_y) * 0.45);
+            let grown = t.grown.as_mut().expect("version 4's traits have forms");
+            grown.main.guard(at, least);
+            least += 0.08;
+            // Little room over the brows asks for a taller piece, and enough
+            // of it means that the sides are too close.
+            let over = f.brow_y - p.y_top;
+            taller *= if over < 0.9 * f.r + 6.0 { 1.07 } else { 0.94 };
+        }
+        t.main.aspect /= taller;
+        t.main.a /= taller;
+        g = build_shapes(t.clone(), Some(kept.clone()));
     }
     crate::grow::settle::settle(&mut g);
     finish(&mut g);

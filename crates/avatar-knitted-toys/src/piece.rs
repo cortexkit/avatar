@@ -135,6 +135,11 @@ pub fn make_piece(p: &PieceGenes, form: Option<&PieceForm>, c: Pt, sits: bool) -
     let mut right: Vec<Pt> = (0..=N)
         .map(|i| curve_at(p, grown.as_ref(), i as f64 / N as f64 * PI))
         .collect();
+    if grown.is_some() {
+        // The middle of the base lies on the axis, where the sine of a half
+        // turn leaves it a hair to one side.
+        right[N][0] = 0.0;
+    }
     let mut flat_y = None;
     if sits {
         // A sitting piece rests on its base, pressed flat where it meets the

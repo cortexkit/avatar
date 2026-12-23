@@ -124,8 +124,10 @@ pub struct TailForm {
     /// the body's height, and how far it is turned, in radians.
     pub high: f64,
     pub turn: f64,
-    /// A pompom's size, as a multiple of the kind's.
+    /// A pompom's size, as a multiple of the kind's, and the clumps of its
+    /// cut yarn.
     pub ball: f64,
+    pub clumps: Blob,
 }
 
 /// The feet and their pads. The left foot is the right one's mirror image.
@@ -222,6 +224,8 @@ pub fn read(bytes: &[u8; avatar_svg::wild::GENOME_LEN], t: &Traits) -> Limbs {
             high: 0.1 * tail.signed(8),
             turn: 0.45 * tail.signed(9),
             ball: about_1(tail.signed(10), 0.3),
+            // Bytes 0 to 7 are a tail tube's form; a pompom is no tube.
+            clumps: Blob::read(tail, 0, 0.17),
         },
         feet: FootForm {
             edge: Blob::read(feet, 0, 0.2),
