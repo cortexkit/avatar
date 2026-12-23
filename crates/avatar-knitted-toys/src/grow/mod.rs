@@ -35,6 +35,7 @@ pub mod yarn;
 use avatar_svg::wild::GENOME_LEN;
 
 use crate::decode::Traits;
+use crate::geom::max;
 use genes::Genes;
 use limbs::Limbs;
 use lopsided::Lopsided;
@@ -70,6 +71,12 @@ pub fn grow(bytes: &[u8; GENOME_LEN], t: &mut Traits) {
         if t.stacked { &mut body } else { &mut main }.stand();
     }
     main.apply(&mut t.main);
+    if t.stacked {
+        // A head taller than it is wide, with the seam round its lower edge,
+        // reads as a finger.
+        t.main.aspect = max(t.main.aspect, 1.0);
+        t.main.a = t.main.aspect * (t.main.b_t + t.main.b_b) / 2.0;
+    }
     if let Some(p) = &mut t.body_p {
         body.apply(p);
     }
