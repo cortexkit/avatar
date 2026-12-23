@@ -20,8 +20,22 @@
 //! face itself, from the version 3 critter of the same genome ([`Picks`]), so
 //! that growing a part never changes what the creature has.
 //!
-//! Everything here is worked out when the creature is decoded and kept in
-//! [`Grown`]; the builders only draw it.
+//! Decoding works out, and keeps in [`Grown`], everything that is the same in
+//! every mood: what version 3 settled, how far each row of the outline moves,
+//! the steps of every walk, the numbers of the ears, the feet and the wings'
+//! edges, the map of the markings, where light and shade end, the changes to
+//! the face, the lopsided forms, and how much of all this the creature gives
+//! back to fit its frame ([`frame`]). No byte of the regions is read again
+//! after that.
+//!
+//! Which cells all this covers is worked out each time a sprite is built,
+//! because it depends on the pose: a mood stretches the body, lifts it, and
+//! turns or raises what grows on it, and only then is it known where a walk
+//! starts and which cells a bend moves. Two things are settled on the
+//! creature at rest and carried into every mood, so that a mood moves a part
+//! and never reshapes it: the turns a limb had room for
+//! ([`crate::sprite::Ctx::rest`]) and the cells of the markings
+//! ([`crate::sprite::Memo::marks0`]).
 
 pub(crate) mod coat;
 pub(crate) mod ears;
@@ -61,9 +75,10 @@ pub(crate) struct Picks {
     pub(crate) brows: bool,
     /// Whether two small knobs found room between its ears.
     pub(crate) knobs: bool,
-    /// Whether a cell of its spots or patches shows: on most creatures whose
-    /// genes ask for them, the face, the belly and the limbs leave no room.
-    pub(crate) marks: bool,
+    /// A cell of its spots or patches that shows, in the middle of those that
+    /// do. On most creatures whose genes ask for some, the face, the belly
+    /// and the limbs leave no room, and none shows.
+    pub(crate) marks: Option<i32>,
     /// The rows where limbs leave its sides ([`crate::body::roots`]).
     pub(crate) roots: [Option<i32>; 2],
 }

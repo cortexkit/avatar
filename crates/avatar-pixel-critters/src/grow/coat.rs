@@ -98,11 +98,12 @@ impl Map {
 
     /// The markings of the creature whose lobes are `l`: whole patches of
     /// the map on the cells that `free` leaves for them, up to as many as
-    /// the kind has, largest first; `seen` says which of them show. Cells down to row `brow` take one only
-    /// where it wraps round the edge of the head, further out than `reach`
-    /// columns: on the forehead a marking is a sticker or a gem. Down to row
-    /// `mouth` a mirrored pair would be a second pair of eyes, and one side
-    /// goes without. Empty when no patch finds room.
+    /// the kind has, largest first; `seen` says which of them show. Cells
+    /// down to row `brow` take one only where it wraps round the edge of the
+    /// head, further out than `reach` columns: on the forehead a marking is a
+    /// sticker or a gem. Down to row `mouth` a mirrored pair would be a second
+    /// pair of eyes, and one side goes without. Empty when no patch finds
+    /// room.
     pub(crate) fn markings(
         &self,
         kind: &Kind,
@@ -173,6 +174,30 @@ impl Map {
         }
         Vec::new()
     }
+}
+
+/// A small patch as near cell `to` as one of `places` leaves room for, the
+/// first of them that leaves any: for a creature none of whose markings show,
+/// but which has one at that cell in version 3 and must keep one.
+pub(crate) fn nearest(
+    kind: &Kind,
+    l: &Layout,
+    to: i32,
+    places: &[&dyn Fn(i32) -> bool],
+) -> Option<Marking> {
+    let far = |c: i32| (c % CW - to % CW).pow(2) + (c / CW - to / CW).pow(2);
+    for place in places {
+        for (w, h) in [(3, 2), (2, 3), (2, 2)] {
+            let cells = |at: i32| (0..w * h).map(move |k| at + k / w * CW + k % w);
+            let at = (CW + 1..(CH - 4) * CW)
+                .filter(|&at| cells(at).all(place))
+                .min_by_key(|&at| cells(at).map(far).sum::<i32>());
+            if let Some(at) = at {
+                return Some(marking(&cells(at).collect::<Vec<_>>(), kind.ramp, l));
+            }
+        }
+    }
+    None
 }
 
 /// The patches of a mask: its cells that lie in a two by two block of it, in

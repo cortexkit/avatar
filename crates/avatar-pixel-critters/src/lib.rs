@@ -216,12 +216,13 @@ impl Creature {
         let built =
             built.unwrap_or_else(|| sprite::build_sprite(&mut memo, Mood::Neutral, lim, None, 0));
         let shows = |group: &str| built.ctx.face.iter().any(|e| e.group == group);
+        let marks = built.markings();
         grow::Picks {
             lim,
             cheeks: shows("cheeks"),
             brows: shows("brows"),
             roots: body::roots(&built.ctx),
-            marks: built.markings() > 0,
+            marks: marks.get(marks.len() / 2).copied(),
             knobs: built.ctx.parts.iter().any(|p| p.name == "horn-r"),
             layout: memo.l0.expect("the neutral sprite was built"),
             face: memo.f0.expect("the neutral sprite was built"),

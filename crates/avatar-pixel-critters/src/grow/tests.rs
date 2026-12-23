@@ -5,10 +5,11 @@
 use avatar_svg::Mood;
 
 use crate::fit::fit;
+use crate::genes::TopKind;
 use crate::grid::{Mask, AX, CELLS, CH, CW, N};
 use crate::grow::genes;
 use crate::render::finish;
-use crate::sprite::{Built, MOODS};
+use crate::sprite::{Built, Car, MOODS};
 use crate::{decode_v3, decode_v4, render_tree_v4, Creature, GENOME_LEN};
 
 /// A genome filled from `seed` by a fixed xorshift, the same on every
@@ -106,7 +107,8 @@ fn nothing_floats_beside_the_creature() {
 
 #[test]
 fn every_creature_fits_its_frame_at_rest() {
-    for seed in 0..600 {
+    // The last ones fit only with version 3's outline.
+    for seed in (0..600).chain([635, 1364, 1616, 1862, 1977, 2706, 3618]) {
         for bytes in [genome(seed), crooked(seed)] {
             built(&decode_v4(&bytes), Mood::Neutral, |b| {
                 let boxes: Vec<_> = b
@@ -146,6 +148,70 @@ fn random_genomes_draw_in_every_mood() {
             }
         }
     }
+}
+
+/// The cells of a part in the rows above the head, from the tip down, each
+/// row as columns counted from the tip's first cell. Beside the head the
+/// pits between it and the part are filled, and those depend on the pose.
+fn standing_rows(b: &Built, name: &str) -> Vec<Vec<i32>> {
+    let Some(p) = b.ctx.parts.iter().find(|p| p.name == name) else {
+        return Vec::new();
+    };
+    let head = b.ctx.parts[b.ctx.head].mask.bounds().expect("a head");
+    let rows: Vec<Vec<i32>> = (0..head.y0)
+        .map(|y| (0..CW).filter(|&x| p.mask.has(x, y)).collect())
+        .filter(|row: &Vec<i32>| !row.is_empty())
+        .collect();
+    let tip = rows.first().map_or(0, |r| r[0]);
+    let from_tip = |r: &Vec<i32>| r.iter().map(|x| x - tip).collect();
+    rows.iter().map(from_tip).collect()
+}
+
+#[test]
+fn a_mood_lifts_ears_and_horns_without_reshaping_them() {
+    let mut raised = 0;
+    for seed in 0..700 {
+        let mut bytes = genome(seed);
+        // A lopsided body bends what stands on it with the pose.
+        bytes[genes::LOPSIDED] = 0;
+        let c = decode_v4(&bytes);
+        let horned = matches!(
+            c.genes.top.kind,
+            TopKind::Horns | TopKind::Bull | TopKind::Knobs | TopKind::Antlers
+        );
+        // The names of its parts, and which side stands as it does at rest.
+        let names = match c.genes.top.kind {
+            TopKind::Long | TopKind::Cat | TopKind::Lynx | TopKind::Bat => ["ear-r", "ear-l"],
+            TopKind::Horns | TopKind::Bull | TopKind::Knobs => ["horn-r", "horn-l"],
+            TopKind::Antlers => ["antler-r", "antler-l"],
+            TopKind::Antennae => ["antenna-r", "antenna-l"],
+            _ => continue,
+        };
+        // A flopped ear stands up only when it is raised.
+        let flopped = c.genes.top.kind == TopKind::Long && c.genes.top.quirk == 3;
+        for name in &names[usize::from(flopped)..] {
+            let rest = built(&c, Mood::Neutral, |b| standing_rows(b, name));
+            for mood in MOODS {
+                built(&c, mood, |b| {
+                    let up = match b.ctx.pose.ears {
+                        Car::Rest => 0,
+                        Car::Up => i32::from(!horned),
+                        _ if horned => 0,
+                        _ => return,
+                    };
+                    let rows = standing_rows(b, name);
+                    // The head of a pose may stand a row or two higher beside
+                    // the root.
+                    let at = format!("seed {seed} {mood:?} {name}");
+                    assert!(rows.len() + 2 >= rest.len(), "{at}: {rows:?} {rest:?}");
+                    let both = rest.len().min(rows.len());
+                    assert_eq!(rows[..both], rest[..both], "{at}");
+                    raised += up;
+                });
+            }
+        }
+    }
+    assert!(raised > 200, "{raised} raised ears");
 }
 
 #[test]
@@ -188,7 +254,7 @@ fn the_most_lopsided_creatures_have_level_eyes_inside_the_outline() {
 
 #[test]
 fn version_4_keeps_version_3_kinds_counts_and_colours() {
-    for seed in 2000..2300 {
+    for seed in 2000..2600 {
         let bytes = genome(seed);
         let (a, b) = (decode_v3(&bytes), decode_v4(&bytes));
         assert_eq!(
@@ -209,14 +275,10 @@ fn version_4_keeps_version_3_kinds_counts_and_colours() {
                 names.extend(b.ctx.face.iter().map(|e| e.group.to_owned()));
                 names.sort();
                 names.dedup();
-                (names, b.markings())
+                (names, !b.markings().is_empty())
             })
         };
-        let (a, b) = (shows(&a), shows(&b));
-        assert_eq!(a.0, b.0, "seed {seed}");
-        // A few lose their markings to a limb that grew over them; none
-        // gains any.
-        assert!(a.1 > 0 || b.1 == 0, "seed {seed} gains markings");
+        assert_eq!(shows(&a), shows(&b), "seed {seed}: parts, or markings");
     }
 }
 

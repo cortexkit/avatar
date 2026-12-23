@@ -616,6 +616,10 @@ pub(crate) struct Ctx<'a> {
     /// As [`Memo::grown`] and [`Memo::calm`].
     pub(crate) grown: Option<&'a Grown>,
     pub(crate) calm: Calm,
+    /// On a grown creature in any mood but Neutral, the same creature at rest
+    /// with nothing built on it yet: its limbs have the sizes and the shapes
+    /// they have there, and a mood only moves them.
+    pub(crate) rest: Option<Box<Ctx<'a>>>,
     /// How many columns a lopsided body moves the eyes, and the nose and
     /// the mouth.
     pub(crate) face_dx: (i32, i32),
@@ -703,9 +707,18 @@ impl Built<'_> {
             && self.comp.ramp[c] != self.ctx.parts[own as usize].ramp
     }
 
-    /// How many cells of its spots and patches show.
-    pub(crate) fn markings(&self) -> usize {
-        (0..self.comp.own.len()).filter(|&c| self.marked(c)).count()
+    /// The cells of its spots and patches that show: those in a two by two
+    /// block of them, because the drawing takes smaller bits away.
+    pub(crate) fn markings(&self) -> Vec<i32> {
+        let cw = CW as usize;
+        let whole = |c: usize| [c, c + 1, c + cw, c + cw + 1];
+        let mut cells: Vec<usize> = (0..self.comp.own.len() - cw - 1)
+            .filter(|&c| whole(c).iter().all(|&c| self.marked(c)))
+            .flat_map(whole)
+            .collect();
+        cells.sort_unstable();
+        cells.dedup();
+        cells.into_iter().map(|c| c as i32).collect()
     }
 }
 
@@ -798,7 +811,7 @@ pub(crate) fn build_sprite<'a>(
 ) -> Built<'a> {
     let pose = eased_pose(mood, ease, memo.blocked_waits);
     let mut l = layout(memo.genes, &pose, &lim);
-    if let Some(grown) = memo.grown {
+    if let Some(grown) = memo.grown.filter(|_| !memo.calm.kind) {
         grown.outline.shape(&mut l, memo.calm.body, !memo.calm.tall);
     }
     let mut ctx = Ctx {
@@ -823,6 +836,7 @@ pub(crate) fn build_sprite<'a>(
         win,
         grown: memo.grown,
         calm: memo.calm,
+        rest: None,
         face_dx: (0, 0),
         #[cfg(test)]
         bend: None,
@@ -834,9 +848,11 @@ pub(crate) fn build_sprite<'a>(
             // version 3 put it on the head.
             Some(grown) => {
                 face_carry(&mut ctx, &grown.picks.face, &grown.picks.layout);
-                grown.outline.lift(&mut ctx.f, &ctx.l, !ctx.calm.tall);
-                let higher = !ctx.calm.top;
-                grown.look.settle(&mut ctx.f, &ctx.l, ctx.p.dark, higher);
+                if !ctx.calm.kind {
+                    grown.outline.lift(&mut ctx.f, &ctx.l, !ctx.calm.tall);
+                    let higher = !ctx.calm.top;
+                    grown.look.settle(&mut ctx.f, &ctx.l, ctx.p.dark, higher);
+                }
             }
             None => face_layout(&mut ctx),
         }
@@ -846,6 +862,18 @@ pub(crate) fn build_sprite<'a>(
             memo.f0.as_ref().expect("the neutral sprite is built first"),
             memo.l0.as_ref().expect("the neutral sprite is built first"),
         );
+    }
+    if let (Some(_), Some(l), Some(f)) = (memo.grown, &memo.l0, &memo.f0) {
+        if mood != Mood::Neutral {
+            ctx.rest = Some(Box::new(Ctx {
+                mood: Mood::Neutral,
+                pose: pose_of(Mood::Neutral, memo.blocked_waits),
+                l: l.clone(),
+                f: f.clone(),
+                parts: Vec::new(),
+                ..ctx.clone()
+            }));
+        }
     }
     face_shift(&mut ctx);
     build_eye_mounts(&mut ctx);
@@ -874,7 +902,13 @@ pub(crate) fn build_sprite<'a>(
     if ctx.grown.is_some() {
         crate::grow::tidy(&mut ctx.parts, &body);
     }
-    let glance = (ctx.fdx, ctx.fdy);
+    // A creature that gives up its whole pose to fit is bent as at rest, so
+    // that it covers no more than it does there.
+    let glance = if ease == 7 {
+        (0, 0)
+    } else {
+        (ctx.fdx, ctx.fdy)
+    };
     let bend = ctx.grown.and_then(|g| g.lopsided.as_ref()).and_then(|lop| {
         // The column a wisp ends in.
         let point = ctx.parts.iter().find(|p| p.name == "wisp").and_then(|p| {

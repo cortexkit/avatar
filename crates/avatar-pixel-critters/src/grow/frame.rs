@@ -5,7 +5,8 @@
 //! frame somewhere. That part gives back what it grew, then a limb gives a
 //! cell or two, and last the lopsided form gives a cell.
 //! No part is left off that version 3 draws, and the body, which carries the
-//! face, never shrinks.
+//! face, never shrinks. The few creatures that still don't fit keep version
+//! 3's outline whole.
 
 use avatar_svg::Mood;
 
@@ -30,6 +31,28 @@ pub(crate) struct Calm {
     pub(crate) bend: i32,
     /// How much of its own genes each limb wears, by [`Limb`].
     pub(crate) tame: [Tame; 4],
+    /// The body, the limbs and the coat all have the outline their kinds
+    /// give.
+    pub(crate) kind: bool,
+    /// How often its markings were put somewhere else, because none of them
+    /// showed.
+    pub(crate) moved: i32,
+}
+
+/// How often markings that don't show are put somewhere else.
+const MOVES: i32 = 5;
+
+impl Calm {
+    /// Everything given back: the outline version 3 draws, which fits.
+    const ALL: Calm = Calm {
+        body: NARROWEST,
+        top: true,
+        tall: true,
+        bend: i32::MAX,
+        tame: [Tame::Plain; 4],
+        kind: true,
+        moved: 0,
+    };
 }
 
 /// How much of its own genes a limb wears.
@@ -74,13 +97,26 @@ pub(crate) fn settle(memo: &mut Memo) -> Settled {
             .take()
             .unwrap_or_else(|| build_sprite(memo, Mood::Neutral, lim, None, 0));
         let (win, wide, tall) = frame_of(&neutral.bounds);
-        if !wide && !tall || !give(memo, &neutral, wide, first, &mut lim) {
+        if !wide && !tall || memo.calm.kind {
+            // A limb, the bend of a lopsided body or the seam under a head may
+            // cover the only markings of a creature that has some.
+            if grown.picks.marks.is_some()
+                && memo.calm.moved < MOVES
+                && neutral.markings().is_empty()
+            {
+                memo.calm.moved += 1;
+                continue;
+            }
             return Settled {
                 calm: memo.calm,
                 lim,
                 win,
                 covers: neutral.bounds,
             };
+        }
+        if !give(memo, &neutral, wide, first, &mut lim) {
+            // About one creature in five hundred is a cell too large even so.
+            (memo.calm, lim) = (Calm::ALL, first);
         }
     }
 }

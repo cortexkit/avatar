@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use crate::genes::{Belly, CoatKind, Marks, Muzzle};
 use crate::grid::{clamp, disc_rows, oval, rndi, Mask, AX, CH, CW};
-use crate::grow::coat::Kind;
+use crate::grow::coat::{nearest, Kind};
 use crate::palette::{BELLY, MARK, POINT};
 use crate::sprite::{col_of, overlay, overlay_coat, row_of, Ctx, LobeId, Marking};
 
@@ -159,12 +159,12 @@ pub(crate) fn build_pattern(ctx: &mut Ctx, marks0: &mut Vec<Marking>) {
     // ---- markings ----
     // A grown creature has spots or patches where version 3 shows some, and
     // darker places in a coat of fur, wool, spines or warts without them.
-    let shown = ctx.grown.is_none_or(|g| g.picks.marks);
+    let shown = ctx.grown.is_none_or(|g| g.picks.marks.is_some());
     let coated = matches!(
         g.coat.kind,
         CoatKind::Furry | CoatKind::Spiky | CoatKind::Woolly | CoatKind::Warty
     );
-    let mottled = ctx.grown.is_some_and(|g| !g.picks.marks) && coated;
+    let mottled = ctx.grown.is_some_and(|g| g.picks.marks.is_none()) && coated;
     if pt.marks == Marks::None && !mottled {
         return;
     }
@@ -276,10 +276,49 @@ pub(crate) fn build_pattern(ctx: &mut Ctx, marks0: &mut Vec<Marking>) {
                 };
                 // A darker place in the coat is no sticker on a forehead.
                 let rows = [if mottled { 0 } else { brow }, face.mouth.with];
-                grown.map.markings(&kind, &ctx.l, rows, reach, free, seen)
+                if ctx.calm.moved == 0 {
+                    return grown.map.markings(&kind, &ctx.l, rows, reach, free, seen);
+                }
+                // None of its markings showed.
+                let place = |to: i32| {
+                    // What is drawn over all else in a cell, by depth.
+                    let over = |c: i32| {
+                        let there = parts.iter().filter(|p| p.mask.at(c));
+                        there.map(|p| (p.z, p.ord)).max()
+                    };
+                    // Whether the body shows there, inside its outline and its
+                    // seams.
+                    let bare = |c: i32| {
+                        body_parts.iter().any(|&p| {
+                            let (z, ord) = (parts[p].z, parts[p].ord);
+                            let inner = [-1, 1, -CW, CW]
+                                .iter()
+                                .all(|d| over(c + d).is_some_and(|(next, _)| next >= z));
+                            over(c) == Some((z, ord)) && inner
+                        })
+                    };
+                    // Each time it still didn't show, it keeps a cell further
+                    // from what may cover it.
+                    let off = ctx.calm.moved - 1;
+                    let shows = |c: i32| {
+                        (-off..=off).all(|dy| (-off..=off).all(|dx| bare(c + dy * CW + dx)))
+                    };
+                    // Off the forehead if there is room, then off the axis,
+                    // then anywhere the face and the belly leave.
+                    let low = |c: i32| row_of(c) > brow && free(c) && shows(c);
+                    let side = |c: i32| {
+                        let clear = !in_clear(col_of(c), row_of(c), 0) && !used.at(c);
+                        clear && !(AX - 1..=AX).contains(&col_of(c)) && shows(c)
+                    };
+                    let any = |c: i32| !used.at(c) && shows(c);
+                    nearest(&kind, &ctx.l, to, &[&low, &side, &any])
+                };
+                grown.picks.marks.and_then(place).into_iter().collect()
             });
+        // Where its map leaves no patch either, a grown creature has the
+        // markings version 3 places, as long as one of them shows.
         let (spots, patches) = match grown {
-            Some(list) if !list.is_empty() => {
+            Some(list) if !list.is_empty() || ctx.calm.moved > 0 => {
                 marks0.extend(list);
                 (false, false)
             }

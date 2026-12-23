@@ -106,6 +106,20 @@ impl Walk {
     /// limb, going straight on from there, still ends inside `room`; so a
     /// limb never ends further out than its kind's own or than `room`.
     pub(crate) fn path(&self, at: Pt, moves: &[(Dir, i32)], room: Room) -> Vec<Pt> {
+        self.take(at, moves, room).0
+    }
+
+    /// [`Walk::path`] with the walk as it was taken: only the steps and the
+    /// turns there was room for. A mood gives a limb other moves and other
+    /// room; walked again from this one, it bends where it does at rest and
+    /// nowhere else.
+    pub(crate) fn take(&self, at: Pt, moves: &[(Dir, i32)], room: Room) -> (Vec<Pt>, Walk) {
+        let mut taken = Walk {
+            turns: [0; STEPS],
+            longer: 0,
+            reaching: false,
+            ..self.clone()
+        };
         let kind: Vec<Dir> = moves
             .iter()
             .flat_map(|&(d, k)| (0..k.max(0)).map(move |_| d))
@@ -115,11 +129,14 @@ impl Walk {
         if self.longer > 0 && !steps.is_empty() {
             steps.insert(mid, steps[mid]);
             let end = steps.iter().fold(at, |p, d| d.from(p));
-            if !room.holds(end) {
+            if room.holds(end) {
+                taken.longer = 1;
+            } else {
                 steps = kind;
             }
         } else if self.longer < 0 && steps.len() > 3 {
             steps.remove(mid);
+            taken.longer = -1;
         }
         let mut pts = vec![at];
         let mut p = at;
@@ -136,13 +153,16 @@ impl Walk {
             // its columns only.
             let out = !self.reaching || (tx >= sx && (sy >= 0 || ty <= sy));
             p = if out && room.holds(next) && room.holds(end) {
+                if i > 0 && i <= STEPS {
+                    taken.turns[i - 1] = self.turn(i - 1);
+                }
                 next
             } else {
                 straight.from(p)
             };
             pts.push(p);
         }
-        pts
+        (pts, taken)
     }
 
     /// An appendage that stands on the head, drawn right-hand side as rows

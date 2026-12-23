@@ -29,7 +29,9 @@ impl Ctx<'_> {
     /// The cells the pen of a limb visits from (x, y): `moves` as the kind
     /// gives them, or the limb's own walk along them on a grown creature.
     /// The pen covers `d` cells, and the limb ends no further inward than
-    /// column `inner`.
+    /// column `inner`. `worn` is the walk the limb takes at rest, where the
+    /// creature is in a mood, and becomes the one it takes here.
+    #[allow(clippy::too_many_arguments)]
     fn walk(
         &self,
         limb: Limb,
@@ -38,6 +40,7 @@ impl Ctx<'_> {
         moves: &[(Dir, i32)],
         d: i32,
         inner: i32,
+        worn: &mut Option<Walk>,
     ) -> Vec<Pt> {
         let Some(grown) = self.grows(limb) else {
             return trail(x, y, moves);
@@ -48,7 +51,18 @@ impl Ctx<'_> {
             // The frame gives a tail two columns more.
             room.x1 += 2;
         }
-        self.genes_of(grown, limb).path((x, y), moves, room)
+        let own = worn.take().unwrap_or_else(|| self.genes_of(grown, limb));
+        let (pts, taken) = own.take((x, y), moves, room);
+        *worn = Some(taken);
+        pts
+    }
+
+    /// The half-width of the head and of the lobe the limbs hang from that
+    /// limbs take their sizes from: a mood that spreads the body makes no ear
+    /// and no arm larger on a grown creature.
+    fn sizes(&self) -> (i32, i32) {
+        let at = self.rest.as_deref().unwrap_or(self);
+        (at.l.head.a, at.trunk().a)
     }
 
     /// How many cells thicker a limb is at step `k` of its walk: 0 or 1.
@@ -174,12 +188,63 @@ struct TopSide {
     knob: Option<Pt>,
     /// The ear hangs beside the head, behind it.
     behind: bool,
+    /// The walk it takes, where it is one.
+    worn: Option<Walk>,
+}
+
+/// What grows on top of the head in the creature's pose, right-hand side; see
+/// [`top_mask`]. On a grown creature in a mood, what stands on the head is
+/// what stands there at rest, cell by cell, moved with the head, and a raised
+/// ear or antenna stands a row higher on a longer root. Only what a mood
+/// turns to another side is drawn anew, along the walk it takes at rest.
+fn top_side(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
+    let Some(rest) = &ctx.rest else {
+        return top_mask(ctx, car, short, quirk, None);
+    };
+    let mut side = top_mask(rest, Car::Rest, short, quirk, None);
+    let up = match ctx.g.top.kind {
+        TopKind::Horns | TopKind::Bull | TopKind::Knobs | TopKind::Antlers => Some(0),
+        TopKind::Goblin | TopKind::Frills => None,
+        _ => match car {
+            Car::Rest => Some(0),
+            Car::Up => Some(1),
+            _ => None,
+        },
+    };
+    let (Some(up), Some(b)) = (up, side.m.bounds()) else {
+        return top_mask(ctx, car, short, quirk, side.worn);
+    };
+    // It is rooted in the columns where it enters the head. It moves with the
+    // one the head lifts most, and where the head falls away under the others
+    // the root goes on down to it.
+    let roots: Vec<(i32, i32, i32)> = (b.x0..=b.x1)
+        .map(|x| (x, (x - AX).max(0)))
+        .map(|(x, col)| (x, rest.l.head.top_at(col), ctx.l.head.top_at(col)))
+        .filter(|&(x, was, _)| side.m.has(x, was))
+        .collect();
+    let lift = roots.iter().map(|&(_, was, is)| (is - was, was)).min();
+    let (dy, root) = lift.unwrap_or((ctx.l.head.top - rest.l.head.top, b.y1));
+    let mut m = side.m.shifted(0, dy - up);
+    for c in side.m.cells() {
+        if c / CW >= root {
+            m.put(c % CW, c / CW + dy);
+        }
+    }
+    for (x, was, is) in roots {
+        for y in was + dy..is {
+            m.put(x, y);
+        }
+    }
+    side.m = m;
+    side.knob = side.knob.map(|(x, y)| (x, y + dy - up));
+    side
 }
 
 /// What grows on top of the head, right-hand side. `car` is how it is
 /// carried, `short` how many cells shorter than its genes ask the fit has
-/// made it, and `quirk` one more cell that a one-sided quirk takes.
-fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
+/// made it, and `quirk` one more cell that a one-sided quirk takes. `worn` is
+/// as for [`Ctx::walk`].
+fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32, mut worn: Option<Walk>) -> TopSide {
     let t = &ctx.g.top;
     let h = &ctx.l.head;
     let a = h.a;
@@ -207,8 +272,9 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
         clamp(at + out, inner, outer)
     };
     // Sizes are shares of the head's half-width.
-    let scaled = |shares: [f64; 4]| 1.max(rndi(f64::from(a) * shares[t.size as usize]));
-    let wide = if a >= 7 { t.wide } else { 0 };
+    let (size, _) = ctx.sizes();
+    let scaled = |shares: [f64; 4]| 1.max(rndi(f64::from(size) * shares[t.size as usize]));
+    let wide = if size >= 7 { t.wide } else { 0 };
     // Wool stands a cell proud of the head, so what grows through it starts higher.
     let wool = i32::from(ctx.g.coat.kind == CoatKind::Woolly);
     let top_at = |dx: i32| h.top_at(dx) - wool;
@@ -251,12 +317,12 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
         TopKind::Cat | TopKind::Lynx | TopKind::Bat => {
             let (mut hv, b);
             if t.kind == TopKind::Bat {
-                b = clamp(rndi(f64::from(a) * 0.55) + t.wide, 3, 7);
+                b = clamp(rndi(f64::from(size) * 0.55) + t.wide, 3, 7);
                 hv = scaled([0.4, 0.55, 0.7, 0.85]).min(b + 1);
             } else {
                 // At least as wide at the root as it is tall, with sides that bulge.
                 hv = 5.min(scaled([0.3, 0.42, 0.55, 0.68]) + i32::from(t.kind == TopKind::Lynx));
-                b = clamp(hv + t.wide, 3, 3.max(6.min(a - 2)));
+                b = clamp(hv + t.wide, 3, 3.max(6.min(size - 2)));
                 hv = hv.min(b);
             }
             let mut bends = [-1, -1];
@@ -264,7 +330,7 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
             let (mut out, mut tip) = (0, 0);
             hv = 1.max(hv - less);
             if let Some(ear) = ctx.ear() {
-                b = clamp(b + ear.wide, 3, 3.max(6.min(a - 2)).max(b));
+                b = clamp(b + ear.wide, 3, 3.max(6.min(size - 2)).max(b));
                 // An ear under three rows is a nick in the head, and a short
                 // one with a hollow edge a splinter.
                 let tall = hv + ear.tall;
@@ -353,7 +419,7 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
         }
         TopKind::Long => {
             // Four cells wide on a large head, so that there is ear inside the outline.
-            let w = if a >= 8 { 4 } else { 3 + wide };
+            let w = if size >= 8 { 4 } else { 3 + wide };
             let hv = clamp(scaled([0.6, 0.8, 1.0, 1.2]) - less + i32::from(up), 3, 11);
             // Long ears stand on the inner half of the head and lean apart.
             let ex = place_x(w).min(((w >> 1) + 1).max(rndi(f64::from(a) * 0.5)));
@@ -379,7 +445,8 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
                 behind = true;
             } else if back {
                 // Ears laid back point up and out from the root.
-                let pts = ctx.walk(Limb::Top, c, yb, &[(N, 1), (Ne, 1.max(hv - 2))], 3, AX);
+                let moves = [(N, 1), (Ne, 1.max(hv - 2))];
+                let pts = ctx.walk(Limb::Top, c, yb, &moves, 3, AX, &mut worn);
                 m.stroke(&pts, |_, i| 3 + ctx.swell(Limb::Top, i));
                 m.block(c - ((w - 1) >> 1), yb, w, 2);
             } else {
@@ -414,7 +481,7 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
             } else {
                 vec![(E, 1), (Ne, 1 + (len >> 1)), (E, len >> 1)]
             };
-            let pts = ctx.walk(Limb::Top, xe - 1, ys, &moves, 4 + wide, AX);
+            let pts = ctx.walk(Limb::Top, xe - 1, ys, &moves, 4 + wide, AX, &mut worn);
             m.stroke(&pts, |u, i| {
                 if u < 0.45 {
                     4 + wide
@@ -429,7 +496,8 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
             let ex = clamp(place_x(3) + 1, 2, 2.max(ac - 2));
             let rise = 1.max(scaled([0.15, 0.25, 0.35, 0.45]) - less);
             let moves = [(Ne, 1), (E, if a >= 8 { 2 } else { 1 }), (Ne, 1), (N, rise)];
-            let pts = ctx.walk(Limb::Top, AX + ex, top_at(ex) + 1, &moves, 4, AX + 1);
+            let (x, y) = (AX + ex, top_at(ex) + 1);
+            let pts = ctx.walk(Limb::Top, x, y, &moves, 4, AX + 1, &mut worn);
             m.stroke(&pts, |u, i| {
                 if u < 0.35 {
                     3 + wide
@@ -458,7 +526,8 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
             let ex = clamp(place_x(1), 1, 1.max(ac - 2));
             let rise = 0.max(scaled([0.1, 0.2, 0.3, 0.4]) - less);
             let moves = [(N, 2), (Ne, 1), (N, rise), (Ne, 1)];
-            let trunk = ctx.walk(Limb::Top, AX + ex, top_at(ex), &moves, 1, AX + 1);
+            let (x, y) = (AX + ex, top_at(ex));
+            let trunk = ctx.walk(Limb::Top, x, y, &moves, 1, AX + 1, &mut worn);
             m.stroke(&trunk, |_, _| 1);
             m.stroke(
                 &trail(trunk[2].0, trunk[2].1, &[(Ne, 1), (E, i32::from(a >= 8))]),
@@ -489,7 +558,8 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
                     (N, 0),
                 ]
             };
-            let pts = ctx.walk(Limb::Top, AX + ex, top_at(ex), &moves, 3, AX + 2);
+            let (x, y) = (AX + ex, top_at(ex));
+            let pts = ctx.walk(Limb::Top, x, y, &moves, 3, AX + 2, &mut worn);
             m.stroke(&pts[..pts.len() - 1], |_, _| 1);
             out_knob = Some(pts[pts.len() - 1]);
         }
@@ -529,6 +599,7 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
         m,
         knob: out_knob,
         behind,
+        worn,
     }
 }
 
@@ -543,7 +614,7 @@ pub(crate) fn build_top(ctx: &mut Ctx) {
         // mirrored: a cone, not a stick.
         let hv = clamp(
             1.max(rndi(
-                f64::from(h.a) * [0.35, 0.45, 0.55, 0.65][t.size as usize],
+                f64::from(ctx.sizes().0) * [0.35, 0.45, 0.55, 0.65][t.size as usize],
             )) - ctx.lim.top,
             2,
             6,
@@ -601,8 +672,8 @@ pub(crate) fn build_top(ctx: &mut Ctx) {
         }
         _ => {}
     }
-    let mut right = top_mask(ctx, car_r, less_r, quirk_r);
-    let mut left = top_mask(ctx, car_l, less_l, quirk_l);
+    let mut right = top_side(ctx, car_r, less_r, quirk_r);
+    let mut left = top_side(ctx, car_l, less_l, quirk_l);
     // A pit one cell wide between an ear and the head, or within an ear,
     // is filled in: it would be a dent in the outline.
     if t.kind != TopKind::Antlers && t.kind != TopKind::Antennae {
@@ -802,8 +873,13 @@ fn shoulder(ctx: &Ctx, high: i32) -> (i32, i32) {
 
 /// One arm, right-hand side, carried as `car` says. An arm starts on the
 /// outline and lies outside the body; only crossed arms and hands held in
-/// front lie over a torso.
-fn arm_mask(ctx: &Ctx, car: Car) -> Mask {
+/// front lie over a torso. Also returns the walk it takes, on a grown
+/// creature: in a mood, the one it takes at rest.
+fn arm_mask(ctx: &Ctx, car: Car) -> (Mask, Option<Walk>) {
+    let mut worn = ctx
+        .rest
+        .as_deref()
+        .and_then(|rest| arm_mask(rest, Car::Rest).1);
     let s = &ctx.g.side;
     let mut m = Mask::new();
     let t = ctx.trunk();
@@ -833,18 +909,20 @@ fn arm_mask(ctx: &Ctx, car: Car) -> Mask {
     let less = ctx.lim.arm;
     let g = GY - 1;
     let reach_in = xe - AX;
-    let scaled = |shares: [f64; 4]| 1.max(rndi(f64::from(t.a) * shares[s.len as usize]));
-    let thick = if t.a >= 6 { s.thick } else { 0 };
+    let (_, size) = ctx.sizes();
+    let scaled = |shares: [f64; 4]| 1.max(rndi(f64::from(size) * shares[s.len as usize]));
+    let thick = if size >= 6 { s.thick } else { 0 };
     // An arm that hangs or is raised keeps to the outside of the body.
     let inner = match car {
         Car::Front | Car::Crossed => AX,
         _ => xe,
     };
-    let pen = |moves: &[(Dir, i32)], d: i32| ctx.walk(Limb::Arm, xe, ys, moves, d, inner);
+    let mut pen =
+        |moves: &[(Dir, i32)], d: i32| ctx.walk(Limb::Arm, xe, ys, moves, d, inner, &mut worn);
     let swell = |i: usize| ctx.swell(Limb::Arm, i);
     match s.kind {
         SideKind::Nub => {
-            let d = 3 + thick + if t.a >= 8 { s.len >> 1 } else { 0 };
+            let d = 3 + thick + if size >= 8 { s.len >> 1 } else { 0 };
             let d = if d < 5 { d + more(1, 2) } else { d };
             let dy = match car {
                 Car::Up => -2,
@@ -981,7 +1059,7 @@ fn arm_mask(ctx: &Ctx, car: Car) -> Mask {
         }
         SideKind::Wings | SideKind::None => {}
     }
-    m
+    (m, worn)
 }
 
 /// One wing, right-hand side: columns outward from the body, each with a
@@ -1145,8 +1223,8 @@ pub(crate) fn build_side(ctx: &mut Ctx) {
     } else {
         Z_FRONT
     };
-    let right = arm_mask(ctx, car_r);
-    let left = arm_mask(ctx, car_l).mirrored();
+    let right = arm_mask(ctx, car_r).0;
+    let left = arm_mask(ctx, car_l).0.mirrored();
     let pair = ctx.add_pair(
         "arm",
         "arms",
@@ -1177,7 +1255,7 @@ pub(crate) fn build_legs(ctx: &mut Ctx) {
     let room = t.width_at(t.top.max(bottom - 2));
     let inner = clamp(1 + l.spread, 1, 1.max(room - 3));
     let o = PartOpts::default();
-    if let Some(grown) = ctx.grown {
+    if let Some(grown) = ctx.grown.filter(|_| !ctx.calm.kind) {
         if crate::grow::legs::build(ctx, grown, &l, &t, room, inner) {
             return;
         }
@@ -1302,14 +1380,28 @@ pub(crate) fn build_legs(ctx: &mut Ctx) {
     }
 }
 
-pub(crate) fn build_tail(ctx: &mut Ctx) {
-    let t = ctx.g.tail.clone();
+/// A tail, on the right-hand side.
+struct Tail {
+    m: Mask,
+    /// The points a pale tip covers.
+    tip: Option<Vec<Pt>>,
+    /// The spade at the end of a devil's tail.
+    spade: Option<Mask>,
+    line_only: bool,
+    /// The walk it takes, where it is one.
+    worn: Option<Walk>,
+}
+
+/// The tail, carried as `car` says; on a grown creature in a mood, along the
+/// walk it takes at rest.
+fn tail_shape(ctx: &Ctx, car: Car) -> Tail {
+    let mut worn = ctx
+        .rest
+        .as_deref()
+        .and_then(|rest| tail_shape(rest, Car::Rest).worn);
+    let t = &ctx.g.tail;
     let g = GY - 1;
-    if t.kind == TailKind::None || ctx.lim.tail >= 9 {
-        return;
-    }
-    let trunk = ctx.trunk().clone();
-    let car = ctx.pose.tail;
+    let trunk = ctx.trunk();
     let less = ctx.lim.tail;
     let up = car == Car::Up;
     let down = car == Car::Down;
@@ -1321,12 +1413,13 @@ pub(crate) fn build_tail(ctx: &mut Ctx) {
     let yt = clamp(trunk.bottom - 1 - (t.curl & 1) + low, trunk.top + 2, g - 1);
     let xe = AX + trunk.width_at(yt) - 1;
     let len = 0.max(t.len - less);
-    let pen = |moves: &[(Dir, i32)], d: i32| ctx.walk(Limb::Tail, xe, yt, moves, d, xe - 1);
+    let mut pen =
+        |moves: &[(Dir, i32)], d: i32| ctx.walk(Limb::Tail, xe, yt, moves, d, xe - 1, &mut worn);
     let swell = |i: usize| ctx.swell(Limb::Tail, i);
     let mut m = Mask::new();
     let mut tip: Option<Vec<Pt>> = None;
     let mut line_only = false;
-    let mut tip_mask: Option<Mask> = None;
+    let mut spade: Option<Mask> = None;
     match t.kind {
         TailKind::Stub => {
             let d = clamp(
@@ -1426,7 +1519,7 @@ pub(crate) fn build_tail(ctx: &mut Ctx) {
             if bristle || more(1, 2) > 0 {
                 tm.dot(end.0 + dx, end.1 + dy, 3);
             }
-            tip_mask = Some(tm);
+            spade = Some(tm);
         }
         TailKind::Lizard => {
             // Thick where it leaves the body, tapering to a point along the ground.
@@ -1499,13 +1592,34 @@ pub(crate) fn build_tail(ctx: &mut Ctx) {
         }
         TailKind::None => {}
     }
+    Tail {
+        m,
+        tip,
+        spade,
+        line_only,
+        worn,
+    }
+}
+
+pub(crate) fn build_tail(ctx: &mut Ctx) {
+    let t = ctx.g.tail.clone();
+    if t.kind == TailKind::None || ctx.lim.tail >= 9 {
+        return;
+    }
+    let Tail {
+        m,
+        tip,
+        spade,
+        line_only,
+        ..
+    } = tail_shape(ctx, ctx.pose.tail);
     let flip = |mask: Mask| if t.side != 0 { mask.mirrored() } else { mask };
     let o = PartOpts {
         line_only,
         ..PartOpts::default()
     };
     let part = ctx.add("tail", "tail", Z_TAIL, flip(m), o, false);
-    if let Some(tm) = tip_mask {
+    if let Some(tm) = spade {
         let o = PartOpts {
             single: true,
             ..PartOpts::default()
@@ -1606,7 +1720,7 @@ pub(crate) fn build_coat(ctx: &mut Ctx) {
     let body = |x: i32, y: i32| parts[head].mask.has(x, y);
     // Where the `n`th spine, tuft or wart stands that its kind puts at `at`,
     // at least `gap` from `last`, the one before it.
-    let edge = ctx.grown.map(|g| &g.edge);
+    let edge = ctx.grown.filter(|_| !ctx.calm.kind).map(|g| &g.edge);
     let mut stands = (0, None);
     let mut place = |at: i32, gap: i32| {
         let (n, last) = stands;
