@@ -18,7 +18,9 @@ fn ear_reach(kind: &str) -> Reach {
     match kind {
         // An ear never ends in a ball: a pair of balls on a head reads as
         // earmuffs.
-        "round" => reach([0.7, 1.45], 0.3, 0.3, [-0.2, 0.3]),
+        // A round ear closes in a curve of its own, which any other tip would
+        // turn into a nub, and one much wider than it is long has corners.
+        "round" => reach([0.88, 1.5], 0.2, 0.3, [0.0, 0.0]),
         "cat" => reach([0.7, 1.5], 0.3, 0.5, [-0.3, 0.35]),
         "bunny" => reach([0.6, 1.35], 0.38, 0.7, [-0.8, 0.45]),
         "floppy" => reach([0.65, 1.45], 0.38, 0.5, [-0.6, 0.5]),
@@ -126,8 +128,8 @@ pub struct TailForm {
     /// the body's height, and how far it is turned, in radians.
     pub high: f64,
     pub turn: f64,
-    /// A pompom's size, as a multiple of the kind's, and the clumps of its
-    /// cut yarn.
+    /// A pompom tail's size, as a multiple of version 3's, and where its cut
+    /// yarn stands out farther or less far.
     pub ball: f64,
     pub clumps: Blob,
 }

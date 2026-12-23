@@ -5,7 +5,7 @@ use crate::build::{ang_delta, ArmSpec, Belly, EarSpec, Part, Seam, Toy};
 use crate::dna::{hash_str, Stream};
 use crate::geom::{
     add, atan2, clamp, dir_of, dist, ellipse_pts, flip_x, hyp, lerp, max, max_of, min, min_of,
-    mixp, perp, pw16, rot, scl, sdist, sin, smooth, spline, sq, sub, Pt, PI,
+    mixp, perp, poly_len, pw16, rot, scl, sdist, sin, smooth, spline, sq, sub, Pt, PI,
 };
 use crate::grow::limbs::Limbs;
 use crate::grow::sewn::Sewn;
@@ -568,7 +568,23 @@ fn apart(grown: bool, a: f64, room: f64, make: &dyn Fn(f64) -> Tube) -> Tube {
 fn lining(ear: &Tube, [long, wide, up]: [f64; 3]) -> Tube {
     let last = (ear.spine.len() - 1) as f64;
     let from = 0.12 * up;
-    let to = min(0.93, from + 0.76 * long);
+    let mut to = min(0.93, from + 0.76 * long);
+    // The lining's round end stays inside the ear's: on a short, fat ear it
+    // would otherwise stick out past the tip.
+    let mut wide = 0.57 * wide;
+    let length = poly_len(&ear.spine, false);
+    let end = ear.ws[ear.ws.len() - 1];
+    for _ in 0..24 {
+        let own = ear.ws[(to * last) as usize] * wide;
+        if own * 1.25 < (1.0 - to) * length + end * 0.8 {
+            break;
+        }
+        if to > from + 0.35 {
+            to -= 0.04;
+        } else {
+            wide *= 0.93;
+        }
+    }
     let at = |t: f64| {
         let u = lerp(from, to, t) * last;
         let i = (u as usize).min(ear.spine.len() - 2);
@@ -579,7 +595,7 @@ fn lining(ear: &Tube, [long, wide, up]: [f64; 3]) -> Tube {
         )
     };
     let spine = (0..=18).map(|i| at(f64::from(i) / 18.0).0).collect();
-    make_tube(spine, &|t| at(t).1 * 0.57 * wide, 1.0, false)
+    make_tube(spine, &|t| at(t).1 * wide, 1.0, false)
 }
 
 /// What grows on the crown.
@@ -1189,10 +1205,17 @@ pub fn build_arms(g: &mut Toy) {
         let mut turn = forms.map_or(0.0, |f| f[idx].turn);
         let make = |sp: &ArmSpecT, form: Option<&TubeForm>, turn: f64| -> Tube {
             let ang = sp.ang + turn;
+            let mut base = sub(pt, scl(dir_of(ang), sp.w * 0.7));
+            if form.is_some() {
+                // An arm raised where the body turns under would start
+                // outside the body: it starts a little inside it.
+                let out = (base[0] - pt[0]) * n[0] + (base[1] - pt[1]) * n[1];
+                base = sub(base, scl(n, max(0.0, out + sp.w * 0.35)));
+            }
             tube(
                 form,
                 Course {
-                    base: sub(pt, scl(dir_of(ang), sp.w * 0.7)),
+                    base,
                     ang,
                     len: sp.l,
                     curl: sp.curl,
@@ -1593,6 +1616,16 @@ pub fn build_tail(g: &mut Toy) {
     }
     let tipped = tl.tip == Some("tipped") && (tl.kind == "long" || tl.kind == "bushy");
     let curl = tl.curl.unwrap_or(0.0);
+    // How far out the flank is at the height a tail starts from. A grown
+    // body may narrow quickly towards the ground, and a tail placed by the
+    // flank higher up would float beside it.
+    let x_at = |start: f64| {
+        if form.is_some() {
+            min(x, b.half_w(start))
+        } else {
+            x
+        }
+    };
     let make = |tail: Option<&TubeForm>, k: f64, up: f64, turn: f64| -> Tube {
         match tl.kind {
             "curly" => {
@@ -1607,7 +1640,7 @@ pub fn build_tail(g: &mut Toy) {
                 tube(
                     tail,
                     Course {
-                        base: [x - w * 1.5, y - up],
+                        base: [x_at(y - up) - w * 1.5, y - up],
                         ang: -0.25 + turn,
                         len: rf * len * sz * k,
                         curl: -curl,
@@ -1623,7 +1656,7 @@ pub fn build_tail(g: &mut Toy) {
                 tube(
                     tail,
                     Course {
-                        base: [x - w * 2.0, y + b.h * 0.1 - up],
+                        base: [x_at(y + b.h * 0.1 - up) - w * 2.0, y + b.h * 0.1 - up],
                         ang: 0.25 + turn,
                         len: b.h * 1.0 * sz * k,
                         curl: -(1.9 + 0.8 * curl),
@@ -1639,7 +1672,7 @@ pub fn build_tail(g: &mut Toy) {
                 tube(
                     tail,
                     Course {
-                        base: [x - w * 0.8, y + b.h * 0.12 - up],
+                        base: [x_at(y + b.h * 0.12 - up) - w * 0.8, y + b.h * 0.12 - up],
                         ang: -0.75 + turn,
                         len: b.h * 0.95 * sz * k,
                         curl: -(0.4 + 0.5 * curl),
@@ -1655,7 +1688,10 @@ pub fn build_tail(g: &mut Toy) {
                 tube(
                     tail,
                     Course {
-                        base: [x - w * 1.2, b.y_bot - w * 1.1 - up],
+                        base: [
+                            x_at(b.y_bot - w * 1.1 - up) - w * 1.2,
+                            b.y_bot - w * 1.1 - up,
+                        ],
                         ang: 0.22 + turn,
                         len: (rf * 0.75 * sz + w) * k,
                         curl: -0.15,

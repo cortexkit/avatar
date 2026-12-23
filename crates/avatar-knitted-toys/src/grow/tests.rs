@@ -146,6 +146,40 @@ fn the_most_lopsided_toys_keep_their_eyes_level_and_inside_them() {
     }
 }
 
+/// Whatever is sewn on as a tube has the middle of its base inside a stuffed
+/// piece, or outside its edge by no more than a quarter of the tube's
+/// half-width, so that nothing floats beside its toy.
+#[test]
+fn every_limb_is_sewn_to_its_toy() {
+    for mut genome in genomes(400, 27) {
+        for strength in [0, 255] {
+            genome[genes::LOPSIDED] = strength;
+            let toy = v4(&genome);
+            for p in &toy.parts {
+                let Some(tube) = &p.tube else { continue };
+                // Tines and leaves grow from an antler or a stalk, and a
+                // lining from its ear.
+                if p.id.starts_with("tine-") || p.id.contains("leaf") || p.id.contains("inner") {
+                    continue;
+                }
+                let root = tube.spine[0];
+                let deep = toy
+                    .parts
+                    .iter()
+                    .filter(|q| q.kind == "piece")
+                    .map(|q| sdist(root, &q.outline))
+                    .fold(f64::INFINITY, f64::min);
+                assert!(
+                    deep < 0.25 * tube.ws[0],
+                    "{} {} at {strength}: {deep}",
+                    p.id,
+                    p.cls
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn three_hundred_genomes_draw_in_every_mood_at_both_sizes() {
     for genome in genomes(300, 24) {

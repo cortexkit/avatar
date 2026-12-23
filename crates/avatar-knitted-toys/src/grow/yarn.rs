@@ -1,7 +1,7 @@
 //! The rhythm of the yarn: how high each stripe is, where a colour change at
 //! a tip falls, how far apart a horn's rings are, and how the rounds of a
 //! stuffed piece are worked. A plain toy stays plain: these genes only shape
-//! what version 3 already shows.
+//! stripes, tips and rings that the toy's traits already give it.
 
 use super::genes::{self, Genes};
 use crate::geom::lerp;
@@ -50,8 +50,9 @@ pub fn read(bytes: &[u8; avatar_svg::wild::GENOME_LEN]) -> YarnForm {
 }
 
 impl YarnForm {
-    /// Which of `n` rows are in the stripes' yarn, on a toy whose stripes
-    /// version 3 repeats every `period` rows from row `period - phase` on.
+    /// Which of `n` rows are in the stripes' yarn. `period` and `phase` are
+    /// the toy's stripe traits: without these genes a stripe one row high
+    /// would come every `period` rows, the first at row `period - phase`.
     /// Rows are whole, so each stripe is one to three rows high; what a
     /// stripe is short of a whole row is carried to the next.
     pub fn striped(&self, n: usize, period: u32, phase: u32) -> Vec<bool> {

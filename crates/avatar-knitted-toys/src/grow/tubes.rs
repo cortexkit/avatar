@@ -1,9 +1,9 @@
 //! The form of a tube: an ear, a horn, an arm, a leg, a tentacle, an eye
 //! stalk or a tail.
 //!
-//! Earlier versions draw each kind of tube as one formula in two or three
-//! sizes. A grown tube keeps its kind's formula and takes from the genome
-//! how long it is, how wide it is at four places along it, how it bends in
+//! Each kind of tube has one formula for its course and its widths, which
+//! versions 1 to 3 draw in a few sizes. A grown tube keeps its kind's
+//! formula and takes from the genome how long it is, how wide it is at four places along it, how it bends in
 //! its first and its second half, and how it ends: on one scale from a point
 //! over the kind's own tip and a blunt one to a ball. Pairs are mirror
 //! images, so one form serves both.

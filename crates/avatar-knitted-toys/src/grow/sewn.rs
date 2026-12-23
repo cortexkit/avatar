@@ -1,6 +1,7 @@
 //! The grown forms of what is sewn on flat: the snout, the belly patch, the
-//! spots and the heart. Each keeps its kind's shape and takes a calm outline
-//! of its own, its proportions and its place.
+//! spots and the heart. Each keeps its kind's shape and takes its own
+//! proportions, its own place and an outline of its own: a slightly uneven
+//! round, as cut by hand, never a jagged one.
 
 use super::genes::{self, Genes};
 use super::tubes::Blob;

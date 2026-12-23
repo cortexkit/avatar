@@ -36,9 +36,12 @@ const REACH: [f64; KNOTS] = [
 /// reads as a beret or a cushion.
 const WIDEST: f64 = 1.34;
 
-/// How tall the round bulge at a piece's widest place is at least, up and
-/// down from it, as a share of the piece's height.
-const BULGE: f64 = 0.3;
+/// How far the round bulge at a piece's widest place reaches at least, up
+/// and down from it: as a share of the piece's half-width, held between the
+/// two shares of its height. It follows the width because the end of a wide,
+/// low ellipse is as sharp as a lemon's.
+const BULGE: f64 = 0.62;
+const BULGE_TALL: [f64; 2] = [0.3, 0.46];
 
 /// What a piece's own genes make of its plan's shape.
 #[derive(Clone, Debug)]
@@ -197,13 +200,10 @@ impl Widths {
             .max_by(|&a, &b| (plan[a][0] * k[a]).total_cmp(&(plan[b][0] * k[b])))
             .unwrap_or(0);
         let (most, height) = (plan[widest][0] * k[widest], down(widest));
+        let bulge = clamp(BULGE * most / (base - top), BULGE_TALL[0], BULGE_TALL[1]);
         for i in 1..STEPS {
             let v = down(i);
-            let reach = if v < height {
-                BULGE
-            } else {
-                min(BULGE, 1.0 - height)
-            };
+            let reach = min(bulge, if v < height { height } else { 1.0 - height });
             let d = (v - height) / max(reach, 1e-6);
             let x = plan[i][0] * k[i];
             if d.abs() < 1.0 && x > 0.0 {

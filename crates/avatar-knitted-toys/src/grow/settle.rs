@@ -128,7 +128,15 @@ pub fn settle(g: &mut Toy) {
     // The joints move with what they are sewn to. A joint's part turns
     // about it, so each part below finds its move from its joint.
     let mut moves: Vec<(&'static str, Move)> = Vec::new();
+    // A tail moves with the spot it is sewn on at, which may be lower down
+    // than its joint.
+    let tail = g.parts.iter().find(|p| p.id == "tail");
+    let tail = tail.and_then(|p| p.tube.as_ref()).map(|tb| tb.spine[0]);
     for r in &g.rigs {
+        let root = match r.name {
+            "tail" => tail.unwrap_or(r.pivot),
+            _ => r.pivot,
+        };
         let (piece, turns) = match r.name {
             "earR" | "earL" => (on_face, true),
             // Eyes on stalks stay level: their mounts move but don't turn.
@@ -136,7 +144,7 @@ pub fn settle(g: &mut Toy) {
             "root" => continue,
             _ => (on_body, false),
         };
-        moves.push((r.name, move_at(&bend, piece, r.pivot, turns)));
+        moves.push((r.name, move_at(&bend, piece, root, turns)));
     }
     for (name, m) in &moves {
         if let Some(r) = g.rig_mut(name) {
