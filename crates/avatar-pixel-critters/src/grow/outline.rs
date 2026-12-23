@@ -10,7 +10,7 @@
 use super::genes::Region;
 use super::Picks;
 use crate::face::Face;
-use crate::genes::{BrowGene, Genes, TopKind};
+use crate::genes::{BrowGene, Genes, LegKind, TopKind};
 use crate::grid::{clamp, AX};
 use crate::sprite::{Layout, Lobe};
 
@@ -89,8 +89,8 @@ impl Outline {
         let (l, face) = (&picks.layout, &picks.face);
         let need = room_for(&l.head, face, kind.face.brows);
         let [ears, arms] = picks.roots;
-        // How far row `y`, `kind` cells wide, may move in and out.
-        let range = |y: i32, kind: i32, most: i32| {
+        // How far row `y`, `wide` cells wide, may move in and out.
+        let range = |y: i32, wide: i32, most: i32| {
             let (mut lo, mut hi) = (need(y), most);
             // What reaches out from the side of a body loses its reach where
             // the row it leaves falls in: that row moves in a cell at most.
@@ -99,12 +99,22 @@ impl Outline {
                 .flatten()
                 .any(|r| (r - y).abs() <= 1)
             {
-                lo = lo.max(kind - 1);
+                lo = lo.max(wide - 1);
             }
             // A crown much wider than its kind's own makes one flat brim
             // with ears that leave the sides of the head right under it.
             if ears.is_some_and(|r| y <= r + 1) {
-                (lo, hi) = (lo.max(kind - 1), hi.min(kind + 1));
+                (lo, hi) = (lo.max(wide - 1), hi.min(wide + 1));
+            }
+            // A pair on top of a head crowds together on a crown that falls
+            // in, and hangs over the eyes.
+            let pair = !matches!(kind.top.kind, TopKind::None | TopKind::Unicorn);
+            if pair && face.bumps.is_none() && y < face.eye_top {
+                lo = lo.max(wide - 1);
+            }
+            // Legs crowd under a base that falls in.
+            if kind.legs.kind != LegKind::None && y >= l.trunk_bottom() - 3 {
+                lo = lo.max(wide - 1);
             }
             // Between eyes on top of a head, a crown that falls in stands
             // there as a third stalk.
@@ -112,7 +122,7 @@ impl Outline {
                 .bumps
                 .is_some_and(|b| y <= l.head.top_at((l.head.a - 1).min(b.ex)))
             {
-                lo = lo.max(kind - 1);
+                lo = lo.max(wide - 1);
             }
             [lo, hi]
         };
@@ -135,8 +145,8 @@ impl Outline {
             // A horn that is as broad as the crown under it makes the whole
             // head a cone, or a hat with a tip. The crown keeps two cells
             // free at each side of it.
-            for i in 0..2 {
-                ask[i] = ask[i].max(5 - h.rows[i]).max(0);
+            for (ask, &wide) in ask.iter_mut().zip(&h.rows).take(crown + 1) {
+                *ask = (*ask).max(5 - wide).max(0);
             }
         }
         let head = moves(&h.rows, &ask, &ranges(h, WIDEST), crown);
@@ -282,8 +292,8 @@ pub(super) fn settle(kind: &[i32], ask: &[i32], ranges: &[[i32; 2]], crown: usiz
         if n >= 2 && w[n - 1] > w[n - 2] {
             w[n - 1] = w[n - 2].max(low(n - 1));
         }
-        for i in 0..n {
-            w[i] = w[i].max(low(i));
+        for (i, w) in w.iter_mut().enumerate() {
+            *w = (*w).max(low(i));
         }
     }
     w

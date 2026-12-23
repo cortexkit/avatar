@@ -867,7 +867,7 @@ pub(crate) fn build_sprite<'a>(
     // The parts that are the lobes of the body.
     let body: Vec<usize> = std::iter::once(ctx.head).chain(ctx.torso).collect();
     if ctx.grown.is_some() {
-        crate::grow::close_holes(&mut ctx.parts, &body);
+        crate::grow::tidy(&mut ctx.parts, &body);
     }
     let glance = (ctx.fdx, ctx.fdy);
     let bend = ctx.grown.and_then(|g| g.lopsided.as_ref()).and_then(|lop| {

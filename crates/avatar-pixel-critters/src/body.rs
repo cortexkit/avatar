@@ -72,6 +72,9 @@ impl Ctx<'_> {
         if limb == Limb::Top && self.calm.top {
             walk = walk.no_longer();
         }
+        if limb == Limb::Top && self.g.top.kind == TopKind::Antlers {
+            walk = walk.stiff();
+        }
         walk
     }
 
@@ -496,6 +499,11 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
                 let xe = AX + h.width_at(y) - 1;
                 let len =
                     1.max(1 + (t.size >> 1) + i32::from(k == 0) - less + i32::from(up || back));
+                // Each grown frill has a length of its own.
+                let own = ctx
+                    .grows(Limb::Top)
+                    .map_or(0, |g| g.walk(Limb::Top).turn(k as usize));
+                let len = 1.max(len + own);
                 m.stroke(
                     &trail(xe - 1, y, &[(E, 1), (if droop { Se } else { Ne }, len)]),
                     |_, i| if i < 2 { 3 } else { 1 },
@@ -836,6 +844,7 @@ fn arm_mask(ctx: &Ctx, car: Car) -> Mask {
     match s.kind {
         SideKind::Nub => {
             let d = 3 + thick + if t.a >= 8 { s.len >> 1 } else { 0 };
+            let d = if d < 5 { d + more(1, 2) } else { d };
             let dy = match car {
                 Car::Up => -2,
                 Car::Half | Car::Front => -1,
@@ -916,6 +925,7 @@ fn arm_mask(ctx: &Ctx, car: Car) -> Mask {
             }
         }
         SideKind::Flipper => {
+            let root = 4 + (thick ^ more(0, 9));
             let n = 1.max(scaled([0.25, 0.35, 0.45, 0.55]) - less);
             // At rest a flipper hangs down along the body, as a penguin's does.
             let moves: Vec<(Dir, i32)> = match car {
@@ -925,13 +935,10 @@ fn arm_mask(ctx: &Ctx, car: Car) -> Mask {
                 Car::Front | Car::Crossed => vec![(S, 1), (Sw, 1.max(n - 1))],
                 _ => vec![(Se, 1), (S, 1.max(n - 1))],
             };
-            let pts: Vec<Pt> = pen(&moves, 4 + thick)
-                .into_iter()
-                .filter(|p| p.1 < g)
-                .collect();
+            let pts: Vec<Pt> = pen(&moves, root).into_iter().filter(|p| p.1 < g).collect();
             m.stroke(&pts, |u, i| {
                 if u < 0.5 {
-                    4 + thick
+                    root
                 } else if u < 0.9 {
                     3 + swell(i)
                 } else {
@@ -940,6 +947,7 @@ fn arm_mask(ctx: &Ctx, car: Car) -> Mask {
             });
         }
         SideKind::Tentacle => {
+            let root = 3 + (thick ^ more(0, 9));
             let curl = s.len & 1 != 0;
             let mut n = 1.max(scaled([0.2, 0.3, 0.4, 0.5]) - less);
             if car == Car::Rest || car == Car::Limp {
@@ -959,13 +967,10 @@ fn arm_mask(ctx: &Ctx, car: Car) -> Mask {
                     (if curl { W } else { E }, 1),
                 ],
             };
-            let pts: Vec<Pt> = pen(&moves, 3 + thick)
-                .into_iter()
-                .filter(|p| p.1 < g)
-                .collect();
+            let pts: Vec<Pt> = pen(&moves, root).into_iter().filter(|p| p.1 < g).collect();
             m.stroke(&pts, |u, i| {
                 if u < 0.6 {
-                    3 + thick
+                    root
                 } else if u < 0.9 {
                     3 + swell(i)
                 } else {
@@ -986,6 +991,7 @@ fn wing_mask(ctx: &Ctx, car: Car) -> Mask {
     let t = ctx.trunk();
     let (sh_ys, _) = shoulder(ctx, if s.high != 0 { 0 } else { 2 });
     let mut yw = sh_ys - if ctx.l.torso.is_some() { 0 } else { 2 };
+    yw += ctx.grows(Limb::Arm).map_or(0, |g| g.arms.low);
     let mut span0 = 2.max(4 + s.span - ctx.lim.wing);
     let deep = s.deep;
     let fold = car == Car::Fold;
@@ -1322,7 +1328,11 @@ pub(crate) fn build_tail(ctx: &mut Ctx) {
     let mut tip_mask: Option<Mask> = None;
     match t.kind {
         TailKind::Stub => {
-            let d = clamp(4 + (t.len >> 1) - less + i32::from(bristle), 3, 6);
+            let d = clamp(
+                4 + (t.len >> 1) - less + i32::from(bristle) + more(1, 2),
+                3,
+                6,
+            );
             let rise = if up {
                 2
             } else if down {

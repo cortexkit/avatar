@@ -70,7 +70,9 @@ pub(crate) fn build(
                 .find(|&y| t.width_at(y) > x - AX)
                 .unwrap_or(bottom);
             let moves = [(Dir::S, g - from)];
-            let pts = walk.path((x, from), &moves, ground(AX + 1));
+            // Its foot reaches a cell further in, and a gap stays between the
+            // feet: joined, two thin legs are the socket of a lamp.
+            let pts = walk.path((x, from), &moves, ground(AX + 2));
             let mut m = Mask::new();
             let mut foot = x;
             for &(px, y) in &pts {

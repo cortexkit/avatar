@@ -60,6 +60,14 @@ impl Walk {
         walk
     }
 
+    /// The same walk with turns on its first two steps only, for a thin line
+    /// with branches, which more turns would tangle.
+    pub(crate) fn stiff(&self) -> Walk {
+        let mut walk = self.clone();
+        walk.turns[2..].fill(0);
+        walk
+    }
+
     /// The same walk without what takes it in or makes it shorter.
     pub(crate) fn reaching(&self) -> Walk {
         Walk {

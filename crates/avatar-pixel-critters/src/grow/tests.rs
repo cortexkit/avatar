@@ -493,3 +493,37 @@ fn time_render_image_at_288_px() {
         println!("{what}, median of 100: version 3 {v3:.3} ms, version 4 {v4:.3} ms");
     }
 }
+
+/// Prints how many two by two checkerboards creatures show inside their
+/// outline at versions 3 and 4. A measurement, as above.
+#[test]
+#[ignore]
+fn measure_the_checkerboards() {
+    let count = |b: &Built| {
+        let (col, own) = (&b.comp.col, &b.comp.own);
+        let cw = CW as usize;
+        (0..CELLS - cw - 1)
+            .filter(|&c| {
+                [c, c + 1, c + cw, c + cw + 1].iter().all(|&c| own[c] >= 0)
+                    && col[c] == col[c + cw + 1]
+                    && col[c + 1] == col[c + cw]
+                    && col[c] != col[c + 1]
+            })
+            .count()
+    };
+    let mut lists = [Vec::new(), Vec::new()];
+    for seed in 0..1000 {
+        let bytes = genome(seed);
+        lists[0].push((built(&decode_v3(&bytes), Mood::Neutral, count), seed));
+        lists[1].push((built(&decode_v4(&bytes), Mood::Neutral, count), seed));
+    }
+    for (name, list) in ["3", "4"].into_iter().zip(&mut lists) {
+        list.sort_unstable();
+        let at = |k: usize| list[(list.len() - 1) * k / 20].0;
+        println!(
+            "version {name}: {:?}, most {:?}",
+            (0..=20).map(at).collect::<Vec<_>>(),
+            &list[list.len() - 8..]
+        );
+    }
+}

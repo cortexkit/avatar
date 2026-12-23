@@ -38,7 +38,7 @@ pub(crate) mod walk;
 use crate::body::Limb;
 use crate::face::Face;
 use crate::genes::Genes;
-use crate::grid::{Mask, CELLS, CW};
+use crate::grid::{Mask, CW};
 use crate::sprite::{Layout, Lim, Part};
 use coat::{Belly, Edge, Map, Shades};
 use ears::Ear;
@@ -262,17 +262,37 @@ impl Foot {
     }
 }
 
-/// Fills the small holes that grown parts enclose where two of them cross: a
+/// Takes away single loose cells and fills the small holes that grown parts
+/// enclose where two of them cross: a
 /// hole of a cell or two reads as a missing pixel. It is filled with the limb
 /// furthest back that touches it, never with one of the lobes of the `body`,
 /// which stay their own mirror image.
-pub(crate) fn close_holes(parts: &mut [Part], body: &[usize]) {
+pub(crate) fn tidy(parts: &mut [Part], body: &[usize]) {
     let mut all = Mask::new();
     for p in parts.iter() {
         all.union(&p.mask);
     }
+    // The tip of a frill whose root lies under wool or a grown flank is left
+    // as a cell of its own beside the head, touching it at a corner at most.
+    let beside = |all: &Mask, c: i32| [-1, 1, -CW, CW].iter().any(|d| all.at(c + d));
+    for p in parts.iter_mut().filter(|p| p.group == "frills") {
+        for c in p.mask.cells() {
+            if !beside(&all, c) {
+                p.mask.unput(c % CW, c / CW);
+                all.unput(c % CW, c / CW);
+            }
+        }
+    }
+    let Some(b) = all.bounds() else {
+        return;
+    };
+    // What is empty outside the creature's box is no hole.
+    let within = |c: i32| {
+        let (x, y) = (c % CW, c / CW);
+        x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1
+    };
     let mut seen = Mask::new();
-    for start in 0..CELLS as i32 {
+    for start in (b.y0 * CW..(b.y1 + 1) * CW).filter(|&c| within(c)) {
         if all.at(start) || seen.at(start) {
             continue;
         }
@@ -280,18 +300,21 @@ pub(crate) fn close_holes(parts: &mut [Part], body: &[usize]) {
         let mut hole = vec![start];
         seen.set_at(start);
         let mut next = 0;
+        let mut open = false;
         while next < hole.len() {
             let c = hole[next];
             next += 1;
             for d in [-1, 1, -CW, CW] {
                 let n = c + d;
-                if (0..CELLS as i32).contains(&n) && !all.at(n) && !seen.at(n) {
+                if !within(n) {
+                    open = true;
+                } else if !all.at(n) && !seen.at(n) {
                     seen.set_at(n);
                     hole.push(n);
                 }
             }
         }
-        if hole.len() > LARGEST_HOLE {
+        if open || hole.len() > LARGEST_HOLE {
             continue;
         }
         let touches = |p: &Part| {
