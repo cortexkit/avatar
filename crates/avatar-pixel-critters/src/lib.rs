@@ -213,6 +213,7 @@ impl Creature {
             lim: fit.lim,
             cheeks: shows("cheeks"),
             brows: shows("brows"),
+            roots: body::roots(&built.ctx),
             knobs: built.ctx.parts.iter().any(|p| p.name == "horn-r"),
             layout: memo.l0.expect("the neutral sprite was built"),
             face: memo.f0.expect("the neutral sprite was built"),

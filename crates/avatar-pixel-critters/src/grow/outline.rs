@@ -8,6 +8,7 @@
 //! stretches or squashes the body carries them along.
 
 use super::genes::Region;
+use super::Picks;
 use crate::face::Face;
 use crate::genes::BrowGene;
 use crate::grid::{clamp, rndi, AX};
@@ -67,11 +68,40 @@ pub(crate) struct Outline {
 }
 
 impl Outline {
-    /// The outline of the creature whose version 3 body and face are `l`
-    /// and `face`.
-    pub(crate) fn read(genes: &Region, l: &Layout, face: &Face, brows: BrowGene) -> Outline {
+    /// The outline of the creature whose version 3 critter settled `picks`
+    /// and whose brows are `brows`.
+    pub(crate) fn read(genes: &Region, picks: &Picks, brows: BrowGene) -> Outline {
+        let (l, face) = (&picks.layout, &picks.face);
         let need = room_for(face, brows);
-        let rows = Rows::read(genes, 0);
+        let [ears, arms] = picks.roots;
+        // How far row `y`, `kind` cells wide, may move in and out.
+        let range = |y: i32, kind: i32, most: i32| {
+            let (mut lo, mut hi) = (need(y), most);
+            // What reaches out from the side of a body loses its reach where
+            // the row it leaves falls in: that row moves in a cell at most.
+            if [ears, arms]
+                .into_iter()
+                .flatten()
+                .any(|r| (r - y).abs() <= 1)
+            {
+                lo = lo.max(kind - 1);
+            }
+            // A crown much wider than its kind's own makes one flat brim
+            // with ears that leave the sides of the head right under it.
+            if ears.is_some_and(|r| y <= r + 1) {
+                (lo, hi) = (lo.max(kind - 1), hi.min(kind + 1));
+            }
+            [lo, hi]
+        };
+        let ranges = |lobe: &Lobe, most: i32| -> Vec<[i32; 2]> {
+            let rows = lobe.rows.iter().enumerate();
+            rows.map(|(i, &w)| range(lobe.top + i as i32, w, most))
+                .collect()
+        };
+        let ask = |lobe: &Lobe, rows: &Rows| -> Vec<i32> {
+            let n = lobe.rows.len();
+            (0..n).map(|i| rows.ask(i, n)).collect()
+        };
         let h = &l.head;
         let n = h.rows.len();
         // The crown: the rows above the eyes, or the upper third under eyes
@@ -81,19 +111,26 @@ impl Outline {
         } else {
             (face.eye_top - h.top) as usize
         };
-        let least: Vec<i32> = (0..n).map(|i| need(h.top + i as i32)).collect();
-        let ask: Vec<i32> = (0..n).map(|i| rows.ask(i, n)).collect();
-        let head = moves(&h.rows, &ask, &least, WIDEST, crown);
+        let head = moves(
+            &h.rows,
+            &ask(h, &Rows::read(genes, 0)),
+            &ranges(h, WIDEST),
+            crown,
+        );
         let torso = l.torso.as_ref().map_or_else(Vec::new, |t| {
-            let rows = Rows::read(genes, 12);
-            let n = t.rows.len();
-            let least: Vec<i32> = (0..n)
-                .map(|i| if l.welded { need(t.top + i as i32) } else { 0 }.max(3))
-                .collect();
-            // A torso stays narrower than the head it carries.
+            // A torso stays narrower than the head it carries, and three
+            // cells each side of the axis hold a belly.
             let most = if l.split { h.a.max(t.a) } else { WIDEST };
-            let ask: Vec<i32> = (0..n).map(|i| rows.ask(i, n)).collect();
-            moves(&t.rows, &ask, &least, most, n / 3)
+            let mut ranges = ranges(t, most);
+            for r in &mut ranges {
+                r[0] = r[0].max(3);
+            }
+            moves(
+                &t.rows,
+                &ask(t, &Rows::read(genes, 12)),
+                &ranges,
+                t.rows.len() / 3,
+            )
         });
         Outline {
             head,
@@ -110,7 +147,7 @@ impl Outline {
         let shape = |lobe: &mut Lobe, moves: &[i32], fold: usize, crown: usize| {
             let n = lobe.rows.len();
             let ask: Vec<i32> = (0..n).map(|i| carried(moves, i, n, fold)).collect();
-            let rows = settle(&lobe.rows, &ask, &vec![1; n], widest, crown);
+            let rows = settle(&lobe.rows, &ask, &vec![[1, widest]; n], crown);
             lobe.kind_rows = Some(std::mem::replace(&mut lobe.rows, rows));
         };
         shape(&mut l.head, &self.head, self.fold, self.fold);
@@ -134,8 +171,8 @@ fn carried(moves: &[i32], i: usize, n: usize, fold: usize) -> i32 {
 
 /// The moves that take the rows `kind` to a sound outline near what `ask`
 /// asks for; see [`settle`].
-fn moves(kind: &[i32], ask: &[i32], least: &[i32], most: i32, crown: usize) -> Vec<i32> {
-    settle(kind, ask, least, most, crown)
+fn moves(kind: &[i32], ask: &[i32], ranges: &[[i32; 2]], crown: usize) -> Vec<i32> {
+    settle(kind, ask, ranges, crown)
         .iter()
         .zip(kind)
         .map(|(w, k)| w - k)
@@ -144,16 +181,18 @@ fn moves(kind: &[i32], ask: &[i32], least: &[i32], most: i32, crown: usize) -> V
 
 /// The rows `kind`, each moved out by what `ask` asks and then made sound:
 ///
-/// - a row is never narrower than `least`, as far as its kind's row was not;
+/// - a row keeps to its range, the narrowest and the widest it may be, as far
+///   as its kind's row did;
 /// - the `crown` rows at the top only widen downwards, so that a head never
 ///   ends in a flare or a knob;
 /// - no single row sticks out from both its neighbours or falls in behind
 ///   both: a dent of one row is a broken edge, one of two rows is a waist.
-fn settle(kind: &[i32], ask: &[i32], least: &[i32], most: i32, crown: usize) -> Vec<i32> {
+fn settle(kind: &[i32], ask: &[i32], ranges: &[[i32; 2]], crown: usize) -> Vec<i32> {
     let n = kind.len();
-    let low = |i: usize| least[i].min(kind[i]).max(1);
+    let low = |i: usize| ranges[i][0].min(kind[i]).max(1);
+    let high = |i: usize| ranges[i][1].max(kind[i]);
     let mut w: Vec<i32> = (0..n)
-        .map(|i| clamp(kind[i] + ask[i], low(i), most.max(kind[i])))
+        .map(|i| clamp(kind[i] + ask[i], low(i), high(i)))
         .collect();
     for _ in 0..4 {
         for i in (0..crown.min(n - 1)).rev() {

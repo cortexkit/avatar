@@ -11,6 +11,11 @@
 //! is not bent: it moves sideways in whole pieces, the eyes as one and the
 //! nose and mouth as one, and the rows each piece covers all move by the same
 //! amount, so that the eyes stay level and nothing in the face is torn.
+//!
+//! Two rows next to each other never differ by more than a cell, and two
+//! steps never follow each other at once: more reads as two pieces that
+//! slipped. The feet, or the point a legless body ends in, stay under the
+//! middle of the body, or it seems to slide off its ground.
 
 use avatar_svg::wild::lopsided::strength;
 
@@ -101,6 +106,7 @@ impl Lopsided {
     /// The bend of a creature whose lobes are `l` and whose face is `face`,
     /// the face moved by `glance` and the head by `tilt` columns, with
     /// `less` cells taken off every form for want of room in the frame.
+    /// `point` is the column a body without feet ends in, if it does.
     /// `None` where no cell moves.
     pub(crate) fn bend(
         &self,
@@ -109,8 +115,12 @@ impl Lopsided {
         glance: (i32, i32),
         tilt: i32,
         less: i32,
+        point: Option<i32>,
     ) -> Option<Bend> {
-        let place = Place::of(l, face, glance.1);
+        let place = Place {
+            pointed: point.is_some(),
+            ..Place::of(l, face, glance.1)
+        };
         let mut lean = (1, vec![0; CH as usize]);
         let mut bulge = (1, vec![0; CH as usize]);
         let mut rise = (1, vec![0; CW as usize]);
@@ -135,6 +145,10 @@ impl Lopsided {
             let y = y as usize;
             lean.0 * lean.1[y] + bulge.0 * (bulge.1[y] / 2)
         };
+        let base = place.stand(l, point, &face_at, |y| {
+            let y = y as usize;
+            f64::from(lean.0 * lean.1[y]) + 0.5 * f64::from(bulge.0 * bulge.1[y])
+        });
         let reach = place.reach;
         let axis = AX + tilt;
         let mut src = vec![-1; (CW * CH) as usize];
@@ -147,7 +161,7 @@ impl Lopsided {
             // more inside the outline.
             let near = reach.min(wide - 2).max(0);
             for x in 0..CW {
-                let x1 = x - lean.0 * lean.1[row];
+                let x1 = x - lean.0 * lean.1[row] - base[row];
                 let out = outward(x1, axis, bulge.0);
                 let from = if b == 0 {
                     out
@@ -211,6 +225,8 @@ struct Place {
     wide: i32,
     /// Whether the eyes stand on top of the head, one over each side of it.
     mounted: bool,
+    /// Whether the body ends in a point instead of standing.
+    pointed: bool,
 }
 
 impl Place {
@@ -238,6 +254,7 @@ impl Place {
             reach: reach.max(m.w / 2) + 1,
             wide: l.head.rows.iter().copied().max().unwrap_or(1),
             mounted: face.bumps.is_some(),
+            pointed: false,
         }
     }
 
@@ -253,10 +270,12 @@ impl Place {
         let whole = |v: f64| rndi(v);
         let mid = |(a, b): (i32, i32)| (a + b) >> 1;
         let eyes = whole(ask(mid(self.eyes)));
-        let gap = self.mouth.0 - self.eyes.1;
+        // A step every other row at most.
+        let steps = |rows: i32| (rows + 1) / 2;
+        let gap = steps(self.mouth.0 - self.eyes.1);
         let mouth = whole(ask(mid(self.mouth))).clamp(eyes - gap, eyes + gap);
-        let off = |y: i32, (a, b): (i32, i32)| (a - y).max(y - b).max(0);
-        let mut out: Vec<i32> = (0..CH)
+        let off = |y: i32, (a, b): (i32, i32)| steps((a - y).max(y - b).max(0));
+        let near: Vec<i32> = (0..CH)
             .map(|y| {
                 let (e, m) = (off(y, self.eyes), off(y, self.mouth));
                 let least = (eyes - e).max(mouth - m);
@@ -264,21 +283,69 @@ impl Place {
                 whole(ask(y)).max(least).min(most)
             })
             .collect();
-        even_steps(&mut out);
+        (0..CH)
+            .map(|y| {
+                let from = |(z, &v): (usize, &i32)| v + steps((z as i32 - y).abs());
+                near.iter().enumerate().map(from).min().unwrap_or(0)
+            })
+            .collect()
+    }
+
+    /// How far the rows under the body move so that it stands: the feet go
+    /// under the middle of the body where that has moved away by a cell or
+    /// more, and the `point` of a body without feet stays under the mouth.
+    /// `middle` gives how far the middle of each row has moved.
+    fn stand(
+        &self,
+        l: &Layout,
+        point: Option<i32>,
+        face_at: &impl Fn(i32) -> i32,
+        middle: impl Fn(i32) -> f64,
+    ) -> Vec<i32> {
+        let mut out = vec![0; CH as usize];
+        if let Some(point) = point {
+            // Two cells to a side is as far as a tail end curls away.
+            let under = AX + face_at(self.mouth.0);
+            let by = point.clamp(under - 2, under + 1) - point;
+            for y in self.base + 1..CH {
+                let rows = y - self.base;
+                out[y as usize] = by.signum() * by.abs().min(rows);
+            }
+            return out;
+        }
+        let (mut cells, mut sum) = (0.0, 0.0);
+        for y in self.top..=self.base {
+            let wide = f64::from(l.widest_at(y));
+            cells += wide;
+            sum += wide * middle(y);
+        }
+        let by = rndi((sum / cells - middle(self.base)) * 0.8);
+        // The step hides where a head covers its torso, or lies a third of
+        // the way up a body of one lobe.
+        let neck = match &l.torso {
+            Some(_) if l.split => l.head.bottom,
+            _ => self.base - (self.base - self.top) / 5,
+        };
+        let neck = neck.max(self.mouth.1);
+        for y in neck + 1..CH {
+            let steps = ((y - neck + 1) / 2).min(by.abs());
+            out[y as usize] = by.signum() * steps;
+        }
         out
     }
 
     /// The lean of every row, `amount` cells at the crown. It grows with the
-    /// height, slowly at first: a body slanted evenly from its feet up looks
-    /// as if it falls. What stands on the head leans on with it.
+    /// height, and the lower third stands: a body slanted evenly from its
+    /// feet up looks as if it falls. What stands on the head leans on with it.
     fn lean(&self, amount: f64) -> Vec<i32> {
         self.rows(|y| {
             let t = self.share(y);
             amount
-                * if t <= 0.0 {
+                * if t <= 0.25 {
                     0.0
                 } else if t <= 1.0 {
-                    t * (0.35 + 0.65 * t)
+                    let u = (t - 0.25) / 0.75;
+                    u * (0.6 + 0.4 * u)
                 } else {
                     1.0 + (t - 1.0).min(0.3)
                 }
@@ -289,14 +356,20 @@ impl Place {
     fn bulge(&self, amount: f64, at: f64) -> Vec<i32> {
         // Under eyes that stand on the head, it keeps to the lower body.
         let high = if self.mounted { 0.3 } else { 0.6 };
-        let middle = 0.18 + high * at;
+        // A body that ends in a point has no ground to swell on.
+        let low = if self.pointed { 0.45 } else { 0.18 };
+        let middle = f64::max(low, 0.18 + high * at);
         self.rows(|y| {
             // A swelling that reached one of two eyes on top of the head
             // would take it away from the other.
             if self.mounted && y <= self.eyes.1 {
                 return 0.0;
             }
-            let u = (self.share(y) - middle) / 0.42;
+            // What swells low sits on the ground: the swelling goes on down
+            // to the feet, which stand wider with it.
+            let t = self.share(y);
+            let t = if middle < 0.4 { t.max(middle) } else { t };
+            let u = (t - middle) / 0.42;
             let left = (1.0 - u * u).max(0.0);
             amount * left * (2.0 - left)
         })

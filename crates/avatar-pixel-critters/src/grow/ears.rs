@@ -40,11 +40,22 @@ impl Ear {
         }
     }
 
+    /// The same ear with only what makes it larger or takes it further out.
+    pub(crate) fn reaching(&self) -> Ear {
+        Ear {
+            wide: self.wide.max(0),
+            tall: self.tall.max(0),
+            out: self.out.max(0),
+            tip: self.tip.max(0),
+            bends: self.bends.map(|b| b.min(0)),
+        }
+    }
+
     /// The right-hand round ear `m`, whose rows from `root` down lie on the
     /// head: a column wider or narrower, a row taller or lower, its upper
     /// half moved a cell, and the whole further in or out. `columns` are the
     /// first and the last it may take.
-    pub(crate) fn round(&self, m: &Mask, root: i32, taller: bool, columns: [i32; 2]) -> Mask {
+    pub(crate) fn round(&self, m: &Mask, root: i32, columns: [i32; 2]) -> Mask {
         let Some(b) = m.bounds() else {
             return m.clone();
         };
@@ -57,7 +68,7 @@ impl Ear {
         // The row over the root is where the ear grows taller or shorter: it
         // is the widest one that shows.
         let k = ((b.y1 - root + 1).max(0) as usize).min(rows.len() - 1);
-        if self.tall > 0 && taller {
+        if self.tall > 0 {
             rows.insert(k, rows[k]);
         } else if self.tall < 0 && rows.len() as i32 > 4 && b.y0 < root - 2 {
             rows.remove(k);

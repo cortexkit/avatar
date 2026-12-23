@@ -10,6 +10,8 @@ use avatar_svg::Mood;
 
 use crate::body::Limb;
 use crate::fit::{fit_moods, frame_of, tallest_group, widest_group, Fit};
+use crate::genes::TopKind;
+use crate::grid::{Bounds, Mask, AX, CH, CW};
 use crate::grow::lopsided::Form;
 use crate::sprite::{build_sprite, Built, Lim, Memo};
 
@@ -23,14 +25,25 @@ pub(crate) struct Calm {
     pub(crate) top: bool,
     /// Cells taken off every lopsided form.
     pub(crate) bend: i32,
-    /// The limbs that go the way their kinds give, without genes of their
-    /// own, by [`Limb`].
-    pub(crate) plain: [bool; 4],
+    /// How much of its own genes each limb wears, by [`Limb`].
+    pub(crate) tame: [Tame; 4],
+}
+
+/// How much of its own genes a limb wears.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Tame {
+    /// All of them.
+    #[default]
+    Free,
+    /// Those that take it further out or up, not those that take it in.
+    Reaching,
+    /// None: it goes the way its kind gives.
+    Plain,
 }
 
 /// The most cells a limb gives beyond what version 3's gave: at first, and
 /// where a lopsided body needs the room.
-const GIVES: [i32; 2] = [2, 4];
+const GIVES: [i32; 2] = [1, 4];
 
 /// The most cells the body's own widest gives: no row moves out past the
 /// narrowest of heads then.
@@ -41,6 +54,7 @@ pub(crate) fn fit(memo: &mut Memo, only: Option<Mood>) -> Fit {
     let first = picks.lim;
     let mut lim = first;
     memo.calm = Calm::default();
+    keep_reach(memo, lim);
     loop {
         let neutral = build_sprite(memo, Mood::Neutral, lim, None, 0);
         let (win, wide, tall) = frame_of(&neutral.bounds);
@@ -48,6 +62,98 @@ pub(crate) fn fit(memo: &mut Memo, only: Option<Mood>) -> Fit {
             return fit_moods(memo, only, lim, win, neutral.bounds);
         }
     }
+}
+
+/// The limb a part of the group `group` belongs to.
+fn limb_of(group: &str) -> Option<Limb> {
+    Some(match group {
+        "ears" | "horns" | "antlers" | "antennae" | "frills" => Limb::Top,
+        "arms" | "wings" => Limb::Arm,
+        "legs" => Limb::Leg,
+        "tail" => Limb::Tail,
+        _ => return None,
+    })
+}
+
+/// A limb this long outside the body, in cells either way, is one of the
+/// things a creature is recognised by.
+const LARGE: i32 = 4;
+
+/// Tames the limbs whose own genes took away what their kind is recognised
+/// by, measured against the limb without them: a large one may lose a cell
+/// of its reach and no more, and what stands on the head stands two rows
+/// over the crown between the pair, or it lies on the head like a brim.
+fn keep_reach(memo: &mut Memo, lim: Lim) {
+    // The bend moves both alike and is left out.
+    memo.calm.bend = i32::MAX;
+    let free = memo.calm;
+    memo.calm.tame = [Tame::Plain; 4];
+    let plain = build_sprite(memo, Mood::Neutral, lim, None, 0);
+    memo.calm = free;
+    for _ in 0..2 {
+        let grown = build_sprite(memo, Mood::Neutral, lim, None, 0);
+        let mut settled = true;
+        for limb in [Limb::Top, Limb::Arm, Limb::Leg, Limb::Tail] {
+            let now = &mut memo.calm.tame[limb as usize];
+            let (Some(was), Some(is)) = (outside(&plain, limb), outside(&grown, limb)) else {
+                continue;
+            };
+            if *now == Tame::Plain {
+                continue;
+            }
+            let large = was.w >= LARGE || was.h >= LARGE;
+            let lost = match limb {
+                Limb::Top => is.x1 < was.x1 - 1 || is.y0 > was.y0 + 1,
+                _ => is.w < was.w - 1 || is.h < was.h - 1,
+            };
+            if limb == Limb::Top && lies_flat(&grown, is) {
+                *now = Tame::Plain;
+            } else if large && lost {
+                *now = match *now {
+                    Tame::Free => Tame::Reaching,
+                    _ => Tame::Plain,
+                };
+            } else {
+                continue;
+            }
+            settled = false;
+        }
+        if settled {
+            break;
+        }
+    }
+    memo.calm.bend = 0;
+}
+
+/// The box of what a limb shows beside the body: the right-hand one of a
+/// pair, a tail or a wisp whole.
+fn outside(b: &Built, limb: Limb) -> Option<Bounds> {
+    let parts = &b.ctx.parts;
+    let mut m = Mask::new();
+    for p in parts.iter().filter(|p| limb_of(p.group) == Some(limb)) {
+        if !p.name.ends_with("-l") {
+            m.union(&p.mask);
+        }
+    }
+    for i in std::iter::once(b.ctx.head).chain(b.ctx.torso) {
+        for c in parts[i].mask.cells() {
+            m.unput(c % CW, c / CW);
+        }
+    }
+    m.bounds()
+}
+
+/// Whether a pair on top of the head, whose box is `is`, stands less than two
+/// rows over the crown between them. Frills run down the sides of a head and
+/// are not meant to stand, and a horn on the axis is no pair.
+fn lies_flat(b: &Built, is: Bounds) -> bool {
+    let kind = b.ctx.g.top.kind;
+    if matches!(kind, TopKind::Frills | TopKind::Unicorn | TopKind::None) {
+        return false;
+    }
+    let head = &b.ctx.parts[b.ctx.head].mask;
+    let crown = (0..CH).find(|&y| head.has(AX, y)).unwrap_or(0);
+    is.y0 > crown - 2
 }
 
 /// Takes one step to a smaller creature; false when there is none left.
@@ -76,7 +182,8 @@ fn give(memo: &mut Memo, built: &Built, wide: bool, first: Lim, lim: &mut Lim) -
             *now += 1;
             return true;
         }
-        if !std::mem::replace(&mut calm.plain[limb as usize], true) {
+        if calm.tame[limb as usize] != Tame::Plain {
+            calm.tame[limb as usize] = Tame::Plain;
             return true;
         }
         last = Some((now, was));
@@ -85,8 +192,8 @@ fn give(memo: &mut Memo, built: &Built, wide: bool, first: Lim, lim: &mut Lim) -
         calm.body += 1;
         return true;
     }
-    if calm.plain != [true; 4] {
-        calm.plain = [true; 4];
+    if calm.tame != [Tame::Plain; 4] {
+        calm.tame = [Tame::Plain; 4];
         return true;
     }
     if let Some((now, was)) = last {

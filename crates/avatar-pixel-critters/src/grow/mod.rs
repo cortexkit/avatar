@@ -52,6 +52,8 @@ pub(crate) struct Picks {
     pub(crate) brows: bool,
     /// Whether two small knobs found room between its ears.
     pub(crate) knobs: bool,
+    /// The rows where limbs leave its sides ([`crate::body::roots`]).
+    pub(crate) roots: [Option<i32>; 2],
 }
 
 /// The decoded genes only version 4 reads.
@@ -76,7 +78,7 @@ impl Grown {
         let region = |at| Region::new(bytes, at);
         let (l, face) = (&picks.layout, &picks.face);
         Grown {
-            outline: Outline::read(&region(genes::BODY), l, face, brows),
+            outline: Outline::read(&region(genes::BODY), &picks, brows),
             lopsided: Lopsided::read(&region(genes::LOPSIDED), l, face),
             top: Walk::read(&region(genes::TOP), 0),
             ear: Ear::read(&region(genes::TOP)),
@@ -146,8 +148,9 @@ impl Wing {
 
     /// The right-hand wing `m`, whose columns from `from` on stand clear of
     /// the body, with its own edges. The wing keeps its three rows or more
-    /// where its kind has them, and no column stands out alone.
-    pub(crate) fn shape(&self, m: &Mask, from: i32) -> Mask {
+    /// where its kind has them, and no column stands out alone. When it is
+    /// `reaching`, its edges move out and never in.
+    pub(crate) fn shape(&self, m: &Mask, from: i32, reaching: bool) -> Mask {
         let Some(b) = m.bounds() else {
             return m.clone();
         };
@@ -164,7 +167,12 @@ impl Wing {
                     if x < from {
                         0
                     } else {
-                        edge.get(k).copied().unwrap_or(0)
+                        let by = edge.get(k).copied().unwrap_or(0);
+                        if reaching {
+                            by.max(0)
+                        } else {
+                            by
+                        }
                     }
                 };
                 let (mut t, mut e) = (top - by(&self.upper), bottom + by(&self.lower));

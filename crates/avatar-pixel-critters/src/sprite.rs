@@ -820,10 +820,18 @@ pub(crate) fn build_sprite<'a>(
         crate::grow::close_holes(&mut ctx.parts, &body);
     }
     let glance = (ctx.fdx, ctx.fdy);
-    let bend = ctx
-        .grown
-        .and_then(|g| g.lopsided.as_ref())
-        .and_then(|lop| lop.bend(&ctx.l, &ctx.f, glance, ctx.head_dx, ctx.calm.bend));
+    let bend = ctx.grown.and_then(|g| g.lopsided.as_ref()).and_then(|lop| {
+        // The column a wisp ends in.
+        let point = ctx.parts.iter().find(|p| p.name == "wisp").and_then(|p| {
+            let end = p.mask.bounds()?.y1;
+            let ends = (0..CW).filter(|&x| p.mask.has(x, end));
+            ends.clone()
+                .min()
+                .zip(ends.max())
+                .map(|(a, b)| (a + b) >> 1)
+        });
+        lop.bend(&ctx.l, &ctx.f, glance, ctx.head_dx, ctx.calm.bend, point)
+    });
     if let Some(bend) = bend {
         let body: Vec<usize> = std::iter::once(ctx.head).chain(ctx.torso).collect();
         bend.parts(&mut ctx.parts, &body);

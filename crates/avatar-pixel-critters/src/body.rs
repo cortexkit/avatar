@@ -7,6 +7,8 @@ use crate::genes::{is_ear, CoatKind, EarDetail, LegKind, SideKind, TailKind, Top
 use crate::grid::{
     clamp, oval, rndi, running, spread, trail, Dir, Mask, Pt, AX, CELLS, CH, CW, GY,
 };
+use crate::grow::ears::Ear;
+use crate::grow::frame::Tame;
 use crate::grow::walk::{Room, Walk};
 use crate::grow::Grown;
 use crate::palette::{BELLY, GLOW, HORN, POINT, WING};
@@ -57,17 +59,32 @@ impl Ctx<'_> {
 
     /// What a limb grows by, unless the fit took all of it back.
     fn grows(&self, limb: Limb) -> Option<&Grown> {
-        self.grown.filter(|_| !self.calm.plain[limb as usize])
+        self.grown
+            .filter(|_| self.calm.tame[limb as usize] != Tame::Plain)
     }
 
     /// The walk of a limb, less what the fit took back.
     fn genes_of(&self, grown: &Grown, limb: Limb) -> Walk {
-        let walk = grown.walk(limb);
-        if limb == Limb::Top && self.calm.top {
-            walk.no_longer()
-        } else {
-            walk.clone()
+        let mut walk = grown.walk(limb).clone();
+        if self.calm.tame[limb as usize] == Tame::Reaching {
+            walk = walk.reaching();
         }
+        if limb == Limb::Top && self.calm.top {
+            walk = walk.no_longer();
+        }
+        walk
+    }
+
+    /// The numbers of a grown ear, less what the fit took back.
+    fn ear(&self) -> Option<Ear> {
+        let mut ear = self.grows(Limb::Top)?.ear.clone();
+        if self.calm.tame[Limb::Top as usize] == Tame::Reaching {
+            ear = ear.reaching();
+        }
+        if self.calm.top {
+            ear.tall = ear.tall.min(0);
+        }
+        Some(ear)
     }
 }
 
@@ -125,6 +142,26 @@ fn pointed(
     for k in 1..=bury {
         m.span(base_row + k, x0, x0 + b - 1);
     }
+}
+
+/// The row a goblin's ears leave the head at.
+fn goblin_row(ctx: &Ctx) -> i32 {
+    let h = &ctx.l.head;
+    let share = 0.24 + 0.06 * f64::from(ctx.g.top.place);
+    h.top
+        + 2.max(rndi(f64::from(h.len()) * share))
+            .min(ctx.f.eye_top - 1 - h.top)
+}
+
+/// The rows of the body where limbs leave its sides: the ears of a goblin,
+/// then the arms or the wings.
+pub(crate) fn roots(ctx: &Ctx) -> [Option<i32>; 2] {
+    let ears = ctx.g.top.kind == TopKind::Goblin && ctx.f.bumps.is_none() && ctx.lim.top < 9;
+    let arms = ctx.g.side.kind != SideKind::None && ctx.lim.arm < 9;
+    [
+        ears.then(|| goblin_row(ctx)),
+        arms.then(|| shoulder(ctx, ctx.g.side.high).0),
+    ]
 }
 
 /// What grows on one side of the head.
@@ -213,18 +250,16 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
             let mut bends = [-1, -1];
             let mut b = b;
             let (mut out, mut tip) = (0, 0);
-            if let Some(ear) = ctx.grown.map(|g| &g.ear) {
-                b = clamp(b + ear.wide, 3, 3.max(6.min(a - 2)).max(b));
-                hv = (hv
-                    + if ctx.calm.top {
-                        ear.tall.min(0)
-                    } else {
-                        ear.tall
-                    })
-                .max(2);
-                (out, tip, bends) = (ear.out, ear.tip, ear.bends);
-            }
             hv = 1.max(hv - less);
+            if let Some(ear) = ctx.ear() {
+                b = clamp(b + ear.wide, 3, 3.max(6.min(a - 2)).max(b));
+                // An ear under three rows is a nick in the head, and a short
+                // one with a hollow edge a splinter.
+                let tall = hv + ear.tall;
+                hv = tall.max(hv.min(3));
+                (out, tip) = (ear.out, ear.tip);
+                bends = ear.bends.map(|k| if hv < 4 { k.min(0) } else { k });
+            }
             if up {
                 hv += 1;
             }
@@ -299,10 +334,9 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
                     + i32::from(droop);
             }
             m.disc(AX + ex - (d >> 1), top, d);
-            if let Some(ear) = ctx.grown.map(|g| &g.ear) {
-                let taller = !ctx.calm.top;
+            if let Some(ear) = ctx.ear() {
                 let root = top_at((a - 1).min(ex));
-                m = ear.round(&m, root, taller, [AX + first, AX + 11]);
+                m = ear.round(&m, root, [AX + first, AX + 11]);
             }
         }
         TopKind::Long => {
@@ -357,11 +391,7 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
             // above the eyes. Level with the eyes they read as earmuffs, and
             // straight out from the top of the head as the brim of a hat.
             let len = clamp(scaled([0.3, 0.42, 0.54, 0.66]) - less, 1, 6);
-            let ys = h.top
-                + 2.max(rndi(
-                    f64::from(h.len()) * (0.24 + 0.06 * f64::from(t.place)),
-                ))
-                .min(ctx.f.eye_top - 1 - h.top);
+            let ys = goblin_row(ctx);
             let xe = AX + h.width_at(ys) - 1;
             let moves: Vec<(Dir, i32)> = if up {
                 vec![(Ne, 1 + len)]
@@ -473,7 +503,7 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
         TopKind::Horns | TopKind::Knobs => true,
         _ => false,
     };
-    if let (true, Some(grown), Some(b)) = (stands, ctx.grown, m.bounds()) {
+    if let (true, Some(grown), Some(b)) = (stands, ctx.grows(Limb::Top), m.bounds()) {
         let mid = clamp(((b.x0 + b.x1) >> 1) - AX, 0, a - 1);
         let walk = ctx.genes_of(grown, Limb::Top);
         m = walk.rise(&m, top_at(mid), Room::frame(0));
@@ -505,16 +535,8 @@ pub(crate) fn build_top(ctx: &mut Ctx) {
         // A grown horn is a row taller or shorter, a cell broader or slimmer
         // at its root, and bulges or runs hollow in between.
         let (mut hv, mut broad, mut early) = (hv, 1 + t.wide, 0);
-        if let Some(ear) = ctx.grown.map(|g| &g.ear) {
-            hv = clamp(
-                hv + if ctx.calm.top {
-                    ear.tall.min(0)
-                } else {
-                    ear.tall
-                },
-                2,
-                7,
-            );
+        if let Some(ear) = ctx.ear() {
+            hv = clamp(hv + ear.tall, 2, 7);
             broad = clamp(broad + ear.wide, 0, 2);
             early = if ear.tip > 0 { hv - 2 } else { 0 };
         }
@@ -1042,7 +1064,8 @@ fn wing_mask(ctx: &Ctx, car: Car) -> Mask {
         }
     }
     if let Some(grown) = ctx.grows(Limb::Arm) {
-        m = grown.wing.shape(&m, xs + 2);
+        let reaching = ctx.calm.tame[Limb::Arm as usize] == Tame::Reaching;
+        m = grown.wing.shape(&m, xs + 2, reaching);
     }
     m
 }

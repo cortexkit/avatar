@@ -6,6 +6,7 @@ use avatar_svg::Mood;
 
 use crate::fit::fit;
 use crate::grid::{Mask, AX, CELLS, CH, CW, N};
+use crate::grow::frame::Tame;
 use crate::grow::genes;
 use crate::render::finish;
 use crate::sprite::{Built, MOODS};
@@ -255,8 +256,15 @@ fn count_what_grown_creatures_give_back() {
                     ("body all", calm.body == 6),
                     ("top", calm.top),
                     ("bend", calm.bend > 0),
-                    ("limbs plain", calm.plain == [true; 4]),
-                    ("a limb plain", calm.plain != [false; 4]),
+                    ("limbs plain", calm.tame == [Tame::Plain; 4]),
+                    ("top reaching", calm.tame[0] == Tame::Reaching),
+                    ("top plain", calm.tame[0] == Tame::Plain),
+                    ("arm reaching", calm.tame[1] == Tame::Reaching),
+                    ("arm plain", calm.tame[1] == Tame::Plain),
+                    ("leg reaching", calm.tame[2] == Tame::Reaching),
+                    ("leg plain", calm.tame[2] == Tame::Plain),
+                    ("tail reaching", calm.tame[3] == Tame::Reaching),
+                    ("tail plain", calm.tame[3] == Tame::Plain),
                     ("arm", lim.arm > first.arm),
                     ("wing", lim.wing > first.wing),
                     ("tail", lim.tail > first.tail),
@@ -311,15 +319,15 @@ fn measure_the_most_lopsided_bodies() {
 #[test]
 #[ignore]
 fn dump() {
-    let seed = std::env::var("SEED")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(2256);
-    for c in [
-        decode_v3(&genome(seed)),
-        decode_v4(&genome(seed)),
-        decode_v4(&crooked(seed)),
-    ] {
+    let path = std::env::var("GENOME").expect("the path of a .hex file");
+    let hex = std::fs::read_to_string(path).expect("a genome file");
+    let hex = hex.trim().as_bytes();
+    let digit = |c: u8| (c as char).to_digit(16).expect("a hex digit") as u8;
+    let mut bytes = genome(0);
+    for (i, b) in bytes.iter_mut().enumerate() {
+        *b = digit(hex[2 * i]) << 4 | digit(hex[2 * i + 1]);
+    }
+    for c in [decode_v3(&bytes), decode_v4(&bytes)] {
         built(&c, Mood::Neutral, |b| {
             println!("{:?} {:?} {:?}", b.ctx.calm, b.ctx.lim, b.ctx.f);
             println!("{:?}", b.ctx.g);

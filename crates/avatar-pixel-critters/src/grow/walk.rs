@@ -19,6 +19,8 @@ pub(crate) struct Walk {
     thick: [bool; STEPS],
     /// One step more or less than the kind gives, or none.
     pub(crate) longer: i32,
+    /// Whether it takes only the turns that lead further out or up.
+    reaching: bool,
 }
 
 impl Walk {
@@ -45,6 +47,7 @@ impl Walk {
             turns,
             thick,
             longer: genes.step(at + 3 * STEPS),
+            reaching: false,
         }
     }
 
@@ -55,6 +58,15 @@ impl Walk {
         walk.turns.rotate_left(from);
         walk.thick.rotate_left(from);
         walk
+    }
+
+    /// The same walk without what takes it in or makes it shorter.
+    pub(crate) fn reaching(&self) -> Walk {
+        Walk {
+            longer: self.longer.max(0),
+            reaching: true,
+            ..self.clone()
+        }
     }
 
     /// The same walk with no step more than the kind gives.
@@ -111,7 +123,11 @@ impl Walk {
             };
             let next = turned.from(p);
             let end = steps[i + 1..].iter().fold(next, |q, d| d.from(q));
-            p = if room.holds(next) && room.holds(end) {
+            let ((sx, sy), (tx, ty)) = (straight.delta(), turned.delta());
+            // Up is out for a limb that rises; one that hangs or lies keeps
+            // its columns only.
+            let out = !self.reaching || (tx >= sx && (sy >= 0 || ty <= sy));
+            p = if out && room.holds(next) && room.holds(end) {
                 next
             } else {
                 straight.from(p)
@@ -174,7 +190,9 @@ impl Walk {
                 x0 > AX && x1 <= room.x1 && rests
             };
             if k > 0 {
-                let to = (off + self.turn(k - 1)).clamp(-most, most);
+                let turn = self.turn(k - 1);
+                let turn = if self.reaching { turn.max(0) } else { turn };
+                let to = (off + turn).clamp(-most, most);
                 if fits(to) {
                     off = to;
                 }
