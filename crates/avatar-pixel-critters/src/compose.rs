@@ -4,7 +4,7 @@
 
 use crate::genes::CoatKind;
 use crate::grid::{inside, Mask, CELLS, CH, CW};
-use crate::grow::coat::Shade;
+use crate::grow::coat::{Shade, Shades};
 use crate::palette::{
     ramp_colour, BASE, DEEP, GLINT, INNER, LIGHT, OUTLINE_DARK, OUTLINE_LIT, SHADE,
 };
@@ -84,11 +84,14 @@ fn shade_part(p: &Part, grown: Option<&Shade>) -> Vec<u8> {
     let mut glint = -1;
     let mut glint_score = 1e9;
     let (bw, bh) = (f64::from(b.w), f64::from(b.h));
-    // On a grown body the light and the shade reach a little further or less
-    // far across.
+    // On a grown part the light falls steeper or flatter, and it and the
+    // shade reach a little further or less far across.
+    let slope = grown.map_or(0.0, |g| f64::from(g.slope) * 0.3);
+    let (across, down) = (1.0 - slope, 1.0 + slope);
     let [lit, dim] = grown.map_or([0.0; 2], |g| g.reach.map(|r| f64::from(r) * 0.14));
-    let diag_of =
-        |x: i32, y: i32| (f64::from(x - b.x0) + 0.5) / bw + (f64::from(y - b.y0) + 0.5) / bh;
+    let diag_of = |x: i32, y: i32| {
+        across * (f64::from(x - b.x0) + 0.5) / bw + down * (f64::from(y - b.y0) + 0.5) / bh
+    };
     for y in b.y0..=b.y1 {
         for x in b.x0..=b.x1 {
             if !p.mask.has(x, y) {
@@ -158,53 +161,56 @@ fn shade_part(p: &Part, grown: Option<&Shade>) -> Vec<u8> {
     lv
 }
 
-/// Moves the inner edges of the light and of the shade on a grown body in or
-/// out a cell, two rows at a time. A row the light or the shade doesn't
-/// reach stays without.
+/// Walks the inner edges of the light and of the shade on a grown body: the
+/// light's from its first row down and the shade's from its last row up. A
+/// row that either doesn't reach stays without.
 fn widen_bands(lv: &mut [u8], p: &Part, grown: &Shade) {
     let Some(b) = p.mask.bounds() else {
         return;
     };
-    for y in b.y0..=b.y1 {
-        let [light, dark] = grown.wider(y - b.y0, b.y1 - y);
-        let row: Vec<usize> = (b.x0..=b.x1)
-            .filter(|&x| p.mask.has(x, y))
-            .map(|x| (y * CW + x) as usize)
+    for dark in [false, true] {
+        let of = |level: u8| if dark { level >= SHADE } else { level == LIGHT };
+        // The rows with their cells, from the outline that faces the light or
+        // turns away from it inward, and how many of them the band covers.
+        let mut rows: Vec<(Vec<usize>, i32)> = (b.y0..=b.y1)
+            .map(|y| {
+                let mut row: Vec<usize> = (b.x0..=b.x1)
+                    .filter(|&x| p.mask.has(x, y))
+                    .map(|x| (y * CW + x) as usize)
+                    .collect();
+                if dark {
+                    row.reverse();
+                }
+                let band = row.iter().take_while(|&&c| of(lv[c])).count() as i32;
+                (row, band)
+            })
             .collect();
-        let edge = |level: &dyn Fn(u8) -> bool, cells: &mut dyn Iterator<Item = &usize>| {
-            cells.take_while(|&&c| level(lv[c])).count() as i32
-        };
-        let left = edge(&|v| v == LIGHT, &mut row.iter());
-        let right = edge(&|v| v >= SHADE, &mut row.iter().rev());
-        let n = row.len() as i32;
-        // The outline takes the first cell of each: a band is seen from its
-        // second cell on.
-        if left >= 2 && light != 0 {
-            let to = (left + light).clamp(1, n / 2);
-            for (i, &c) in row.iter().enumerate().take(left.max(to) as usize) {
-                lv[c] = if (i as i32) < to { LIGHT } else { BASE };
-            }
+        if dark {
+            rows.reverse();
         }
-        if right >= 2 && dark != 0 {
-            let to = (right + dark).clamp(1, n / 2);
-            for (i, &c) in row.iter().rev().enumerate().take(right.max(to) as usize) {
+        // The outline takes the first cell: a band is seen from its second
+        // cell on.
+        rows.retain(|(_, band)| *band >= 2);
+        let wider = grown.walk(dark, rows.len());
+        for ((row, band), more) in rows.iter().zip(wider) {
+            let to = (band + more).clamp(1, (row.len() as i32 / 2).max(1));
+            for (i, &c) in row.iter().enumerate().take(to.max(*band) as usize) {
                 if i as i32 >= to {
                     lv[c] = BASE;
-                } else if lv[c] < SHADE {
-                    lv[c] = SHADE;
+                } else if !of(lv[c]) {
+                    lv[c] = if dark { SHADE } else { LIGHT };
                 }
             }
         }
     }
 }
 
-/// Where light and shade end on a grown creature, with the parts that are
-/// its body. Without a `shade` every cell has its ramp's own colour, which
-/// is enough to see where the parts lie.
+/// Where light and shade end on a grown creature. Without a `shade` every
+/// cell has its ramp's own colour, which is enough to see where the parts
+/// lie.
 #[derive(Clone, Copy)]
 pub(crate) struct Shading<'a> {
-    pub(crate) shade: Option<&'a Shade>,
-    pub(crate) body: &'a [usize],
+    pub(crate) shade: Option<&'a Shades>,
 }
 
 /// Stacks the parts by depth and colours every cell.
@@ -219,19 +225,20 @@ pub(crate) fn compose(parts: &[Part], grown: Option<Shading>) -> Comp {
     }
     let levels: Vec<Vec<u8>> = parts
         .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let Some(Shading { shade, body }) = grown else {
+        .map(|p| {
+            let Some(Shading { shade }) = grown else {
                 return shade_part(p, None);
             };
             let Some(shade) = shade else {
                 return Vec::new();
             };
-            if body.contains(&i) {
-                return shade_part(p, Some(shade));
-            }
-            let limb = crate::grow::frame::limb_of(p.group).map(|l| shade.of_limb(l));
-            shade_part(p, limb.as_ref())
+            let own = match crate::grow::frame::limb_of(p.group) {
+                Some(limb) => Some(shade.limb(limb)),
+                None if p.name == "torso" => Some(&shade.torso),
+                None if p.group == "body" => Some(&shade.head),
+                None => None,
+            };
+            shade_part(p, own)
         })
         .collect();
     let mut col = vec![0u8; CELLS];

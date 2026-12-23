@@ -142,7 +142,8 @@ fn keep_reach<'a>(memo: &mut Memo<'a>, lim: Lim) -> Option<Built<'a>> {
                 Limb::Top => is.x1 < was.x1 - 1 || is.y0 > was.y0 + 1,
                 _ => is.w < was.w - 1 || is.h < was.h - 1,
             };
-            let checked = checks(&grown, limb) > checks(&plain, limb) + 2;
+            let (few, many) = (checks(&plain, limb), checks(&grown, limb));
+            let checked = many > few + 1 || (many > few && many > 3);
             if checked || (limb == Limb::Top && lies_flat(&grown, is)) {
                 *now = Tame::Plain;
             } else if large && lost {

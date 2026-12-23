@@ -540,20 +540,19 @@ pub(crate) fn build_top(ctx: &mut Ctx) {
             6,
         );
         let mut m = Mask::new();
-        // A grown horn is a row taller or shorter, a cell broader or slimmer
-        // at its root, and bulges or runs hollow in between.
-        let (mut hv, mut broad, mut early) = (hv, 1 + t.wide, 0);
+        // A grown horn is a row taller or shorter and may be slimmer at its
+        // root, never broader: a broad cone on a head is a hat.
+        let (mut hv, mut broad) = (hv, 1 + t.wide);
         if let Some(ear) = ctx.ear() {
             hv = clamp(hv + ear.tall, 2, 7);
-            broad = clamp(broad + ear.wide, 0, 2);
-            early = if ear.tip > 0 { hv - 2 } else { 0 };
+            broad = (broad - ear.wide.abs()).max(0);
         }
         let hw: Vec<i32> = (0..hv)
             .map(|j| {
                 if j == 0 {
                     1
                 } else {
-                    2 + ((j - 1) * broad + early.min(j)) / 1.max(hv - 1)
+                    2 + (j - 1) * broad / 1.max(hv - 1)
                 }
             })
             .collect();

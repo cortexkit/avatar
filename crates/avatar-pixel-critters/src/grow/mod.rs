@@ -40,7 +40,7 @@ use crate::face::Face;
 use crate::genes::Genes;
 use crate::grid::{Mask, CELLS, CW};
 use crate::sprite::{Layout, Lim, Part};
-use coat::{Belly, Edge, Map, Shade};
+use coat::{Belly, Edge, Map, Shades};
 use ears::Ear;
 use frame::Settled;
 use genes::Region;
@@ -87,7 +87,7 @@ pub(crate) struct Grown {
     pub(crate) tails: Fitting,
     pub(crate) map: Map,
     pub(crate) belly: Belly,
-    pub(crate) shade: Shade,
+    pub(crate) shade: Shades,
     pub(crate) edge: Edge,
     pub(crate) look: Look,
 }
@@ -97,7 +97,7 @@ impl Grown {
         let region = |at| Region::new(bytes, at);
         Grown {
             settled: None,
-            outline: Outline::read(&region(genes::BODY), &picks, kind.face.brows),
+            outline: Outline::read(&region(genes::BODY), &picks, kind),
             lopsided: Lopsided::read(&region(genes::LOPSIDED), &picks),
             top: Walk::read(&region(genes::TOP), 0),
             ear: Ear::read(&region(genes::TOP)),
@@ -110,7 +110,7 @@ impl Grown {
             tails: Fitting::read(&region(genes::TAIL), Walk::BITS),
             map: Map::read(&region(genes::MARKS), kind.pattern.mirror),
             belly: Belly::read(&region(genes::BELLY)),
-            shade: Shade::read(&region(genes::SHADE)),
+            shade: Shades::read(&region(genes::SHADE)),
             edge: Edge::read(&region(genes::COAT)),
             look: Look::read(&region(genes::FACE)),
             picks,

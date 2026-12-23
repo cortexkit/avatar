@@ -1438,8 +1438,11 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
         // upper edge; on a dark body the whites stand out by themselves.
         let lashed = whites && !dark;
         // Up or down, a pupil would run into the lash line or the corner of
-        // a small eye.
-        let rest = if looks.0 != 0 || lashed || h < 5 {
+        // a small eye; in the smallest, any pupil out of the middle leaves a
+        // notched white block.
+        let rest = if w < 4 {
+            (0, 0)
+        } else if looks.0 != 0 || lashed || h < 5 {
             (looks.0, 0)
         } else {
             looks

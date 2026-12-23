@@ -124,7 +124,12 @@ impl Map {
             }
             patches(&m).iter().map(Vec::len).max().unwrap_or(0)
         };
-        for least in (0..=kind.first).rev() {
+        // Large patches are looked for first, at every level, and spots of
+        // four cells only where there is no room for a larger one.
+        let tries = [6, 4]
+            .into_iter()
+            .flat_map(|cells| (0..=kind.first).rev().map(move |least| (cells, least)));
+        for (cells, least) in tries {
             let mut on = Mask::new();
             for y in top..=base {
                 let j = (y - top) as usize * DOWN / (base - top + 1) as usize;
@@ -154,12 +159,15 @@ impl Map {
                 let high = p.iter().any(|c| c / CW <= brow);
                 let wraps = p.iter().any(|&c| !free(c - 1) || !free(c + 1));
                 let shown = shown(p);
-                shown >= if high { 6 } else { 4 } && (!high || wraps)
+                shown >= if high { 6 } else { cells } && (!high || wraps)
             });
             list.sort_by_key(|p| std::cmp::Reverse(shown(p)));
             list.truncate(kind.most);
             if !list.is_empty() {
-                return list.iter().map(|p| marking(p, kind.ramp, l)).collect();
+                return list
+                    .iter()
+                    .map(|p| marking(&rounded(p), kind.ramp, l))
+                    .collect();
             }
         }
         Vec::new()
@@ -198,6 +206,23 @@ fn patches(m: &Mask) -> Vec<Vec<i32>> {
         out.push(list);
     }
     out
+}
+
+/// A patch without the cells at its corners, where it is large enough to
+/// have any: a square one is a panel, not a coat.
+fn rounded(p: &[i32]) -> Vec<i32> {
+    let on = |c: i32| p.contains(&c);
+    let corner = |c: i32| {
+        let across = [on(c - 1), on(c + 1)];
+        let along = [on(c - CW), on(c + CW)];
+        across != [true, true] && along != [true, true]
+    };
+    let left: Vec<i32> = p.iter().copied().filter(|&c| !corner(c)).collect();
+    if left.len() >= 6 {
+        left
+    } else {
+        p.to_vec()
+    }
 }
 
 /// A patch as the moods carry it: by where it lies on its lobe.
@@ -291,49 +316,96 @@ impl Edge {
     }
 }
 
-/// Where light and shade end on a body.
+/// Where light and shade end on a part.
 #[derive(Clone, Debug)]
 pub(crate) struct Shade {
-    /// How much further the light and the shade reach across the body, in
-    /// tenths of its box.
+    /// How much further the light and the shade reach across the part, in
+    /// steps of a seventh of its box.
     pub(crate) reach: [i32; 2],
-    /// How many cells wider the light is, for each two rows from the top
-    /// down, and the shade, for each two rows from the base up.
-    light: [i32; 10],
-    dark: [i32; 10],
+    /// Whether the light falls steeper (1) or flatter (-1) than from the
+    /// upper left corner.
+    pub(crate) slope: i32,
+    /// How the inner edge of the light walks from row to row, from the top
+    /// down, and that of the shade from the base up: a cell further in or
+    /// out than it stood in the row before.
+    light: [i32; ROWS],
+    dark: [i32; ROWS],
     /// How far the glint of a glossy coat lies from its kind's place.
     pub(crate) glint: (i32, i32),
-    /// As `reach`, for each of the limbs.
-    limbs: [[i32; 2]; 4],
 }
 
+/// How many rows the edges of light and shade have genes for.
+const ROWS: usize = 12;
+
 impl Shade {
-    pub(crate) fn read(genes: &Region) -> Shade {
+    /// Bits one part's shading takes.
+    const BITS: usize = 10 + 4 * ROWS;
+
+    fn read(genes: &Region, at: usize) -> Shade {
+        // As with a limb's walk, a step that turns straight back is a kink.
+        let walk = |at: usize| {
+            let mut steps: [i32; ROWS] = std::array::from_fn(|k| genes.step(at + 2 * k));
+            for k in 1..ROWS {
+                if steps[k] == -steps[k - 1] {
+                    steps[k] = 0;
+                }
+            }
+            steps
+        };
         Shade {
-            reach: [genes.step(0), genes.step(2)],
-            light: std::array::from_fn(|k| genes.step(4 + 2 * k)),
-            dark: std::array::from_fn(|k| genes.step(24 + 2 * k)),
-            glint: (genes.step(44), genes.step(46)),
-            limbs: std::array::from_fn(|k| [genes.step(48 + 4 * k), genes.step(50 + 4 * k)]),
+            reach: [genes.step(at), genes.step(at + 2)],
+            slope: genes.step(at + 4),
+            glint: (genes.step(at + 6), genes.step(at + 8)),
+            light: walk(at + 10),
+            dark: walk(at + 10 + 2 * ROWS),
         }
     }
 
-    /// Where light and shade end on a limb: as on the body, but for the genes
-    /// that move single rows, which a limb is too small for.
-    pub(crate) fn of_limb(&self, limb: Limb) -> Shade {
-        Shade {
-            reach: self.limbs[limb as usize],
-            light: [0; 10],
-            dark: [0; 10],
-            glint: (0, 0),
-            limbs: self.limbs,
+    /// How many cells wider the light is in each of `n` rows from its first
+    /// one down, or the shade from its first one up when `dark`.
+    pub(crate) fn walk(&self, dark: bool, n: usize) -> Vec<i32> {
+        let steps = if dark { &self.dark } else { &self.light };
+        let mut wide = 0;
+        (0..n)
+            .map(|k| {
+                wide = (wide + steps.get(k).copied().unwrap_or(0)).clamp(-2, 2);
+                wide
+            })
+            .collect()
+    }
+}
+
+/// The shading of a whole creature: its head or its one lobe, the torso
+/// under a head, and each of the limbs.
+#[derive(Clone, Debug)]
+pub(crate) struct Shades {
+    pub(crate) head: Shade,
+    pub(crate) torso: Shade,
+    limbs: [Shade; 4],
+}
+
+impl Shades {
+    pub(crate) fn read(genes: &Region) -> Shades {
+        // A limb is too small for an edge that walks: its rows stay as its
+        // kind has them.
+        let limb = |k: usize| {
+            let at = 2 * Shade::BITS + 6 * k;
+            Shade {
+                reach: [genes.step(at), genes.step(at + 2)],
+                slope: genes.step(at + 4),
+                light: [0; ROWS],
+                dark: [0; ROWS],
+                glint: (0, 0),
+            }
+        };
+        Shades {
+            head: Shade::read(genes, 0),
+            torso: Shade::read(genes, Shade::BITS),
+            limbs: std::array::from_fn(limb),
         }
     }
 
-    /// How many cells wider the light and the shade are in a row `down` rows
-    /// under the top of a part and `up` over its base.
-    pub(crate) fn wider(&self, down: i32, up: i32) -> [i32; 2] {
-        let at = |list: &[i32; 10], k: i32| list.get((k / 2) as usize).copied().unwrap_or(0);
-        [at(&self.light, down), at(&self.dark, up)]
+    pub(crate) fn limb(&self, limb: Limb) -> &Shade {
+        &self.limbs[limb as usize]
     }
 }

@@ -10,7 +10,7 @@
 use super::genes::Region;
 use super::Picks;
 use crate::face::Face;
-use crate::genes::BrowGene;
+use crate::genes::{BrowGene, Genes, TopKind};
 use crate::grid::{clamp, AX};
 use crate::sprite::{Layout, Lobe};
 
@@ -85,9 +85,9 @@ pub(crate) struct Outline {
 impl Outline {
     /// The outline of the creature whose version 3 critter settled `picks`
     /// and whose brows are `brows`.
-    pub(crate) fn read(genes: &Region, picks: &Picks, brows: BrowGene) -> Outline {
+    pub(crate) fn read(genes: &Region, picks: &Picks, kind: &Genes) -> Outline {
         let (l, face) = (&picks.layout, &picks.face);
-        let need = room_for(&l.head, face, brows);
+        let need = room_for(&l.head, face, kind.face.brows);
         let [ears, arms] = picks.roots;
         // How far row `y`, `kind` cells wide, may move in and out.
         let range = |y: i32, kind: i32, most: i32| {
@@ -106,6 +106,14 @@ impl Outline {
             if ears.is_some_and(|r| y <= r + 1) {
                 (lo, hi) = (lo.max(kind - 1), hi.min(kind + 1));
             }
+            // Between eyes on top of a head, a crown that falls in stands
+            // there as a third stalk.
+            if face
+                .bumps
+                .is_some_and(|b| y <= l.head.top_at((l.head.a - 1).min(b.ex)))
+            {
+                lo = lo.max(kind - 1);
+            }
             [lo, hi]
         };
         let ranges = |lobe: &Lobe, most: i32| -> Vec<[i32; 2]> {
@@ -122,12 +130,16 @@ impl Outline {
         } else {
             (face.eye_top - h.top) as usize
         };
-        let head = moves(
-            &h.rows,
-            &Rows::read(genes, 0).ask(h.rows.len()),
-            &ranges(h, WIDEST),
-            crown,
-        );
+        let mut ask = Rows::read(genes, 0).ask(n);
+        if kind.top.kind == TopKind::Unicorn && face.bumps.is_none() {
+            // A horn that is as broad as the crown under it makes the whole
+            // head a cone, or a hat with a tip. The crown keeps two cells
+            // free at each side of it.
+            for i in 0..2 {
+                ask[i] = ask[i].max(5 - h.rows[i]).max(0);
+            }
+        }
+        let head = moves(&h.rows, &ask, &ranges(h, WIDEST), crown);
         let torso = l.torso.as_ref().map_or_else(Vec::new, |t| {
             // A torso stays narrower than the head it carries, and three
             // cells each side of the axis hold a belly.

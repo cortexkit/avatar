@@ -12,8 +12,8 @@ use crate::sprite::Layout;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Look {
-    /// How much further apart and higher the bumps or stalks of the eyes
-    /// stand.
+    /// How much further apart the eyes stand, and how much higher those on
+    /// stalks do.
     apart: i32,
     high: i32,
     /// How many cells wider the mouth is at each side, and whether it lies a
@@ -53,6 +53,21 @@ impl Look {
         }
     }
 
+    /// Moves a pair of eyes on the face a column apart or together, where
+    /// the head leaves them the skin beside them that its kind has.
+    fn spread(&self, f: &mut Face, l: &Layout) {
+        let pair = f.eyes.iter().filter(|e| e.side != 0 && !e.third).count();
+        let g = f.g + self.apart;
+        let fits = |y: i32| l.widest_at(y) >= g + f.w + 2;
+        if pair != 2 || g < 1 || !(f.eye_top - 1..=f.eye_bottom + 1).all(fits) {
+            return;
+        }
+        for e in f.eyes.iter_mut().filter(|e| !e.third) {
+            e.x += e.side * self.apart;
+        }
+        f.g = g;
+    }
+
     /// Moves the eyes' mounts and the mouth of the face `f` on the body `l`.
     /// `higher` says whether the frame has room for higher eyes.
     pub(crate) fn settle(&self, f: &mut Face, l: &Layout, dark: bool, higher: bool) {
@@ -60,7 +75,17 @@ impl Look {
         if let Some(b) = &mut f.bumps {
             let was = *b;
             let least = (b.d >> 1) + 1;
-            b.ex = clamp(b.ex + self.apart, least, was.ex.max(h.a - 1));
+            // Where a mount that sits two rows deep in the head may stand:
+            // further out, where its kind stands, or further in, as long as
+            // the crown there is as high as its kind's own, or a row lower.
+            // Lower, the eyes sink into the face or under the mouth.
+            let sits = |ex: i32| h.top_at((h.a - 1).min(ex)) + 2 - was.d;
+            let most = was.ex.max(h.a - 1);
+            let out = clamp(was.ex + self.apart, least, most);
+            b.ex = (least..=out)
+                .rev()
+                .find(|&ex| sits(ex) <= was.top + 1)
+                .unwrap_or(least);
             if b.stalk > 0 {
                 let by = self.high.max(1 - b.stalk);
                 b.stalk += if higher { by } else { by.min(0) };
@@ -69,7 +94,7 @@ impl Look {
             // A mount without a stalk sits two rows deep in the head it
             // stands on, wherever the outline has moved to.
             if b.stalk == 0 {
-                b.top = b.top.max(h.top_at((h.a - 1).min(b.ex)) + 2 - b.d);
+                b.top = b.top.max(sits(b.ex));
             }
             let (dx, dy) = (b.ex - was.ex, b.top - was.top);
             for e in &mut f.eyes {
@@ -77,6 +102,14 @@ impl Look {
                 e.y += dy;
             }
             f.g += dx;
+            // The mouth keeps a clear row under the eyes, or the lids and the
+            // lips make one line across the face.
+            let last = f.eyes.iter().map(|e| e.y + e.h - 1).max().unwrap_or(0);
+            let y = f.mouth.y.max(last + 2).min(f.mouth.y.max(h.bottom - 3));
+            f.mouth.with += y - f.mouth.y;
+            f.mouth.y = y;
+        } else {
+            self.spread(f, l);
         }
         let m = &mut f.mouth;
         let mounted = f.bumps.is_some();

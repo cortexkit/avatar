@@ -891,7 +891,6 @@ pub(crate) fn build_sprite<'a>(
     let fitted_only = ctx.grown.is_some() && win.is_none();
     let shade = ctx.grown.map(|g| Shading {
         shade: (!fitted_only).then_some(&g.shade),
-        body: &body,
     });
     let comp = compose(&ctx.parts, shade);
     if !fitted_only {
