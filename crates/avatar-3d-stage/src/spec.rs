@@ -552,6 +552,8 @@ mod tests {
         row.avatar_version = 3;
         assert_eq!(refusal(&row), None);
         row.avatar_version = 4;
+        assert_eq!(refusal(&row), None);
+        row.avatar_version = 5;
         assert_eq!(refusal(&row), Some(SkipReason::UnknownVersion));
     }
 

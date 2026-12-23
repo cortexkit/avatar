@@ -6,8 +6,8 @@ use super::{
     MeshError, CREASE_COS,
 };
 
-/// One level of a [`stack`]: an ellipse square to the plane z = 0 that
-/// passes through its two ends.
+/// One level of a [`stack`]: an ellipse perpendicular to the plane z = 0
+/// that passes through its two ends.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Level {
     /// The two ends, in the plane z = 0.

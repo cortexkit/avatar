@@ -50,7 +50,7 @@ pub(super) struct Builder<'a> {
     pub chest_painted: bool,
     /// The depth of each arm's shoulder and how much the arm leans forward
     /// for a unit it hangs down, left then right, where the builder chose
-    /// them; an arm without them follows the depth traits.
+    /// them; an arm without them hangs as the genome's [`Depth`] says.
     pub arm_places: [Option<[f64; 2]>; 2],
     pub chassis_half_depth: Option<f64>,
 }

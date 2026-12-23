@@ -381,8 +381,8 @@ fn leg(b: &mut Builder, i: usize, count: usize, s: &SupportLayout, g: &GrownLeg)
     };
     let bone = b.bone(name, Some(root), place(b, hip));
     let metal = b.mats.metal();
-    // Legs in fours and sixes stand close together, and what one costs is
-    // paid for each.
+    // Legs in fours and sixes stand close together, and every triangle of
+    // one is drawn four or six times.
     let sides = if count >= 4 { THIN_SIDES } else { SIDES };
     let mut bare = Vec::new();
     let mut painted = Vec::new();
@@ -722,7 +722,7 @@ fn wheel(b: &mut Builder, s: &SupportLayout, w: &Wheel) -> usize {
     let root = b.find("root");
     let bone = b.bone(format!("wheel.{x}"), Some(root), w.centre);
     let (c, a) = (w.centre, w.axis);
-    // Two unit directions square to the axle and each other, the first down.
+    // Two unit directions perpendicular to the axle and each other, the first down.
     let down = [0.0, -1.0, 0.0];
     let side = [a[2], 0.0, -a[0]];
     let around = |angle: f64, r: f64| {

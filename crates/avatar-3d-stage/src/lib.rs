@@ -1,7 +1,7 @@
 //! The 3D stage: a scene of creatures keyed by the caller's strings (an
 //! agent's id, say), their motion, and a clock, drawn through a renderer.
 //! It draws six creature types, mixed freely in one plaza: the small
-//! robots ([`SMALL_ROBOTS`] versions 1 to 3), the Wild creatures ([`WILD`]
+//! robots ([`SMALL_ROBOTS`] versions 1 to 4), the Wild creatures ([`WILD`]
 //! versions 3 to 5), the Wild++ creatures ([`WILD_PLUS`] versions 1 to 3),
 //! the Pixel critters ([`PIXEL_CRITTERS`] versions 1 to 3), the Sprouts
 //! ([`SPROUTS`] versions 1 to 3) and the Knitted toys ([`KNITTED_TOYS`]

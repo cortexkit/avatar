@@ -14,8 +14,11 @@ fn genome(seed: u64, index: u64) -> Box<[u8; GENOME_LEN]> {
     genome
 }
 
+/// A version's name and its decoder.
+type Decoder = (&'static str, fn(&[u8; GENOME_LEN]) -> Creature);
+
 fn main() {
-    let decoders: [(&str, fn(&[u8; GENOME_LEN]) -> Creature); 4] = [
+    let decoders: [Decoder; 4] = [
         ("v1", decode),
         ("v2", decode_v2),
         ("v3", decode_v3),

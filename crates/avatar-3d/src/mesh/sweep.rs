@@ -88,7 +88,7 @@ fn path_bends(path: &[[f64; 3]]) -> Result<(Vec<[f64; 3]>, Vec<[f64; 3]>, Vec<f6
 }
 
 /// The mean direction of a path at each of its points, and a unit vector
-/// square to it there, turned from point to point as little as possible, for
+/// perpendicular to it there, turned from point to point as little as possible, for
 /// a path of these segments and their unit directions.
 fn frames(segments: &[[f64; 3]], directions: &[[f64; 3]]) -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
     let n = segments.len() + 1;
@@ -183,7 +183,7 @@ pub fn limb(
         (add3(path[at], scale3(out, radii[at])), out)
     };
     // The surface's normal between the rings of points i and i + 1 at an
-    // angle: square to the way round and to the way from ring to ring,
+    // angle: perpendicular to the way round and to the way from ring to ring,
     // which on the inside of a bend is much steeper than along the path.
     let band_normal = |i: usize, angle: [f64; 2]| {
         let ((p, a), (q, b)) = (place(i, angle), place(i + 1, angle));
@@ -466,8 +466,8 @@ pub fn loop_band(outer: &[[f64; 2]], inner: &[[f64; 2]], width: f64) -> Result<M
             let (a, b) = (normal(k + m - 1), normal(k));
             (a[0] * b[0] + a[1] * b[1] >= CREASE_COS).then(|| [a[0] + b[0], a[1] + b[1]])
         };
-        for k in 0..m {
-            let (i, j) = (edges[k], (edges[k] + 1) % n);
+        for (k, &i) in edges.iter().enumerate() {
+            let j = (i + 1) % n;
             let start = shared(k).unwrap_or(normal(k));
             let end = shared(k + 1).unwrap_or(normal(k));
             let mut at =

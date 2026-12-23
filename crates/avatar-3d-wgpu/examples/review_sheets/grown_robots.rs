@@ -134,7 +134,7 @@ impl Robot {
             .unwrap_or_else(|e| panic!("draw robot {} in 2D: {e:?}", self.index));
         let back = [BACKGROUND.r, BACKGROUND.g, BACKGROUND.b];
         let mut pixels = Vec::with_capacity(raster.pixels.len());
-        for px in raster.pixels.chunks_exact(4) {
+        for px in raster.pixels.as_chunks::<4>().0 {
             let uncovered = 255 - u32::from(px[3]);
             for (c, b) in px[..3].iter().zip(back) {
                 let over = u32::from(*c) + (u32::from(b) * uncovered + 127) / 255;

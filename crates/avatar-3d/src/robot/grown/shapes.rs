@@ -306,7 +306,8 @@ pub fn profile(t: &Turned, ink: f64, mouth: Mouth) -> Vec<[f64; 2]> {
     match mouth {
         Mouth::Flat => points.push([0.0, last[1]]),
         Mouth::Hollow(share) => {
-            // A lip as thick as a stamped part's, then the bowl behind it.
+            // A lip as thick as bent sheet metal would be on a part this
+            // wide, then the bowl behind it.
             let lip = (0.16 * last[0]).clamp(0.5, 1.4);
             let deep = share * (last[1] - first[1]);
             points.push([last[0] - lip, last[1]]);

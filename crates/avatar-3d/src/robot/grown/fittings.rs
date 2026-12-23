@@ -416,8 +416,8 @@ fn level(
 /// grille, a stencil) is drawn straight onto it, and so is every flat
 /// fitting where the hull curves or leans, where a plate would stand off at
 /// its edges. A door, a panel or a warning sign on a flat, upright front is
-/// a plate, as before version 4. A lamp sits square to the hull where it is, and each light of
-/// a row lies on the hull's surface.
+/// a raised plate. A lamp faces the way the hull does where it sits, and
+/// each light of a row lies on the hull's surface.
 pub fn chest(b: &mut Builder) {
     let ch = b.layout.chest.clone();
     let (hull, part, bone) = match &b.layout.chassis {

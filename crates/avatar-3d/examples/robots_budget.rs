@@ -93,13 +93,13 @@ fn main() -> ExitCode {
     });
     for seed in 0..COUNT {
         let genome = Box::new(probe_genome(seed));
-        let mut times = [[0.0; RUNS]; 2];
+        let mut times = [Vec::new(), Vec::new()];
         let mut models = [None, None];
-        for run in 0..RUNS {
+        for _ in 0..RUNS {
             for (k, version) in versions.into_iter().enumerate() {
                 let start = Instant::now();
                 let model = build(&genome, version);
-                times[k][run] = 1000.0 * start.elapsed().as_secs_f64();
+                times[k].push(1000.0 * start.elapsed().as_secs_f64());
                 models[k] = Some(model);
             }
         }
