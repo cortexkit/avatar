@@ -1,5 +1,5 @@
 //! The grid view against the sprites it describes, over the twelve
-//! reference genomes and the genome derived from each, at both versions.
+//! reference genomes and the genome derived from each, at versions 1, 2 and 4.
 //!
 //! The reference genomes are the version 1 rows of `vectors/wild/corpus.tsv`.
 //! Each one's derived genome, `<id>-flip`, differs from it only in bit 0 of
@@ -10,8 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use avatar_pixel_critters::{
-    decode, decode_v2, render_tree, render_tree_v2, CellRole, Creature, EyePlan, FaceFeature, Grid,
-    PartKind, Slot, GENOME_LEN, GRID_CELLS, TALK_STEPS,
+    decode, decode_v2, decode_v4, render_tree, render_tree_v2, render_tree_v4, CellRole, Creature,
+    EyePlan, FaceFeature, Grid, PartKind, Slot, GENOME_LEN, GRID_CELLS, TALK_STEPS,
 };
 use avatar_svg::{Mood, Paint, RenderTree, Rgb, Shape};
 
@@ -86,7 +86,7 @@ struct Version {
     tree: fn(&[u8; GENOME_LEN], Mood) -> RenderTree,
 }
 
-const VERSIONS: [Version; 2] = [
+const VERSIONS: [Version; 3] = [
     Version {
         name: "v1",
         decode,
@@ -96,6 +96,11 @@ const VERSIONS: [Version; 2] = [
         name: "v2",
         decode: decode_v2,
         tree: render_tree_v2,
+    },
+    Version {
+        name: "v4",
+        decode: decode_v4,
+        tree: render_tree_v4,
     },
 ];
 

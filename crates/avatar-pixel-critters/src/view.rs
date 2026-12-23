@@ -14,6 +14,8 @@ use crate::face::{draw_face, Face, FaceDraw};
 use crate::fit::{draw_marks, Fit};
 use crate::genes::Genes;
 use crate::grid::{CW, N};
+use crate::grow::frame::Calm;
+use crate::grow::Grown;
 use crate::palette::{Palette, INNER, OUTLINE_DARK, OUTLINE_LIT};
 use crate::render::{cell_colour, Sprite, GROUP_ORDER};
 use crate::sprite::{eased_pose, mood_index, Ctx, Layout, Lim, Part, Pose, Win, MOODS};
@@ -451,6 +453,9 @@ impl Grid {
             fdx: ctx.fdx,
             fdy: ctx.fdy,
             head_dx: ctx.head_dx,
+            grown: creature.grown.clone(),
+            calm: ctx.calm,
+            face_dx: ctx.face_dx,
             win: fit.win,
             comp: sprite.built.comp,
             anger: fit.anger,
@@ -761,6 +766,9 @@ struct Neutral {
     fdx: i32,
     fdy: i32,
     head_dx: i32,
+    grown: Option<Box<Grown>>,
+    calm: Calm,
+    face_dx: (i32, i32),
     win: Win,
     comp: Comp,
     anger: Option<(i32, i32)>,
@@ -801,6 +809,12 @@ impl Neutral {
             fdy: self.fdy,
             head_dx: self.head_dx,
             win: Some(self.win),
+            grown: self.grown.as_deref(),
+            calm: self.calm,
+            rest: None,
+            face_dx: self.face_dx,
+            #[cfg(test)]
+            bend: None,
         }
     }
 

@@ -5,13 +5,15 @@ use avatar_svg::Mood;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::body;
-use crate::compose::{compose, Comp};
+use crate::compose::{compose, Comp, Shading};
 use crate::face::{
     build_eye_mounts, draw_face, face_carry, face_layout, face_shift, Face, FaceDraw,
 };
 use crate::fit::draw_marks;
 use crate::genes::{CoatKind, EyePlan, Genes, LegKind, Plan, SideKind};
 use crate::grid::{clamp, lobe, rndi, Corner, Mask, CH, CW, GY};
+use crate::grow::frame::Calm;
+use crate::grow::Grown;
 use crate::palette::{Palette, BODY};
 use crate::pattern::build_pattern;
 
@@ -22,6 +24,9 @@ pub(crate) struct Lobe {
     /// The greatest half-width the lobe was built for.
     pub(crate) a: i32,
     pub(crate) rows: Vec<i32>,
+    /// On a grown lobe (version 4), the rows its kind gives before growth:
+    /// what hangs from the widest row hangs from the kind's own.
+    pub(crate) kind_rows: Option<Vec<i32>>,
     pub(crate) top: i32,
     pub(crate) bottom: i32,
 }
@@ -34,6 +39,31 @@ impl Lobe {
         } else {
             0
         }
+    }
+
+    /// The half-width its kind gives row `y`, before growth.
+    pub(crate) fn kind_width_at(&self, y: i32) -> i32 {
+        let rows = self.kind_rows.as_ref().unwrap_or(&self.rows);
+        if y >= self.top && y <= self.bottom {
+            rows[(y - self.top) as usize]
+        } else {
+            0
+        }
+    }
+
+    /// Repeats row `at`, counted from the top, or takes it out, and moves the
+    /// top of the lobe by it.
+    pub(crate) fn add_row(&mut self, at: usize, by: i32) {
+        let mut lists = [Some(&mut self.rows), self.kind_rows.as_mut()];
+        for list in lists.iter_mut().flatten() {
+            let at = at.min(list.len() - 1);
+            match by {
+                1 => list.insert(at, list[at]),
+                -1 => drop(list.remove(at)),
+                _ => {}
+            }
+        }
+        self.top -= by;
     }
 
     /// The first row from the top in which the lobe covers the column `dx`
@@ -49,14 +79,15 @@ impl Lobe {
 
     /// The middle of the lobe's widest run of rows.
     pub(crate) fn widest_row(&self) -> i32 {
+        let rows = self.kind_rows.as_ref().unwrap_or(&self.rows);
         let mut best = 0;
-        for i in 1..self.rows.len() {
-            if self.rows[i] > self.rows[best] {
+        for i in 1..rows.len() {
+            if rows[i] > rows[best] {
                 best = i;
             }
         }
         let mut last = best;
-        while last + 1 < self.rows.len() && self.rows[last + 1] == self.rows[best] {
+        while last + 1 < rows.len() && rows[last + 1] == rows[best] {
             last += 1;
         }
         self.top + ((best + last) >> 1) as i32
@@ -272,6 +303,19 @@ pub(crate) struct Layout {
     pub(crate) bottom: i32,
 }
 
+impl Layout {
+    /// The lowest row of the lobe that stands on the ground.
+    pub(crate) fn trunk_bottom(&self) -> i32 {
+        self.torso.as_ref().unwrap_or(&self.head).bottom
+    }
+
+    /// The body's half-width in row `y`, whichever lobe is wider there.
+    pub(crate) fn widest_at(&self, y: i32) -> i32 {
+        let torso = self.torso.as_ref().map_or(0, |t| t.width_at(y));
+        self.head.width_at(y).max(torso)
+    }
+}
+
 /// The least half-width of the head lobe: a face needs a head twelve cells
 /// wide, one eye can do with ten, and a head on a torso is kept larger.
 pub(crate) fn least_head(g: &Genes) -> i32 {
@@ -366,6 +410,7 @@ fn layout(g: &Genes, pose: &Pose, lim: &Lim) -> Layout {
         let head = Lobe {
             a: ha,
             rows,
+            kind_rows: None,
             top: torso_top + b.overlap - hh,
             bottom: torso_top + b.overlap - 1,
         };
@@ -373,6 +418,7 @@ fn layout(g: &Genes, pose: &Pose, lim: &Lim) -> Layout {
             Some(Lobe {
                 a: ta,
                 rows: trows,
+                kind_rows: None,
                 top: torso_top,
                 bottom,
             }),
@@ -391,6 +437,7 @@ fn layout(g: &Genes, pose: &Pose, lim: &Lim) -> Layout {
         let head = Lobe {
             a: ha,
             rows,
+            kind_rows: None,
             top: torso_top + into - hh,
             bottom: torso_top + into - 1,
         };
@@ -398,6 +445,7 @@ fn layout(g: &Genes, pose: &Pose, lim: &Lim) -> Layout {
             Some(Lobe {
                 a: ta,
                 rows: trows,
+                kind_rows: None,
                 top: torso_top,
                 bottom,
             }),
@@ -409,6 +457,7 @@ fn layout(g: &Genes, pose: &Pose, lim: &Lim) -> Layout {
             Lobe {
                 a: ha,
                 rows,
+                kind_rows: None,
                 top: bottom - hh + 1,
                 bottom,
             },
@@ -440,6 +489,9 @@ pub(crate) struct Part {
     pub(crate) coat: Option<BTreeSet<i32>>,
     /// Cells drawn one step lighter than their shading gives.
     pub(crate) lift: Option<BTreeSet<i32>>,
+    /// Cells of a grown creature's coat drawn a step darker than their
+    /// shading gives.
+    pub(crate) mottle: Option<BTreeSet<i32>>,
     /// No shading of its own.
     pub(crate) flat: bool,
     /// A thin part drawn in the outline colour alone.
@@ -514,7 +566,8 @@ pub(crate) enum LobeId {
 #[derive(Clone, Debug)]
 pub(crate) struct Marking {
     pub(crate) lobe: LobeId,
-    pub(crate) ramp: u8,
+    /// The ramp it is painted from, or `None` for a darker place in the coat.
+    pub(crate) ramp: Option<u8>,
     pub(crate) cells: Vec<(i32, i32)>,
 }
 
@@ -531,6 +584,10 @@ pub(crate) struct Memo<'a> {
     pub(crate) l0: Option<Layout>,
     pub(crate) marks0: Vec<Marking>,
     pub(crate) anger: Option<(i32, i32)>,
+    /// What version 4 grows, `None` in every other version, and what it
+    /// gives back to fit the frame.
+    pub(crate) grown: Option<&'a Grown>,
+    pub(crate) calm: Calm,
 }
 
 /// What the builders share while one sprite is made.
@@ -556,6 +613,19 @@ pub(crate) struct Ctx<'a> {
     pub(crate) fdy: i32,
     pub(crate) head_dx: i32,
     pub(crate) win: Option<Win>,
+    /// As [`Memo::grown`] and [`Memo::calm`].
+    pub(crate) grown: Option<&'a Grown>,
+    pub(crate) calm: Calm,
+    /// On a grown creature in any mood but Neutral, the same creature at rest
+    /// with nothing built on it yet: its limbs have the sizes and the shapes
+    /// they have there, and a mood only moves them.
+    pub(crate) rest: Option<Box<Ctx<'a>>>,
+    /// How many columns a lopsided body moves the eyes, and the nose and
+    /// the mouth.
+    pub(crate) face_dx: (i32, i32),
+    /// How the body was bent.
+    #[cfg(test)]
+    pub(crate) bend: Option<crate::grow::lopsided::Bend>,
 }
 
 impl Ctx<'_> {
@@ -583,6 +653,7 @@ impl Ctx<'_> {
             over: None,
             coat: None,
             lift: None,
+            mottle: None,
             flat: o.flat,
             line_only: o.line_only,
             single: o.single,
@@ -619,6 +690,36 @@ pub(crate) struct Built<'a> {
     pub(crate) ctx: Ctx<'a>,
     pub(crate) comp: Comp,
     pub(crate) bounds: Box4,
+}
+
+impl Built<'_> {
+    /// Whether cell `c` shows a spot or a patch.
+    fn marked(&self, c: usize) -> bool {
+        let (own, line) = (self.comp.own[c], self.comp.line[c]);
+        let coat = |p: &Part| {
+            p.coat
+                .as_ref()
+                .is_some_and(|coat| coat.contains(&(c as i32)))
+        };
+        own >= 0
+            && line == 0
+            && coat(&self.ctx.parts[own as usize])
+            && self.comp.ramp[c] != self.ctx.parts[own as usize].ramp
+    }
+
+    /// The cells of its spots and patches that show: those in a two by two
+    /// block of them, because the drawing takes smaller bits away.
+    pub(crate) fn markings(&self) -> Vec<i32> {
+        let cw = CW as usize;
+        let whole = |c: usize| [c, c + 1, c + cw, c + cw + 1];
+        let mut cells: Vec<usize> = (0..self.comp.own.len() - cw - 1)
+            .filter(|&c| whole(c).iter().all(|&c| self.marked(c)))
+            .flat_map(whole)
+            .collect();
+        cells.sort_unstable();
+        cells.dedup();
+        cells.into_iter().map(|c| c as i32).collect()
+    }
 }
 
 /// The creature's bounding box on the working canvas.
@@ -670,6 +771,9 @@ fn shift_part(p: &mut Part, dx: i32) {
     if let Some(lift) = &p.lift {
         p.lift = Some(lift.iter().map(|&c| c + dx).collect());
     }
+    if let Some(mottle) = &p.mottle {
+        p.mottle = Some(mottle.iter().map(|&c| c + dx).collect());
+    }
 }
 
 /// The pose a mood takes with the fit's `ease` bits applied: 1 puts arms,
@@ -706,6 +810,10 @@ pub(crate) fn build_sprite<'a>(
     ease: u32,
 ) -> Built<'a> {
     let pose = eased_pose(mood, ease, memo.blocked_waits);
+    let mut l = layout(memo.genes, &pose, &lim);
+    if let Some(grown) = memo.grown.filter(|_| !memo.calm.kind) {
+        grown.outline.shape(&mut l, memo.calm.body, !memo.calm.tall);
+    }
     let mut ctx = Ctx {
         g: memo.genes,
         p: memo.palette,
@@ -714,7 +822,7 @@ pub(crate) fn build_sprite<'a>(
         blocked_waits: memo.blocked_waits,
         pose,
         lim,
-        l: layout(memo.genes, &pose, &lim),
+        l,
         f: Face::empty(memo.genes),
         parts: Vec::new(),
         face: Vec::new(),
@@ -726,16 +834,46 @@ pub(crate) fn build_sprite<'a>(
         fdy: 0,
         head_dx: 0,
         win,
+        grown: memo.grown,
+        calm: memo.calm,
+        rest: None,
+        face_dx: (0, 0),
+        #[cfg(test)]
+        bend: None,
     };
     build_body(&mut ctx);
     if mood == Mood::Neutral {
-        face_layout(&mut ctx);
+        match memo.grown {
+            // A grown creature wears the face version 3 settled on, where
+            // version 3 put it on the head.
+            Some(grown) => {
+                face_carry(&mut ctx, &grown.picks.face, &grown.picks.layout);
+                if !ctx.calm.kind {
+                    grown.outline.lift(&mut ctx.f, &ctx.l, !ctx.calm.tall);
+                    let higher = !ctx.calm.top;
+                    grown.look.settle(&mut ctx.f, &ctx.l, ctx.p.dark, higher);
+                }
+            }
+            None => face_layout(&mut ctx),
+        }
     } else {
         face_carry(
             &mut ctx,
             memo.f0.as_ref().expect("the neutral sprite is built first"),
             memo.l0.as_ref().expect("the neutral sprite is built first"),
         );
+    }
+    if let (Some(_), Some(l), Some(f)) = (memo.grown, &memo.l0, &memo.f0) {
+        if mood != Mood::Neutral {
+            ctx.rest = Some(Box::new(Ctx {
+                mood: Mood::Neutral,
+                pose: pose_of(Mood::Neutral, memo.blocked_waits),
+                l: l.clone(),
+                f: f.clone(),
+                parts: Vec::new(),
+                ..ctx.clone()
+            }));
+        }
     }
     face_shift(&mut ctx);
     build_eye_mounts(&mut ctx);
@@ -759,8 +897,52 @@ pub(crate) fn build_sprite<'a>(
             shift_part(p, dx);
         }
     }
-    let comp = compose(&ctx.parts);
-    draw_face(&mut ctx, &comp, FaceDraw::default());
+    // The parts that are the lobes of the body.
+    let body: Vec<usize> = std::iter::once(ctx.head).chain(ctx.torso).collect();
+    if ctx.grown.is_some() {
+        crate::grow::tidy(&mut ctx.parts, &body);
+    }
+    // A creature that gives up its whole pose to fit is bent as at rest, so
+    // that it covers no more than it does there.
+    let glance = if ease == 7 {
+        (0, 0)
+    } else {
+        (ctx.fdx, ctx.fdy)
+    };
+    let bend = ctx.grown.and_then(|g| g.lopsided.as_ref()).and_then(|lop| {
+        // The column a wisp ends in.
+        let point = ctx.parts.iter().find(|p| p.name == "wisp").and_then(|p| {
+            let end = p.mask.bounds()?.y1;
+            let ends = (0..CW).filter(|&x| p.mask.has(x, end));
+            ends.clone()
+                .min()
+                .zip(ends.max())
+                .map(|(a, b)| (a + b) >> 1)
+        });
+        lop.bend(&ctx.l, &ctx.f, glance, ctx.head_dx, ctx.calm.bend, point)
+    });
+    if let Some(bend) = bend {
+        bend.parts(&mut ctx.parts, &body);
+        ctx.face_dx = (bend.eyes, bend.mouth);
+        #[cfg(test)]
+        {
+            ctx.bend = Some(bend);
+        }
+    }
+    // While a grown creature is only fitted, no one looks at its shading or
+    // its face, which was settled before it was drawn.
+    let fitted_only = ctx.grown.is_some() && win.is_none();
+    let shade = ctx.grown.map(|g| Shading {
+        shade: (!fitted_only).then_some(&g.shade),
+    });
+    let comp = compose(&ctx.parts, shade);
+    if !fitted_only {
+        let how = FaceDraw {
+            settled: ctx.grown.is_some(),
+            ..FaceDraw::default()
+        };
+        draw_face(&mut ctx, &comp, how);
+    }
     if win.is_some() {
         draw_marks(&mut ctx, &comp, memo.anger);
     }

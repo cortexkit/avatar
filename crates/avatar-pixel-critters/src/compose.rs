@@ -4,6 +4,7 @@
 
 use crate::genes::CoatKind;
 use crate::grid::{inside, Mask, CELLS, CH, CW};
+use crate::grow::coat::{Shade, Shades};
 use crate::palette::{
     ramp_colour, BASE, DEEP, GLINT, INNER, LIGHT, OUTLINE_DARK, OUTLINE_LIT, SHADE,
 };
@@ -46,7 +47,7 @@ fn reach(m: &Mask, x: i32, y: i32, dx: i32, dy: i32, cap: i32) -> i32 {
 /// The shading level of each cell of a part. Light falls from the upper
 /// left; the bands are measured along the diagonal, so on a round part they
 /// are crescents that fade out at the upper right and the lower left.
-fn shade_part(p: &Part) -> Vec<u8> {
+fn shade_part(p: &Part, grown: Option<&Shade>) -> Vec<u8> {
     let mut lv = vec![BASE; CELLS];
     let Some(b) = p.mask.bounds() else {
         return lv;
@@ -83,6 +84,14 @@ fn shade_part(p: &Part) -> Vec<u8> {
     let mut glint = -1;
     let mut glint_score = 1e9;
     let (bw, bh) = (f64::from(b.w), f64::from(b.h));
+    // On a grown part the light falls steeper or flatter, and it and the
+    // shade reach a little further or less far across.
+    let slope = grown.map_or(0.0, |g| f64::from(g.slope) * 0.3);
+    let (across, down) = (1.0 - slope, 1.0 + slope);
+    let [lit, dim] = grown.map_or([0.0; 2], |g| g.reach.map(|r| f64::from(r) * 0.14));
+    let diag_of = |x: i32, y: i32| {
+        across * (f64::from(x - b.x0) + 0.5) / bw + down * (f64::from(y - b.y0) + 0.5) / bh
+    };
     for y in b.y0..=b.y1 {
         for x in b.x0..=b.x1 {
             if !p.mask.has(x, y) {
@@ -91,17 +100,17 @@ fn shade_part(p: &Part) -> Vec<u8> {
             let br = reach(&p.mask, x, y, 1, 1, 3);
             let tl = reach(&p.mask, x, y, -1, -1, 3);
             // How far towards the lower right the cell lies in the box, 0..2.
-            let diag = (f64::from(x - b.x0) + 0.5) / bw + (f64::from(y - b.y0) + 0.5) / bh;
-            let sb = if diag > 1.45 {
+            let diag = diag_of(x, y);
+            let sb = if diag + dim > 1.45 {
                 shade_band
-            } else if diag > 1.08 {
+            } else if diag + dim > 1.08 {
                 shade_band - 1
             } else {
                 0
             };
-            let lb = if diag < 0.55 {
+            let lb = if diag - lit < 0.55 {
                 light_band
-            } else if diag < 0.92 {
+            } else if diag - lit < 0.92 {
                 light_band - 1
             } else {
                 0
@@ -133,6 +142,17 @@ fn shade_part(p: &Part) -> Vec<u8> {
             }
         }
     }
+    if let Some(g) = grown {
+        widen_bands(&mut lv, p, g);
+        let moved = glint + g.glint.1 * CW + g.glint.0;
+        if glint >= 0
+            && [-CW, -1, 0, 1, 2, CW, CW + 1]
+                .iter()
+                .all(|d| p.mask.at(moved + d))
+        {
+            glint = moved;
+        }
+    }
     if glint >= 0 {
         lv[glint as usize] = GLINT;
         lv[glint as usize + 1] = GLINT;
@@ -141,8 +161,60 @@ fn shade_part(p: &Part) -> Vec<u8> {
     lv
 }
 
+/// Walks the inner edges of the light and of the shade on a grown body: the
+/// light's from its first row down and the shade's from its last row up. A
+/// row that a band doesn't reach gets none of it.
+fn widen_bands(lv: &mut [u8], p: &Part, grown: &Shade) {
+    let Some(b) = p.mask.bounds() else {
+        return;
+    };
+    for dark in [false, true] {
+        let of = |level: u8| if dark { level >= SHADE } else { level == LIGHT };
+        // The rows with their cells, from the outline that faces the light or
+        // turns away from it inward, and how many of them the band covers.
+        let mut rows: Vec<(Vec<usize>, i32)> = (b.y0..=b.y1)
+            .map(|y| {
+                let mut row: Vec<usize> = (b.x0..=b.x1)
+                    .filter(|&x| p.mask.has(x, y))
+                    .map(|x| (y * CW + x) as usize)
+                    .collect();
+                if dark {
+                    row.reverse();
+                }
+                let band = row.iter().take_while(|&&c| of(lv[c])).count() as i32;
+                (row, band)
+            })
+            .collect();
+        if dark {
+            rows.reverse();
+        }
+        // The outline takes the first cell: a band is seen from its second
+        // cell on.
+        rows.retain(|(_, band)| *band >= 2);
+        let wider = grown.walk(dark, rows.len());
+        for ((row, band), more) in rows.iter().zip(wider) {
+            let to = (band + more).clamp(1, (row.len() as i32 / 2).max(1));
+            for (i, &c) in row.iter().enumerate().take(to.max(*band) as usize) {
+                if i as i32 >= to {
+                    lv[c] = BASE;
+                } else if !of(lv[c]) {
+                    lv[c] = if dark { SHADE } else { LIGHT };
+                }
+            }
+        }
+    }
+}
+
+/// Where light and shade end on a grown creature. Without a `shade` every
+/// cell has its ramp's own colour, which is enough to see where the parts
+/// lie.
+#[derive(Clone, Copy)]
+pub(crate) struct Shading<'a> {
+    pub(crate) shade: Option<&'a Shades>,
+}
+
 /// Stacks the parts by depth and colours every cell.
-pub(crate) fn compose(parts: &[Part]) -> Comp {
+pub(crate) fn compose(parts: &[Part], grown: Option<Shading>) -> Comp {
     let mut order: Vec<usize> = (0..parts.len()).collect();
     order.sort_by_key(|&i| (parts[i].z, parts[i].ord));
     let mut own = vec![-1i16; CELLS];
@@ -151,7 +223,24 @@ pub(crate) fn compose(parts: &[Part]) -> Comp {
             own[c as usize] = i as i16;
         }
     }
-    let levels: Vec<Vec<u8>> = parts.iter().map(shade_part).collect();
+    let levels: Vec<Vec<u8>> = parts
+        .iter()
+        .map(|p| {
+            let Some(Shading { shade }) = grown else {
+                return shade_part(p, None);
+            };
+            let Some(shade) = shade else {
+                return Vec::new();
+            };
+            let own = match crate::grow::frame::limb_of(p.group) {
+                Some(limb) => Some(shade.limb(limb)),
+                None if p.name == "torso" => Some(&shade.torso),
+                None if p.group == "body" => Some(&shade.head),
+                None => None,
+            };
+            shade_part(p, own)
+        })
+        .collect();
     let mut col = vec![0u8; CELLS];
     let mut line = vec![0u8; CELLS];
     let mut ramp_at = vec![255u8; CELLS];
@@ -214,7 +303,7 @@ pub(crate) fn compose(parts: &[Part]) -> Comp {
                 col[c] = if chin { OUTLINE_DARK } else { INNER };
                 continue;
             }
-            let mut level = levels[o as usize][c];
+            let mut level = levels[o as usize].get(c).copied().unwrap_or(BASE);
             // A part in front casts a one-cell shadow down and to the right;
             // a head on its torso has its dark outline there instead, and a
             // shadow under it as well would stripe a short torso.
@@ -242,10 +331,21 @@ pub(crate) fn compose(parts: &[Part]) -> Comp {
             if part.lift.as_ref().is_some_and(|lift| lift.contains(&ci)) && level > GLINT {
                 level -= 1;
             }
+            if part.mottle.as_ref().is_some_and(|m| m.contains(&ci)) && level < SHADE {
+                level += 1;
+            }
             ramp_at[c] = ramp;
             level_at[c] = level;
             col[c] = ramp_colour(ramp, level);
         }
+    }
+    if grown.is_some_and(|g| g.shade.is_none()) {
+        return Comp {
+            col,
+            own,
+            line,
+            ramp: ramp_at,
+        };
     }
     // A belly, a muzzle or a marking is a whole patch: a cell of one that is
     // not part of a 2 × 2 block of the same kind goes back to the colour of

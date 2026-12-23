@@ -41,6 +41,10 @@
 //! describes, with the body taken from the classic creature's palette
 //! table. Version 3 ([`render_tree_v3`]) draws what version 2 draws in
 //! every mood but Blocked, which reads as worried waiting rather than anger.
+//! Version 4 ([`render_tree_v4`]) draws version 3's creature grown: the same
+//! kinds and counts of parts in the same colours and poses, with outlines,
+//! limbs, markings, shading and small face details of its own, from bytes
+//! 2,048 to 3,071, and in about one creature of four a visibly lopsided body.
 //! A stored row names its version, and each version keeps drawing what it
 //! drew when it shipped.
 //!
@@ -51,7 +55,7 @@
 //! mask, each mood's pose and each mood's face drawn on its own ([`Grid`]):
 //! what a 3D creature is built from. It changes nothing the trees draw.
 //! [`decode_v2`] reads the creature version 2 draws, for its grid, and
-//! [`decode_v3`] the creature version 3 draws.
+//! [`decode_v3`] and [`decode_v4`] the creatures versions 3 and 4 draw.
 //!
 //! ```
 //! use avatar_pixel_critters::{render_tree, GENOME_LEN};
@@ -68,6 +72,7 @@ mod face;
 mod fit;
 mod genes;
 mod grid;
+mod grow;
 mod palette;
 mod pattern;
 mod render;
@@ -111,6 +116,8 @@ pub struct Creature {
     /// Whether Blocked is drawn as worried waiting, as version 3 draws it,
     /// rather than as anger.
     blocked_waits: bool,
+    /// What version 4 grows; `None` in every other version.
+    grown: Option<Box<grow::Grown>>,
 }
 
 /// How the neutral sprite draws its eyes and mouth, which a small or dark
@@ -166,7 +173,24 @@ fn decode_in(genome: &[u8; GENOME_LEN], tog: Option<TogColour>, blocked_waits: b
         palette,
         bytes: genome.to_vec(),
         blocked_waits,
+        grown: None,
     }
+}
+
+/// Reads a genome's genes and colours, as version 4 draws them: the creature
+/// [`decode_v3`] reads, grown from bytes 2,048 to 3,071
+/// ([`render_tree_v4`] describes it).
+pub fn decode_v4(genome: &[u8; GENOME_LEN]) -> Creature {
+    let mut creature = decode_v3(genome);
+    let mut grown = Box::new(grow::Grown::read(genome, creature.picks(), &creature.genes));
+    let settled = {
+        let mut memo = creature.memo();
+        memo.grown = Some(&grown);
+        grow::frame::settle(&mut memo)
+    };
+    grown.settled = Some(settled);
+    creature.grown = Some(grown);
+    creature
 }
 
 impl Creature {
@@ -180,6 +204,28 @@ impl Creature {
             l0: None,
             marks0: Vec::new(),
             anger: None,
+            grown: self.grown.as_deref(),
+            calm: grow::frame::Calm::default(),
+        }
+    }
+
+    /// What the creature's body and face settle on at rest.
+    fn picks(&self) -> grow::Picks {
+        let mut memo = self.memo();
+        let (lim, _, built) = fit::at_rest(&mut memo);
+        let built =
+            built.unwrap_or_else(|| sprite::build_sprite(&mut memo, Mood::Neutral, lim, None, 0));
+        let shows = |group: &str| built.ctx.face.iter().any(|e| e.group == group);
+        let marks = built.markings();
+        grow::Picks {
+            lim,
+            cheeks: shows("cheeks"),
+            brows: shows("brows"),
+            roots: body::roots(&built.ctx),
+            marks: marks.get(marks.len() / 2).copied(),
+            knobs: built.ctx.parts.iter().any(|p| p.name == "horn-r"),
+            layout: memo.l0.expect("the neutral sprite was built"),
+            face: memo.f0.expect("the neutral sprite was built"),
         }
     }
 
@@ -251,4 +297,19 @@ pub fn render_tree_v2(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
 /// [`render_tree`].
 pub fn render_tree_v3(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
     decode_v3(genome).render_tree(mood)
+}
+
+/// Draws a stored genome in one mood as version 4 draws it: the creature
+/// [`render_tree_v3`] draws, in the same colours and the same poses, with
+/// the shapes of its body and its parts grown from bytes 2,048 to 3,071
+/// instead of taken from a few numbers.
+///
+/// Every kind of part, how many there are, and the kind and size of the eyes
+/// stay version 3's. The body's outline walks a cell in or out from row to
+/// row; horns, long ears, antennae, arms, legs and tails are walks over cells
+/// whose every step the genome gives, and short ears have proportions of
+/// their own; markings are patches of a map; and about one creature in four
+/// is visibly lopsided. The arguments mean what they mean for [`render_tree`].
+pub fn render_tree_v4(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
+    decode_v4(genome).render_tree(mood)
 }
