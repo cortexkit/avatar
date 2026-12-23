@@ -7,6 +7,9 @@ use crate::geom::{
     add, atan2, clamp, dir_of, dist, ellipse_pts, flip_x, hyp, lerp, max, max_of, min, min_of,
     mixp, perp, pw16, rot, scl, sdist, sin, smooth, spline, sq, sub, Pt, PI,
 };
+use crate::grow::limbs::Limbs;
+use crate::grow::sewn::Sewn;
+use crate::grow::tubes::{tube, Blob, Course, TubeForm};
 use crate::piece::{arc_spine, make_tube, mirror_tube, Tube};
 
 /// The fixed key for the handwork's small irregularities.
@@ -34,6 +37,16 @@ pub fn ear_frames(kind: &str) -> bool {
     matches!(kind, "floppy" | "gills" | "tentacles" | "ram")
 }
 
+/// The forms version 4's genes give what is sewn on as a tube, if any.
+fn limbs(g: &Toy) -> Option<Limbs> {
+    g.t.grown.as_ref().map(|grown| grown.limbs.clone())
+}
+
+/// The forms version 4's genes give what is sewn on flat, if any.
+fn sewn(g: &Toy) -> Option<Sewn> {
+    g.t.grown.as_ref().map(|grown| grown.sewn)
+}
+
 type Prof = Box<dyn Fn(f64) -> f64>;
 
 /// One tube of an ear, a gill, a frill fin or a ram's horn.
@@ -47,6 +60,7 @@ struct EarSpecT {
     late: f64,
     make: &'static str,
     horn: bool,
+    form: Option<TubeForm>,
 }
 
 fn spec(l: f64, w: f64, prof: Prof, curl: f64) -> EarSpecT {
@@ -60,6 +74,7 @@ fn spec(l: f64, w: f64, prof: Prof, curl: f64) -> EarSpecT {
         late: 0.0,
         make: "",
         horn: false,
+        form: None,
     }
 }
 
@@ -112,6 +127,8 @@ pub fn build_ears(g: &mut Toy) {
         range = [max(range[0], lo), max(range[1], lo + 0.06)];
     }
     let bend = x.bend.unwrap_or(0.0) * 0.55;
+    let form = limbs(g).map(|l| l.ears);
+    let lean = form.as_ref().map_or(0.0, |f| f.lean);
     let specs_at = |k: f64| -> Vec<EarSpecT> {
         let sz = base * x.size * k;
         let wd = base * x.width * k;
@@ -199,6 +216,11 @@ pub fn build_ears(g: &mut Toy) {
                 )
             }),
         }
+        if let Some(form) = &form {
+            for (sp, tube) in specs.iter_mut().zip(form.tubes) {
+                sp.form = Some(tube);
+            }
+        }
         specs
     };
     let blend = match x.kind {
@@ -213,30 +235,32 @@ pub fn build_ears(g: &mut Toy) {
     let hangs = x.kind == "floppy" || x.kind == "tentacles";
     let ang_at = |n: Pt| -> f64 {
         let n_ang = atan2(n[1], n[0]);
-        match x.kind {
-            "floppy" => n_ang + 1.25 + x.tilt * 0.2,
-            "tentacles" => PI / 2.0 - 0.22 + x.tilt * 0.1,
-            "ram" => n_ang - 0.75 + x.tilt * 0.15,
-            _ => n_ang + ang_delta(n_ang, -PI / 2.0) * blend + x.tilt * 0.3,
-        }
+        let most = if hangs || x.kind == "ram" { 0.5 } else { 1.0 };
+        lean * most
+            + match x.kind {
+                "floppy" => n_ang + 1.25 + x.tilt * 0.2,
+                "tentacles" => PI / 2.0 - 0.22 + x.tilt * 0.1,
+                "ram" => n_ang - 0.75 + x.tilt * 0.15,
+                _ => n_ang + ang_delta(n_ang, -PI / 2.0) * blend + x.tilt * 0.3,
+            }
     };
     let tubes_at = |specs: &[EarSpecT], p: Pt, ang: f64| -> Vec<Tube> {
         specs
             .iter()
             .map(|sp| {
                 let a0 = ang + sp.d_ang;
-                make_tube(
-                    arc_spine(
-                        sub(p, scl(dir_of(a0), sp.w * 0.55)),
-                        a0,
-                        sp.l,
-                        sp.curl,
-                        sp.n,
-                        sp.late,
-                    ),
+                tube(
+                    sp.form.as_ref(),
+                    Course {
+                        base: sub(p, scl(dir_of(a0), sp.w * 0.55)),
+                        ang: a0,
+                        len: sp.l,
+                        curl: sp.curl,
+                        n: sp.n,
+                        late: sp.late,
+                    },
                     &*sp.prof,
                     sp.w,
-                    false,
                 )
             })
             .collect()
@@ -314,7 +338,10 @@ pub fn build_ears(g: &mut Toy) {
         k *= 0.92;
     }
     // A head too narrow above its eyes for two fans standing apart has none.
-    if fan && pt[1] > eye_top {
+    if match &g.kept {
+        None => fan && pt[1] > eye_top,
+        Some(kept) => fan && !kept.part("ear-r0"),
+    } {
         return;
     }
     let horn_gold = g.pal.main.y > 0.72;
@@ -413,15 +440,22 @@ pub fn build_ears(g: &mut Toy) {
                     let floppy = x.kind == "floppy";
                     let prof = &sp.prof;
                     let ip = |t: f64| prof(lerp(0.1, 0.92, t)) * if floppy { 0.58 } else { 0.55 };
-                    let sp2 = arc_spine(
-                        add(start, scl(dir_of(a0), sp.l * 0.14)),
-                        a0,
-                        sp.l * 0.74,
-                        sp.curl * 0.74,
-                        None,
-                        0.0,
-                    );
-                    let mut it = make_tube(sp2, &ip, sp.w, false);
+                    // A grown ear's lining follows the ear's own spine and
+                    // widths, and has its own share of both.
+                    let mut it = match &form {
+                        None => {
+                            let sp2 = arc_spine(
+                                add(start, scl(dir_of(a0), sp.l * 0.14)),
+                                a0,
+                                sp.l * 0.74,
+                                sp.curl * 0.74,
+                                None,
+                                0.0,
+                            );
+                            make_tube(sp2, &ip, sp.w, false)
+                        }
+                        Some(f) => lining(&tbs[i], f.inner),
+                    };
                     if side < 0.0 {
                         it = mirror_tube(&it);
                     }
@@ -448,6 +482,26 @@ pub fn build_ears(g: &mut Toy) {
         th,
         rot_k: ear_rot(x.kind),
     });
+}
+
+/// The lining of a grown ear: a narrower piece down the middle of the ear.
+/// `share` holds its length, its width and how far up the ear it starts, as
+/// multiples of the usual ones.
+fn lining(ear: &Tube, [long, wide, up]: [f64; 3]) -> Tube {
+    let last = (ear.spine.len() - 1) as f64;
+    let from = 0.12 * up;
+    let to = min(0.93, from + 0.76 * long);
+    let at = |t: f64| {
+        let u = lerp(from, to, t) * last;
+        let i = (u as usize).min(ear.spine.len() - 2);
+        let k = u - i as f64;
+        (
+            mixp(ear.spine[i], ear.spine[i + 1], k),
+            lerp(ear.ws[i], ear.ws[i + 1], k),
+        )
+    };
+    let spine = (0..=18).map(|i| at(f64::from(i) / 18.0).0).collect();
+    make_tube(spine, &|t| at(t).1 * 0.57 * wide, 1.0, false)
 }
 
 /// What grows on the crown.
@@ -481,6 +535,10 @@ pub fn build_top(g: &mut Toy) {
         }
         p.at(th)
     };
+    let form = limbs(g).map(|l| l.top);
+    // The small part `i` of a grown top (a tine, a loop, a leaf): its four
+    // numbers from -1 to 1.
+    let small = |i: usize| form.as_ref().map(|f| f.small[i]);
     let mut parts: Vec<Part> = Vec::new();
     let horn_part = |id: String, tb: Tube, layer: i32, cls: &'static str, seam: Seam| Part {
         id,
@@ -507,32 +565,32 @@ pub fn build_top(g: &mut Toy) {
                 let a = up_ang(n, if nubs { 0.4 } else { 0.55 });
                 let w = sz * if nubs { 0.1 } else { 0.105 };
                 let mut tb = if nubs {
-                    make_tube(
-                        arc_spine(
-                            sub(pt, scl(dir_of(a), w * 0.6)),
-                            a,
-                            sz * 0.2,
-                            0.0,
-                            None,
-                            0.0,
-                        ),
+                    tube(
+                        form.as_ref().map(|f| &f.tubes[0]),
+                        Course {
+                            base: sub(pt, scl(dir_of(a), w * 0.6)),
+                            ang: a,
+                            len: sz * 0.2,
+                            curl: 0.0,
+                            n: None,
+                            late: 0.0,
+                        },
                         &|t| pw16(1.0 - t, 12) * 0.85 + 0.15,
                         w,
-                        false,
                     )
                 } else {
-                    make_tube(
-                        arc_spine(
-                            sub(pt, scl(dir_of(a), w * 0.6)),
-                            a,
-                            sz * 0.5,
-                            0.5 + curl * 0.9,
-                            None,
-                            0.0,
-                        ),
+                    tube(
+                        form.as_ref().map(|f| &f.tubes[0]),
+                        Course {
+                            base: sub(pt, scl(dir_of(a), w * 0.6)),
+                            ang: a,
+                            len: sz * 0.5,
+                            curl: 0.5 + curl * 0.9,
+                            n: None,
+                            late: 0.0,
+                        },
                         &|t| pw16(1.0 - t, 14) * 0.93 + 0.07,
                         w,
-                        false,
                     )
                 };
                 if side < 0.0 {
@@ -546,18 +604,18 @@ pub fn build_top(g: &mut Toy) {
             let (pt, _) = p.at(0.0);
             let w = sz * 0.1;
             let a = -PI / 2.0;
-            let tb = make_tube(
-                arc_spine(
-                    sub(pt, scl(dir_of(a), w * 0.7)),
-                    a,
-                    sz * 0.55,
-                    0.0,
-                    None,
-                    0.0,
-                ),
+            let tb = tube(
+                form.as_ref().map(|f| &f.tubes[0]),
+                Course {
+                    base: sub(pt, scl(dir_of(a), w * 0.7)),
+                    ang: a,
+                    len: sz * 0.55,
+                    curl: 0.0,
+                    n: None,
+                    late: 0.0,
+                },
                 &|t| pw16(1.0 - t, 14) * 0.94 + 0.06,
                 w,
-                false,
             );
             let ringed = if yarn_name == "cream" {
                 g.pal.horn("gold").clone()
@@ -573,23 +631,24 @@ pub fn build_top(g: &mut Toy) {
             for side in [1.0, -1.0] {
                 let a = up_ang(n, 0.7);
                 let w = max(1.3, sz * 0.03);
-                let mut tb = make_tube(
-                    arc_spine(
-                        sub(pt, scl(dir_of(a), 2.0)),
-                        a,
-                        sz * 0.5,
-                        0.7 * curl + 0.25,
-                        None,
-                        0.0,
-                    ),
+                let mut tb = tube(
+                    form.as_ref().map(|f| &f.tubes[0]),
+                    Course {
+                        base: sub(pt, scl(dir_of(a), 2.0)),
+                        ang: a,
+                        len: sz * 0.5,
+                        curl: 0.7 * curl + 0.25,
+                        n: None,
+                        late: 0.0,
+                    },
                     &|_| 1.0,
                     w,
-                    false,
                 );
                 if side < 0.0 {
                     tb = mirror_tube(&tb);
                 }
                 let tip = tb.spine[tb.spine.len() - 1];
+                let ball = sz * 0.11 * small(0).map_or(1.0, |v| 1.0 + 0.32 * v[0]);
                 parts.push(Part {
                     id: (if side > 0.0 { "antenna-r" } else { "antenna-l" }).into(),
                     cls: "antenna",
@@ -620,8 +679,8 @@ pub fn build_top(g: &mut Toy) {
                     rig: rig_name,
                     layer: 73,
                     c: tip,
-                    r: sz * 0.11,
-                    outline: ellipse_pts(tip, sz * 0.11, sz * 0.11, 24, 0.0),
+                    r: ball,
+                    outline: ellipse_pts(tip, ball, ball, 24, 0.0),
                     yarn: Some(ball_yarn),
                     ..Part::default()
                 });
@@ -632,11 +691,12 @@ pub fn build_top(g: &mut Toy) {
         "tuft" => {
             let (pt, _) = p.at(0.0);
             let mut pts = Vec::new();
-            for f in [-1.0_f64, 0.0, 1.0] {
-                let a = -PI / 2.0 + f * 0.62 + curl * 0.3;
+            for (i, f) in [-1.0_f64, 0.0, 1.0].into_iter().enumerate() {
+                let [long, wide, lean, _] = small(i).unwrap_or_default();
+                let a = -PI / 2.0 + f * 0.62 + curl * 0.3 + 0.3 * lean;
                 let n2 = perp(dir_of(a));
-                let lp = sz * (0.44 - 0.12 * f.abs());
-                let w = lp * 0.22;
+                let lp = sz * (0.44 - 0.12 * f.abs()) * (1.0 + 0.32 * long);
+                let w = lp * 0.22 * (1.0 + 0.4 * wide);
                 let tip = add(pt, scl(dir_of(a), lp));
                 pts.push(spline(
                     &[
@@ -659,7 +719,7 @@ pub fn build_top(g: &mut Toy) {
                 rig: rig_name,
                 layer: 73,
                 loops: pts,
-                width: max(1.6, sz * 0.04),
+                width: max(1.6, sz * 0.04) * small(0).map_or(1.0, |v| 1.0 + 0.25 * v[3]),
                 outline,
                 yarn: Some(g.pal.main.clone()),
                 ..Part::default()
@@ -668,14 +728,28 @@ pub fn build_top(g: &mut Toy) {
         "sprout" => {
             let (pt, _) = p.at(0.0);
             let a = -PI / 2.0 + curl * 0.3;
-            let stalk = make_tube(
-                arc_spine(sub(pt, [0.0, -2.0]), a, sz * 0.3, curl * 0.6, None, 0.0),
+            let stalk = tube(
+                form.as_ref().map(|f| &f.tubes[0]),
+                Course {
+                    base: sub(pt, [0.0, -2.0]),
+                    ang: a,
+                    len: sz * 0.3,
+                    curl: curl * 0.6,
+                    n: None,
+                    late: 0.0,
+                },
                 &|_| 1.0,
                 max(1.4, sz * 0.035),
-                false,
             );
             let tip = stalk.spine[stalk.spine.len() - 1];
-            let ta = a + curl * 0.6;
+            // The leaves grow out about the stalk's own direction at its tip.
+            let ta = match &form {
+                None => a + curl * 0.6,
+                Some(_) => {
+                    let t = stalk.tan[stalk.tan.len() - 1];
+                    atan2(t[1], t[0])
+                }
+            };
             parts.push(Part {
                 id: "sprout-stalk".into(),
                 cls: "sprout",
@@ -689,12 +763,20 @@ pub fn build_top(g: &mut Toy) {
                 ..Part::default()
             });
             for side in [1.0, -1.0] {
-                let la = ta + side * 1.0;
-                let lb = make_tube(
-                    arc_spine(tip, la, sz * 0.34, -side * 0.5, None, 0.0),
+                let [long, wide, turn, bow] = small(usize::from(side > 0.0)).unwrap_or_default();
+                let la = ta + side * (1.0 + 0.35 * turn);
+                let lb = tube(
+                    None,
+                    Course {
+                        base: tip,
+                        ang: la,
+                        len: sz * 0.34 * (1.0 + 0.35 * long),
+                        curl: -side * (0.5 + 0.6 * bow),
+                        n: None,
+                        late: 0.0,
+                    },
                     &|t| pw16(sin(PI * (0.06 + 0.94 * t)), 11),
-                    sz * 0.11,
-                    false,
+                    sz * 0.11 * (1.0 + 0.4 * wide),
                 );
                 parts.push(Part {
                     id: (if side > 0.0 { "leaf-r" } else { "leaf-l" }).into(),
@@ -720,18 +802,18 @@ pub fn build_top(g: &mut Toy) {
                 let a = up_ang(n, 0.6);
                 let w = sz * 0.062;
                 let sfx = if side > 0.0 { "r" } else { "l" };
-                let beam = make_tube(
-                    arc_spine(
-                        sub(pt, scl(dir_of(a), w * 0.6)),
-                        a,
-                        sz * 0.62,
-                        0.35 + curl * 0.3,
-                        Some(20),
-                        0.0,
-                    ),
+                let beam = tube(
+                    form.as_ref().map(|f| &f.tubes[0]),
+                    Course {
+                        base: sub(pt, scl(dir_of(a), w * 0.6)),
+                        ang: a,
+                        len: sz * 0.62,
+                        curl: 0.35 + curl * 0.3,
+                        n: Some(20),
+                        late: 0.0,
+                    },
                     &|t| 1.0 - 0.3 * t,
                     w,
-                    false,
                 );
                 let at: &[f64] = if hd.tines == Some(3) {
                     &[0.3, 0.55, 0.78]
@@ -739,24 +821,26 @@ pub fn build_top(g: &mut Toy) {
                     &[0.38, 0.7]
                 };
                 for (i, &f) in at.iter().enumerate() {
+                    let [place, long, turn, wide] = small(i).unwrap_or_default();
+                    let f = f + 0.09 * place;
                     let j = crate::geom::js_round(f * 20.0) as usize;
                     let q = beam.spine[j];
                     let tg = beam.tan[j];
                     // Tines branch to the outside and a little forward.
                     let odd = i % 2 == 1;
                     let ta = atan2(tg[1], tg[0]) + if odd { -1.0 } else { 1.0 } * 0.95;
-                    let mut tine = make_tube(
-                        arc_spine(
-                            q,
-                            ta,
-                            sz * (0.24 - 0.03 * i as f64),
-                            if odd { 1.0 } else { -1.0 } * 0.3,
-                            Some(8),
-                            0.0,
-                        ),
+                    let mut tine = tube(
+                        None,
+                        Course {
+                            base: q,
+                            ang: ta + 0.3 * turn,
+                            len: sz * (0.24 - 0.03 * i as f64) * (1.0 + 0.4 * long),
+                            curl: if odd { 1.0 } else { -1.0 } * 0.3,
+                            n: Some(8),
+                            late: 0.0,
+                        },
                         &|t| 1.0 - 0.35 * t,
-                        w * 0.8,
-                        false,
+                        w * 0.8 * (1.0 + 0.3 * wide),
                     );
                     if side < 0.0 {
                         tine = mirror_tube(&tine);
@@ -807,7 +891,11 @@ pub fn build_top(g: &mut Toy) {
             }
             for i in -half..=half {
                 let j = i.unsigned_abs() as usize;
-                if ths[j] > ear_th - 0.1 * PI {
+                let id = format!("{}{}", if felt { "plate-" } else { "spine-" }, i + half);
+                if match &g.kept {
+                    None => ths[j] > ear_th - 0.1 * PI,
+                    Some(kept) => !kept.part(&id),
+                } {
                     continue;
                 }
                 let (q, n) = p.at(ths[j]);
@@ -815,22 +903,27 @@ pub fn build_top(g: &mut Toy) {
                 let nn = if i < 0 { flip_x(n) } else { n };
                 let a0 = atan2(nn[1], nn[0]);
                 let a = a0 + ang_delta(a0, -PI / 2.0) * 0.3;
+                // Each pair of a crest has its own height; the middle one
+                // stays straight.
+                let own = form
+                    .as_ref()
+                    .map(|f| f.tubes[j].straighter(if j == 0 { 0.0 } else { 1.0 }));
                 let l = sz * if felt { 0.4 } else { 0.36 } * tall[j];
                 let w = width_of(j);
-                let spine = arc_spine(
-                    sub(pp, scl(dir_of(a), if felt { l * 0.22 } else { w * 0.6 })),
-                    a,
-                    l * if felt { 1.22 } else { 1.0 },
-                    0.0,
-                    Some(10),
-                    0.0,
-                );
-                let tb = if felt {
-                    make_tube(spine, &|t| pw16(sin(PI * (0.3 + 0.7 * t)), 12), w, false)
-                } else {
-                    make_tube(spine, &|t| pw16(1.0 - t, 14) * 0.92 + 0.08, w, false)
+                let course = Course {
+                    base: sub(pp, scl(dir_of(a), if felt { l * 0.22 } else { w * 0.6 })),
+                    ang: a,
+                    len: l * if felt { 1.22 } else { 1.0 },
+                    curl: 0.0,
+                    n: Some(10),
+                    late: 0.0,
                 };
-                let id = format!("{}{}", if felt { "plate-" } else { "spine-" }, i + half);
+                let plate = |t: f64| pw16(sin(PI * (0.3 + 0.7 * t)), 12);
+                let cone = |t: f64| pw16(1.0 - t, 14) * 0.92 + 0.08;
+                let prof: &dyn Fn(f64) -> f64 = if felt { &plate } else { &cone };
+                // The left one of a pair bends the other way.
+                let own = own.map(|f| if i < 0 { f.straighter(-1.0) } else { f });
+                let tb = tube(own.as_ref(), course, prof, w);
                 if felt {
                     parts.push(Part {
                         id,
@@ -877,16 +970,30 @@ struct ArmSpecT {
     late: f64,
 }
 
+/// Whether the right arm `tb` covers an eye, the snout or the mouth, or
+/// reaches the middle of the toy.
+fn in_the_way(f: &crate::build::Face, tb: &Tube) -> bool {
+    let near = |p: Pt, room: f64| sdist(p, &tb.outline) < room;
+    let on_face = f.eyes.iter().filter(|e| e.rig.is_none());
+    on_face.clone().any(|e| near([e.x.abs(), e.y], e.r * 1.25))
+        || near([f.mouth.w * 0.95, f.mouth.y], 1.5)
+        || f.snout.is_some_and(|s| near([s.rx, s.c[1]], 1.5))
+        || min_of(tb.outline.iter().map(|q| q[0])) < 2.0
+}
+
 pub fn build_arms(g: &mut Toy) {
     let a = g.t.arms.clone();
     if a.kind == "none" {
         return;
     }
     let b = g.body.clone();
+    let forms = limbs(g).map(|l| l.arms);
+    let place = |idx: usize| forms.map_or(0.0, |f| f[idx].place);
+    let pos = a.pos + place(0);
     let mut th = if g.head.is_some() {
-        lerp(0.3, 0.5, a.pos) * PI
+        lerp(0.3, 0.5, pos) * PI
     } else {
-        lerp(0.44, 0.62, a.pos) * PI
+        lerp(0.44, 0.62, pos) * PI
     };
     // A stacked toy's shoulders move down the body until they clear the head.
     if let Some(head) = &g.head {
@@ -920,11 +1027,16 @@ pub fn build_arms(g: &mut Toy) {
         "wing" => 0.55,
         "four" => 0.4,
         _ => 0.42,
-    } * rf;
+    } * rf
+        * if forms.is_some() { 1.3 } else { 1.0 };
     let pairs: Vec<(f64, f64, f64)> = if four {
         vec![
             (th, 0.86, -0.1),
-            (min(th + 0.15 * PI, 0.73 * PI), 0.74, 0.35),
+            (
+                min(th + (0.15 + 0.08 * place(1)) * PI, 0.73 * PI),
+                0.74,
+                0.35,
+            ),
         ]
     } else {
         vec![(th, 1.0, 0.0)]
@@ -973,36 +1085,43 @@ pub fn build_arms(g: &mut Toy) {
                 },
             }
         };
+        let mut form = forms.map(|f| f[idx].tube);
+        let turn = forms.map_or(0.0, |f| f[idx].turn);
+        let make = |sp: &ArmSpecT, form: Option<&TubeForm>| -> Tube {
+            let ang = sp.ang + turn;
+            tube(
+                form,
+                Course {
+                    base: sub(pt, scl(dir_of(ang), sp.w * 0.7)),
+                    ang,
+                    len: sp.l,
+                    curl: sp.curl,
+                    n: sp.n,
+                    late: sp.late,
+                },
+                &*sp.prof,
+                sp.w,
+            )
+        };
         let mut sp = make_spec(k);
-        let mut tb = make_tube(
-            arc_spine(
-                sub(pt, scl(dir_of(sp.ang), sp.w * 0.7)),
-                sp.ang,
-                sp.l,
-                sp.curl,
-                sp.n,
-                sp.late,
-            ),
-            &*sp.prof,
-            sp.w,
-            false,
-        );
+        let mut tb = make(&sp, None);
+        // A grown arm that bends across the face or the middle of the body
+        // is straightened until it doesn't.
+        if let Some(form) = &mut form {
+            tb = make(&sp, Some(form));
+            for _ in 0..6 {
+                if !in_the_way(g.face(), &tb) {
+                    break;
+                }
+                *form = form.straighter(0.6);
+                form.len *= 0.93;
+                tb = make(&sp, Some(form));
+            }
+        }
         for it in 0..6 {
             if it > 0 {
                 sp = make_spec(k);
-                tb = make_tube(
-                    arc_spine(
-                        sub(pt, scl(dir_of(sp.ang), sp.w * 0.7)),
-                        sp.ang,
-                        sp.l,
-                        sp.curl,
-                        sp.n,
-                        sp.late,
-                    ),
-                    &*sp.prof,
-                    sp.w,
-                    false,
-                );
+                tb = make(&sp, form.as_ref());
             }
             let over = tube_max_x(&tb) - (b.w + reach);
             // An arm that hangs must end above the ground.
@@ -1074,24 +1193,35 @@ pub fn build_legs(g: &mut Toy) {
         return;
     }
     let b = g.body.clone();
+    let forms = limbs(g);
+    let spread = lg.spread
+        + forms.as_ref().map_or(0.0, |l| match lg.kind {
+            "feet" => l.feet.spread,
+            _ => l.legs.spread,
+        });
     let rf = max(b.w, 28.0);
     let yb = b.y_bot;
     let span_at = |y: f64| b.half_w(y);
     let main = g.pal.main.clone();
     if lg.kind == "feet" {
         let fa = rf * 0.24 * lg.width * lerp(0.9, 1.1, (lg.len - 0.78) / 0.5);
-        let fb = fa * 0.78;
+        let foot = forms.map(|l| l.feet);
+        let fa = fa * foot.as_ref().map_or(1.0, |f| f.size);
+        let fb = fa * 0.78 * foot.as_ref().map_or(1.0, |f| f.tall);
         let fy = yb - fb * 0.42;
         let fx = max(
             fa * 0.95,
             min(
                 span_at(yb - fb) - fa * 0.35,
-                lerp(0.3, 0.62, lg.spread) * span_at(yb - fb * 1.2),
+                lerp(0.3, 0.62, spread) * span_at(yb - fb * 1.2),
             ),
         );
         let pads = lg.pads.unwrap_or("none");
         for side in [1.0, -1.0] {
             let c = [side * fx, fy];
+            // The left foot is the right one's mirror image.
+            let own = |b: Blob| if side > 0.0 { b } else { b.flipped() };
+            let edge = foot.as_ref().map(|f| own(f.edge));
             g.parts.push(Part {
                 id: (if side > 0.0 { "foot-r" } else { "foot-l" }).into(),
                 cls: "foot limb",
@@ -1102,13 +1232,17 @@ pub fn build_legs(g: &mut Toy) {
                 c,
                 rx: fa,
                 ry: fb,
-                outline: ellipse_pts(c, fa, fb, 40, 0.0),
+                outline: round_pts(edge.as_ref(), c, fa, fb, 40),
+                blob: edge,
                 yarn: Some(main.clone()),
                 seam: Seam::Ring,
                 ..Part::default()
             });
             if pads != "none" {
                 let pc = [c[0], c[1] + fb * 0.08];
+                let pad_edge = foot.as_ref().map(|f| own(f.pad));
+                let [pw, ph, px, py] = foot.as_ref().map_or([1.0, 1.0, 0.0, 0.0], |f| f.pad_at);
+                let pc = [pc[0] + side * px * fa, pc[1] + py * fb];
                 let pad = |id: String, cls: &'static str, outline: Vec<Pt>| Part {
                     id,
                     cls,
@@ -1126,18 +1260,26 @@ pub fn build_legs(g: &mut Toy) {
                     g.parts.push(pad(
                         pid.into(),
                         "foot-pad patches",
-                        ellipse_pts(pc, fa * 0.55, fb * 0.5, 28, 0.0),
+                        round_pts(pad_edge.as_ref(), pc, fa * 0.55 * pw, fb * 0.5 * ph, 28),
                     ));
                 } else {
                     let mut new = vec![pad(
                         pid.into(),
                         "foot-pad patches",
-                        ellipse_pts([pc[0], pc[1] + fb * 0.18], fa * 0.42, fb * 0.34, 24, 0.0),
+                        round_pts(
+                            pad_edge.as_ref(),
+                            [pc[0], pc[1] + fb * 0.18],
+                            fa * 0.42 * pw,
+                            fb * 0.34 * ph,
+                            24,
+                        ),
                     )];
                     for j in [-1.0_f64, 0.0, 1.0] {
+                        let i = (j * side + 1.0) as usize;
+                        let [size, bx, by] = foot.as_ref().map_or([1.0, 0.0, 0.0], |f| f.beans[i]);
                         let bc = [
-                            pc[0] + j * fa * 0.38,
-                            pc[1] - fb * 0.38 + j.abs() * fb * 0.1,
+                            pc[0] + j * fa * 0.38 + side * bx * fa,
+                            pc[1] - fb * 0.38 + j.abs() * fb * 0.1 + by * fb,
                         ];
                         new.push(pad(
                             format!(
@@ -1146,7 +1288,7 @@ pub fn build_legs(g: &mut Toy) {
                                 j as i32 + 1
                             ),
                             "toe-bean patches",
-                            ellipse_pts(bc, fa * 0.15, fb * 0.15, 16, 0.0),
+                            ellipse_pts(bc, fa * 0.15 * size, fb * 0.15 * size, 16, 0.0),
                         ));
                     }
                     g.parts.extend(new);
@@ -1161,17 +1303,30 @@ pub fn build_legs(g: &mut Toy) {
         let lref = clamp(b.w, 28.0, max(28.0, b.h * 0.52));
         let w = lref * 0.15 * lg.width;
         let l = b.h * 0.3 * lg.len;
+        let own = forms.map(|l| l.legs.tubes[0]);
+        let leg = own.as_ref();
+        // Two legs keep clear of each other where they are widest.
         let x = min(
             span_at(yb - w) - w * 1.1,
-            max(w * 1.2, lerp(0.25, 0.55, lg.spread) * span_at(yb - w * 2.0)),
+            max(
+                w * 1.2 * leg.map_or(1.0, |f| max(1.0, f.widest())),
+                lerp(0.25, 0.55, spread) * span_at(yb - w * 2.0),
+            ),
         );
         for side in [1.0, -1.0] {
-            let ang = PI / 2.0 - lerp(0.0, 0.18, lg.spread);
-            let mut tb = make_tube(
-                arc_spine([x, yb - w * 1.6], ang, l + w * 1.6, 0.0, None, 0.0),
+            let ang = PI / 2.0 - lerp(0.0, 0.18, spread);
+            let mut tb = tube(
+                leg,
+                Course {
+                    base: [x, yb - w * 1.6],
+                    ang: ang,
+                    len: l + w * 1.6,
+                    curl: 0.0,
+                    n: None,
+                    late: 0.0,
+                },
                 &|t| 1.0 + 0.22 * smooth(clamp((t - 0.72) / 0.28, 0.0, 1.0)),
                 w,
-                false,
             );
             if side < 0.0 {
                 tb = mirror_tube(&tb);
@@ -1199,13 +1354,23 @@ pub fn build_legs(g: &mut Toy) {
     for i in 0..half {
         let f = (i as f64 + 0.5) / half as f64;
         let x = lerp(0.12, 0.72, f) * span_at(yb - w * 2.0);
-        let ang = PI / 2.0 - lerp(0.1, 0.9, f) * lerp(0.6, 1.1, lg.spread);
+        let legs = forms.as_ref().map(|l| &l.legs);
+        let fan = legs.map_or(0.0, |l| l.fan[i as usize]);
+        let leg = legs.map(|l| &l.tubes[i as usize]);
+        let ang = PI / 2.0 - lerp(0.1, 0.9, f) * lerp(0.6, 1.1, spread) + fan;
         for side in [1.0, -1.0] {
-            let mut tb = make_tube(
-                arc_spine([x, yb - w * 2.2], ang, l, -(1.1 + 0.6 * f), None, 0.0),
+            let mut tb = tube(
+                leg,
+                Course {
+                    base: [x, yb - w * 2.2],
+                    ang: ang,
+                    len: l,
+                    curl: -(1.1 + 0.6 * f),
+                    n: None,
+                    late: 0.0,
+                },
                 &|t| pw16(1.0 - t, 10) * 0.82 + 0.18,
                 w,
-                false,
             );
             if side < 0.0 {
                 tb = mirror_tube(&tb);
@@ -1236,7 +1401,11 @@ pub fn build_tail(g: &mut Toy) {
     let rf = max(b.w, 28.0);
     let side = tl.side;
     let sz = tl.size;
-    let y = b.y_bot - b.h * 0.24;
+    let form = limbs(g).map(|l| l.tail);
+    let turn = form.map_or(0.0, |f| f.turn);
+    let own = form.map(|f| f.tube);
+    let tail = own.as_ref();
+    let y = b.y_bot - b.h * (0.24 + form.map_or(0.0, |f| f.high));
     let x = b.half_w(y);
     let pivot = if tl.kind == "pompom" {
         [x * 0.7, y]
@@ -1249,7 +1418,7 @@ pub fn build_tail(g: &mut Toy) {
         if side > 0.0 { pivot } else { flip_x(pivot) },
     );
     if tl.kind == "pompom" {
-        let r = rf * 0.24 * sz;
+        let r = rf * 0.24 * sz * form.map_or(1.0, |f| f.ball);
         let c = [x + r * 0.15, y + r * 0.2];
         let cc = if side > 0.0 { c } else { flip_x(c) };
         let yarn = if g.pal.accent.y > 0.75 {
@@ -1278,66 +1447,66 @@ pub fn build_tail(g: &mut Toy) {
         match tl.kind {
             "curly" => {
                 let w = rf * 0.075 * sz;
-                make_tube(
-                    arc_spine(
-                        [x - w * 1.5, y - up],
-                        -0.25,
-                        rf * 0.62 * sz * k,
-                        -(3.6 + 1.2 * curl),
-                        Some(30),
-                        0.0,
-                    ),
+                tube(
+                    tail,
+                    Course {
+                        base: [x - w * 1.5, y - up],
+                        ang: -0.25 + turn,
+                        len: rf * 0.62 * sz * k,
+                        curl: -(3.6 + 1.2 * curl),
+                        n: Some(30),
+                        late: 0.0,
+                    },
                     &|t| 1.0 - 0.3 * t,
                     w,
-                    false,
                 )
             }
             "long" => {
                 let w = rf * 0.07 * sz;
-                make_tube(
-                    arc_spine(
-                        [x - w * 2.0, y + b.h * 0.1 - up],
-                        0.25,
-                        b.h * 1.0 * sz * k,
-                        -(1.9 + 0.8 * curl),
-                        Some(26),
-                        0.0,
-                    ),
+                tube(
+                    tail,
+                    Course {
+                        base: [x - w * 2.0, y + b.h * 0.1 - up],
+                        ang: 0.25 + turn,
+                        len: b.h * 1.0 * sz * k,
+                        curl: -(1.9 + 0.8 * curl),
+                        n: Some(26),
+                        late: 0.0,
+                    },
                     &|t| 1.0 - 0.25 * t,
                     w,
-                    false,
                 )
             }
             "bushy" => {
                 let w = rf * 0.32 * sz * k.sqrt();
-                make_tube(
-                    arc_spine(
-                        [x - w * 0.8, y + b.h * 0.12 - up],
-                        -0.75,
-                        b.h * 0.95 * sz * k,
-                        -(0.4 + 0.5 * curl),
-                        Some(22),
-                        0.0,
-                    ),
+                tube(
+                    tail,
+                    Course {
+                        base: [x - w * 0.8, y + b.h * 0.12 - up],
+                        ang: -0.75 + turn,
+                        len: b.h * 0.95 * sz * k,
+                        curl: -(0.4 + 0.5 * curl),
+                        n: Some(22),
+                        late: 0.0,
+                    },
                     &|t| pw16(sin(PI * (0.12 + 0.8 * t)), 10) * 0.9 + 0.1,
                     w,
-                    false,
                 )
             }
             _ => {
                 let w = rf * 0.2 * sz;
-                make_tube(
-                    arc_spine(
-                        [x - w * 1.2, b.y_bot - w * 1.1 - up],
-                        0.22,
-                        (rf * 0.75 * sz + w) * k,
-                        -0.15,
-                        None,
-                        0.0,
-                    ),
+                tube(
+                    tail,
+                    Course {
+                        base: [x - w * 1.2, b.y_bot - w * 1.1 - up],
+                        ang: 0.22 + turn,
+                        len: (rf * 0.75 * sz + w) * k,
+                        curl: -0.15,
+                        n: None,
+                        late: 0.0,
+                    },
                     &|t| pw16(1.0 - t, 14) * 0.94 + 0.06,
                     w,
-                    false,
                 )
             }
         }
@@ -1391,14 +1560,19 @@ pub fn build_snout(g: &mut Toy) {
     let rig_name = g.head_rig();
     if s.kind == "beak" {
         let (x, y, c) = (s.rx, s.ry, s.c);
+        // Its corners' height, the bow of its top edge, how full its sides
+        // are and where, and how far down its tip is.
+        let [corner, top, full, low, tip] = sewn(g).map_or([0.0; 5], |s| s.snout.beak);
+        let hc = y * (0.62 + 0.16 * corner);
+        let side = [x * (0.5 + 0.2 * full), y * (0.3 + 0.2 * low)];
         let pts = spline(
             &[
-                [c[0] - x, c[1] - y * 0.62],
-                [c[0], c[1] - y * 0.8],
-                [c[0] + x, c[1] - y * 0.62],
-                [c[0] + x * 0.5, c[1] + y * 0.3],
-                [c[0], c[1] + y],
-                [c[0] - x * 0.5, c[1] + y * 0.3],
+                [c[0] - x, c[1] - hc],
+                [c[0], c[1] - y * (0.8 + 0.22 * top)],
+                [c[0] + x, c[1] - hc],
+                [c[0] + side[0], c[1] + side[1]],
+                [c[0], c[1] + y * (1.0 + 0.2 * tip)],
+                [c[0] - side[0], c[1] + side[1]],
             ],
             true,
             5,
@@ -1427,6 +1601,7 @@ pub fn build_snout(g: &mut Toy) {
             _ => g.pal.main.clone(),
         }
     };
+    let edge = sewn(g).map(|s| s.snout.edge);
     g.parts.push(Part {
         id: "snout".into(),
         cls: "snout",
@@ -1437,7 +1612,8 @@ pub fn build_snout(g: &mut Toy) {
         c: s.c,
         rx: s.rx,
         ry: s.ry,
-        outline: ellipse_pts(s.c, s.rx, s.ry, 44, 0.0),
+        outline: round_pts(edge.as_ref(), s.c, s.rx, s.ry, 44),
+        blob: edge,
         yarn: Some(yarn),
         seam: Seam::Ring,
         ..Part::default()
@@ -1458,11 +1634,56 @@ pub fn heart_pts(c: Pt, s: f64) -> Vec<Pt> {
     ]
 }
 
+/// The place nearest a spot's own where it fits, and its radius there. `at`
+/// gives the place so far along the body's edge and so deep inside it. A
+/// spot that fits nowhere at its own size is made smaller.
+fn settled(
+    at: &dyn Fn(f64, f64) -> Pt,
+    along: f64,
+    depth: f64,
+    rr: f64,
+    fits: &dyn Fn(Pt, f64) -> bool,
+) -> (Pt, f64) {
+    let mut size = rr;
+    for _ in 0..6 {
+        let mut best: Option<(f64, Pt)> = None;
+        for i in -6..=6 {
+            for j in -4..=4 {
+                let (da, dd) = (f64::from(i) * 0.8, f64::from(j) * 0.6 * rr);
+                let far = hyp(da * rr, dd);
+                if depth + dd < 0.0 || best.is_some_and(|b| b.0 <= far) {
+                    continue;
+                }
+                let c = at(along + da, depth + dd);
+                if fits(c, size) {
+                    best = Some((far, c));
+                }
+            }
+        }
+        if let Some((_, c)) = best {
+            return (c, size);
+        }
+        size *= 0.85;
+    }
+    (at(along, depth), size)
+}
+
+/// The outline of a sewn-on round, `n` points: an ellipse, or the outline
+/// version 4's genes give it.
+fn round_pts(edge: Option<&Blob>, c: Pt, rx: f64, ry: f64, n: usize) -> Vec<Pt> {
+    match edge {
+        None => ellipse_pts(c, rx, ry, n, 0.0),
+        Some(edge) => edge.points(c, rx, ry, n, 0.0),
+    }
+}
+
 pub fn build_patches(g: &mut Toy) {
     let pt = g.t.patches.clone();
     let b = g.body.clone();
     let f = g.face().clone();
     let head = g.head.clone();
+    let forms = sewn(g);
+    let had = |id: &str| g.kept.as_ref().map(|kept| kept.part(id));
     if pt.belly != "none" {
         // On a stacked toy the belly sits on the body below the head; on a
         // one-piece toy, below the mouth.
@@ -1471,19 +1692,30 @@ pub fn build_patches(g: &mut Toy) {
             None => f.mouth.y + f.mouth.w * 0.6 + 6.0,
         };
         let bottom = b.y_bot - b.h * 0.07;
-        if bottom - top > b.h * 0.18 {
+        if had("belly").unwrap_or(bottom - top > b.h * 0.18) {
+            // A grown body may be shorter between mouth and base than
+            // version 3's was; its patch is then small but there.
+            let top = min(top, bottom - b.h * 0.16);
+            let form = forms.map(|f| f.belly);
             let cy = (top + bottom) / 2.0;
             let mut ry = (bottom - top) / 2.0 * (0.75 + 0.25 * pt.belly_size);
+            let cy = cy + ry * form.map_or(0.0, |f| f.down);
             let mut rx = min(b.half_w(cy) * pt.belly_size * 1.1, ry * 1.25);
+            rx *= form.map_or(1.0, |f| f.wide);
+            ry *= form.map_or(1.0, |f| f.tall);
+            // Blunter knots are held inside the body too.
+            let edge = form.map(|f| f.edge);
+            let bulge = if edge.is_some() { 1.1 } else { 1.0 };
             let mut it = 0;
             while it < 30
-                && !(sdist([rx, cy], &b.outline) < -3.0 && sdist([0.0, cy + ry], &b.outline) < -2.0)
+                && !(sdist([rx * bulge, cy], &b.outline) < -3.0
+                    && sdist([0.0, cy + ry * bulge], &b.outline) < -2.0)
             {
                 rx *= 0.96;
                 ry *= 0.97;
                 it += 1;
             }
-            let out = ellipse_pts([0.0, cy], rx, ry, 44, 0.0);
+            let out = round_pts(edge.as_ref(), [0.0, cy], rx, ry, 44);
             let light = g.pal.light.clone();
             if pt.belly == "knit" {
                 g.parts.push(Part {
@@ -1497,6 +1729,7 @@ pub fn build_patches(g: &mut Toy) {
                     rx,
                     ry,
                     outline: out,
+                    blob: edge,
                     yarn: Some(light),
                     seam: Seam::Ring,
                     ..Part::default()
@@ -1542,6 +1775,7 @@ pub fn build_patches(g: &mut Toy) {
         };
         let main_deep = pal.main.deep;
         let mut new = Vec::new();
+        let mut placed: Vec<(Pt, f64)> = Vec::new();
         for i in 0..cnt {
             let th = lerp(
                 0.3,
@@ -1557,22 +1791,39 @@ pub fn build_patches(g: &mut Toy) {
                     rr * (1.6 + hs.draw() * 1.2) + b.w * 0.06 * f64::from(l8 >> 2),
                 ),
             );
-            if sdist(c, &b.outline) > -rr * 1.1 {
-                continue;
-            }
-            if c[1] - rr < face_line + 3.0 {
-                continue;
-            }
-            if let Some(h) = &head {
-                if sdist(c, &h.outline) < rr + 2.0 {
-                    continue;
+            // Whether a spot of radius `rr` fits there: inside the body, and
+            // clear of the face, the head and the belly patch.
+            let fits = |c: Pt, rr: f64| {
+                sdist(c, &b.outline) <= -rr * 1.1
+                    && c[1] - rr >= face_line + 3.0
+                    && !head
+                        .as_ref()
+                        .is_some_and(|h| sdist(c, &h.outline) < rr + 2.0)
+                    && !g.belly.is_some_and(|be| {
+                        hyp(c[0] / (be.rx + rr), (c[1] - be.c[1]) / (be.ry + rr)) < 1.0
+                    })
+            };
+            let form = forms.map(|f| f.spots[i as usize]);
+            let (c, rr) = match (&form, had(&format!("spot-r{i}"))) {
+                (Some(f), Some(true)) => {
+                    let rr = rr * f.size;
+                    let at = |along: f64, depth: f64| {
+                        let (q, n) = b.at(clamp(th + along * rr / b.w, 0.1 * PI, 0.9 * PI));
+                        sub(q, scl(n, rr * 1.2 + depth))
+                    };
+                    let depth = dist(q, c) - rr * 1.2 + f.depth * rr;
+                    settled(&at, f.along, max(0.0, depth), rr, &|c, rr| {
+                        fits(c, rr)
+                            && placed
+                                .iter()
+                                .all(|&(p, pr): &(Pt, f64)| dist(p, c) > pr + rr + 1.5)
+                    })
                 }
-            }
-            if let Some(be) = g.belly {
-                if hyp(c[0] / (be.rx + rr), (c[1] - be.c[1]) / (be.ry + rr)) < 1.0 {
-                    continue;
-                }
-            }
+                (Some(_), _) => continue,
+                (None, _) if !fits(c, rr) => continue,
+                (None, _) => (c, rr),
+            };
+            placed.push((c, rr));
             for side in [1.0, -1.0] {
                 let tilt = hs.draw() - 0.5;
                 new.push(Part {
@@ -1582,13 +1833,21 @@ pub fn build_patches(g: &mut Toy) {
                     kind: "felt",
                     rig: "root",
                     layer: 33,
-                    outline: ellipse_pts(
-                        if side > 0.0 { c } else { flip_x(c) },
-                        rr,
-                        rr * 0.9,
-                        20,
-                        tilt,
-                    ),
+                    outline: match &form {
+                        None => ellipse_pts(
+                            if side > 0.0 { c } else { flip_x(c) },
+                            rr,
+                            rr * 0.9,
+                            20,
+                            tilt,
+                        ),
+                        Some(f) => f
+                            .edge
+                            .points(c, rr, rr * 0.9 * f.tall, 24, tilt + f.tilt)
+                            .into_iter()
+                            .map(|q| if side > 0.0 { q } else { flip_x(q) })
+                            .collect(),
+                    },
                     felt: Some(col),
                     felt_edge: Some(main_deep),
                     ..Part::default()
@@ -1603,6 +1862,8 @@ pub fn build_patches(g: &mut Toy) {
     if pt.mend == "joints"
         && g.arm_spec
             .is_some_and(|a| head.is_some() || a.shoulder[1] > f.mouth.y)
+        && g.kept.is_none()
+        || g.kept.as_ref().is_some_and(|kept| kept.buttons)
     {
         let sh = g.arm_spec.expect("checked above").shoulder;
         let br = clamp(b.w * 0.07, 3.0, 5.5);
@@ -1614,7 +1875,8 @@ pub fn build_patches(g: &mut Toy) {
             Some(h) => h.y_bot + (b.y_bot - h.y_bot) * 0.38,
             None => b.y_top + b.h * 0.72,
         };
-        let s = clamp(b.w * 0.13, 4.5, 9.0);
+        let form = forms.map(|f| f.heart);
+        let mut s = clamp(b.w * 0.13, 4.5, 9.0) * form.map_or(1.0, |f| f.size);
         let x = if g.belly.is_some() {
             0.0
         } else {
@@ -1622,12 +1884,37 @@ pub fn build_patches(g: &mut Toy) {
         };
         let c = [x, g.belly.map_or(y, |be| be.c[1])];
         let turn = if g.belly.is_some() { 0.0 } else { sd * 0.2 };
-        let pts: Vec<Pt> = spline(&heart_pts(c, s), true, 5)
-            .into_iter()
-            .map(|q| rot(q, turn, Some(c)))
-            .collect();
+        let on_belly = g.belly.is_some();
+        let cut = |s: f64| -> Vec<Pt> {
+            let Some(f) = form else {
+                return spline(&heart_pts(c, s), true, 5)
+                    .into_iter()
+                    .map(|q| rot(q, turn, Some(c)))
+                    .collect();
+            };
+            // On a belly patch the heart moves less, to stay on it.
+            let shift = f.shift.map(|v| v * s * if on_belly { 0.4 } else { 1.0 });
+            spline(&heart_pts([0.0, 0.0], s), true, 5)
+                .into_iter()
+                .map(|q| {
+                    let low = if q[1] > 0.0 { f.tip } else { 1.0 };
+                    let q = rot([q[0] * f.wide, q[1] * low], turn + f.turn, None);
+                    [c[0] + shift[0] + q[0], c[1] + shift[1] + q[1]]
+                })
+                .collect()
+        };
+        let mut pts = cut(s);
         let clear = head.is_some() || c[1] - s > f.mouth.y + f.mouth.w * 0.6 + 3.0;
-        if clear && pts.iter().all(|q| sdist(*q, &b.outline) < -2.0) {
+        let inside = |pts: &[Pt]| pts.iter().all(|q| sdist(*q, &b.outline) < -2.0);
+        let sewn_on = had("heart").unwrap_or(clear && inside(&pts));
+        // A grown body may be narrower there; the heart is made to fit.
+        let mut tries = 0;
+        while form.is_some() && tries < 10 && !inside(&pts) {
+            s *= 0.92;
+            pts = cut(s);
+            tries += 1;
+        }
+        if sewn_on {
             g.parts.push(Part {
                 id: "heart".into(),
                 cls: "heart patches",

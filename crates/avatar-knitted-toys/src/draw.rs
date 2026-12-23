@@ -15,6 +15,7 @@ use crate::geom::{
     add, clamp, closed_normals, cos, dir_of, dist, js_round, lerp, max, min, mixp, resample, rot,
     scl, sdist, signed_area, sin, sub, unit, Pt, PI, TAU,
 };
+use crate::grow::lopsided::On;
 use crate::knit::band_poly;
 use crate::palette::{hsl, rgb, Yarn};
 use crate::parts::HAND;
@@ -269,7 +270,8 @@ fn seam_svg(c: &mut Ctx, part: &Part) {
             for i in 0..n {
                 let a = i as f64 / n as f64 * TAU;
                 let (co, si) = (cos(a), sin(a));
-                let p = [part.c[0] + part.rx * co, part.c[1] + part.ry * si];
+                let k = part.blob.map_or(1.0, |edge| edge.at(a));
+                let p = [part.c[0] + part.rx * co * k, part.c[1] + part.ry * si * k];
                 let nn = unit([co / part.rx, si / part.ry]);
                 ds.push(seg(
                     sub(p, scl(nn, half * 1.1)),
@@ -618,7 +620,7 @@ fn neck_shadow(c: &mut Ctx, body_clip: &Shape) {
     let b = &g.body;
     let hw = h.half_w(h.y_bot - h.h * 0.12);
     let y = h.y_bot - h.h * 0.02;
-    let x = g.bend.map_or(0.0, |bend| bend.warp([0.0, y])[0]);
+    let x = g.bend.map_or(0.0, |bend| bend.warp(On::Face, [0.0, y])[0]);
     c.out.push(
         ellipse([x, y], min(hw * 1.05, b.w), h.h * 0.09),
         Style::paint(soft_shadow(rgb(0x1a1010), 0.32)),
@@ -639,7 +641,7 @@ fn neck_seam(c: &mut Ctx) {
     for i in 0..=60 {
         let t = lerp(0.62, 1.38, i as f64 / 60.0) * PI;
         let p = h.curve(t);
-        let p = g.bend.map_or(p, |bend| bend.warp(p));
+        let p = g.bend.map_or(p, |bend| bend.warp(On::Face, p));
         if sdist(p, &b.outline) < -1.5 {
             pts.push(p);
         }

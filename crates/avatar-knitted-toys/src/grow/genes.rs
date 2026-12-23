@@ -21,6 +21,30 @@ pub const LOPSIDED: usize = 2304;
 pub const MAIN: usize = 2320;
 /// The body of a two-piece toy, read as the main piece is. 32 bytes.
 pub const BODY: usize = 2352;
+/// What grows at the head's sides: three tube forms, one for each gill,
+/// tentacle or frill fin of a side, then the lean and the lining. 32 bytes.
+pub const EARS: usize = 2384;
+/// The crown: three tube forms (a horn, a beam, a stalk or each spine of a
+/// crest), then four bytes for each tine, loop or leaf. 48 bytes.
+pub const TOP: usize = 2416;
+/// The stalks of eyes on stalks: one tube form. 16 bytes.
+pub const STALKS: usize = 2464;
+/// The arms: a tube form for each pair, then where each pair starts and how
+/// far it is raised, and the paws' yarn. 32 bytes.
+pub const ARMS: usize = 2480;
+/// The legs: a tube form for a leg, or for each of up to three pairs of
+/// tentacles, then where they stand. 32 bytes.
+pub const LEGS: usize = 2512;
+/// The tail: one tube form, its place and its tip's yarn. 16 bytes.
+pub const TAIL: usize = 2544;
+/// Feet and their pads: outlines, sizes and places. 48 bytes.
+pub const FEET: usize = 2560;
+/// The snout: its outline and nostrils. 16 bytes.
+pub const SNOUT: usize = 2608;
+/// The belly patch: its outline, proportions and place. 16 bytes.
+pub const BELLY: usize = 2624;
+/// Up to five pairs of spots, eight bytes each, then the heart. 48 bytes.
+pub const SPOTS: usize = 2640;
 /// The first byte after version 4's genes.
 pub const END: usize = 3072;
 

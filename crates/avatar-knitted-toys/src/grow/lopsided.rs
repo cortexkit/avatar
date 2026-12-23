@@ -5,8 +5,9 @@
 //! are even or nearly so and a crooked one is rare.
 //!
 //! A toy is built even first, every part of it in place. Its form is then
-//! one smooth bend of the whole plane. The stuffed pieces and the rows
-//! knitted on them go through it point by point. What is sewn on moves as a
+//! one smooth bend. The outlines of the stuffed pieces go through it point
+//! by point, and their rows are laid across the bent outlines. What is sewn
+//! on moves as a
 //! whole piece to wherever the bend takes the spot it is sewn to, so nothing
 //! floats, tears or is squeezed out of shape. The face is not bent either:
 //! each feature moves sideways to the middle of the piece at its height, so
@@ -16,7 +17,7 @@
 use avatar_svg::wild::lopsided::strength;
 
 use super::genes::Genes;
-use crate::geom::{clamp, lerp, max, smooth, Pt};
+use crate::geom::{clamp, hyp, lerp, max, smooth, Pt};
 
 /// The three ways a toy is lopsided.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +32,9 @@ pub enum FormKind {
 
 const KINDS: [FormKind; 3] = [FormKind::Lean, FormKind::Bulge, FormKind::Rise];
 
-/// The most a form dares, as a share of the toy's half-width.
+/// The most a form dares, as a share of the toy's half-width. Each form
+/// stretches it a little ([`Bend::warp`]), so that the most lopsided toys
+/// of every form look equally crooked.
 const MOST: f64 = 0.36;
 
 /// One form as the genome gives it: its share of the greatest amount, its
@@ -50,6 +53,8 @@ struct Form {
 #[derive(Clone, Copy, Debug)]
 pub struct Lopsided {
     forms: [Option<Form>; 2],
+    /// Whether the toy's eyes stand on its crown.
+    mounts: bool,
 }
 
 /// The upright extent of a piece: its top, its base and its half-width.
@@ -67,6 +72,9 @@ pub struct Bend {
     body: Extent,
     /// The piece that carries the face: a two-piece toy's head, or the body.
     face: Extent,
+    /// Whether the face is on a head of its own.
+    stacked: bool,
+    mounts: bool,
 }
 
 impl Lopsided {
@@ -110,11 +118,12 @@ impl Lopsided {
         });
         Some(Self {
             forms: [Some(first), second],
+            mounts,
         })
     }
 
     /// The bend for a toy whose pieces have these extents.
-    pub fn bend(&self, body: Extent, face: Extent) -> Bend {
+    pub fn bend(&self, body: Extent, face: Extent, stacked: bool) -> Bend {
         let w = max(body.w, face.w);
         Bend {
             forms: self.forms.map(|f| {
@@ -125,6 +134,8 @@ impl Lopsided {
             }),
             body,
             face,
+            stacked,
+            mounts: self.mounts,
         }
     }
 }
@@ -141,10 +152,51 @@ fn hump(x: f64, at: f64, reach: f64) -> f64 {
     k * k
 }
 
+/// A piece with more stuffing on one side: everything round a middle on
+/// that side, `at` of the way up the piece, is pushed away from it by
+/// `amount`, less the farther it is, and the far side not at all. Pushing
+/// outwards all round, not only sideways, makes the swelling a round lobe;
+/// pushed sideways alone it comes to a point. What is on the ground moves
+/// sideways only.
+fn swell(e: &Extent, side: f64, at: f64, amount: f64, p: Pt) -> Pt {
+    let c = [side * 0.42 * e.w, e.base - at * (e.base - e.top)];
+    let d = [p[0] - c[0], p[1] - c[1]];
+    let l = hyp(d[0], d[1]);
+    if l < 1e-9 {
+        return p;
+    }
+    let push =
+        amount * (1.0 - step(0.4, 1.25, l / e.w)) * smooth(clamp(l / (0.45 * e.w), 0.0, 1.0));
+    let t = (e.base - p[1]) / (e.base - e.top);
+    [
+        p[0] + d[0] / l * push,
+        p[1] + d[1] / l * push * step(0.0, 0.3, t) * 0.8,
+    ]
+}
+
+/// Which of a toy's pieces a point is on, or sewn to. A one-piece toy's
+/// body carries its face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum On {
+    Body,
+    Face,
+}
+
 impl Bend {
-    /// Where the bend takes a point of the toy.
-    pub fn warp(&self, p: Pt) -> Pt {
-        self.forms.iter().flatten().fold(p, |q, f| self.one(f, q))
+    /// Where the bend takes a point of the toy that is on, or sewn to, the
+    /// piece `on`. A toy that leans leans as a whole, but only one piece of
+    /// a two-piece toy swells: the head covers the top of the body, so the
+    /// two need not match where they meet.
+    pub fn warp(&self, on: On, p: Pt) -> Pt {
+        self.forms.iter().flatten().fold(p, |q, f| {
+            let whole = !self.stacked || f.kind == FormKind::Lean;
+            let head = f.head || f.kind == FormKind::Rise;
+            if whole || head == (on == On::Face) {
+                self.one(f, q)
+            } else {
+                q
+            }
+        })
     }
 
     fn one(&self, f: &Form, p: Pt) -> Pt {
@@ -154,39 +206,52 @@ impl Bend {
                 // more the higher up, and on at the same slope above it. The
                 // curve matters: a toy slanted evenly from base to top reads
                 // as one that is falling over.
-                let t = (self.body.base - p[1]) / (self.body.base - self.face.top);
-                let r = if t <= 0.0 {
-                    0.0
-                } else if t <= 1.0 {
-                    t * t
+                let high = self.body.base - self.face.top;
+                let t = clamp((self.body.base - p[1]) / high, 0.0, 1.6);
+                let (r, slope) = if t <= 1.0 {
+                    (t * t, 2.0 * t)
                 } else {
-                    1.0 + 2.0 * (t - 1.0)
+                    (1.0 + 2.0 * (t - 1.0), 2.0)
                 };
-                [p[0] + f.side * f.amount * r, p[1]]
+                // A stuffed thing that bends turns its top with it: the side
+                // it leans to dips and the other rises. A head sewn on a
+                // body turns the most, and its seam with it.
+                let (much, turns) = if self.stacked {
+                    let neck = (self.body.base - self.face.base) / high;
+                    (1.5, 0.9 * step(neck - 0.08, neck + 0.12, t))
+                } else {
+                    (1.5, 0.55 * step(0.3, 0.8, t))
+                };
+                // Under eyes that stand on the crown it turns less, so that
+                // they can stay level.
+                let turns = if self.mounts { 0.45 * turns } else { turns };
+                let a = f.amount * much;
+                [
+                    p[0] + f.side * a * r,
+                    p[1] + f.side * p[0] * a * slope / high * turns,
+                ]
             }
             FormKind::Bulge => {
-                // The swelling side moves out by the whole amount and the
-                // other side not at all; the middle moves half as far.
                 let e = if f.head { &self.face } else { &self.body };
+                let at = lerp(0.3, 0.6, f.at);
+                let q = swell(e, f.side, at, 1.25 * f.amount, p);
+                // The other side follows a little, so that it caves in where
+                // this one swells.
                 let t = (e.base - p[1]) / (e.base - e.top);
-                let u = f.side * p[0] / e.w;
-                let far = if u > 0.0 { 1.0 } else { -1.0 } * step(0.3, 0.95, u.abs());
-                let at = lerp(0.24, 0.72, f.at);
+                let far = step(0.0, 0.8, -f.side * p[0] / e.w);
                 [
-                    p[0] + f.side * f.amount * hump(t, at, 0.5) * (0.5 + 0.5 * far),
-                    p[1],
+                    q[0] + f.side * 0.4 * f.amount * hump(t, at, 0.6) * far,
+                    q[1],
                 ]
             }
             FormKind::Rise => {
-                // Above the eyes one side stands higher and a little wider.
-                // The rise grows evenly across the top, so that the top
-                // slants as one dome and has no corner.
+                // A swelling high up on one side lifts that side of the top
+                // as a round shoulder. The other side dips a little.
                 let e = &self.face;
+                let q = swell(e, f.side, lerp(0.62, 0.74, f.at), 1.2 * f.amount, p);
                 let t = (e.base - p[1]) / (e.base - e.top);
-                let u = f.side * p[0] / e.w;
-                let from = lerp(0.42, 0.58, f.at);
-                let up = step(from, from + 0.55, t) * step(-0.95, 0.9, u);
-                [p[0] + f.side * 0.15 * f.amount * up, p[1] - f.amount * up]
+                let u = clamp(f.side * p[0] / e.w, -1.2, 1.2);
+                [q[0], q[1] - 0.35 * f.amount * step(0.4, 1.0, t) * u]
             }
         }
     }

@@ -15,7 +15,7 @@ use crate::geom::{
     add, atan2, clamp, closed_normals, cos, dist, hyp, js_round, lerp, max, max_of, min, mixp,
     resample, scl, sin, sq, sub, unit, Pt, PI, TAU,
 };
-use crate::grow::lopsided::Bend;
+use crate::grow::tubes::Blob;
 use crate::palette::Yarn;
 use crate::parts::HAND;
 use crate::piece::{Piece, Tube};
@@ -25,8 +25,16 @@ use crate::piece::{Piece, Tube};
 pub enum RowAt {
     /// One point (a tube's tip, a flat round's middle).
     Point(Pt),
-    /// The front of a piece's round: an arc whose middle dips by `sag`.
-    Piece { ax: f64, rho: f64, y: f64, sag: f64 },
+    /// The front of a piece's round: an arc whose middle dips by `sag`. Its
+    /// right end lies `dip` below its middle's height and its left end as
+    /// far above: 0 but on a lopsided toy, whose rounds tilt.
+    Piece {
+        ax: f64,
+        rho: f64,
+        y: f64,
+        sag: f64,
+        dip: f64,
+    },
     /// A tube's round across the spine at `p`.
     Tube {
         p: Pt,
@@ -35,8 +43,15 @@ pub enum RowAt {
         w: f64,
         bulge: f64,
     },
-    /// A flat round at share `f` of the outer one.
-    Ring { c: Pt, rx: f64, ry: f64, f: f64 },
+    /// A flat round at share `f` of the outer one, which has its own
+    /// outline on a grown toy.
+    Ring {
+        c: Pt,
+        rx: f64,
+        ry: f64,
+        f: f64,
+        edge: Option<Blob>,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -49,22 +64,26 @@ pub struct Row {
     pub y: f64,
     pub rho: f64,
     pub w: f64,
-    /// The bend of a lopsided toy, which its pieces' rows follow.
-    pub bend: Option<Bend>,
 }
 
 impl Row {
     pub fn at(&self, phi: f64) -> Pt {
         match self.at {
             RowAt::Point(p) => p,
-            RowAt::Piece { ax, rho, y, sag } => {
-                let p = [ax + rho * sin(phi), y + sag * cos(phi)];
-                self.bend.map_or(p, |b| b.warp(p))
-            }
+            RowAt::Piece {
+                ax,
+                rho,
+                y,
+                sag,
+                dip,
+            } => [ax + rho * sin(phi), y + dip * sin(phi) + sag * cos(phi)],
             RowAt::Tube { p, nn, t, w, bulge } => {
                 add(p, add(scl(nn, w * sin(phi)), scl(t, w * bulge * cos(phi))))
             }
-            RowAt::Ring { c, rx, ry, f } => [c[0] + rx * f * cos(phi), c[1] + ry * f * sin(phi)],
+            RowAt::Ring { c, rx, ry, f, edge } => {
+                let f = edge.map_or(f, |edge| f * edge.at(phi));
+                [c[0] + rx * f * cos(phi), c[1] + ry * f * sin(phi)]
+            }
         }
     }
 
@@ -78,7 +97,6 @@ impl Row {
             y: 0.0,
             rho: 0.0,
             w: 0.0,
-            bend: None,
         }
     }
 }
@@ -106,80 +124,157 @@ fn col_level(f: f64) -> f64 {
     }
 }
 
-/// The height and half-width of each round of a grown piece, from its crown
-/// down, evenly spaced along its outline as crocheted rounds are. Rounds
-/// spaced by height alone leave a flat crown with a dark gap between its
-/// first two; along the level parts of the outline a step counts for less,
-/// because the crown is seen from the side.
-fn rounds(p: &Piece, rh: f64) -> Vec<(f64, f64)> {
-    let side = &p.outline[..p.outline.len() / 2 + 1];
-    let cx = p.c[0];
+/// The two sides of a grown piece's outline, each from the crown to the
+/// middle of the base: the right side, then the left.
+fn sides(outline: &[Pt]) -> [Vec<Pt>; 2] {
+    let half = outline.len() / 2;
+    let right = outline[..=half].to_vec();
+    let mut left = vec![outline[0]];
+    left.extend(outline[half..].iter().rev());
+    [right, left]
+}
+
+/// How far along a side each of its points is, counted in rounds' heights.
+/// Along the level parts of an outline a step counts for less, because the
+/// crown is seen from the side and the base from above.
+fn runs(side: &[Pt]) -> Vec<f64> {
     let mut run = vec![0.0];
     for (i, q) in side.windows(2).enumerate() {
         let (dx, dy) = (q[1][0] - q[0][0], q[1][1] - q[0][1]);
-        let level = if dx > 0.0 { 0.7 } else { 0.4 };
+        let level = if i * 2 < side.len() { 0.7 } else { 0.4 };
         run.push(run[i] + hyp(dx * level, dy));
     }
-    let total = run[side.len() - 1];
-    let n = max(4.0, js_round(total / rh)) as usize;
-    let mut out = vec![(p.y_top, 0.0)];
-    let mut i = 0;
-    for r in 1..=n {
-        let s = total * r as f64 / n as f64;
-        while i + 2 < side.len() && run[i + 1] < s {
-            i += 1;
-        }
-        let u = clamp((s - run[i]) / max(run[i + 1] - run[i], 1e-9), 0.0, 1.0);
-        let q = mixp(side[i], side[i + 1], u);
-        let above = out[r - 1].0;
-        out.push((max(q[1], above + 1e-6), max(0.0, q[0] - cx)));
-    }
-    out
+    run
 }
 
-fn piece_rows(p: &Piece, bend: Option<Bend>, rh: f64, sw: f64, curve: f64) -> Vec<Row> {
+/// How many rounds a grown piece has under its crown's first point.
+fn round_count(sides: &[Vec<Pt>; 2], rh: f64) -> usize {
+    let [r, l] = sides.each_ref().map(|s| runs(s)[s.len() - 1]);
+    max(4.0, js_round((r + l) / 2.0 / rh)) as usize
+}
+
+/// The rounds of a grown piece, from its crown down: each runs between the
+/// two points the same share of the way down either side. They are evenly
+/// spaced along the outline as crocheted rounds are; rounds spaced by height
+/// alone leave a flat crown with a dark gap between its first two. On a
+/// lopsided piece the two sides differ, and its rounds tilt with them.
+fn rounds(outline: &[Pt], rh: f64, curve: f64) -> Vec<Row> {
+    let sides = sides(outline);
+    let n = round_count(&sides, rh);
+    let [right, left] = sides.map(|side| {
+        let run = runs(&side);
+        let total = run[side.len() - 1];
+        let mut i = 0;
+        (0..=n)
+            .map(|r| {
+                let s = total * r as f64 / n as f64;
+                while i + 2 < side.len() && run[i + 1] < s {
+                    i += 1;
+                }
+                let u = clamp((s - run[i]) / max(run[i + 1] - run[i], 1e-9), 0.0, 1.0);
+                mixp(side[i], side[i + 1], u)
+            })
+            .collect::<Vec<Pt>>()
+    });
+    // The least a round's middle lies below the middle of the one before.
+    let least = rh * 0.45;
+    let mut prev = f64::NEG_INFINITY;
+    right
+        .iter()
+        .zip(&left)
+        .map(|(a, b)| {
+            let rho = max(0.0, (a[0] - b[0]) / 2.0);
+            let y = (a[1] + b[1]) / 2.0;
+            let sag = max(rho * curve, prev + least - y);
+            prev = y + sag;
+            Row {
+                y,
+                rho,
+                ..Row::blank(RowAt::Piece {
+                    ax: (a[0] + b[0]) / 2.0,
+                    rho,
+                    y,
+                    sag,
+                    dip: (a[1] - b[1]) / 2.0,
+                })
+            }
+        })
+        .collect()
+}
+
+/// The edge of a grown piece, as [`scallop_edge`] makes it for the others:
+/// a bump where each round turns away at the side, and one for each stitch
+/// where the edge runs level.
+fn piece_edge(outline: &[Pt], rh: f64, sw: f64) -> Vec<Pt> {
+    let sides = sides(outline);
+    let n = round_count(&sides, rh) as f64;
+    let x0 = outline[0][0];
+    let [mut pts, left] = sides.map(|side| {
+        let pts = resample(&side, rh / 4.5, false);
+        let run = runs(&pts);
+        let total = max(run[pts.len() - 1], 1e-9);
+        pts.into_iter()
+            .zip(run.into_iter().map(|s| n * s / total))
+            .collect::<Vec<(Pt, f64)>>()
+    });
+    pts.extend(left[1..left.len() - 1].iter().rev());
+    let even: Vec<Pt> = pts.iter().map(|p| p.0).collect();
+    let nrm = closed_normals(&even);
+    pts.iter()
+        .zip(&nrm)
+        .map(|(&(p, round), &m)| {
+            let side = rh * bump(frac(round));
+            let level = sw * 0.8 * bump(frac((p[0] - x0) / sw + 0.5));
+            add(
+                p,
+                scl(m, 0.075 * (side * m[0] * m[0] + level * m[1] * m[1])),
+            )
+        })
+        .collect()
+}
+
+fn piece_rows(p: &Piece, outline: &[Pt], rh: f64, sw: f64, curve: f64) -> Vec<Row> {
+    if p.grown.is_some() {
+        return with_columns(rounds(outline, rh, curve), sw);
+    }
     let y0 = p.y_top;
     let y1 = p.y_bot;
     let h = y1 - y0;
-    let places: Vec<(f64, f64)> = if p.grown.is_some() {
-        rounds(p, rh)
-    } else {
-        let n = max(4.0, js_round(h / rh)) as usize;
-        (0..=n)
-            .map(|r| {
-                let v = r as f64 / n as f64;
-                let y = y0 + h * lerp(v, (1.0 - cos(PI * v)) / 2.0, 0.42);
-                let rho = if r == 0 {
-                    0.0
-                } else {
-                    p.half_w(min(y, y1 - 0.05))
-                };
-                (y, rho)
-            })
-            .collect()
-    };
-    // The least a row's middle lies below the middle of the row before.
-    let least = rh * if p.grown.is_some() { 0.45 } else { 0.62 };
-    let mut rows = Vec::with_capacity(places.len());
+    let n = max(4.0, js_round(h / rh)) as usize;
+    let mut rows = Vec::with_capacity(n + 1);
     let mut prev_mid = f64::NEG_INFINITY;
-    for (y, rho) in places {
+    for r in 0..=n {
+        let v = r as f64 / n as f64;
+        let y = y0 + h * lerp(v, (1.0 - cos(PI * v)) / 2.0, 0.42);
+        let rho = if r == 0 {
+            0.0
+        } else {
+            p.half_w(min(y, y1 - 0.05))
+        };
         let mut sag = rho * curve;
-        if y + sag < prev_mid + least {
-            sag = prev_mid + least - y;
+        // A row's middle stays below the middle of the row before.
+        if y + sag < prev_mid + rh * 0.62 {
+            sag = prev_mid + rh * 0.62 - y;
         }
         prev_mid = y + sag;
         rows.push(Row {
             y,
             rho,
-            bend,
             ..Row::blank(RowAt::Piece {
                 ax: p.c[0],
                 rho,
                 y,
                 sag,
+                dip: 0.0,
             })
         });
     }
+    with_columns(rows, sw)
+}
+
+/// A piece's rows with the stitches each shows: every column on wide rows,
+/// fewer near the crown and the base.
+fn with_columns(mut rows: Vec<Row>, sw: f64) -> Vec<Row> {
     let rho_max = max_of(rows.iter().map(|r| r.rho));
     let cols = even_cols(PI * rho_max / sw);
     for (r, row) in rows.iter_mut().enumerate() {
@@ -265,7 +360,7 @@ fn tube_rows(tb: &Tube, rh: f64, sw: f64, bulge: f64) -> Vec<Row> {
 }
 
 /// Flat rounds from the middle out, six more stitches each round.
-fn ring_rows(c: Pt, rx: f64, ry: f64, rh: f64) -> Vec<Row> {
+fn ring_rows(c: Pt, rx: f64, ry: f64, edge: Option<Blob>, rh: f64) -> Vec<Row> {
     let nr = max(2.0, js_round(max(rx, ry) / rh)) as usize;
     let mut rows = vec![Row {
         closed: true,
@@ -277,7 +372,7 @@ fn ring_rows(c: Pt, rx: f64, ry: f64, rh: f64) -> Vec<Row> {
             closed: true,
             f,
             n: 6 * r,
-            ..Row::blank(RowAt::Ring { c, rx, ry, f })
+            ..Row::blank(RowAt::Ring { c, rx, ry, f, edge })
         });
     }
     rows
@@ -387,7 +482,6 @@ fn row_yarns(g: &Toy, part: &Part, n_rows: usize) -> Vec<Yarn> {
 
 pub fn knit_all(g: &mut Toy) {
     let s = g.fit.s;
-    let bend = g.bend;
     let rh = 6.6 * g.t.gauge / s;
     let sw = rh * 1.15;
     g.rh = rh;
@@ -398,7 +492,7 @@ pub fn knit_all(g: &mut Toy) {
         let rows = match part.kind {
             "piece" => piece_rows(
                 part.piece.as_ref().expect("a piece part has its piece"),
-                g.bend,
+                &part.outline,
                 rh,
                 sw,
                 g.t.curve,
@@ -409,7 +503,7 @@ pub fn knit_all(g: &mut Toy) {
                 sw,
                 0.34,
             ),
-            "ring" => ring_rows(part.c, part.rx, part.ry, rh),
+            "ring" => ring_rows(part.c, part.rx, part.ry, part.blob, rh),
             _ => continue,
         };
         let rows_y: Vec<f64> = if part.kind == "piece" {
@@ -424,7 +518,7 @@ pub fn knit_all(g: &mut Toy) {
         part.rows_y = rows_y;
         part.yarns = yarns;
         part.stitches = stitches;
-        part.edge = scallop_edge(part, bend, rh, sw);
+        part.edge = scallop_edge(part, rh, sw);
     }
 }
 
@@ -439,16 +533,11 @@ fn frac(v: f64) -> f64 {
 /// The edge of a knitted part as fabric has it: a row of small bumps, one
 /// where each round turns away at the side of a piece or a tube, and one for
 /// each stitch along a crown, a base or the rim of a flat round.
-///
-/// A lopsided toy's piece gets its edge while it is still even, where its
-/// rows are level, and the edge is then bent as the piece is.
-fn scallop_edge(part: &Part, bend: Option<Bend>, rh: f64, sw: f64) -> Vec<Pt> {
-    let even = match &part.piece {
-        Some(piece) => &piece.outline,
-        None => &part.outline,
-    };
-    let bend = bend.filter(|_| part.kind == "piece");
-    let r = resample(even, rh / 4.5, true);
+fn scallop_edge(part: &Part, rh: f64, sw: f64) -> Vec<Pt> {
+    if part.piece.as_ref().is_some_and(|p| p.grown.is_some()) {
+        return piece_edge(&part.outline, rh, sw);
+    }
+    let r = resample(&part.outline, rh / 4.5, true);
     let n = closed_normals(&r);
     let lift: Box<dyn Fn(Pt, Pt) -> f64 + '_> = match part.kind {
         "piece" => {
@@ -512,10 +601,7 @@ fn scallop_edge(part: &Part, bend: Option<Bend>, rh: f64, sw: f64) -> Vec<Pt> {
     };
     r.iter()
         .zip(&n)
-        .map(|(&p, &nrm)| {
-            let q = add(p, scl(nrm, lift(p, nrm)));
-            bend.map_or(q, |b| b.warp(q))
-        })
+        .map(|(&p, &nrm)| add(p, scl(nrm, lift(p, nrm))))
         .collect()
 }
 

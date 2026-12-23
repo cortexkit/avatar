@@ -1,7 +1,7 @@
 //! Moving a built toy to where its bend puts it: the pieces point by point,
 //! and everything sewn on them as whole pieces.
 
-use super::lopsided::{Bend, Extent};
+use super::lopsided::{Bend, Extent, On};
 use crate::build::{Part, Toy};
 use crate::geom::{atan2, clamp, crossings, dist, rot, sub, Pt};
 use crate::piece::{Piece, Tube};
@@ -77,18 +77,27 @@ fn middle_at(outline: &[Pt], y: f64) -> f64 {
 /// How the bend moves what is sewn to `piece` at `root`. Where `turns`, the
 /// part also turns as the outline beside it does, as an ear or a horn on a
 /// leaning head does.
-fn move_at(bend: &Bend, piece: &Piece, root: Pt, turns: bool) -> Move {
-    let to = bend.warp(root);
+fn move_at(bend: &Bend, (on, piece): (On, &Piece), root: Pt, turns: bool) -> Move {
+    let o = &piece.outline;
+    let n = o.len();
+    let near = (0..n)
+        .min_by(|&a, &b| dist(o[a], root).total_cmp(&dist(o[b], root)))
+        .unwrap_or(0);
+    // What is sewn near the edge goes where the edge goes, even if its root
+    // lies a little inside it.
+    let from = if dist(o[near], root) < 0.3 * piece.w {
+        o[near]
+    } else {
+        root
+    };
+    let to = bend.warp(on, from);
     let turn = if turns {
-        let o = &piece.outline;
-        let n = o.len();
-        let near = (0..n)
-            .min_by(|&a, &b| dist(o[a], root).total_cmp(&dist(o[b], root)))
-            .unwrap_or(0);
         let (a, b) = (o[(near + n - 3) % n], o[(near + 3) % n]);
         let angle = |v: Pt| atan2(v[1], v[0]);
-        let turn =
-            crate::build::ang_delta(angle(sub(b, a)), angle(sub(bend.warp(b), bend.warp(a))));
+        let turn = crate::build::ang_delta(
+            angle(sub(b, a)),
+            angle(sub(bend.warp(on, b), bend.warp(on, a))),
+        );
         clamp(turn, -MOST_TURN, MOST_TURN)
     } else {
         0.0
@@ -96,7 +105,7 @@ fn move_at(bend: &Bend, piece: &Piece, root: Pt, turns: bool) -> Move {
     Move {
         about: root,
         turn,
-        by: sub(to, root),
+        by: sub(to, from),
     }
 }
 
@@ -108,21 +117,24 @@ pub fn settle(g: &mut Toy) {
     };
     let body = g.body.clone();
     let face_piece = g.face_piece().clone();
-    let bend = lopsided.bend(extent(&body), extent(&face_piece));
-    let bent = |p: &Piece| -> Vec<Pt> { p.outline.iter().map(|&q| bend.warp(q)).collect() };
-    let body_out = bent(&body);
-    let face_out = bent(&face_piece);
+    let bend = lopsided.bend(extent(&body), extent(&face_piece), g.head.is_some());
+    let bent =
+        |on: On, p: &Piece| -> Vec<Pt> { p.outline.iter().map(|&q| bend.warp(on, q)).collect() };
+    let body_out = bent(On::Body, &body);
+    let face_out = bent(On::Face, &face_piece);
+    let on_body = (On::Body, &body);
+    let on_face = (On::Face, &face_piece);
 
     // The joints move with what they are sewn to. A joint's part turns
     // about it, so each part below finds its move from its joint.
     let mut moves: Vec<(&'static str, Move)> = Vec::new();
     for r in &g.rigs {
         let (piece, turns) = match r.name {
-            "earR" | "earL" => (&face_piece, true),
+            "earR" | "earL" => (on_face, true),
             // Eyes on stalks stay level: their mounts move but don't turn.
-            "stalkR" | "stalkL" => (&face_piece, false),
+            "stalkR" | "stalkL" => (on_face, false),
             "root" => continue,
-            _ => (&body, false),
+            _ => (on_body, false),
         };
         moves.push((r.name, move_at(&bend, piece, r.pivot, turns)));
     }
@@ -174,7 +186,7 @@ pub fn settle(g: &mut Toy) {
                     } else {
                         root_of(&p.id)
                     };
-                    move_at(&bend, &face_piece, root.unwrap_or(p.c), true)
+                    move_at(&bend, on_face, root.unwrap_or(p.c), true)
                 }
                 // The snout and the belly sit in the middle of their piece.
                 "face" => shift(middle_at(&face_out, p.c[1])),
@@ -194,7 +206,7 @@ pub fn settle(g: &mut Toy) {
                         root_of(&p.id)
                     };
                     let root = root.unwrap_or(p.c);
-                    shift(bend.warp(root)[0] - root[0])
+                    shift(bend.warp(On::Body, root)[0] - root[0])
                 }
                 _ => {
                     let n = p.outline.len() as f64;
@@ -202,7 +214,7 @@ pub fn settle(g: &mut Toy) {
                         .outline
                         .iter()
                         .fold([0.0, 0.0], |s, q| [s[0] + q[0], s[1] + q[1]]);
-                    move_at(&bend, &body, [sum[0] / n, sum[1] / n], false)
+                    move_at(&bend, on_body, [sum[0] / n, sum[1] / n], false)
                 }
             }
         };
@@ -220,12 +232,37 @@ pub fn settle(g: &mut Toy) {
 
     let mounts: [Option<Move>; 2] =
         ["stalkL", "stalkR"].map(|name| moves.iter().find(|m| m.0 == name).map(|m| m.1));
+    let level = match mounts {
+        [Some(l), Some(r)] => (l.by[1] + r.by[1]) / 2.0,
+        _ => 0.0,
+    };
+    // A leaning crown takes the two mounts to different heights, but eyes
+    // stay level: each stalk stays sewn where the crown is and stretches or
+    // shrinks to hold its eye at the height between the two.
+    for (m, rig) in mounts.iter().zip(["stalkL", "stalkR"]) {
+        let Some(m) = m else { continue };
+        let up = level - m.by[1];
+        for p in g.parts.iter_mut().filter(|p| p.rig == rig) {
+            match &mut p.tube {
+                Some(tb) => tb.stretch([0.0, up]),
+                None => {
+                    p.c[1] += up;
+                    for q in &mut p.outline {
+                        q[1] += up;
+                    }
+                    continue;
+                }
+            }
+            p.outline = p.tube.as_ref().expect("just stretched").outline.clone();
+        }
+    }
     let f = g.face.as_mut().expect("the face is laid out");
     let on_snout = f.snout.map(|s| middle_at(&face_out, s.c[1]));
     if f.off_face {
         for e in &mut f.eyes {
             if let Some(m) = mounts[usize::from(e.side > 0.0)] {
                 [e.x, e.y] = m.point([e.x, e.y]);
+                e.y += level - m.by[1];
             }
         }
     } else {

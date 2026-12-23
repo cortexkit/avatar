@@ -14,9 +14,10 @@ use crate::geom::{
 use crate::grow::kept::{measure, Kept};
 use crate::grow::lopsided::Bend;
 use crate::grow::piece::angle_of;
+use crate::grow::tubes::{tube, Blob, Course};
 use crate::knit::{Row, Stitch};
 use crate::palette::{palette, Palette, Yarn};
-use crate::piece::{arc_spine, make_piece, make_tube, mirror_tube, Piece, Tube};
+use crate::piece::{make_piece, mirror_tube, Piece, Tube};
 
 /// The seven moods. Poses and drawings index them in this order.
 pub const MOODS: [&str; 7] = [
@@ -59,6 +60,8 @@ pub struct Part {
     pub c: Pt,
     pub rx: f64,
     pub ry: f64,
+    /// The outline a grown round has instead of a plain ellipse.
+    pub blob: Option<Blob>,
     pub r: f64,
     pub felt: Option<Rgb>,
     pub felt_edge: Option<Rgb>,
@@ -583,6 +586,7 @@ fn face_at(g: &Toy, raise: f64) -> Face {
     let off_face = e.mount != "face";
     let lift = if off_face { r * 1.15 } else { 0.0 };
     let s = &t.snout;
+    let snout_form = t.grown.as_ref().map(|grown| grown.sewn.snout);
     let mut snout = None;
     let mut below = ey + r * 0.9 - lift;
     if s.kind != "none" {
@@ -625,6 +629,10 @@ fn face_at(g: &Toy, raise: f64) -> Face {
                 )
             }
         };
+        if let Some(form) = snout_form {
+            sa *= form.size;
+            sb *= form.size * form.tall;
+        }
         // A snout stays a part of the face.
         let widest =
             fw0 * match s.kind {
@@ -835,6 +843,8 @@ fn build_eye_mounts(g: &mut Toy) {
     let e = g.t.eyes.clone();
     let p = g.face_piece().clone();
     let stalks = e.mount == "stalks";
+    let own = g.t.grown.as_ref().map(|grown| grown.limbs.stalks);
+    let form = own.as_ref();
     let backed = g.pal.dark && e.kind != "felt";
     let r = g.face().r * if stalks { 0.92 } else { 1.0 };
     // The ball or bump must hold the eye, and a dark toy's eye its disc.
@@ -853,16 +863,25 @@ fn build_eye_mounts(g: &mut Toy) {
     if stalks {
         let w = max(hold * 0.4, base * 0.07);
         let l = base * 0.5 * e.stalk_len;
-        let t = make_tube(
-            arc_spine(sub(pt, scl(dir_of(ang), w * 0.7)), ang, l, 0.12, None, 0.0),
+        let t = tube(
+            form,
+            Course {
+                base: sub(pt, scl(dir_of(ang), w * 0.7)),
+                ang: ang,
+                len: l,
+                curl: 0.12,
+                n: None,
+                late: 0.0,
+            },
             &|t| 1.0 - 0.12 * t,
             w,
-            false,
         );
-        eye_c = add(
-            t.spine[t.spine.len() - 1],
-            scl(dir_of(ang + 0.12), hold * 0.55),
-        );
+        let last = t.spine.len() - 1;
+        let on = match form {
+            None => dir_of(ang + 0.12),
+            Some(_) => t.tan[last],
+        };
+        eye_c = add(t.spine[last], scl(on, hold * 0.55));
         tb = Some(t);
     } else {
         // A bump is a ball sewn on behind the head, more than half of it

@@ -209,6 +209,27 @@ pub fn arc_spine(base: Pt, ang: f64, l: f64, curl: f64, n: Option<usize>, late: 
     out
 }
 
+impl Tube {
+    /// Moves the tube's tip by `by` and every other point of its spine by a
+    /// share of that, none at its base, keeping its widths.
+    pub fn stretch(&mut self, by: Pt) {
+        let last = (self.spine.len() - 1) as f64;
+        let spine: Vec<Pt> = self
+            .spine
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| add(p, scl(by, i as f64 / last)))
+            .collect();
+        let ws = self.ws.clone();
+        *self = make_tube(
+            spine,
+            &|t| ws[crate::geom::js_round(t * last) as usize],
+            1.0,
+            false,
+        );
+    }
+}
+
 pub fn make_tube(spine: Vec<Pt>, prof: &dyn Fn(f64) -> f64, w: f64, round_base: bool) -> Tube {
     let n = spine.len();
     let mut ws = Vec::with_capacity(n);

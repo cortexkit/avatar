@@ -21,18 +21,23 @@
 
 pub mod genes;
 pub mod kept;
+pub mod limbs;
 pub mod lopsided;
 pub mod piece;
 pub mod settle;
+pub mod sewn;
 #[cfg(test)]
 mod tests;
+pub mod tubes;
 
 use avatar_svg::wild::GENOME_LEN;
 
 use crate::decode::Traits;
 use genes::Genes;
+use limbs::Limbs;
 use lopsided::Lopsided;
 use piece::PieceForm;
+use sewn::Sewn;
 
 /// What version 4's genes make of a toy's traits.
 #[derive(Clone, Debug)]
@@ -43,6 +48,10 @@ pub struct Grown {
     pub body: PieceForm,
     /// How the toy is bent, or `None` for one that is its own mirror image.
     pub lopsided: Option<Lopsided>,
+    /// The ears, horns, arms, legs, feet and the tail.
+    pub limbs: Limbs,
+    /// The snout and the patches.
+    pub sewn: Sewn,
 }
 
 /// Reads version 4's genes for a toy whose traits `t` were decoded with
@@ -62,5 +71,7 @@ pub fn grow(bytes: &[u8; GENOME_LEN], t: &mut Traits) {
         main,
         body,
         lopsided: Lopsided::read(region(genes::LOPSIDED), t.eyes.mount != "face"),
+        limbs: limbs::read(bytes, t),
+        sewn: sewn::read(bytes),
     }));
 }

@@ -34,7 +34,11 @@ const REACH: [f64; KNOTS] = [
 ];
 /// No piece is grown wider than this share of its height: a flat wide toy
 /// reads as a beret or a cushion.
-const WIDEST: f64 = 1.42;
+const WIDEST: f64 = 1.34;
+
+/// How tall the round bulge at a piece's widest place is at least, up and
+/// down from it, as a share of the piece's height.
+const BULGE: f64 = 0.3;
 
 /// What a piece's own genes make of its plan's shape.
 #[derive(Clone, Debug)]
@@ -162,6 +166,9 @@ impl Widths {
     /// The widths `form` gives a piece whose plan's right side is `plan`
     /// (points from the piece's centre, by angle from the crown).
     ///
+    /// The widest place is a round bulge, never a corner: a head that comes
+    /// to a point at both sides reads as a hat's brim.
+    ///
     /// Above the middle of the piece they are held to a dome as wide as the
     /// piece's middle: at each height neither much wider than it, as a pot
     /// or a mushroom is, nor much narrower, as a pointed hat is.
@@ -171,6 +178,24 @@ impl Widths {
         let mut k: Vec<f64> = (0..=STEPS).map(|i| form.width(at(i))).collect();
         let (top, base) = (plan[0][1], plan[STEPS][1]);
         let down = |i: usize| (plan[i][1] - top) / (base - top);
+        let widest = (0..=STEPS)
+            .max_by(|&a, &b| (plan[a][0] * k[a]).total_cmp(&(plan[b][0] * k[b])))
+            .unwrap_or(0);
+        let (most, height) = (plan[widest][0] * k[widest], down(widest));
+        for i in 1..STEPS {
+            let v = down(i);
+            let reach = if v < height {
+                BULGE
+            } else {
+                min(BULGE, 1.0 - height)
+            };
+            let d = (v - height) / max(reach, 1e-6);
+            let x = plan[i][0] * k[i];
+            if d.abs() < 1.0 && x > 0.0 {
+                let round = most * (1.0 - d * d).sqrt();
+                k[i] *= max(x, -soft_min(-x, -round, 0.04 * most) - 0.02 * most) / x;
+            }
+        }
         let middle: Vec<f64> = (0..=STEPS)
             .filter(|&i| (0.46..=0.68).contains(&down(i)))
             .map(|i| plan[i][0] * k[i])

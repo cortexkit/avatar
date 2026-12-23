@@ -1029,7 +1029,9 @@ fn material_of(p: &crate::build::Part) -> Material {
 fn row_place(at: RowAt, place: &Place) -> RowPlace {
     match at {
         RowAt::Point(q) => RowPlace::Point(place.at(q)),
-        RowAt::Piece { ax, rho, y, sag } => RowPlace::Round {
+        RowAt::Piece {
+            ax, rho, y, sag, ..
+        } => RowPlace::Round {
             axis_x: place.x(ax),
             y: place.y(y),
             half_width: place.len(rho),
