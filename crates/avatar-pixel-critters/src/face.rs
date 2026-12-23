@@ -83,6 +83,26 @@ pub(crate) struct Face {
 }
 
 impl Face {
+    /// Moves the whole face `dy` rows down.
+    pub(crate) fn shift_down(&mut self, dy: i32) {
+        if let Some(b) = &mut self.bumps {
+            b.top += dy;
+        }
+        for e in &mut self.eyes {
+            e.y += dy;
+        }
+        self.eye_top += dy;
+        self.eye_bottom += dy;
+        self.mouth.y += dy;
+        self.mouth.with += dy;
+        self.clear.y0 += dy;
+        self.clear.y1 += dy;
+        if let Some(b) = &mut self.beside {
+            b.y0 += dy;
+            b.y1 += dy;
+        }
+    }
+
     pub(crate) fn empty(genes: &Genes) -> Face {
         let area = Area {
             x0: 0,
@@ -651,22 +671,7 @@ pub(crate) fn face_carry(ctx: &mut Ctx, f0: &Face, l0: &Layout) {
         dy = h.top + 1 - f0.eye_top;
     }
     let mut face = f0.clone();
-    if let Some(b) = &mut face.bumps {
-        b.top += dy;
-    }
-    for e in &mut face.eyes {
-        e.y += dy;
-    }
-    face.eye_top += dy;
-    face.eye_bottom += dy;
-    face.mouth.y += dy;
-    face.mouth.with += dy;
-    face.clear.y0 += dy;
-    face.clear.y1 += dy;
-    if let Some(b) = &mut face.beside {
-        b.y0 += dy;
-        b.y1 += dy;
-    }
+    face.shift_down(dy);
     ctx.f = face;
 }
 
@@ -1408,6 +1413,12 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
         .grown
         .filter(|_| spec.brow == Brow::Rest)
         .map(|g| g.picks.brows);
+    // Where a grown creature's pupils rest while a mood looks nowhere.
+    let look = ctx.grown.map(|g| &g.look);
+    let looks = match look {
+        Some(look) if spec.gaze == (0, 0) => look.gaze,
+        _ => (0, 0),
+    };
     let mut brows: Vec<BrowCells> = Vec::new();
     for e in &face.eyes {
         let sfx = if e.third {
@@ -1426,6 +1437,13 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
         // On a light body an eye with whites wears a lash line along its
         // upper edge; on a dark body the whites stand out by themselves.
         let lashed = whites && !dark;
+        // Up or down, a pupil would run into the lash line or the corner of
+        // a small eye.
+        let rest = if looks.0 != 0 || lashed || h < 5 {
+            (looks.0, 0)
+        } else {
+            looks
+        };
         // One eye alone is round, its lash line following its corners down,
         // except under a frown.
         let single = e.side == 0 && !e.third;
@@ -1535,6 +1553,17 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
                     grid[sj as usize][si as usize + 1] = H_;
                     grid[sj as usize + 1][si as usize] = H_;
                     grid[sj as usize + 1][si as usize + 1] = H_;
+                } else if let Some(glint) = look.map(|l| l.glint) {
+                    // A grown eye's glint may be two cells, side by side or
+                    // one over the other, in an eye with room for it.
+                    let (i, j) = if glint == 1 {
+                        (si + 1, sj)
+                    } else {
+                        (si, sj + 1)
+                    };
+                    if (glint == 1 || glint == 2) && w >= 3 && h >= 4 && shows(&grid, i, j) {
+                        grid[j as usize][i as usize] = H_;
+                    }
                 }
                 if kind == EyeStyle::Sparkle
                     && w >= 4
@@ -1567,8 +1596,8 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
                 ph = ph.min(2);
             }
             let slack = w - pw;
-            let px = clamp((slack >> 1) + spec.gaze.0, 0, slack);
-            let mut py = top + ((rows - ph) >> 1);
+            let px = clamp((slack >> 1) + spec.gaze.0 + rest.0, 0, slack);
+            let mut py = top + ((rows - ph) >> 1) + rest.1;
             // Under the rounded lash line of one eye alone, four wide, the
             // pupil keeps out of the row with the line's ends in it.
             py = clamp(
@@ -1601,7 +1630,7 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
             // both sides and white above and below.
             let lid_at = cuts.as_ref().map_or(0, |c| c[1].min(c[2]));
             let r = (h - 2).min(lid_at + 2);
-            let px = clamp(1 + spec.gaze.0, 0, 2);
+            let px = clamp(1 + spec.gaze.0 + rest.0, 0, 2);
             let tint = if kind == EyeStyle::Slit { IL } else { I_ };
             for i in 0..w {
                 if at(&grid, i, r) != EMPTY {
@@ -1631,13 +1660,14 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
             } else {
                 top.max(h - dh - 1)
             };
-            let px = clamp(first + spec.gaze.0, 0, w - dw);
+            let px = clamp(first + spec.gaze.0 + rest.0, 0, w - dw);
             let py = clamp(
                 if lashed {
                     top
                 } else {
                     top + ((rows - dh) >> 1)
-                } + spec.gaze.1,
+                } + spec.gaze.1
+                    + rest.1,
                 top,
                 lowest,
             );
@@ -1856,6 +1886,32 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
                 brow_cells.push((col(k), least - if raised { 3 } else { 2 }));
             }
         }
+        if let (Some(look), true, false) = (look, resting, single) {
+            // A grown brow at rest may be a cell longer or shorter at its
+            // outer end, and lie a row higher, where both have skin for it.
+            let both = |i: i32, j: i32| {
+                on_skin(ex + i, ey + j) && on_skin(2 * (AX + ex - e.x) - 1 - ex - i, ey + j)
+            };
+            let row = least - 2;
+            let outer = |cells: &[(i32, i32)]| {
+                let out = |i: i32| if e.side >= 0 { i } else { -i };
+                cells.iter().map(|c| c.0).max_by_key(|&i| out(i))
+            };
+            if let Some(last) = outer(&brow_cells) {
+                let next = last + if e.side >= 0 { 1 } else { -1 };
+                if look.brow_long > 0 && both(next, row) && both(next, row - 1) {
+                    brow_cells.push((next, row));
+                } else if look.brow_long < 0 && brow_cells.len() > 2 {
+                    brow_cells.retain(|c| c.0 != last);
+                }
+            }
+            let free = |&(i, _): &(i32, i32)| both(i, row - 1) && both(i, row - 2);
+            if look.brow_up && brow_cells.iter().all(free) {
+                for c in &mut brow_cells {
+                    c.1 -= 1;
+                }
+            }
+        }
         // The cells of an angry brow inside the eye's own box are drawn
         // whatever is under them.
         let angry = brow == Brow::Angry;
@@ -1922,6 +1978,26 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
                 let mut clear = cells.iter().all(|&(x, y)| {
                     on_skin(x, y) && comp.line[((y + oy) * CW + x + shift.get()) as usize] == 0
                 });
+                if let Some(look) = look {
+                    // A grown cheek lies a cell further in or out, or a row
+                    // lower, where the skin on both sides has room.
+                    let plain = |x: i32, y: i32| {
+                        let c = (y + oy) * CW + x + shift.get();
+                        on_skin(x, y) && comp.line[c as usize] == 0
+                    };
+                    for (dx, dy) in [look.cheek, (look.cheek.0, 0), (0, look.cheek.1)] {
+                        let moved: Vec<(i32, i32)> =
+                            cells.iter().map(|&(x, y)| (x + s * dx, y + dy)).collect();
+                        let fits = moved
+                            .iter()
+                            .all(|&(x, y)| plain(x, y) && plain(CW - 1 - x, y));
+                        if (dx, dy) != (0, 0) && fits {
+                            cells = moved;
+                            clear = true;
+                            break;
+                        }
+                    }
+                }
                 if ctx.grown.is_some_and(|g| g.picks.cheeks) {
                     // Version 3 found room for this cheek; a grown arm or
                     // flank may take a cell of it, never all.
@@ -1952,6 +2028,10 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
                             let name = if s > 0 { "whiskers-r" } else { "whiskers-l" };
                             for (x, y2) in cells {
                                 push("cheeks", name, x, y2, INNER);
+                            }
+                            let more = (cells[1].0 - s, cells[1].1);
+                            if look.is_some_and(|l| l.whiskers) && on_skin(more.0, more.1) {
+                                push("cheeks", name, more.0, more.1, INNER);
                             }
                             break;
                         }

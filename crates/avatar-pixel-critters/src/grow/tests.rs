@@ -207,7 +207,7 @@ fn version_4_keeps_version_3_kinds_counts_and_colours() {
         let shows = |c: &Creature| {
             built(c, Mood::Neutral, |b| {
                 let mut names: Vec<String> = b.ctx.parts.iter().map(|p| p.name.clone()).collect();
-                names.extend(b.ctx.face.iter().map(|e| format!("{} {}", e.group, e.name)));
+                names.extend(b.ctx.face.iter().map(|e| e.group.to_owned()));
                 names.sort();
                 names.dedup();
                 (names, b.markings())
@@ -323,13 +323,17 @@ fn measure_the_most_lopsided_bodies() {
 #[test]
 #[ignore]
 fn dump() {
-    let path = std::env::var("GENOME").expect("the path of a .hex file");
-    let hex = std::fs::read_to_string(path).expect("a genome file");
-    let hex = hex.trim().as_bytes();
-    let digit = |c: u8| (c as char).to_digit(16).expect("a hex digit") as u8;
     let mut bytes = genome(0);
-    for (i, b) in bytes.iter_mut().enumerate() {
-        *b = digit(hex[2 * i]) << 4 | digit(hex[2 * i + 1]);
+    if let Ok(seed) = std::env::var("SEED") {
+        bytes = genome(seed.parse().expect("a number"));
+    } else {
+        let path = std::env::var("GENOME").expect("the path of a .hex file");
+        let hex = std::fs::read_to_string(path).expect("a genome file");
+        let hex = hex.trim().as_bytes();
+        let digit = |c: u8| (c as char).to_digit(16).expect("a hex digit") as u8;
+        for (i, b) in bytes.iter_mut().enumerate() {
+            *b = digit(hex[2 * i]) << 4 | digit(hex[2 * i + 1]);
+        }
     }
     for c in [decode_v3(&bytes), decode_v4(&bytes)] {
         built(&c, Mood::Neutral, |b| {
@@ -373,6 +377,8 @@ fn count_the_bits_each_region_uses() {
         ("marks", genes::MARKS),
         ("belly", genes::BELLY),
         ("shade", genes::SHADE),
+        ("coat", genes::COAT),
+        ("face", genes::FACE),
         ("end", genes::END),
     ];
     let mut rows = Vec::new();
@@ -444,4 +450,46 @@ fn measure_the_markings() {
         );
     }
     println!("lost: {lost:?}");
+}
+
+/// Prints the median time to draw and rasterize a critter at 288 px, as
+/// `avatar::render_image` does, at version 3 and at version 4, over 100
+/// genomes in the neutral mood. A measurement, as above.
+#[test]
+#[ignore]
+fn time_render_image_at_288_px() {
+    use avatar_raster::{rasterize_tree, Alpha, GroundShadow, ImageOptions};
+    use std::time::Instant;
+    let options = ImageOptions {
+        ground_shadow: GroundShadow::Drop,
+        alpha: Alpha::Premultiplied,
+    };
+    let genomes: Vec<_> = (4000..4100).map(genome).collect();
+    let median = |draw: &dyn Fn(&[u8; GENOME_LEN]) -> avatar_svg::RenderTree, whole: bool| {
+        let mut times: Vec<f64> = genomes
+            .iter()
+            .map(|g| {
+                let start = Instant::now();
+                let tree = draw(g);
+                if whole {
+                    let image = rasterize_tree(&tree, 288, &options);
+                    assert!(!image.expect("a critter rasterizes").pixels.is_empty());
+                }
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        times[times.len() / 2]
+    };
+    // A first pass warms the caches for both.
+    for whole in [false, true, true] {
+        let v3 = median(&|g| crate::render_tree_v3(g, Mood::Neutral), whole);
+        let v4 = median(&|g| render_tree_v4(g, Mood::Neutral), whole);
+        let what = if whole {
+            "render_image at 288 px"
+        } else {
+            "the tree alone"
+        };
+        println!("{what}, median of 100: version 3 {v3:.3} ms, version 4 {v4:.3} ms");
+    }
 }

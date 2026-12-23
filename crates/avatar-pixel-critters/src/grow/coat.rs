@@ -9,6 +9,7 @@
 
 use super::genes::Region;
 use super::outline::settle;
+use crate::body::Limb;
 use crate::genes::{Marks, PatternGenes};
 use crate::grid::{Mask, AX, CELLS, CH, CW};
 use crate::palette::{BELLY, MARK};
@@ -268,6 +269,28 @@ impl Belly {
     }
 }
 
+/// Where the spines, the tufts or the warts of a coat stand along the edge
+/// of the body.
+#[derive(Clone, Debug)]
+pub(crate) struct Edge {
+    along: [i32; 14],
+}
+
+impl Edge {
+    pub(crate) fn read(genes: &Region) -> Edge {
+        Edge {
+            along: std::array::from_fn(|k| genes.step(2 * k)),
+        }
+    }
+
+    /// Where the `k`th one stands that its kind puts at `at`: a cell further
+    /// or nearer, no closer than `gap` to `last`, the one before it.
+    pub(crate) fn place(&self, k: usize, at: i32, last: Option<i32>, gap: i32) -> i32 {
+        let to = at + self.along.get(k).copied().unwrap_or(0);
+        last.map_or(to.max(0), |last| to.max(last + gap))
+    }
+}
+
 /// Where light and shade end on a body.
 #[derive(Clone, Debug)]
 pub(crate) struct Shade {
@@ -280,6 +303,8 @@ pub(crate) struct Shade {
     dark: [i32; 10],
     /// How far the glint of a glossy coat lies from its kind's place.
     pub(crate) glint: (i32, i32),
+    /// As `reach`, for each of the limbs.
+    limbs: [[i32; 2]; 4],
 }
 
 impl Shade {
@@ -289,6 +314,19 @@ impl Shade {
             light: std::array::from_fn(|k| genes.step(4 + 2 * k)),
             dark: std::array::from_fn(|k| genes.step(24 + 2 * k)),
             glint: (genes.step(44), genes.step(46)),
+            limbs: std::array::from_fn(|k| [genes.step(48 + 4 * k), genes.step(50 + 4 * k)]),
+        }
+    }
+
+    /// Where light and shade end on a limb: as on the body, but for the genes
+    /// that move single rows, which a limb is too small for.
+    pub(crate) fn of_limb(&self, limb: Limb) -> Shade {
+        Shade {
+            reach: self.limbs[limb as usize],
+            light: [0; 10],
+            dark: [0; 10],
+            glint: (0, 0),
+            limbs: self.limbs,
         }
     }
 

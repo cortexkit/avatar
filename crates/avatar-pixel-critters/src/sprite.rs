@@ -5,7 +5,7 @@ use avatar_svg::Mood;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::body;
-use crate::compose::{compose, Comp};
+use crate::compose::{compose, Comp, Shading};
 use crate::face::{
     build_eye_mounts, draw_face, face_carry, face_layout, face_shift, Face, FaceDraw,
 };
@@ -49,6 +49,21 @@ impl Lobe {
         } else {
             0
         }
+    }
+
+    /// Repeats row `at`, counted from the top, or takes it out, and moves the
+    /// top of the lobe by it.
+    pub(crate) fn add_row(&mut self, at: usize, by: i32) {
+        let mut lists = [Some(&mut self.rows), self.kind_rows.as_mut()];
+        for list in lists.iter_mut().flatten() {
+            let at = at.min(list.len() - 1);
+            match by {
+                1 => list.insert(at, list[at]),
+                -1 => drop(list.remove(at)),
+                _ => {}
+            }
+        }
+        self.top -= by;
     }
 
     /// The first row from the top in which the lobe covers the column `dx`
@@ -781,7 +796,7 @@ pub(crate) fn build_sprite<'a>(
     let pose = eased_pose(mood, ease, memo.blocked_waits);
     let mut l = layout(memo.genes, &pose, &lim);
     if let Some(grown) = memo.grown {
-        grown.outline.shape(&mut l, memo.calm.body);
+        grown.outline.shape(&mut l, memo.calm.body, !memo.calm.tall);
     }
     let mut ctx = Ctx {
         g: memo.genes,
@@ -812,7 +827,12 @@ pub(crate) fn build_sprite<'a>(
         match memo.grown {
             // A grown creature wears the face version 3 settled on, where
             // version 3 put it on the head.
-            Some(grown) => face_carry(&mut ctx, &grown.picks.face, &grown.picks.layout),
+            Some(grown) => {
+                face_carry(&mut ctx, &grown.picks.face, &grown.picks.layout);
+                grown.outline.lift(&mut ctx.f, &ctx.l, !ctx.calm.tall);
+                let higher = !ctx.calm.top;
+                grown.look.settle(&mut ctx.f, &ctx.l, ctx.p.dark, higher);
+            }
             None => face_layout(&mut ctx),
         }
     } else {
@@ -866,13 +886,21 @@ pub(crate) fn build_sprite<'a>(
         bend.parts(&mut ctx.parts, &body);
         ctx.face_dx = (bend.eyes, bend.mouth);
     }
-    let shade = ctx.grown.map(|g| (&g.shade, &body[..]));
+    // While a grown creature is only fitted, no one looks at its shading or
+    // its face, which was settled before it was drawn.
+    let fitted_only = ctx.grown.is_some() && win.is_none();
+    let shade = ctx.grown.map(|g| Shading {
+        shade: (!fitted_only).then_some(&g.shade),
+        body: &body,
+    });
     let comp = compose(&ctx.parts, shade);
-    let how = FaceDraw {
-        settled: ctx.grown.is_some(),
-        ..FaceDraw::default()
-    };
-    draw_face(&mut ctx, &comp, how);
+    if !fitted_only {
+        let how = FaceDraw {
+            settled: ctx.grown.is_some(),
+            ..FaceDraw::default()
+        };
+        draw_face(&mut ctx, &comp, how);
+    }
     if win.is_some() {
         draw_marks(&mut ctx, &comp, memo.anger);
     }

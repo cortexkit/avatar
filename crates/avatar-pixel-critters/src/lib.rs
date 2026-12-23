@@ -178,11 +178,14 @@ fn decode_in(genome: &[u8; GENOME_LEN], tog: Option<TogColour>, blocked_waits: b
 /// ([`render_tree_v4`] describes it).
 pub fn decode_v4(genome: &[u8; GENOME_LEN]) -> Creature {
     let mut creature = decode_v3(genome);
-    creature.grown = Some(Box::new(grow::Grown::read(
-        genome,
-        creature.picks(),
-        &creature.genes,
-    )));
+    let mut grown = Box::new(grow::Grown::read(genome, creature.picks(), &creature.genes));
+    let settled = {
+        let mut memo = creature.memo();
+        memo.grown = Some(&grown);
+        grow::frame::settle(&mut memo)
+    };
+    grown.settled = Some(settled);
+    creature.grown = Some(grown);
     creature
 }
 
@@ -205,12 +208,12 @@ impl Creature {
     /// What the creature's body and face settle on at rest.
     fn picks(&self) -> grow::Picks {
         let mut memo = self.memo();
-        let fit = fit::fit(&mut memo, Some(Mood::Neutral));
-        // The face takes its final form when it is drawn in the frame.
-        let built = sprite::build_sprite(&mut memo, Mood::Neutral, fit.lim, Some(fit.win), 0);
+        let (lim, _, built) = fit::at_rest(&mut memo);
+        let built =
+            built.unwrap_or_else(|| sprite::build_sprite(&mut memo, Mood::Neutral, lim, None, 0));
         let shows = |group: &str| built.ctx.face.iter().any(|e| e.group == group);
         grow::Picks {
-            lim: fit.lim,
+            lim,
             cheeks: shows("cheeks"),
             brows: shows("brows"),
             roots: body::roots(&built.ctx),

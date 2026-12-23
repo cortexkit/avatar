@@ -20,6 +20,7 @@
 use avatar_svg::wild::lopsided::strength;
 
 use super::genes::Region;
+use super::Picks;
 use crate::compose::NB8;
 use crate::face::Face;
 use crate::grid::{inside, rndi, Mask, AX, CH, CW};
@@ -63,12 +64,15 @@ impl Form {
 #[derive(Clone, Debug)]
 pub(crate) struct Lopsided {
     pub(crate) forms: Vec<Form>,
+    /// Whether the creature has brows at rest, which move with the eyes.
+    brows: bool,
 }
 
 impl Lopsided {
-    /// The forms of the creature whose version 3 body and face are `l` and
-    /// `face`, or `None` for one that is its own mirror image.
-    pub(crate) fn read(genes: &Region, l: &Layout, face: &Face) -> Option<Lopsided> {
+    /// The forms of the creature whose version 3 critter settled `picks`, or
+    /// `None` for one that is its own mirror image.
+    pub(crate) fn read(genes: &Region, picks: &Picks) -> Option<Lopsided> {
+        let (l, face) = (&picks.layout, &picks.face);
         let wide = l.torso.as_ref().map_or(0, |t| t.a).max(l.head.a);
         let most = strength(genes.byte(0), genes.byte(3)) * MOST * f64::from(wide);
         if most == 0.0 {
@@ -100,7 +104,10 @@ impl Lopsided {
                 at: unit(9),
             });
         }
-        Some(Lopsided { forms })
+        Some(Lopsided {
+            forms,
+            brows: picks.brows,
+        })
     }
 
     /// The bend of a creature whose lobes are `l` and whose face is `face`,
@@ -119,7 +126,7 @@ impl Lopsided {
     ) -> Option<Bend> {
         let place = Place {
             pointed: point.is_some(),
-            ..Place::of(l, face, glance.1)
+            ..Place::of(l, face, glance.1, self.brows)
         };
         let mut lean = (1, vec![0; CH as usize]);
         let mut bulge = (1, vec![0; CH as usize]);
@@ -230,10 +237,12 @@ struct Place {
 }
 
 impl Place {
-    fn of(l: &Layout, face: &Face, down: i32) -> Place {
+    fn of(l: &Layout, face: &Face, down: i32, brows: bool) -> Place {
         let first = face.eyes.iter().map(|e| e.y).min().unwrap_or(l.head.top);
         let last = face.eyes.iter().map(|e| e.y + e.h - 1).max();
-        let mut eyes = (first + down, last.unwrap_or(first) + down);
+        // The brows lie up to three rows over the eyes.
+        let over = if brows { 3 } else { 0 };
+        let mut eyes = (first + down - over, last.unwrap_or(first) + down);
         if let Some(b) = face.bumps {
             eyes = (b.top, b.top + b.d - 1);
         }

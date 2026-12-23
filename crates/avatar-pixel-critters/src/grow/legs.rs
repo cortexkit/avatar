@@ -64,8 +64,13 @@ pub(crate) fn build(
                     2,
                     2.max(room - 1),
                 );
-            let moves = [(Dir::S, g - bottom)];
-            let pts = walk.path((x, bottom), &moves, ground(AX + 1));
+            // It leaves the body where the body still has its column.
+            let from = (t.top..=bottom)
+                .rev()
+                .find(|&y| t.width_at(y) > x - AX)
+                .unwrap_or(bottom);
+            let moves = [(Dir::S, g - from)];
+            let pts = walk.path((x, from), &moves, ground(AX + 1));
             let mut m = Mask::new();
             let mut foot = x;
             for &(px, y) in &pts {

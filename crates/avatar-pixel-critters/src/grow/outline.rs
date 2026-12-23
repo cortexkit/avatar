@@ -11,7 +11,7 @@ use super::genes::Region;
 use super::Picks;
 use crate::face::Face;
 use crate::genes::BrowGene;
-use crate::grid::{clamp, rndi, AX};
+use crate::grid::{clamp, AX};
 use crate::sprite::{Layout, Lobe};
 
 /// The most a lobe grows to on each side of the axis: a cell stays free
@@ -38,23 +38,32 @@ impl Rows {
         }
     }
 
-    /// How far row `i` of `n` asks to move out.
-    fn ask(&self, i: usize, n: usize) -> i32 {
-        let own = if i < n / 2 {
-            self.down.get(i)
-        } else {
-            self.up.get(n - 1 - i)
-        };
-        let u = (i as f64 + 0.5) / n as f64 * 2.0;
-        let [a, b, c] = self.broad.map(f64::from);
-        let broad = if u < 1.0 {
-            a + (b - a) * u
-        } else {
-            b + (c - b) * (u - 1.0)
-        };
-        own.copied().unwrap_or(0) + rndi(broad)
+    /// How far each of `n` rows asks to move out. From the row in the middle
+    /// the outline walks up and down: each row stands where the one before
+    /// it does, or a cell further in or out. So a row that moves takes the
+    /// rows behind it along, and shoulders, hips and waists come out of
+    /// single steps.
+    fn ask(&self, n: usize) -> Vec<i32> {
+        let [crown, middle, base] = self.broad;
+        let mid = n / 2;
+        let mut out = vec![middle; n];
+        for i in (0..mid).rev() {
+            let step = self.down.get(i).copied().unwrap_or(0);
+            // The crown's gene pulls the last rows its way.
+            let pull = if i == mid / 2 { crown } else { 0 };
+            out[i] = clamp(out[i + 1] + step + pull, -MOST, MOST);
+        }
+        for i in mid + 1..n {
+            let step = self.up.get(n - 1 - i).copied().unwrap_or(0);
+            let pull = if i == (mid + n) / 2 { base } else { 0 };
+            out[i] = clamp(out[i - 1] + step + pull, -MOST, MOST);
+        }
+        out
     }
 }
+
+/// How far a row may walk from its kind's place.
+const MOST: i32 = 2;
 
 /// How the body's outline differs from version 3's: for each row of a lobe
 /// at rest, how many cells it moves out.
@@ -65,6 +74,12 @@ pub(crate) struct Outline {
     /// The row of the head above which a stretch adds rows: over the face,
     /// so that the rows round the face stay with it.
     fold: usize,
+    /// A row more or less over the face, and under it.
+    brow: i32,
+    lower: i32,
+    /// The row a lobe of its own takes that one at, from the top: under the
+    /// mouth on a body of one lobe, in the middle of what shows of a torso.
+    under: usize,
 }
 
 impl Outline {
@@ -72,7 +87,7 @@ impl Outline {
     /// and whose brows are `brows`.
     pub(crate) fn read(genes: &Region, picks: &Picks, brows: BrowGene) -> Outline {
         let (l, face) = (&picks.layout, &picks.face);
-        let need = room_for(face, brows);
+        let need = room_for(&l.head, face, brows);
         let [ears, arms] = picks.roots;
         // How far row `y`, `kind` cells wide, may move in and out.
         let range = |y: i32, kind: i32, most: i32| {
@@ -98,10 +113,6 @@ impl Outline {
             rows.map(|(i, &w)| range(lobe.top + i as i32, w, most))
                 .collect()
         };
-        let ask = |lobe: &Lobe, rows: &Rows| -> Vec<i32> {
-            let n = lobe.rows.len();
-            (0..n).map(|i| rows.ask(i, n)).collect()
-        };
         let h = &l.head;
         let n = h.rows.len();
         // The crown: the rows above the eyes, or the upper third under eyes
@@ -113,7 +124,7 @@ impl Outline {
         };
         let head = moves(
             &h.rows,
-            &ask(h, &Rows::read(genes, 0)),
+            &Rows::read(genes, 0).ask(h.rows.len()),
             &ranges(h, WIDEST),
             crown,
         );
@@ -127,22 +138,49 @@ impl Outline {
             }
             moves(
                 &t.rows,
-                &ask(t, &Rows::read(genes, 12)),
+                &Rows::read(genes, 12).ask(t.rows.len()),
                 &ranges,
                 t.rows.len() / 3,
             )
         });
+        let fold = crown.saturating_sub(2);
+        let high = Region::step(genes, 184);
+        let low = Region::step(genes, 186);
+        // What there is over the topmost eye with its brow, and how much of
+        // the body shows under the mouth or the head.
+        let over = face.eyes.iter().map(|e| e.y - h.top).min().unwrap_or(0);
+        let (under, rows) = match &l.torso {
+            Some(t) => {
+                let shows = (h.bottom - t.top + 1).max(0) as usize;
+                let shows = shows.min(t.rows.len());
+                (shows + (t.rows.len() - shows) / 2, t.rows.len() - shows)
+            }
+            None => {
+                let mouth = (face.mouth.with + 3 - h.top).max(0) as usize;
+                (mouth.min(n - 2), n.saturating_sub(mouth))
+            }
+        };
         Outline {
             head,
             torso,
-            fold: crown.saturating_sub(2),
+            fold,
+            brow: if face.bumps.is_some() || (high < 0 && over < 5) {
+                0
+            } else {
+                high
+            },
+            lower: if low < 0 && rows < 5 { 0 } else { low },
+            under,
         }
     }
 
     /// Gives the lobes of `l` this outline. No row moves out further than
     /// `less` cells inside the widest a body may be: a creature that fills
     /// its frame with its limbs has less room for its body.
-    pub(crate) fn shape(&self, l: &mut Layout, less: i32) {
+    ///
+    /// The whole body is a row taller or shorter over the face and under it
+    /// where its genes say so; `taller` says whether the frame has room.
+    pub(crate) fn shape(&self, l: &mut Layout, less: i32, taller: bool) {
         let widest = WIDEST - less;
         let shape = |lobe: &mut Lobe, moves: &[i32], fold: usize, crown: usize| {
             let n = lobe.rows.len();
@@ -153,6 +191,28 @@ impl Outline {
         shape(&mut l.head, &self.head, self.fold, self.fold);
         if let Some(t) = &mut l.torso {
             shape(t, &self.torso, self.torso.len() / 2, 0);
+        }
+        let [brow, lower] = self.rows_more(taller);
+        l.head.add_row(self.fold, brow);
+        if let Some(t) = &mut l.torso {
+            t.add_row(self.under, lower);
+            l.head.top -= lower;
+            l.head.bottom -= lower;
+        } else {
+            l.head.add_row(self.under, lower);
+        }
+    }
+
+    fn rows_more(&self, taller: bool) -> [i32; 2] {
+        [self.brow, self.lower].map(|k| if taller { k } else { k.min(0) })
+    }
+
+    /// Lifts the face `f` with the head where the body `l` grew under it. A
+    /// face goes with the base of its head, and eyes above the head with its
+    /// top, so only a face on a body of one lobe needs it.
+    pub(crate) fn lift(&self, f: &mut Face, l: &Layout, taller: bool) {
+        if l.torso.is_none() && f.bumps.is_none() {
+            f.shift_down(-self.rows_more(taller)[1]);
         }
     }
 }
@@ -220,7 +280,7 @@ pub(super) fn settle(kind: &[i32], ask: &[i32], ranges: &[[i32; 2]], crown: usiz
 /// The half-width a face needs in a row for every part of it version 3
 /// draws: a cell of skin and the outline beside the eyes, the cheeks and the
 /// mouth.
-fn room_for(face: &Face, brows: BrowGene) -> impl Fn(i32) -> i32 {
+fn room_for(head: &Lobe, face: &Face, brows: BrowGene) -> impl Fn(i32) -> i32 {
     let eyes = if face.bumps.is_some() {
         0
     } else {
@@ -239,8 +299,18 @@ fn room_for(face: &Face, brows: BrowGene) -> impl Fn(i32) -> i32 {
         BrowGene::Thick => eyes + 3,
     };
     let m = face.mouth;
+    // Eyes above the head need the crown they stand on: where it falls in,
+    // they sink into the face.
+    let stands = face
+        .bumps
+        .map(|b| (head.top_at((head.a - 1).min(b.ex)), b.ex + 1));
     move |y| {
         let mut need = 1;
+        if let Some((row, wide)) = stands {
+            if y >= row && y <= row + 1 {
+                need = wide;
+            }
+        }
         if eyes > 0 && y >= top && y <= bottom {
             need = eyes + 2;
         }

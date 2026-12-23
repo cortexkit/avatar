@@ -20,6 +20,9 @@ pub(crate) struct Ear {
     /// How the inner and the outer edge of a pointed ear run from the tip
     /// down: bulging, straight or hollow.
     pub(crate) bends: [i32; 2],
+    /// Which end of the pale inside of an ear is left out: 1 the tip's row,
+    /// 2 the root's.
+    pub(crate) inside: i32,
 }
 
 impl Ear {
@@ -37,6 +40,7 @@ impl Ear {
             out: step(2),
             tip: step(3),
             bends: [bend(4), bend(5)],
+            inside: genes.bits(Ear::AT + 12, 2),
         }
     }
 
@@ -48,6 +52,7 @@ impl Ear {
             out: self.out.max(0),
             tip: self.tip.max(0),
             bends: self.bends.map(|b| b.min(0)),
+            inside: self.inside,
         }
     }
 

@@ -189,10 +189,18 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
     let ac = a.min(crown + 1);
     let place_share = [0.3, 0.55, 0.8, 1.0][t.place as usize];
     // The column offset from the axis for something `b` cells wide at its base.
+    // A grown one stands a cell further in or out; ears see to that
+    // themselves, where their whole form is known.
+    let out = match t.kind {
+        TopKind::Cat | TopKind::Lynx | TopKind::Bat => 0,
+        TopKind::Round | TopKind::Mouse | TopKind::Nub => 0,
+        _ => ctx.ear().map_or(0, |ear| ear.out),
+    };
     let place_x = |b: i32| {
         let inner = (b >> 1) + 1;
         let outer = inner.max(ac - 1 - ((b + 1) >> 1));
-        rndi(f64::from(inner) + f64::from(outer - inner) * place_share)
+        let at = rndi(f64::from(inner) + f64::from(outer - inner) * place_share);
+        clamp(at + out, inner, outer)
     };
     // Sizes are shares of the head's half-width.
     let scaled = |shares: [f64; 4]| 1.max(rndi(f64::from(a) * shares[t.size as usize]));
@@ -693,6 +701,20 @@ pub(crate) fn build_top(ctx: &mut Ctx) {
                             {
                                 cells.push(c);
                             }
+                        }
+                    }
+                    if let Some(ear) = ctx.ear() {
+                        // A grown ear is pale to its tip and its root, or
+                        // stops a row short of one, where rows are left.
+                        let row = |c: Option<&i32>| c.map_or(0, |c| c / CW);
+                        let (first, last) = (row(cells.first()), row(cells.last()));
+                        let short = match ear.inside {
+                            1 => first,
+                            2 => last,
+                            _ => -1,
+                        };
+                        if last - first >= 2 {
+                            cells.retain(|c| c / CW != short);
                         }
                     }
                     crate::sprite::overlay(&mut ctx.parts[p], &cells, BELLY);
@@ -1572,6 +1594,16 @@ pub(crate) fn build_coat(ctx: &mut Ctx) {
             .any(|(i, p)| i != head && p.mask.has(x, y))
     };
     let body = |x: i32, y: i32| parts[head].mask.has(x, y);
+    // Where the `n`th spine, tuft or wart stands that its kind puts at `at`,
+    // at least `gap` from `last`, the one before it.
+    let edge = ctx.grown.map(|g| &g.edge);
+    let mut stands = (0, None);
+    let mut place = |at: i32, gap: i32| {
+        let (n, last) = stands;
+        let at = edge.map_or(at, |edge| edge.place(n, at, last, gap));
+        stands = (n + 1, Some(at));
+        at
+    };
     // The rim above the widest row, where nothing else grows.
     let widest = h.widest_row();
     let upper: Vec<Rim> = rim
@@ -1593,7 +1625,7 @@ pub(crate) fn build_coat(ctx: &mut Ctx) {
             let bristle = i32::from(ctx.pose.tail == Car::Bristle);
             let mut k = 1 + (c.grain & 1);
             while (k as usize) < upper.len() {
-                let r = upper[k as usize];
+                let r = upper[(place(k, 3) as usize).min(upper.len() - 1)];
                 let (x, y) = (r.x, r.y);
                 let (cells, tip): (Option<Vec<Pt>>, Option<Pt>) =
                     if r.d == N && body(x - 1, y) && body(x + 1, y) {
@@ -1669,7 +1701,8 @@ pub(crate) fn build_coat(ctx: &mut Ctx) {
             let (mut right, mut left) = (Mask::new(), Mask::new());
             let count = 2 + (c.grain & 1);
             for k in 0..count {
-                let y = clamp(mid - 1 + 2 * k + (c.grain >> 1), h.top + 2, h.bottom - 1);
+                let y = place(mid - 1 + 2 * k + (c.grain >> 1), 2);
+                let y = clamp(y, h.top + 2, h.bottom - 1);
                 let xe = AX + h.width_at(y) - 1;
                 for (m, flip) in [(&mut right, false), (&mut left, true)] {
                     let long = next_bit() != 0;
@@ -1704,11 +1737,12 @@ pub(crate) fn build_coat(ctx: &mut Ctx) {
                 .collect();
             let mut k = c.grain & 1;
             while (k as usize) < flanks.len() {
+                let at = (place(k, 2) as usize).min(flanks.len() - 1);
                 for flip in [false, true] {
                     if next_bit() == 0 {
                         continue;
                     }
-                    let r = flanks[k as usize];
+                    let r = flanks[at];
                     let (dx, dy) = r.d.delta();
                     let mut tmp = Mask::new();
                     tmp.dot(r.x + dx, r.y + dy, 3);

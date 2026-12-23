@@ -11,6 +11,7 @@
 //!   ([`ears`]);
 //! - markings are patches of a map, and the belly, the light and the shade
 //!   end where the genome says ([`coat`]);
+//! - round the eyes, the face moves by single cells ([`look`]);
 //! - a creature may be lopsided ([`lopsided`]).
 //!
 //! What a version 3 critter has depends on the room its frame leaves as well
@@ -27,6 +28,7 @@ pub(crate) mod ears;
 pub(crate) mod frame;
 pub(crate) mod genes;
 pub(crate) mod legs;
+pub(crate) mod look;
 pub(crate) mod lopsided;
 pub(crate) mod outline;
 #[cfg(test)]
@@ -38,9 +40,11 @@ use crate::face::Face;
 use crate::genes::Genes;
 use crate::grid::{Mask, CELLS, CW};
 use crate::sprite::{Layout, Lim, Part};
-use coat::{Belly, Map, Shade};
+use coat::{Belly, Edge, Map, Shade};
 use ears::Ear;
+use frame::Settled;
 use genes::Region;
+use look::Look;
 use lopsided::Lopsided;
 use outline::Outline;
 use walk::Walk;
@@ -68,6 +72,8 @@ pub(crate) struct Picks {
 #[derive(Clone, Debug)]
 pub(crate) struct Grown {
     pub(crate) picks: Picks,
+    /// How it fits its frame, worked out once the rest is read.
+    pub(crate) settled: Option<Settled>,
     pub(crate) outline: Outline,
     pub(crate) lopsided: Option<Lopsided>,
     top: Walk,
@@ -82,15 +88,17 @@ pub(crate) struct Grown {
     pub(crate) map: Map,
     pub(crate) belly: Belly,
     pub(crate) shade: Shade,
+    pub(crate) edge: Edge,
+    pub(crate) look: Look,
 }
 
 impl Grown {
     pub(crate) fn read(bytes: &[u8], picks: Picks, kind: &Genes) -> Grown {
         let region = |at| Region::new(bytes, at);
-        let (l, face) = (&picks.layout, &picks.face);
         Grown {
+            settled: None,
             outline: Outline::read(&region(genes::BODY), &picks, kind.face.brows),
-            lopsided: Lopsided::read(&region(genes::LOPSIDED), l, face),
+            lopsided: Lopsided::read(&region(genes::LOPSIDED), &picks),
             top: Walk::read(&region(genes::TOP), 0),
             ear: Ear::read(&region(genes::TOP)),
             arm: Walk::read(&region(genes::ARMS), 0),
@@ -103,6 +111,8 @@ impl Grown {
             map: Map::read(&region(genes::MARKS), kind.pattern.mirror),
             belly: Belly::read(&region(genes::BELLY)),
             shade: Shade::read(&region(genes::SHADE)),
+            edge: Edge::read(&region(genes::COAT)),
+            look: Look::read(&region(genes::FACE)),
             picks,
         }
     }

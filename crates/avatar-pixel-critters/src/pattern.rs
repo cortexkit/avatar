@@ -70,6 +70,14 @@ pub(crate) fn build_pattern(ctx: &mut Ctx, marks0: &mut Vec<Marking>) {
         // had room for one where it was.
         let had = (hd.bottom - 2).min(m.with + 2) - (face.eye_bottom + 1).max(m.with - 1) >= 2
             && (m.w + 2).min(8).min(2 * (hd.width_at(m.with) - 3)) >= 4;
+        // A grown muzzle is a cell wider or slimmer at each side and a row
+        // deeper or shallower, as far as a muzzle has room.
+        let (mut mwz, mut y1) = (mwz, y1);
+        if let Some(look) = ctx.grown.map(|g| &g.look) {
+            let most = 10.min(2 * (hd.width_at(m.y) - 3));
+            mwz = clamp(mwz + 2 * look.muzzle.0, mwz.min(4), most.max(mwz));
+            y1 = clamp(y1 + look.muzzle.1, y1.min(y0 + 2), y1.max(hd.bottom - 2));
+        }
         if mwz >= 4 && y1 - y0 >= 2 && had {
             let mut mask = Mask::new();
             oval(&mut mask, AX - mwz / 2 + fdx, y0 + fdy, mwz, y1 - y0 + 1);

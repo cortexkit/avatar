@@ -13,7 +13,7 @@ use crate::fit::{fit_moods, frame_of, tallest_group, widest_group, Fit};
 use crate::genes::TopKind;
 use crate::grid::{Bounds, Mask, AX, CELLS, CH, CW};
 use crate::grow::lopsided::Form;
-use crate::sprite::{build_sprite, Built, Lim, Memo};
+use crate::sprite::{build_sprite, Box4, Built, Lim, Memo, Win};
 
 /// What a grown creature has given back to fit its frame.
 #[derive(Clone, Copy, Debug, Default)]
@@ -23,6 +23,8 @@ pub(crate) struct Calm {
     pub(crate) body: i32,
     /// What stands on the head is no taller than its kind's own.
     pub(crate) top: bool,
+    /// The body is no taller than its kind's own.
+    pub(crate) tall: bool,
     /// Cells taken off every lopsided form.
     pub(crate) bend: i32,
     /// How much of its own genes each limb wears, by [`Limb`].
@@ -49,23 +51,54 @@ const GIVES: [i32; 2] = [1, 4];
 /// narrowest of heads then.
 const NARROWEST: i32 = 6;
 
-pub(crate) fn fit(memo: &mut Memo, only: Option<Mood>) -> Fit {
-    let picks = &memo.grown.expect("a grown creature").picks;
-    let first = picks.lim;
+/// How a grown creature fits its frame at rest: what it gave back, how much
+/// each limb gave way, the frame, and the box it covers.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Settled {
+    pub(crate) calm: Calm,
+    lim: Lim,
+    win: Win,
+    covers: Box4,
+}
+
+/// Fits a grown creature at rest.
+pub(crate) fn settle(memo: &mut Memo) -> Settled {
+    let grown = memo.grown.expect("a grown creature");
+    let first = grown.picks.lim;
     let mut lim = first;
     memo.calm = Calm::default();
-    keep_reach(memo, lim);
+    let mut next = keep_reach(memo, lim);
     loop {
-        let neutral = build_sprite(memo, Mood::Neutral, lim, None, 0);
+        let neutral = next
+            .take()
+            .unwrap_or_else(|| build_sprite(memo, Mood::Neutral, lim, None, 0));
         let (win, wide, tall) = frame_of(&neutral.bounds);
         if !wide && !tall || !give(memo, &neutral, wide, first, &mut lim) {
-            return fit_moods(memo, only, lim, win, neutral.bounds);
+            return Settled {
+                calm: memo.calm,
+                lim,
+                win,
+                covers: neutral.bounds,
+            };
         }
     }
 }
 
+/// The fit of a grown creature that has settled, in the poses `only` asks
+/// for.
+pub(crate) fn fit(memo: &mut Memo, only: Option<Mood>) -> Fit {
+    let grown = memo.grown.expect("a grown creature");
+    let at = grown.settled.expect("a decoded creature has settled");
+    memo.calm = at.calm;
+    if only != Some(Mood::Neutral) {
+        // The moods carry on what the creature at rest leaves in the memo.
+        build_sprite(memo, Mood::Neutral, at.lim, None, 0);
+    }
+    fit_moods(memo, only, at.lim, at.win, at.covers)
+}
+
 /// The limb a part of the group `group` belongs to.
-fn limb_of(group: &str) -> Option<Limb> {
+pub(crate) fn limb_of(group: &str) -> Option<Limb> {
     Some(match group {
         "ears" | "horns" | "antlers" | "antennae" | "frills" => Limb::Top,
         "arms" | "wings" => Limb::Arm,
@@ -84,8 +117,9 @@ const LARGE: i32 = 4;
 /// of its reach and no more, and what stands on the head stands two rows
 /// over the crown between the pair, or it lies on the head like a brim.
 /// A limb a cell wide inside its outline that crosses the body at a slant
-/// draws a checkerboard on it, and goes the way its kind gives.
-fn keep_reach(memo: &mut Memo, lim: Lim) {
+/// draws a checkerboard on it, and goes the way its kind gives. Returns the
+/// creature that comes out, where it was built on the way.
+fn keep_reach<'a>(memo: &mut Memo<'a>, lim: Lim) -> Option<Built<'a>> {
     // The bend moves both alike and is left out.
     memo.calm.bend = i32::MAX;
     let free = memo.calm;
@@ -122,10 +156,13 @@ fn keep_reach(memo: &mut Memo, lim: Lim) {
             settled = false;
         }
         if settled {
-            break;
+            memo.calm.bend = 0;
+            let bent = memo.grown.is_some_and(|g| g.lopsided.is_some());
+            return (!bent).then_some(grown);
         }
     }
     memo.calm.bend = 0;
+    None
 }
 
 /// The box of what a limb shows beside the body: the right-hand one of a
@@ -196,6 +233,12 @@ fn give(memo: &mut Memo, built: &Built, wide: bool, first: Lim, lim: &mut Lim) -
         _ => Some((Limb::Top, &mut lim.top, first.top)),
     };
     let calm = &mut memo.calm;
+    if !wide && !std::mem::replace(&mut calm.tall, true) {
+        return true;
+    }
+    if group == "eye-mounts" && !std::mem::replace(&mut calm.top, true) {
+        return true;
+    }
     let mut last = None;
     if let Some((limb, now, was)) = part {
         if limb == Limb::Top && !std::mem::replace(&mut calm.top, true) {

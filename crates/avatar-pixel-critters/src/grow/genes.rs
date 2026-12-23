@@ -32,11 +32,15 @@ pub(crate) const TAIL: usize = 2152;
 pub(crate) const MARKS: usize = 2168;
 /// The edge of the belly. 4 bytes.
 pub(crate) const BELLY: usize = 2184;
-/// Where light and shade end on the body. 8 bytes.
+/// Where light and shade end on the body and the limbs. 8 bytes.
 pub(crate) const SHADE: usize = 2188;
+/// Where the spines, tufts or warts of a coat stand. 4 bytes.
+pub(crate) const COAT: usize = 2196;
+/// The face's single cells ([`crate::grow::look`]). 4 bytes.
+pub(crate) const FACE: usize = 2200;
 /// The first byte after the regions: everything up to 3,071 is free.
 #[cfg(test)]
-pub(crate) const END: usize = 2196;
+pub(crate) const END: usize = 2204;
 
 /// The genes of one region, read by their place in it, lowest bit first.
 #[derive(Clone, Copy)]

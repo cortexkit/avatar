@@ -366,6 +366,22 @@ pub(crate) fn fit(memo: &mut Memo, only: Option<Mood>) -> Fit {
     if memo.grown.is_some() {
         return crate::grow::frame::fit(memo, only);
     }
+    let (lim, win, built) = at_rest(memo);
+    match built {
+        Some(built) => fit_moods(memo, only, lim, win, built.bounds),
+        None => Fit {
+            lim,
+            win,
+            shifts: [(0, 0); 7],
+            eases: [7; 7],
+            anger: None,
+        },
+    }
+}
+
+/// How much each part of the creature gives way so that it fits its frame at
+/// rest, the frame, and the creature that fits it, if one does.
+pub(crate) fn at_rest<'a>(memo: &mut Memo<'a>) -> (Lim, Win, Option<Built<'a>>) {
     let mut lim = Lim::default();
     let least = least_head(memo.genes);
     let mut win = Win { x0: 0, y0: 0 };
@@ -375,7 +391,7 @@ pub(crate) fn fit(memo: &mut Memo, only: Option<Mood>) -> Fit {
         let (frame, wide, tall) = frame_of(&nb);
         win = frame;
         if !wide && !tall {
-            return fit_moods(memo, only, lim, win, nb);
+            return (lim, win, Some(neutral));
         }
         let l = &neutral.ctx.l;
         let rows = l.head.len();
@@ -434,13 +450,7 @@ pub(crate) fn fit(memo: &mut Memo, only: Option<Mood>) -> Fit {
             }
         }
     }
-    Fit {
-        lim,
-        win,
-        shifts: [(0, 0); 7],
-        eases: [7; 7],
-        anger: None,
-    }
+    (lim, win, None)
 }
 
 /// Each mood's pose for a creature that fits the frame `win` at rest, where

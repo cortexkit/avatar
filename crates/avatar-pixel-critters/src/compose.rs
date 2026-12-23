@@ -198,10 +198,17 @@ fn widen_bands(lv: &mut [u8], p: &Part, grown: &Shade) {
     }
 }
 
-/// Stacks the parts by depth and colours every cell. `grown` is where light
-/// and shade end on the body of a grown creature, with the parts that are
-/// the body.
-pub(crate) fn compose(parts: &[Part], grown: Option<(&Shade, &[usize])>) -> Comp {
+/// Where light and shade end on a grown creature, with the parts that are
+/// its body. Without a `shade` every cell has its ramp's own colour, which
+/// is enough to see where the parts lie.
+#[derive(Clone, Copy)]
+pub(crate) struct Shading<'a> {
+    pub(crate) shade: Option<&'a Shade>,
+    pub(crate) body: &'a [usize],
+}
+
+/// Stacks the parts by depth and colours every cell.
+pub(crate) fn compose(parts: &[Part], grown: Option<Shading>) -> Comp {
     let mut order: Vec<usize> = (0..parts.len()).collect();
     order.sort_by_key(|&i| (parts[i].z, parts[i].ord));
     let mut own = vec![-1i16; CELLS];
@@ -214,8 +221,17 @@ pub(crate) fn compose(parts: &[Part], grown: Option<(&Shade, &[usize])>) -> Comp
         .iter()
         .enumerate()
         .map(|(i, p)| {
-            let own = grown.filter(|(_, body)| body.contains(&i));
-            shade_part(p, own.map(|(shade, _)| shade))
+            let Some(Shading { shade, body }) = grown else {
+                return shade_part(p, None);
+            };
+            let Some(shade) = shade else {
+                return Vec::new();
+            };
+            if body.contains(&i) {
+                return shade_part(p, Some(shade));
+            }
+            let limb = crate::grow::frame::limb_of(p.group).map(|l| shade.of_limb(l));
+            shade_part(p, limb.as_ref())
         })
         .collect();
     let mut col = vec![0u8; CELLS];
@@ -280,7 +296,7 @@ pub(crate) fn compose(parts: &[Part], grown: Option<(&Shade, &[usize])>) -> Comp
                 col[c] = if chin { OUTLINE_DARK } else { INNER };
                 continue;
             }
-            let mut level = levels[o as usize][c];
+            let mut level = levels[o as usize].get(c).copied().unwrap_or(BASE);
             // A part in front casts a one-cell shadow down and to the right;
             // a head on its torso has its dark outline there instead, and a
             // shadow under it as well would stripe a short torso.
@@ -315,6 +331,14 @@ pub(crate) fn compose(parts: &[Part], grown: Option<(&Shade, &[usize])>) -> Comp
             level_at[c] = level;
             col[c] = ramp_colour(ramp, level);
         }
+    }
+    if grown.is_some_and(|g| g.shade.is_none()) {
+        return Comp {
+            col,
+            own,
+            line,
+            ramp: ramp_at,
+        };
     }
     // A belly, a muzzle or a marking is a whole patch: a cell of one that is
     // not part of a 2 × 2 block of the same kind goes back to the colour of
