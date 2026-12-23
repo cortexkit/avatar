@@ -187,7 +187,7 @@ fn moves(kind: &[i32], ask: &[i32], ranges: &[[i32; 2]], crown: usize) -> Vec<i3
 ///   ends in a flare or a knob;
 /// - no single row sticks out from both its neighbours or falls in behind
 ///   both: a dent of one row is a broken edge, one of two rows is a waist.
-fn settle(kind: &[i32], ask: &[i32], ranges: &[[i32; 2]], crown: usize) -> Vec<i32> {
+pub(super) fn settle(kind: &[i32], ask: &[i32], ranges: &[[i32; 2]], crown: usize) -> Vec<i32> {
     let n = kind.len();
     let low = |i: usize| ranges[i][0].min(kind[i]).max(1);
     let high = |i: usize| ranges[i][1].max(kind[i]);

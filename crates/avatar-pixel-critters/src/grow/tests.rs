@@ -210,10 +210,14 @@ fn version_4_keeps_version_3_kinds_counts_and_colours() {
                 names.extend(b.ctx.face.iter().map(|e| format!("{} {}", e.group, e.name)));
                 names.sort();
                 names.dedup();
-                names
+                (names, b.markings())
             })
         };
-        assert_eq!(shows(&a), shows(&b), "seed {seed}");
+        let (a, b) = (shows(&a), shows(&b));
+        assert_eq!(a.0, b.0, "seed {seed}");
+        // A few lose their markings to a limb that grew over them; none
+        // gains any.
+        assert!(a.1 > 0 || b.1 == 0, "seed {seed} gains markings");
     }
 }
 
@@ -366,10 +370,13 @@ fn count_the_bits_each_region_uses() {
         ("wings", genes::WINGS),
         ("legs", genes::LEGS),
         ("tail", genes::TAIL),
+        ("marks", genes::MARKS),
+        ("belly", genes::BELLY),
+        ("shade", genes::SHADE),
         ("end", genes::END),
     ];
     let mut rows = Vec::new();
-    for seed in 5000..5060 {
+    for seed in 5000..5030 {
         let mut bytes = genome(seed);
         let base = render_tree_v4(&bytes, Mood::Neutral);
         let used: Vec<usize> = regions
@@ -405,4 +412,36 @@ fn count_the_bits_each_region_uses() {
         sums[sums.len() / 2],
         sums[sums.len() - 1]
     );
+}
+
+/// Prints how large the markings are that show at versions 3 and 4, in
+/// cells, over the creatures whose genes ask for spots or patches.
+#[test]
+#[ignore]
+fn measure_the_markings() {
+    let mut sizes = [Vec::new(), Vec::new()];
+    let mut lost = Vec::new();
+    for seed in 0..1000 {
+        let bytes = genome(seed);
+        let [a, b] = [decode_v3(&bytes), decode_v4(&bytes)]
+            .map(|c| built(&c, Mood::Neutral, |b| b.markings()));
+        if a > 0 {
+            sizes[0].push(a);
+            sizes[1].push(b);
+            if b == 0 {
+                lost.push(seed);
+            }
+        }
+        assert!(a > 0 || b == 0, "seed {seed} gains markings");
+    }
+    for (name, list) in ["3", "4"].into_iter().zip(&mut sizes) {
+        list.sort_unstable();
+        let at = |k: usize| list[(list.len() - 1) * k / 10];
+        println!(
+            "version {name}: {:?} of {}",
+            (0..=10).map(at).collect::<Vec<_>>(),
+            list.len()
+        );
+    }
+    println!("lost: {lost:?}");
 }

@@ -481,7 +481,10 @@ impl Bend {
                     .collect(),
             );
         }
-        for set in [&mut p.coat, &mut p.lift].into_iter().flatten() {
+        for set in [&mut p.coat, &mut p.lift, &mut p.mottle]
+            .into_iter()
+            .flatten()
+        {
             *set = cells()
                 .filter(|(_, s)| set.contains(s))
                 .map(|(c, _)| c as i32)

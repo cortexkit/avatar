@@ -181,7 +181,7 @@ pub fn decode_v4(genome: &[u8; GENOME_LEN]) -> Creature {
     creature.grown = Some(Box::new(grow::Grown::read(
         genome,
         creature.picks(),
-        creature.genes.face.brows,
+        &creature.genes,
     )));
     creature
 }
@@ -214,6 +214,7 @@ impl Creature {
             cheeks: shows("cheeks"),
             brows: shows("brows"),
             roots: body::roots(&built.ctx),
+            marks: built.markings() > 0,
             knobs: built.ctx.parts.iter().any(|p| p.name == "horn-r"),
             layout: memo.l0.expect("the neutral sprite was built"),
             face: memo.f0.expect("the neutral sprite was built"),

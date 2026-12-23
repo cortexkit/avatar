@@ -474,6 +474,9 @@ pub(crate) struct Part {
     pub(crate) coat: Option<BTreeSet<i32>>,
     /// Cells drawn one step lighter than their shading gives.
     pub(crate) lift: Option<BTreeSet<i32>>,
+    /// Cells of a grown creature's coat drawn a step darker than their
+    /// shading gives.
+    pub(crate) mottle: Option<BTreeSet<i32>>,
     /// No shading of its own.
     pub(crate) flat: bool,
     /// A thin part drawn in the outline colour alone.
@@ -548,7 +551,8 @@ pub(crate) enum LobeId {
 #[derive(Clone, Debug)]
 pub(crate) struct Marking {
     pub(crate) lobe: LobeId,
-    pub(crate) ramp: u8,
+    /// The ramp it is painted from, or `None` for a darker place in the coat.
+    pub(crate) ramp: Option<u8>,
     pub(crate) cells: Vec<(i32, i32)>,
 }
 
@@ -627,6 +631,7 @@ impl Ctx<'_> {
             over: None,
             coat: None,
             lift: None,
+            mottle: None,
             flat: o.flat,
             line_only: o.line_only,
             single: o.single,
@@ -663,6 +668,27 @@ pub(crate) struct Built<'a> {
     pub(crate) ctx: Ctx<'a>,
     pub(crate) comp: Comp,
     pub(crate) bounds: Box4,
+}
+
+impl Built<'_> {
+    /// Whether cell `c` shows a spot or a patch.
+    fn marked(&self, c: usize) -> bool {
+        let (own, line) = (self.comp.own[c], self.comp.line[c]);
+        let coat = |p: &Part| {
+            p.coat
+                .as_ref()
+                .is_some_and(|coat| coat.contains(&(c as i32)))
+        };
+        own >= 0
+            && line == 0
+            && coat(&self.ctx.parts[own as usize])
+            && self.comp.ramp[c] != self.ctx.parts[own as usize].ramp
+    }
+
+    /// How many cells of its spots and patches show.
+    pub(crate) fn markings(&self) -> usize {
+        (0..self.comp.own.len()).filter(|&c| self.marked(c)).count()
+    }
 }
 
 /// The creature's bounding box on the working canvas.
@@ -713,6 +739,9 @@ fn shift_part(p: &mut Part, dx: i32) {
     }
     if let Some(lift) = &p.lift {
         p.lift = Some(lift.iter().map(|&c| c + dx).collect());
+    }
+    if let Some(mottle) = &p.mottle {
+        p.mottle = Some(mottle.iter().map(|&c| c + dx).collect());
     }
 }
 
@@ -815,8 +844,9 @@ pub(crate) fn build_sprite<'a>(
             shift_part(p, dx);
         }
     }
+    // The parts that are the lobes of the body.
+    let body: Vec<usize> = std::iter::once(ctx.head).chain(ctx.torso).collect();
     if ctx.grown.is_some() {
-        let body: Vec<usize> = std::iter::once(ctx.head).chain(ctx.torso).collect();
         crate::grow::close_holes(&mut ctx.parts, &body);
     }
     let glance = (ctx.fdx, ctx.fdy);
@@ -833,11 +863,11 @@ pub(crate) fn build_sprite<'a>(
         lop.bend(&ctx.l, &ctx.f, glance, ctx.head_dx, ctx.calm.bend, point)
     });
     if let Some(bend) = bend {
-        let body: Vec<usize> = std::iter::once(ctx.head).chain(ctx.torso).collect();
         bend.parts(&mut ctx.parts, &body);
         ctx.face_dx = (bend.eyes, bend.mouth);
     }
-    let comp = compose(&ctx.parts);
+    let shade = ctx.grown.map(|g| (&g.shade, &body[..]));
+    let comp = compose(&ctx.parts, shade);
     let how = FaceDraw {
         settled: ctx.grown.is_some(),
         ..FaceDraw::default()

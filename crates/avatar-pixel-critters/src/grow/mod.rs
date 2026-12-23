@@ -7,7 +7,10 @@
 //!
 //! - the body's outline moves a cell in or out row by row ([`outline`]);
 //! - ears, horns, arms, legs and tails are walks over cells, each step with
-//!   its own turn and thickness ([`walk`]);
+//!   its own turn and thickness ([`walk`]), and ears rows of numbers
+//!   ([`ears`]);
+//! - markings are patches of a map, and the belly, the light and the shade
+//!   end where the genome says ([`coat`]);
 //! - a creature may be lopsided ([`lopsided`]).
 //!
 //! What a version 3 critter has depends on the room its frame leaves as well
@@ -19,6 +22,7 @@
 //! Everything here is worked out when the creature is decoded and kept in
 //! [`Grown`]; the builders only draw it.
 
+pub(crate) mod coat;
 pub(crate) mod ears;
 pub(crate) mod frame;
 pub(crate) mod genes;
@@ -31,9 +35,10 @@ pub(crate) mod walk;
 
 use crate::body::Limb;
 use crate::face::Face;
-use crate::genes::BrowGene;
+use crate::genes::Genes;
 use crate::grid::{Mask, CELLS, CW};
 use crate::sprite::{Layout, Lim, Part};
+use coat::{Belly, Map, Shade};
 use ears::Ear;
 use genes::Region;
 use lopsided::Lopsided;
@@ -52,6 +57,9 @@ pub(crate) struct Picks {
     pub(crate) brows: bool,
     /// Whether two small knobs found room between its ears.
     pub(crate) knobs: bool,
+    /// Whether a cell of its spots or patches shows: on most creatures whose
+    /// genes ask for them, the face, the belly and the limbs leave no room.
+    pub(crate) marks: bool,
     /// The rows where limbs leave its sides ([`crate::body::roots`]).
     pub(crate) roots: [Option<i32>; 2],
 }
@@ -71,14 +79,17 @@ pub(crate) struct Grown {
     pub(crate) foot: Foot,
     pub(crate) arms: Fitting,
     pub(crate) tails: Fitting,
+    pub(crate) map: Map,
+    pub(crate) belly: Belly,
+    pub(crate) shade: Shade,
 }
 
 impl Grown {
-    pub(crate) fn read(bytes: &[u8], picks: Picks, brows: BrowGene) -> Grown {
+    pub(crate) fn read(bytes: &[u8], picks: Picks, kind: &Genes) -> Grown {
         let region = |at| Region::new(bytes, at);
         let (l, face) = (&picks.layout, &picks.face);
         Grown {
-            outline: Outline::read(&region(genes::BODY), &picks, brows),
+            outline: Outline::read(&region(genes::BODY), &picks, kind.face.brows),
             lopsided: Lopsided::read(&region(genes::LOPSIDED), l, face),
             top: Walk::read(&region(genes::TOP), 0),
             ear: Ear::read(&region(genes::TOP)),
@@ -89,6 +100,9 @@ impl Grown {
             foot: Foot::read(&region(genes::LEGS), Walk::BITS),
             arms: Fitting::read(&region(genes::ARMS), Walk::BITS),
             tails: Fitting::read(&region(genes::TAIL), Walk::BITS),
+            map: Map::read(&region(genes::MARKS), kind.pattern.mirror),
+            belly: Belly::read(&region(genes::BELLY)),
+            shade: Shade::read(&region(genes::SHADE)),
             picks,
         }
     }

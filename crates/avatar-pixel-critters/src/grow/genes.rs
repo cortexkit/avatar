@@ -28,9 +28,15 @@ pub(crate) const WINGS: usize = 2120;
 pub(crate) const LEGS: usize = 2136;
 /// The walk of the tail, and the form of its tip. 16 bytes.
 pub(crate) const TAIL: usize = 2152;
+/// The map the markings are cut from ([`crate::grow::coat::Map`]). 16 bytes.
+pub(crate) const MARKS: usize = 2168;
+/// The edge of the belly. 4 bytes.
+pub(crate) const BELLY: usize = 2184;
+/// Where light and shade end on the body. 8 bytes.
+pub(crate) const SHADE: usize = 2188;
 /// The first byte after the regions: everything up to 3,071 is free.
 #[cfg(test)]
-pub(crate) const END: usize = 2168;
+pub(crate) const END: usize = 2196;
 
 /// The genes of one region, read by their place in it, lowest bit first.
 #[derive(Clone, Copy)]

@@ -3,9 +3,11 @@
 //! coat; bands, bars and stripes read as clothing and are not drawn.
 
 use avatar_svg::Mood;
+use std::collections::BTreeSet;
 
-use crate::genes::{Belly, Marks, Muzzle};
+use crate::genes::{Belly, CoatKind, Marks, Muzzle};
 use crate::grid::{clamp, disc_rows, oval, rndi, Mask, AX, CH, CW};
+use crate::grow::coat::Kind;
 use crate::palette::{BELLY, MARK, POINT};
 use crate::sprite::{col_of, overlay, overlay_coat, row_of, Ctx, LobeId, Marking};
 
@@ -113,6 +115,15 @@ pub(crate) fn build_pattern(ctx: &mut Ctx, marks0: &mut Vec<Marking>) {
                     oval(&mut m, AX - bw / 2, y1 - hh + 1 - raise, bw, hh);
                 }
             }
+            if let Some(grown) = ctx.grown {
+                // It keeps under the face, and a small one is no wider than
+                // it is tall.
+                m = grown.belly.shape(
+                    &m,
+                    (a_low - 2).min(rows + 1),
+                    m.bounds().is_some_and(|b| b.y0 > y0),
+                );
+            }
             // The belly keeps two cells of the body's own colour at each side
             // in every row: a pale patch from edge to edge is a band.
             let part = ctx.trunk_part;
@@ -138,10 +149,19 @@ pub(crate) fn build_pattern(ctx: &mut Ctx, marks0: &mut Vec<Marking>) {
     }
 
     // ---- markings ----
-    if pt.marks == Marks::None {
+    // A grown creature has spots or patches where version 3 shows some, and
+    // darker places in a coat of fur, wool, spines or warts without them.
+    let shown = ctx.grown.is_none_or(|g| g.picks.marks);
+    let coated = matches!(
+        g.coat.kind,
+        CoatKind::Furry | CoatKind::Spiky | CoatKind::Woolly | CoatKind::Warty
+    );
+    let mottled = ctx.grown.is_some_and(|g| !g.picks.marks) && coated;
+    if pt.marks == Marks::None && !mottled {
         return;
     }
     let head = ctx.head;
+    let trunk_part = ctx.trunk_part;
     let body_parts: Vec<usize> = if split {
         vec![head, ctx.torso.expect("a split body has a torso")]
     } else {
@@ -156,6 +176,7 @@ pub(crate) fn build_pattern(ctx: &mut Ctx, marks0: &mut Vec<Marking>) {
         Marks::PatchesAndPoints => (false, true, true),
         Marks::None => (false, false, false),
     };
+    let (spots, patches) = (spots && shown, patches && shown);
     // Spots and patches are placed once, on the neutral pose, and kept by
     // where they lie on their lobe: a mood moves the creature, not its marks.
     if ctx.mood == Mood::Neutral {
@@ -188,20 +209,21 @@ pub(crate) fn build_pattern(ctx: &mut Ctx, marks0: &mut Vec<Marking>) {
             let (x, y) = (col_of(c), row_of(c));
             inside2(c) && !in_clear(x, y, 0) && !beside(x, y) && clear_of(used, c)
         };
-        let mut keep = |used: &mut Mask, cells: &[i32], ramp: u8, lobe: LobeId| {
-            let lb = lobe_of(lobe);
-            marks0.push(Marking {
-                lobe,
-                ramp,
-                cells: cells
-                    .iter()
-                    .map(|&c| (c % CW - AX, row_of(c) - lb.bottom))
-                    .collect(),
-            });
-            for &c in cells {
-                used.set_at(c);
-            }
-        };
+        let keep =
+            |marks0: &mut Vec<Marking>, used: &mut Mask, cells: &[i32], ramp: u8, lobe: LobeId| {
+                let lb = lobe_of(lobe);
+                marks0.push(Marking {
+                    lobe,
+                    ramp: Some(ramp),
+                    cells: cells
+                        .iter()
+                        .map(|&c| (c % CW - AX, row_of(c) - lb.bottom))
+                        .collect(),
+                });
+                for &c in cells {
+                    used.set_at(c);
+                }
+            };
         // Spots and patches on the head keep below its brow: the eyes' bottom
         // row, or for eyes carried above the head, the top of the face's
         // clear patch. On the forehead or the crown a marking reads as a
@@ -212,6 +234,49 @@ pub(crate) fn build_pattern(ctx: &mut Ctx, marks0: &mut Vec<Marking>) {
             } else {
                 face.eye_bottom
             };
+        // A grown creature's markings are cut from a map of its own.
+        let grown = ctx
+            .grown
+            .filter(|_| spots || patches || mottled)
+            .map(|grown| {
+                let kind = Kind::of(pt, spots, mottled);
+                let reach = face.eyes.iter().map(|e| (e.x + e.w - AX).max(AX - e.x));
+                let reach = if face.bumps.is_some() {
+                    0
+                } else {
+                    reach.max().unwrap_or(0) + 1
+                };
+                let free = |c: i32| {
+                    let (x, y) = (col_of(c), row_of(c));
+                    // A torso keeps a row clear under the head: there a marking
+                    // is a bow or a collar.
+                    let on_body = if y <= hd.bottom || !split {
+                        parts[head].mask.at(c)
+                    } else {
+                        y > hd.bottom + 1 && body_parts.iter().any(|&p| parts[p].mask.at(c))
+                    };
+                    on_body && !in_clear(x, y, 0) && !beside(x, y) && clear_of(&used, c)
+                };
+                let seen = |c: i32| {
+                    let on = if row_of(c) <= hd.bottom {
+                        head
+                    } else {
+                        trunk_part
+                    };
+                    let z = parts[on].z;
+                    inside2(c) && !parts.iter().any(|p| p.z > z && p.mask.at(c))
+                };
+                // A darker place in the coat is no sticker on a forehead.
+                let rows = [if mottled { 0 } else { brow }, face.mouth.with];
+                grown.map.markings(&kind, &ctx.l, rows, reach, free, seen)
+            });
+        let (spots, patches) = match grown {
+            Some(list) if !list.is_empty() => {
+                marks0.extend(list);
+                (false, false)
+            }
+            _ => (spots, patches),
+        };
         if spots {
             // A few whole spots: two cells square, or a rounded four.
             let n = 1 + pt.count;
@@ -304,7 +369,7 @@ pub(crate) fn build_pattern(ctx: &mut Ctx, marks0: &mut Vec<Marking>) {
                                             for &c in &cells {
                                                 spots_at.set_at(c);
                                             }
-                                            keep(&mut used, &cells, ramp, lobe);
+                                            keep(marks0, &mut used, &cells, ramp, lobe);
                                             done = true;
                                         }
                                     }
@@ -368,7 +433,7 @@ pub(crate) fn build_pattern(ctx: &mut Ctx, marks0: &mut Vec<Marking>) {
                     } else {
                         LobeId::Head
                     };
-                    keep(&mut used, &cells, MARK, lobe);
+                    keep(marks0, &mut used, &cells, MARK, lobe);
                 }
             }
         }
@@ -382,7 +447,14 @@ pub(crate) fn build_pattern(ctx: &mut Ctx, marks0: &mut Vec<Marking>) {
             .filter(|&c| c > 0 && c < CW * CH)
             .collect();
         for &p in &body_parts {
-            overlay_coat(&mut ctx.parts[p], &cells, mk.ramp);
+            let part = &mut ctx.parts[p];
+            match mk.ramp {
+                Some(ramp) => overlay_coat(part, &cells, ramp),
+                None => {
+                    let on = cells.iter().copied().filter(|&c| part.mask.at(c));
+                    part.mottle.get_or_insert_with(BTreeSet::new).extend(on);
+                }
+            }
         }
     }
     if points {

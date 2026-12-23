@@ -11,7 +11,7 @@ use avatar_svg::Mood;
 use crate::body::Limb;
 use crate::fit::{fit_moods, frame_of, tallest_group, widest_group, Fit};
 use crate::genes::TopKind;
-use crate::grid::{Bounds, Mask, AX, CH, CW};
+use crate::grid::{Bounds, Mask, AX, CELLS, CH, CW};
 use crate::grow::lopsided::Form;
 use crate::sprite::{build_sprite, Built, Lim, Memo};
 
@@ -83,6 +83,8 @@ const LARGE: i32 = 4;
 /// by, measured against the limb without them: a large one may lose a cell
 /// of its reach and no more, and what stands on the head stands two rows
 /// over the crown between the pair, or it lies on the head like a brim.
+/// A limb a cell wide inside its outline that crosses the body at a slant
+/// draws a checkerboard on it, and goes the way its kind gives.
 fn keep_reach(memo: &mut Memo, lim: Lim) {
     // The bend moves both alike and is left out.
     memo.calm.bend = i32::MAX;
@@ -106,7 +108,8 @@ fn keep_reach(memo: &mut Memo, lim: Lim) {
                 Limb::Top => is.x1 < was.x1 - 1 || is.y0 > was.y0 + 1,
                 _ => is.w < was.w - 1 || is.h < was.h - 1,
             };
-            if limb == Limb::Top && lies_flat(&grown, is) {
+            let checked = checks(&grown, limb) > checks(&plain, limb) + 2;
+            if checked || (limb == Limb::Top && lies_flat(&grown, is)) {
                 *now = Tame::Plain;
             } else if large && lost {
                 *now = match *now {
@@ -141,6 +144,27 @@ fn outside(b: &Built, limb: Limb) -> Option<Bounds> {
         }
     }
     m.bounds()
+}
+
+/// How often a limb takes part in two by two cells coloured like a
+/// checkerboard: two colours, each at two opposite corners.
+fn checks(b: &Built, limb: Limb) -> usize {
+    let (col, own) = (&b.comp.col, &b.comp.own);
+    let mine = |c: usize| {
+        let part = b.ctx.parts.get(own[c] as usize);
+        part.is_some_and(|p| limb_of(p.group) == Some(limb))
+    };
+    let cw = CW as usize;
+    (0..CELLS - cw - 1)
+        .filter(|&c| {
+            let four = [c, c + 1, c + cw, c + cw + 1];
+            four.iter().all(|&c| own[c] >= 0)
+                && col[c] == col[c + cw + 1]
+                && col[c + 1] == col[c + cw]
+                && col[c] != col[c + 1]
+                && four.iter().any(|&c| mine(c))
+        })
+        .count()
 }
 
 /// Whether a pair on top of the head, whose box is `is`, stands less than two

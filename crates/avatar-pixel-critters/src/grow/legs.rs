@@ -61,8 +61,8 @@ pub(crate) fn build(
             let x = AX
                 + clamp(
                     (inner + 1).min(1.max(room - 2)) + f.apart,
-                    1,
-                    1.max(room - 1),
+                    2,
+                    2.max(room - 1),
                 );
             let moves = [(Dir::S, g - bottom)];
             let pts = walk.path((x, bottom), &moves, ground(AX + 1));
