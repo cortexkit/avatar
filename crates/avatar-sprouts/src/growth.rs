@@ -407,8 +407,9 @@ pub(crate) struct ShootOwn {
     pub(crate) below: [Vec<f64>; 2],
 }
 
-/// How many points each stretch of a stem of its own shape has, against the
-/// two of a stem version 3 draws: enough for its bends to be smooth.
+/// How many points each stretch of a stem with bends of its own has. A stem
+/// without them has two; these bends turn further and need more to be
+/// smooth.
 const FINE_STEPS: usize = 4;
 
 /// How many stretches the stem that the string `s` goes on with has, from

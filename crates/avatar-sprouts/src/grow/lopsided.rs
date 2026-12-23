@@ -38,11 +38,32 @@ pub(crate) enum Form {
 
 const FORMS: [Form; 3] = [Form::Lean, Form::Bulge, Form::Rise];
 
-/// The most a form dares, as a share of the body's half-width: about a
-/// third of it, and more where a third would hardly show. A tall body has to
-/// lean further before it looks bent, and a swelling has to stand out from
-/// the curve the body has anyway.
+/// The greatest amount of a form, as a share of the body's half-width,
+/// before [`share`].
 const MOST: f64 = 0.36;
+
+/// How much of [`MOST`] the form `form` gets on the body `b`, so that each
+/// form is about as plain to see on every body as the others. `half` is the
+/// body's half-width where a bulge swells it.
+fn share(form: Form, b: &Body, half: f64) -> f64 {
+    let slim = b.h / (2.0 * b.w);
+    match form {
+        // A tall body has to lean further before it looks bent.
+        Form::Lean => clamp(1.25 * slim, 1.35, 1.75),
+        // A swelling has to stand out from the curve the body has anyway. It
+        // is in proportion to the part that swells, and no longer than it is
+        // high: on a low body it would be a snout.
+        Form::Bulge => 2.1 * (0.4 + 0.6 * half / b.w) * min(slim, 1.35),
+        // A lumpy edge hides a small rise, and a narrow or a round top does
+        // not show it soon.
+        Form::Rise => match b.kind {
+            Kind::Berry | Kind::Bush => 1.6,
+            Kind::Column => 1.75,
+            Kind::Seed | Kind::Taproot => 1.5,
+            _ => 1.2,
+        },
+    }
+}
 
 /// One form of a lopsided sprout.
 #[derive(Clone, Copy, Debug)]
@@ -101,19 +122,7 @@ impl Lopsided {
             Bend {
                 form,
                 side: if gr.byte(side) >= 128 { 1.0 } else { -1.0 },
-                amount: amount
-                    * match form {
-                        Form::Lean => clamp(b.h / (1.6 * b.w), 1.35, 1.75),
-                        // A swelling is in proportion to the part that
-                        // swells, and no longer than it is high: on a low
-                        // body it would be a snout.
-                        Form::Bulge => {
-                            1.9 * (0.4 + 0.6 * half(place) / b.w) * min(1.0, b.h / (2.0 * b.w))
-                        }
-                        // A lumpy edge hides a small rise.
-                        Form::Rise if matches!(b.kind, Kind::Berry | Kind::Bush) => 1.6,
-                        Form::Rise => 1.2,
-                    },
+                amount: amount * share(form, b, half(place)),
                 at: place,
             }
         };
@@ -165,12 +174,12 @@ impl Lopsided {
             }
             Form::Bulge => {
                 // The swelling side moves out by the whole amount and the
-                // other side in by a fifth of it; the middle, where the face
+                // other side in by a third of it; the middle, where the face
                 // is, moves halfway between the two.
                 let u = x / self.w;
                 let far = if u > 0.0 { 1.0 } else { -1.0 } * step(0.3, 0.8, u.abs());
-                let share = 0.6 + 0.4 * far;
-                [p[0] + f.side * f.amount * hump(t, f.at, 0.42) * share, p[1]]
+                let share = 0.67 + 0.33 * far;
+                [p[0] + f.side * f.amount * hump(t, f.at, 0.47) * share, p[1]]
             }
             Form::Rise => {
                 // One shoulder stands higher and a little wider. The top is

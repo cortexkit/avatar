@@ -93,7 +93,7 @@ pub(crate) fn limit_reach(c: &mut Creature, only: Option<usize>) {
             // A stem of its own shape is kept long enough to show it: its
             // leaves are drawn smaller sooner.
             let (short, small) = if site.own.is_some() {
-                (0.7, 0.5)
+                (0.7, 0.62)
             } else {
                 (0.45, 0.62)
             };

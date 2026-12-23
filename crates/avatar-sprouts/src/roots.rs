@@ -93,8 +93,7 @@ pub(crate) struct Roots {
 }
 
 /// The legs under the body `b`, which stands at least `least` high on them.
-/// `long` makes them longer (over 1) or shorter than the genes version 3
-/// reads say.
+/// `long` multiplies the height the leg genes give: 1 leaves it as it is.
 pub(crate) fn build_roots(r: &Reader<'_>, b: &Body, least: f64, long: f64) -> Roots {
     let o = dna::ROOTS;
     let layout = r.pick(o, &crate::body::spec(b.kind).roots);

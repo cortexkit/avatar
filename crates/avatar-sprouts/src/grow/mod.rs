@@ -45,17 +45,16 @@ use crate::reader::GENOME_LEN;
 pub(crate) mod genes {
     /// How lopsided the sprout is, and in what way: 16 bytes.
     pub(crate) const LOPSIDED: usize = 2048;
-    /// The body's outline: eight broad genes, then twelve knots from the top
-    /// down. 32 bytes.
+    /// The body's outline: eight bytes for broad genes, then twelve knots
+    /// from the top down. 32 bytes.
     pub(crate) const BODY: usize = 2064;
     /// What is welded to the body: a tuber's knobs, a berry's drupelets, a
     /// shrub's and a rosette's lobes, and the curled tip of a pod or a
     /// taproot. 64 bytes.
     pub(crate) const LUMPS: usize = 2096;
     /// The face's fine amounts. 48 bytes.
-    #[allow(dead_code)]
     pub(crate) const FACE: usize = 2160;
-    /// Eight bytes for every organ of the plant ([`super::plant::SLOTS`]):
+    /// Eight bytes for every organ of the plant ([`super::plant::Plant`]):
     /// the shape of one leaf, fruit, thorn or tendril. 208 bytes.
     pub(crate) const ORGANS: usize = 2208;
     /// Eight bytes for every stem ([`super::plant`]). 96 bytes.
@@ -76,8 +75,7 @@ pub(crate) mod genes {
     pub(crate) const COAT: usize = 2736;
     /// The skin's marks. 160 bytes.
     pub(crate) const SKIN: usize = 2896;
-    /// The first byte after the regions: everything up to 3,071 is free.
-    #[allow(dead_code)]
+    /// The first byte after the regions.
     pub(crate) const END: usize = 3072;
 }
 

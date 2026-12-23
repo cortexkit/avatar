@@ -39,8 +39,8 @@
 //! 2 draws in every mood but Blocked, which reads as stuck and waiting on
 //! something rather than as anger. Version 4 ([`render_tree_v4`]) grows the
 //! sprout version 3 draws from far more of its genome. A stored row names
-//! its version, and each
-//! version keeps drawing what it drew when it shipped.
+//! its version, and each version keeps drawing what it drew when it
+//! shipped.
 
 mod body;
 mod creature;
@@ -59,13 +59,13 @@ mod render;
 mod roots;
 mod skin;
 
-use crate::mood::Version as Drawn;
 use avatar_svg::wild::tog::TogColour;
 use avatar_svg::wild::Scheme;
 use avatar_svg::{Mood, RenderTree, Rgb};
 
 pub use crate::body::BODY_KINDS;
 pub use crate::layout::Version;
+use crate::mood::Version as Drawn;
 pub use crate::reader::GENOME_LEN;
 
 /// The creature type this crate draws.

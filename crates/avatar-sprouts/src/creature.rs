@@ -238,6 +238,7 @@ fn build(
             // A side that swells may have grown over its arm.
             plant::free_arms(&mut c);
         }
+        plant::show_leaves(&mut c);
         return Ok(c);
     }
     limit_ears(&mut c);
@@ -327,8 +328,10 @@ fn pose(c: &mut Creature, r: &Reader<'_>) {
 /// version 2 draws it.
 ///
 /// Version 4 first builds version 3's creature, without posing it, and then
-/// grows it: with the same plainer pairs, so that it bears what version 3's
-/// bears, and with version 3's moods from the start.
+/// grows it. Where version 3 had to take the flowers, the fruit or all but
+/// single leaves off the ears or arms, the grown ones do without them too,
+/// so that both versions bear the same. It has version 3's moods from the
+/// start.
 pub(crate) fn creature(
     bytes: &[u8; GENOME_LEN],
     tog: Option<TogColour>,

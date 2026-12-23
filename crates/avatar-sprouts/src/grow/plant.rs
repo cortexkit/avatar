@@ -334,19 +334,21 @@ fn hold_arms(gr: &Grow, s: &mut Site, stems: &mut [Vec<StemOwn>; 2], b: &Body, f
     // body: straight down they would lie on the legs.
     let raise = gr.signed(o);
     let room = clamp((b.bottom - s.root[1]) / (0.7 * b.w), 0.2, 1.0);
-    let raise = if raise < 0.0 { 0.6 * room } else { 1.0 } * raise;
+    // Where broad arms run out of the foot of a squat body, the three
+    // together make a hat with its brim. There the arms are slimmer, start
+    // higher and do not hang.
+    let slim = step(0.68, 0.98, b.h / (2.0 * b.w));
+    let raise = if raise < 0.0 { 0.6 * room * slim } else { 1.0 } * raise;
     for stems in stems.iter_mut() {
         stems[0].raise += raise;
     }
-    // Where broad arms run into the foot of a squat body, the two together
-    // make a hat's brim.
-    s.w0 *= lerp(0.66, 1.0, step(0.68, 0.98, b.h / (2.0 * b.w)));
+    s.w0 *= lerp(0.66, 1.0, slim);
     let depth = 0.5 * s.w0;
     let y = s.root[1];
     let root = |gene: usize| {
         let y = min(
             max(y + 0.07 * b.h * gr.signed(gene), f.ey + 0.5 * f.ry),
-            b.bottom - 0.2 * b.h,
+            b.bottom - lerp(0.36, 0.2, slim) * b.h,
         );
         let at = outline_at(b, y);
         [at.p[0] - at.n[0] * depth, at.p[1] - at.n[1] * depth]
@@ -419,6 +421,65 @@ pub(crate) fn free_arms(c: &mut Creature) {
                     if attempt >= 4 {
                         stem.raise = max(stem.raise - 0.16, -0.6);
                     }
+                }
+            }
+        }
+    }
+}
+
+/// Brings out each leaf of a pair that is a third or more behind the body: it
+/// grows nearer its node, further out along the stem, and where that is not
+/// enough it turns away from the body. An arm whose leaves are all hidden
+/// is a bare stick.
+pub(crate) fn show_leaves(c: &mut Creature) {
+    let m = c.mood(NEUTRAL);
+    let hides = |c: &Creature, index: usize, sign: f64, organ: usize| {
+        let grown = interpret(&c.hb, &c.s[index], sign, &m);
+        let bx = organ_item(c, &grown.organs[organ], &m)
+            .bx()
+            .expect("an organ has a box");
+        // Of 25 points spread over the leaf's box, how many the body covers.
+        let covered = (0..25)
+            .filter(|k| {
+                let along = |i: usize| (i as f64 + 0.5) / 5.0;
+                let x = lerp(bx[0], bx[2], along(k % 5));
+                let y = lerp(bx[1], bx[3], along(k / 5));
+                head_has(c, x, y)
+            })
+            .count();
+        covered > 8
+    };
+    for index in 0..c.s.len() {
+        if !c.s[index].pair || c.s[index].cactus {
+            continue;
+        }
+        let kinds: Vec<char> = interpret(&c.hb, &c.s[index], 1.0, &m)
+            .organs
+            .iter()
+            .map(|o| o.kind)
+            .collect();
+        for (side, sign) in [(0, 1.0), (1, -1.0)] {
+            for organ in (0..kinds.len()).filter(|&i| kinds[i] == 'L') {
+                if !hides(c, index, sign, organ) {
+                    continue;
+                }
+                let own = c.s[index].own.as_mut().expect("a grown shoot");
+                let slot = (own.organs[side] + organ) % ORGANS;
+                own.below[side][organ] *= 0.4;
+                if !hides(c, index, sign, organ) {
+                    continue;
+                }
+                let own = c.s[index].own.as_mut().expect("a grown shoot");
+                own.below[side][organ] = 0.0;
+                let turn = c.plant.as_ref().expect("a grown plant").leaves[slot].turn;
+                for more in [0.0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2] {
+                    let plant = c.plant.as_mut().expect("a grown plant");
+                    plant.leaves[slot].turn = turn + more;
+                    if !hides(c, index, sign, organ) {
+                        break;
+                    }
+                    let plant = c.plant.as_mut().expect("a grown plant");
+                    plant.leaves[slot].turn = turn;
                 }
             }
         }
