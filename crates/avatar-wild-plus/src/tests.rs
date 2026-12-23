@@ -284,6 +284,96 @@ const TREE_PINS: &[(&str, usize, &str)] = &[
         714944,
         "655724a8c2ef028e3a57f7db2633973a25e403be0b9cc8e6de6d74496e510534",
     ),
+    (
+        "wild-port-0005__v4__neutral",
+        502538,
+        "65441966d3b8766dfec4165a2869b8b6563ca7c5af2c527262ab2338d38d02e0",
+    ),
+    (
+        "wild-port-0005__v4__working",
+        508607,
+        "d37b15c02b569ff8821385344332387047142ee178db0b5e7b6ed5760dc62718",
+    ),
+    (
+        "wild-port-0005__v4__happy",
+        520442,
+        "428e8fc7b45928585dc4dcd3043a7f1d3131984ed8adeb6dfd70c82527412667",
+    ),
+    (
+        "wild-port-0005__v4__waiting",
+        508579,
+        "73c2dc0a964c3da8cb740dfe2b81aaeca2b1fae242474379d5171f6ee22eb55f",
+    ),
+    (
+        "wild-port-0005__v4__blocked",
+        517226,
+        "bfc83943362bd33070b33fbf1a6ed2674df63ec29ed574d5fdd8ed70e122053d",
+    ),
+    (
+        "wild-port-0005__v4__sad",
+        518052,
+        "0da085dfe5980eb29eba228df200d04e78bf252f33ad8add7bb3e707ae8f87d6",
+    ),
+    (
+        "wild-port-0005__v4__sleepy",
+        508960,
+        "b737028974a0dec5e2a8e6b0100b40ec612d376158746cde4a021e8732e2a41b",
+    ),
+    (
+        "wild-port-0031__v4__neutral",
+        323300,
+        "f00396b85c9f5fa12a052741532a4c229872417dd507417f338b51c3044d59ed",
+    ),
+    (
+        "wild-port-0009__v4__neutral",
+        192656,
+        "9de806115c0f30319ba1a01cf31e371d3f1f8cff3ead60be4189a0a5cca8f506",
+    ),
+    (
+        "wild-port-0022__v4__neutral",
+        503553,
+        "ae953a73164deb672a63114b1a482bb757e473480ae3960c15d65d4fe83ae091",
+    ),
+    (
+        "wild-port-0077__v4__neutral",
+        561815,
+        "2dde7a6708d6e5df2c636a0bc024b1a5cd93dd17528a93b4c2a46399d89cd6a0",
+    ),
+    (
+        "wild-port-0043__v4__neutral",
+        161662,
+        "d242f998a5d816ecadb63916a92ee3ef4d10efb5fab3af56adbb122f9e76afde",
+    ),
+    (
+        "wild-port-0016__v4__neutral",
+        109491,
+        "3332c58659f33bc3c1c0c2ffd62de3899520d1eca087012d3299bc635a8f1a73",
+    ),
+    (
+        "wild-port-0021__v4__neutral",
+        395470,
+        "c9eb69b2945ef65596f554497cdf1b111726879e9e85d4408768320b9b7e1282",
+    ),
+    (
+        "wild-port-0000__v4__neutral",
+        143904,
+        "08a4614071906844a23ee77aa931fdda524aa63e112a0c277343e262aa739e23",
+    ),
+    (
+        "wild-port-0001__v4__neutral",
+        238547,
+        "ad7f6d45646512cfaefde177e42a7e4e45e182358ceeb7a80b70b22e29ecae5a",
+    ),
+    (
+        "wild-port-0002__v4__neutral",
+        230773,
+        "64e6f7b0f82bf4ff0ab5ca8bc544ea6da848838b86bf3156e3b83a3d23b34516",
+    ),
+    (
+        "wild-port-0007__v4__neutral",
+        682627,
+        "46a0441d4a1cd85dec10050cff9dbd4c4999878ff7e68d6d0e95a4cc6bbea2c2",
+    ),
 ];
 
 const MOODS: [(Mood, &str); 7] = [
@@ -334,6 +424,7 @@ impl Row {
             1 => render_tree(genome, mood, None),
             2 => render_tree_v2(genome, mood, None),
             3 => render_tree_v3(genome, mood, None),
+            4 => render_tree_v4(genome, mood, None),
             version => panic!("creature.wild-plus has no version {version}"),
         }
     }
@@ -352,7 +443,8 @@ fn corpus() -> Vec<Row> {
                 "1" => 1,
                 "2" => 2,
                 "3" => 3,
-                other => panic!("creature.wild-plus has versions 1 to 3, not {other:?}"),
+                "4" => 4,
+                other => panic!("creature.wild-plus has versions 1 to 4, not {other:?}"),
             };
             Row {
                 project_id: project_id.to_owned(),
@@ -530,10 +622,10 @@ fn golden_directory_holds_exactly_the_corpus_trees() {
     let trees = golden_trees();
     assert_eq!(
         trees.len(),
-        54,
+        72,
         "at version 1, twelve genomes in neutral plus six more moods of one; at version 2, \
          the twelve genomes and the genome derived from each, in neutral; at version 3, the \
-         twelve genomes in Blocked"
+         twelve genomes in Blocked; at version 4, what version 1 draws"
     );
     let expected_root: BTreeSet<String> = ["corpus.tsv", "manifest.json", "tree", "tree-svg"]
         .into_iter()
@@ -579,8 +671,9 @@ fn golden_directory_holds_exactly_the_corpus_trees() {
 
 /// The version 2 rows draw, in neutral, each reference genome followed by
 /// its derived genome, read from their committed `.hex` files. The version
-/// 1 rows draw the reference genomes only, and the version 3 rows draw each
-/// of them in Blocked.
+/// 1 rows draw the reference genomes only, the version 3 rows draw each of
+/// them in Blocked, and the version 4 rows draw the version 1 rows' genomes
+/// and moods.
 #[test]
 fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
     let expected: Vec<String> = reference_and_derived_genomes()
@@ -617,6 +710,17 @@ fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
     for row in &version_3 {
         assert_eq!(row.moods, ["blocked"], "{}", row.project_id);
     }
+    let drawn_at = |version: u32| -> Vec<(&str, &[String])> {
+        rows.iter()
+            .filter(|row| row.version == version)
+            .map(|row| (row.project_id.as_str(), row.moods.as_slice()))
+            .collect()
+    };
+    assert_eq!(
+        drawn_at(4),
+        drawn_at(1),
+        "version 4 rows repeat version 1's"
+    );
 }
 
 /// The primitives that carry a role, masks included, with their labels.
@@ -654,8 +758,9 @@ fn only_the_ground_shadow_carries_the_ground_shadow_role() {
             count += 1;
         }
     }
-    // 48 rows: 12 at version 1, 24 at version 2 and 12 at version 3.
-    assert_eq!(count, 48 * 7);
+    // 60 rows: 12 at version 1, 24 at version 2, 12 at version 3 and 12 at
+    // version 4.
+    assert_eq!(count, 60 * 7);
 }
 
 #[test]

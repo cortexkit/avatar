@@ -72,6 +72,9 @@ pub fn corpus() -> Vec<(String, Version, Box<[u8; GENOME_LEN]>)> {
             "1" => Version::V1,
             "2" => Version::V2,
             "3" => Version::V3,
+            // 3D has no version 4 of Sprouts yet, so its rows are skipped.
+            // When 3D builds version 4, map these rows to it here.
+            "4" => continue,
             v => panic!("unknown version {v}"),
         };
         if out.iter().any(|(seen, v, _)| seen == id && *v == version) {

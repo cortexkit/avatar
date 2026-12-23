@@ -81,6 +81,28 @@ const BLOCKED_WAITS_VERSIONS: [(&str, u32); 7] = [
 /// How many of each type's reference genomes have a golden Blocked image at
 /// the version in [`BLOCKED_WAITS_VERSIONS`]: the first in corpus order.
 const BLOCKED_IMAGE_GENOMES: usize = 4;
+/// The version of each type that shapes its creature from more of the genome
+/// than the version before: wild 6, and 4 for each newer type.
+const MORE_GENOME_VERSIONS: [(&str, u32); 7] = [
+    (WILD, 6),
+    (WILD_PLUS, 4),
+    (SPROUTS, 4),
+    (PIXEL_CRITTERS, 4),
+    (KNITTED_TOYS, 4),
+    (SMALL_ROBOTS, 4),
+    (DRAWN_HEADS, 4),
+];
+/// The reference genomes with a golden neutral image at the version in
+/// [`MORE_GENOME_VERSIONS`]: the first four in corpus order, and two that
+/// several types draw more lopsided there than the others.
+const MORE_GENOME_IMAGES: [&str; 6] = [
+    "wild-port-0005",
+    "wild-port-0031",
+    "wild-port-0009",
+    "wild-port-0022",
+    "wild-port-0043",
+    "wild-port-0007",
+];
 const MINT_COMMAND: &str = "UPDATE_IMAGE_GOLDEN=1 cargo test -p avatar-vectors tests::image::mint_images -- --exact --nocapture --ignored";
 
 /// One image in the golden matrix.
@@ -259,6 +281,18 @@ fn newer_type_corpus(avatar_type: &str) -> Vec<WildVector> {
     parse_corpus(&text)
 }
 
+/// A type's corpus rows at one version, wild's or a newer type's.
+fn corpus_rows_at(avatar_type: &str, version: u32) -> Vec<WildVector> {
+    let rows = if avatar_type == WILD {
+        frozen_vectors()
+    } else {
+        newer_type_corpus(avatar_type)
+    };
+    rows.into_iter()
+        .filter(|row| row.version == version)
+        .collect()
+}
+
 /// Every combination of the two options, with the defaults first.
 fn every_option_combination() -> Vec<ImageOptions> {
     let mut combinations = Vec::new();
@@ -412,14 +446,8 @@ fn matrix() -> Vec<Cell> {
     // wild first: the first four of the type's corpus rows at that version,
     // each of which commits its Blocked tree, at one size.
     for (avatar_type, version) in BLOCKED_WAITS_VERSIONS {
-        let rows = if avatar_type == WILD {
-            frozen_vectors()
-        } else {
-            newer_type_corpus(avatar_type)
-        };
-        let rows = rows
+        let rows = corpus_rows_at(avatar_type, version)
             .into_iter()
-            .filter(|row| row.version == version)
             .take(BLOCKED_IMAGE_GENOMES)
             .collect::<Vec<_>>();
         assert_eq!(
@@ -433,6 +461,28 @@ fn matrix() -> Vec<Cell> {
                 Cell::wild(row, Mood::Blocked, CASE_SIZE_PX, default)
             } else {
                 Cell::newer_type_in(avatar_type, row, Mood::Blocked, default)
+            });
+        }
+    }
+
+    // The version of each type that shapes its creature from more of the
+    // genome, appended after every earlier cell, one type after another,
+    // wild first: neutral, at one size, for the genomes of
+    // `MORE_GENOME_IMAGES`.
+    for (avatar_type, version) in MORE_GENOME_VERSIONS {
+        let rows = corpus_rows_at(avatar_type, version);
+        for id in MORE_GENOME_IMAGES {
+            let row = rows
+                .iter()
+                .find(|row| row.project_id == id)
+                .unwrap_or_else(|| {
+                    panic!("the {avatar_type} corpus has {id} at version {version}")
+                });
+            assert!(row.moods.iter().any(|mood| mood == "neutral"));
+            cells.push(if avatar_type == WILD {
+                Cell::wild(row, Mood::Neutral, CASE_SIZE_PX, default)
+            } else {
+                Cell::newer_type(avatar_type, row, default)
             });
         }
     }
@@ -682,7 +732,8 @@ fn image_manifest_lists_the_matrix_and_the_directory_holds_exactly_it() {
     // type 12 genomes and 3 more option combinations; then 12 wild genomes
     // at version 4; then 12 genomes for each newer type at version 2; then
     // 4 Blocked images for each type at the version that draws Blocked as
-    // worried waiting.
+    // worried waiting; then 6 neutral images for each type at the version
+    // that shapes its creature from more of the genome.
     assert_eq!(
         cells.len(),
         36 + 7
@@ -693,6 +744,7 @@ fn image_manifest_lists_the_matrix_and_the_directory_holds_exactly_it() {
             + 12
             + NEWER_TYPES_AT_VERSION_2.len() * 12
             + BLOCKED_WAITS_VERSIONS.len() * BLOCKED_IMAGE_GENOMES
+            + MORE_GENOME_VERSIONS.len() * MORE_GENOME_IMAGES.len()
     );
     let keys = cells
         .iter()
@@ -754,9 +806,9 @@ struct CommittedManifest {
 }
 
 /// Adding images never drops or changes an earlier one. Every image the
-/// manifest listed before the Blocked images of wild version 5 and the six
-/// newer types' version 3 were added is still listed under the key its file
-/// name spells out, and its file is still in `vectors/image`.
+/// manifest listed before the images of wild version 6 and the six newer
+/// types' version 4 were added is still listed under the key its file name
+/// spells out, and its file is still in `vectors/image`.
 #[test]
 fn every_earlier_image_keeps_its_key_and_file() {
     if update_golden_enabled() {
@@ -771,8 +823,8 @@ fn every_earlier_image_keeps_its_key_and_file() {
         .collect::<Vec<_>>();
     assert_eq!(
         earlier.len(),
-        223,
-        "the manifest listed 223 images before the worried Blocked images"
+        251,
+        "the manifest listed 251 images before wild version 6's and the newer types' version 4's"
     );
     for file in earlier {
         let entry = manifest

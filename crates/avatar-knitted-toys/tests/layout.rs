@@ -180,8 +180,8 @@ fn genome(project_id: &str) -> Box<[u8; 16_384]> {
     out
 }
 
-/// Every genome and version the corpus draws, then every probe at version
-/// 1.
+/// Every genome and version the corpus draws, version 4 excepted, then every
+/// probe at version 1.
 fn cases() -> Vec<Case> {
     let text = fs::read_to_string(vectors().join("knitted-toys/corpus.tsv")).expect("corpus.tsv");
     let mut seen = BTreeSet::new();
@@ -202,6 +202,8 @@ fn cases() -> Vec<Case> {
                 "1" => Version::V1,
                 "2" => Version::V2,
                 "3" => Version::V3,
+                // `Layout` describes versions 1 to 3 only.
+                "4" => continue,
                 other => panic!("corpus.tsv version {other}"),
             },
         });
