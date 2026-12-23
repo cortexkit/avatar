@@ -10,7 +10,7 @@
 //! carried along.
 
 use super::limbs::LimbForm;
-use super::trunk::{close, smooth};
+use super::trunk::{close, smooth, soften};
 use super::Pt;
 use crate::wild::math;
 use crate::wild::merge::Poly;
@@ -68,6 +68,11 @@ fn point(pts: &[Pt], at: f64) -> Pt {
     lerp(pts[i], pts[i + 1], at - i as f64)
 }
 
+/// How much of a limb's form a welded limb takes. Its silhouette has no
+/// line where the limb ends and the body begins, so a neck or a strong bend
+/// there looks like a hook on the body rather than like a limb of its own.
+const SHARE: f64 = 0.55;
+
 impl Line {
     /// The line of `bone`, mirrored for the left copy.
     fn of(bone: &Bone, mean_r: f64, mirrored: bool) -> Self {
@@ -79,7 +84,7 @@ impl Line {
         let mut new = vec![p];
         for i in 0..steps {
             let t = (i as f64 + 0.5) / steps as f64;
-            let dir = bone.limb.theta + bone.limb.curl * t + bone.form.turn(t);
+            let dir = bone.limb.theta + bone.limb.curl * t + SHARE * bone.form.turn(t);
             p = (p.0 + math::cos(dir) * step, p.1 + math::sin(dir) * step);
             new.push(p);
         }
@@ -124,7 +129,7 @@ impl Line {
     fn moved(&self, on: &OnLimb, form: &LimbForm) -> Pt {
         let last = (self.old.len() - 1) as f64;
         let t = on.at / last;
-        let wide = form.width(t);
+        let wide = 1.0 + SHARE * (form.width(t) - 1.0);
         let width = self.widths[(on.at as usize).min(self.widths.len() - 1)];
         let (mut side, mut past) = (on.side * wide, on.past);
         // The tip: from two thirds of the way down, a pointed one draws its
@@ -155,12 +160,13 @@ pub(super) fn grow_limbs(right: &[Pt], trunk: &[Pt], bones: &[Bone], mean_r: f64
     let body = Poly::new(&close(trunk), 1);
     let fine = refine(right);
     let last = fine.len() - 1;
-    let mut out: Vec<Pt> = fine
+    // How far each point moves across and down.
+    let (mut across, mut down): (Vec<f64>, Vec<f64>) = fine
         .iter()
         .map(|&q| {
             let out_of_trunk = smooth(body.sdf(q.0, q.1) / (0.22 * mean_r));
             if out_of_trunk == 0.0 {
-                return q;
+                return (0.0, 0.0);
             }
             // A point near several limbs moves with all of them, most with
             // the nearest.
@@ -177,8 +183,19 @@ pub(super) fn grow_limbs(right: &[Pt], trunk: &[Pt], bones: &[Bone], mean_r: f64
                 total += near;
             }
             let share = out_of_trunk / total.max(1e-12);
-            (q.0 + dx * share, q.1 + dy * share)
+            (dx * share, dy * share)
         })
+        .unzip();
+    // Neighbours move together, so that the skin's own small shapes stay as
+    // they are and no new ones come where a limb meets the body.
+    for _ in 0..3 {
+        soften(&mut across);
+        soften(&mut down);
+    }
+    let mut out: Vec<Pt> = fine
+        .iter()
+        .zip(across.iter().zip(&down))
+        .map(|(q, (dx, dy))| (q.0 + dx, q.1 + dy))
         .collect();
     out[0].0 = 0.0;
     out[last].0 = 0.0;

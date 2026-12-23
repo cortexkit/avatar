@@ -10,7 +10,7 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::genes::{Genes, LIMBS};
-use super::trunk::{nearest, smooth};
+use super::trunk::{nearest, smooth, soften, unloop};
 use super::Pt;
 use crate::wild::math;
 use crate::wild::merge::Poly;
@@ -133,7 +133,7 @@ impl LimbForm {
 }
 
 /// The right copy of limb `e`, whose root is `root` units from the ring's
-/// middle, on the closed trunk outline `body`, grown to `form`. `mean_r` is
+/// middle, on the closed trunk `outline`, grown to `form`. `mean_r` is
 /// the ring's mean radius, which limbs are sized by.
 ///
 /// Its root reaches further into the body than version 5's. The earlier
@@ -145,7 +145,7 @@ pub(super) fn outline(
     form: &LimbForm,
     root: f64,
     mean_r: f64,
-    body: &[Pt],
+    outline: &[Pt],
 ) -> Vec<Pt> {
     let len = e.len * mean_r;
     let base = e.width * mean_r;
@@ -184,10 +184,27 @@ pub(super) fn outline(
             p.1 + math::sin(ahead) * len * step,
         );
     }
-    // The bend's limit comes and goes suddenly; the width follows smoothly.
+    let body = Poly::new(outline, 1);
     let mut widths: Vec<f64> = line.iter().map(|l| l.2).collect();
+    // Where only the end of a wide limb shows, a round end would be a ball
+    // stuck to the body, and a pair of them over the head a bow or a bobble.
+    // The end then gets slimmer the less of the limb stands out.
+    let hidden = line
+        .iter()
+        .rposition(|l| body.sdf(l.0 .0, l.0 .1) < 0.0)
+        .unwrap_or(0);
+    let stands_out = (STEPS - hidden) as f64 * step * len + tip_long;
+    let slim = (stands_out / (4.2 * widths[STEPS])).clamp(0.45, 1.0);
+    for (i, w) in widths.iter_mut().enumerate().skip(hidden) {
+        let t = (i - hidden) as f64 / (STEPS - hidden).max(1) as f64;
+        *w *= 1.0 - (1.0 - slim) * smooth(t);
+    }
+    // The bend's limit comes and goes suddenly; the width follows smoothly.
     for _ in 0..3 {
-        super::trunk::soften(&mut widths);
+        soften(&mut widths);
+    }
+    for (w, l) in widths.iter_mut().zip(&line) {
+        *w = w.min(l.2);
     }
 
     let side = |s: f64| {
@@ -197,48 +214,36 @@ pub(super) fn outline(
     };
     let (tip_at, dir, _) = line[STEPS];
     let w = widths[STEPS];
-    let forked = form.forked();
-    let tip = (1..TIP).map(|k| {
-        // Round the tip from the left side to the right, `f` from 1 to -1.
-        let f = 1.0 - 2.0 * k as f64 / TIP as f64;
-        let angle = FRAC_PI_2 * f;
-        let (across, along) = (math::sin(angle), math::cos(angle));
-        // A fork: two prongs grow out either side and the middle sinks.
-        let a = angle.abs() / PI;
-        let prong = smooth(1.0 - (a - 0.24).abs() / 0.2);
-        let notch = smooth(1.0 - a / 0.13);
-        let r = 1.0 + forked * (0.95 * prong - 0.45 * notch);
-        let u = 1.0 - f.abs();
-        let (sharp_across, sharp_along) = (f.signum() * (1.0 - u * u) * (1.0 - 0.15 * u), u);
-        let across = across * r * round + sharp_across * (1.0 - round);
-        let along = along * r * round + sharp_along * (1.0 - round);
-        // The hook moves the end of a point sideways.
-        let across = across * w + form.hook * 0.25 * tip_long * (1.0 - round) * u * u;
-        let along = along
-            * if round >= 1.0 {
-                w
-            } else {
-                tip_long.max(w * round)
-            };
-        (
-            tip_at.0 + math::cos(dir) * along - math::sin(dir) * across,
-            tip_at.1 + math::sin(dir) * along + math::cos(dir) * across,
-        )
-    });
+    // A fork needs air round it: half hidden behind the body, or crossed with
+    // its mirror image over the head, it reads as a torn edge or a bow.
+    let reaches = |p: Pt, wide: f64| {
+        let (dx, dy) = (p.0 - tip_at.0, p.1 - tip_at.1);
+        (dx * dx + dy * dy).sqrt() < wide + 2.2 * w
+    };
+    let clear = slim >= 1.0
+        && body.sdf(tip_at.0, tip_at.1) > 2.2 * w
+        && !line.iter().zip(&widths).enumerate().any(|(i, (l, &wide))| {
+            reaches((-l.0 .0, l.0 .1), wide) || (2 * i < STEPS && reaches(l.0, wide))
+        });
+    let forked = if clear { form.forked() } else { 0.0 };
 
-    let mut out: Vec<Pt> = side(1.0).collect();
-    out.extend(tip);
-    let mut right: Vec<Pt> = side(-1.0).collect();
+    // On the inside of a bend, a side that is still too far out folds over
+    // itself; the fold would be drawn as a squiggle on the limb.
+    let mut out = unloop(side(1.0).collect(), 0.6 * len);
+    // A short end is more of a point as well.
+    let round = round * smooth((slim - 0.25) / 0.6);
+    out.extend(tip(form, tip_at, dir, w, tip_long, round, forked));
+    let mut right = unloop(side(-1.0).collect(), 0.6 * len);
     right.reverse();
     out.extend(right);
 
     // The root: towards the ring's middle from inside the skin, and through
     // the nearest skin from outside it.
-    let depth = -Poly::new(body, 1).sdf(start.0, start.1);
+    let depth = -body.sdf(start.0, start.1);
     let inner = if depth > 0.0 {
         (0.5 * start.0, 0.5 * start.1)
     } else {
-        let skin = nearest(body, start);
+        let skin = nearest(outline, start);
         let further = 1.0 + 0.2 * mean_r / depth.abs().max(1e-9);
         (
             start.0 + (skin.0 - start.0) * further,
@@ -259,4 +264,35 @@ pub(super) fn outline(
     out.insert(0, shift(first));
     out.push(shift(last));
     out
+}
+
+/// The points round the end of a limb, from its left side to its right. The
+/// limb ends at `at`, running in direction `dir`, and is `w` wide to each
+/// side there. It is `round` from 0, a point that reaches `long` further, to
+/// 1, and `forked` as deep, from 0 to 1.
+fn tip(form: &LimbForm, at: Pt, dir: f64, w: f64, long: f64, round: f64, forked: f64) -> Vec<Pt> {
+    let sharp = 1.0 - round;
+    let (s, k) = (math::sin(dir), math::cos(dir));
+    (1..TIP)
+        .map(|i| {
+            // `f` runs from 1 on the left side to -1 on the right.
+            let f = 1.0 - 2.0 * i as f64 / TIP as f64;
+            let angle = FRAC_PI_2 * f;
+            // A round end is a half circle. In a fork two prongs grow out
+            // either side of its middle, and the middle sinks.
+            let a = angle.abs() / PI;
+            let prong = smooth(1.0 - (a - 0.24).abs() / 0.2);
+            let notch = smooth(1.0 - a / 0.13);
+            let r = 1.0 + forked * (0.95 * prong - 0.45 * notch);
+            let (round_across, round_along) = (math::sin(angle) * r, math::cos(angle) * r);
+            // A pointed one is two gentle curves that meet, hooked sideways.
+            let u = 1.0 - f.abs();
+            let sharp_across = f.signum() * (1.0 - u * u) * (1.0 - 0.15 * u);
+            let across = w * (round_across * round + sharp_across * sharp)
+                + form.hook * 0.25 * long * sharp * u * u;
+            let along = if round < 1.0 { long.max(w * round) } else { w };
+            let along = along * (round_along * round + u * sharp);
+            (at.0 + k * along - s * across, at.1 + s * along + k * across)
+        })
+        .collect()
 }

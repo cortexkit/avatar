@@ -141,16 +141,17 @@ pub(super) fn on_bent_body(
     (face, [shift(-1.8, 0.7), shift(1.9, 0.55)])
 }
 
-/// Whether at least a third of the left and of the right brow lies on the
-/// body `outline`, the pair `dx` to the right of the eyes' middle.
-pub(super) fn brows_show(outline: &[Pt], face: FacePlacement, dx: f64) -> [bool; 2] {
+/// Whether the brows are drawn: at least a third of each must lie well on the
+/// body `outline`, the pair being `dx` to the right of the eyes' middle. One brow
+/// without the other would look lost.
+pub(super) fn brows_show(outline: &[Pt], face: FacePlacement, dx: f64) -> bool {
     let poly = Poly::new(outline, 1);
-    [-1.0, 1.0].map(|side| {
+    [-1.0, 1.0].iter().all(|side| {
         let x = face.fx + dx + side * face.ipd;
         let on_body = (-4..=4)
             .filter(|&k| {
                 let along = f64::from(k) / 4.0 * 0.95 * face.r;
-                poly.sdf(x + along, face.eye_y - 1.7 * face.r) < 0.0
+                poly.sdf(x + along, face.eye_y - 1.7 * face.r) < -2.0
             })
             .count();
         on_body >= 3

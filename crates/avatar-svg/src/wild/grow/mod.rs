@@ -71,9 +71,9 @@ pub struct Face {
     pub mouth_dx: f64,
     /// The same for the brows.
     pub brows_dx: f64,
-    /// Whether the left and the right brow are drawn: a body too narrow
-    /// above the eyes would show no more than a sliver of one.
-    pub brows_show: [bool; 2],
+    /// Whether the brows are drawn: a body too narrow above the eyes would
+    /// show no more than slivers of them.
+    pub brows_show: bool,
     pub form: FaceForm,
 }
 
