@@ -1,6 +1,7 @@
 //! The face: where the eyes and the mouth go, and how each mood draws them.
 
 use avatar_svg::Mood;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use crate::compose::Comp;
@@ -1337,13 +1338,16 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
     let t = &g.temper;
     let spec = face_spec(ctx);
     let dark = ctx.p.dark;
-    let ox = ctx.fdx + ctx.head_dx;
+    // The columns the face moves by: the eyes with the brows and the cheeks
+    // first, then the nose and the mouth, which a lopsided body may move
+    // another way.
+    let shift = Cell::new(ctx.fdx + ctx.head_dx + ctx.face_dx.0);
     let oy = ctx.fdy;
     let head = ctx.head as i16;
     // Brows, cheeks and mouth are drawn only on the head itself, and never
     // on its outline.
     let on_skin = |x: i32, y: i32| {
-        let (xx, yy) = (x + ox, y + oy);
+        let (xx, yy) = (x + shift.get(), y + oy);
         if !inside(xx, yy) {
             return false;
         }
@@ -1352,7 +1356,7 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
     };
     // The body colour under a cell; a cell off the canvas array reads as empty.
     let skin = |x: i32, y: i32| {
-        let c = (y + oy) * CW + x + ox;
+        let c = (y + oy) * CW + x + shift.get();
         if c >= 0 && (c as usize) < comp.col.len() {
             comp.col[c as usize]
         } else {
@@ -1361,6 +1365,7 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
     };
     let mut out: Vec<Entry> = Vec::new();
     let mut push = |group: &'static str, name: &str, x: i32, y: i32, col: u8| {
+        let ox = shift.get();
         if inside(x + ox, y + oy) {
             out.push(Entry {
                 x: x + ox,
@@ -1397,6 +1402,12 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
             glance.1 = spec.gaze.1;
         }
     }
+    // A grown head may have more or less room for a brow than version 3's,
+    // but its resting face shows the brows version 3's showed.
+    let settled = ctx
+        .grown
+        .filter(|_| spec.brow == Brow::Rest)
+        .map(|g| g.picks.brows);
     let mut brows: Vec<BrowCells> = Vec::new();
     for e in &face.eyes {
         let sfx = if e.third {
@@ -1855,7 +1866,10 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
                 (angry && j >= 0 && j < h && i >= 0 && i < w)
                     || (face.bumps.is_none()
                         && on_skin(ex + i, ey + j)
-                        && (angry || j >= 0 || on_skin(ex + i, ey + j - 1)))
+                        && (angry
+                            || j >= 0
+                            || settled == Some(true)
+                            || on_skin(ex + i, ey + j - 1)))
             })
             .collect();
         // A resting brow is two cells at least.
@@ -1880,7 +1894,9 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
     };
     let unpaired = brows.iter().any(|b| paired(b) && b.sparse);
     for b in &brows {
-        let keep = b.kind == Brow::Angry || if paired(b) { !unpaired } else { !b.sparse };
+        let keep = settled.unwrap_or_else(|| {
+            b.kind == Brow::Angry || if paired(b) { !unpaired } else { !b.sparse }
+        });
         if keep {
             for &(i, j) in &b.shown {
                 push("brows", &b.name, b.ex + i, b.ey + j, INK);
@@ -1888,7 +1904,8 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
         }
     }
     // ---- cheeks ----
-    if face.bumps.is_none() {
+    let new = ctx.mood != Mood::Happy && ctx.grown.is_some_and(|g| !g.picks.cheeks);
+    if face.bumps.is_none() && !new {
         for e in &face.eyes {
             if e.side == 0 {
                 continue;
@@ -1902,9 +1919,15 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
                     cells.push((xo, yb + 1));
                     cells.push((xo + s, yb + 1));
                 }
-                let clear = cells.iter().all(|&(x, y)| {
-                    on_skin(x, y) && comp.line[((y + oy) * CW + x + ox) as usize] == 0
+                let mut clear = cells.iter().all(|&(x, y)| {
+                    on_skin(x, y) && comp.line[((y + oy) * CW + x + shift.get()) as usize] == 0
                 });
+                if ctx.grown.is_some_and(|g| g.picks.cheeks) {
+                    // Version 3 found room for this cheek; a grown arm or
+                    // flank may take a cell of it, never all.
+                    cells.retain(|&(x, y)| on_skin(x, y));
+                    clear = !cells.is_empty();
+                }
                 if clear {
                     let name = if s > 0 { "cheek-r" } else { "cheek-l" };
                     for (x, y) in cells {
@@ -1916,15 +1939,21 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
                 let hd = &ctx.l.head;
                 let y = (hd.bottom - 2).min(yb);
                 let xe = AX + s * (hd.width_at(y) - 1) - i32::from(s < 0);
+                // On a grown head a mark may move a cell in where an arm or a
+                // narrower row takes its place.
+                let most_in = if ctx.grown.is_some() { 1 } else { 0 };
                 for yy in [y, y + 2] {
-                    let cells = [
-                        (xe - 2 * s - ctx.fdx, yy - ctx.fdy),
-                        (xe - 3 * s - ctx.fdx, yy - ctx.fdy),
-                    ];
-                    if cells.iter().all(|&(x, y2)| on_skin(x, y2)) {
-                        let name = if s > 0 { "whiskers-r" } else { "whiskers-l" };
-                        for (x, y2) in cells {
-                            push("cheeks", name, x, y2, INNER);
+                    for inn in 0..=most_in {
+                        let cells = [
+                            (xe - (2 + inn) * s - ctx.fdx, yy - ctx.fdy),
+                            (xe - (3 + inn) * s - ctx.fdx, yy - ctx.fdy),
+                        ];
+                        if cells.iter().all(|&(x, y2)| on_skin(x, y2)) {
+                            let name = if s > 0 { "whiskers-r" } else { "whiskers-l" };
+                            for (x, y2) in cells {
+                                push("cheeks", name, x, y2, INNER);
+                            }
+                            break;
                         }
                     }
                 }
@@ -1933,6 +1962,7 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
     }
     // ---- nose and mouth ----
     let m = face.mouth;
+    let eyes_at = shift.replace(ctx.fdx + ctx.head_dx + ctx.face_dx.1);
     // The nose sits above the mouth, clear below the eyes.
     if face.nose
         && on_skin(AX - 1, m.y - 1)
@@ -2042,7 +2072,7 @@ pub(crate) fn draw_face(ctx: &mut Ctx, comp: &Comp, how: FaceDraw) {
             e.x + inset
         };
         for k in 0..2 {
-            let (x, y) = (xo + ox, e.y + e.h + k + oy);
+            let (x, y) = (xo + eyes_at, e.y + e.h + k + oy);
             if inside(x, y) {
                 ctx.marks.push(Entry {
                     x,

@@ -89,7 +89,7 @@ static TYPES: [TypeInfo; 7] = [
     TypeInfo {
         wire: PIXEL_CRITTERS,
         current_version: 3,
-        versions: &[1, 2, 3],
+        versions: &[1, 2, 3, 4],
         label: "Pixel critters",
     },
     TypeInfo {
@@ -531,6 +531,7 @@ enum Route<'a> {
     PixelCrittersV1(&'a [u8; WILD_GENOME_BYTES]),
     PixelCrittersV2(&'a [u8; WILD_GENOME_BYTES]),
     PixelCrittersV3(&'a [u8; WILD_GENOME_BYTES]),
+    PixelCrittersV4(&'a [u8; WILD_GENOME_BYTES]),
     KnittedToysV1(&'a [u8; WILD_GENOME_BYTES]),
     KnittedToysV2(&'a [u8; WILD_GENOME_BYTES]),
     KnittedToysV3(&'a [u8; WILD_GENOME_BYTES]),
@@ -612,6 +613,9 @@ fn route<'a>(
             1 => Ok(Route::PixelCrittersV1(genome_layout(genome_bytes)?)),
             2 => Ok(Route::PixelCrittersV2(genome_layout(genome_bytes)?)),
             3 => Ok(Route::PixelCrittersV3(genome_layout(genome_bytes)?)),
+            // Version 4 grows version 3's critter from bytes 2048 to 3071, in
+            // version 3's colours.
+            4 => Ok(Route::PixelCrittersV4(genome_layout(genome_bytes)?)),
             requested => Err(unsupported_version(avatar_type, requested)),
         },
         KNITTED_TOYS => match version {
@@ -690,6 +694,7 @@ impl Route<'_> {
             Self::PixelCrittersV1(bytes) => Ok(avatar_pixel_critters::render_tree(bytes, mood)),
             Self::PixelCrittersV2(bytes) => Ok(avatar_pixel_critters::render_tree_v2(bytes, mood)),
             Self::PixelCrittersV3(bytes) => Ok(avatar_pixel_critters::render_tree_v3(bytes, mood)),
+            Self::PixelCrittersV4(bytes) => Ok(avatar_pixel_critters::render_tree_v4(bytes, mood)),
             Self::KnittedToysV1(bytes) => {
                 Ok(avatar_knitted_toys::render_tree(bytes, mood, detail_px))
             }
@@ -744,6 +749,7 @@ impl Route<'_> {
             | Self::SproutsV3(bytes)
             | Self::PixelCrittersV2(bytes)
             | Self::PixelCrittersV3(bytes)
+            | Self::PixelCrittersV4(bytes)
             | Self::KnittedToysV2(bytes)
             | Self::KnittedToysV3(bytes)
             | Self::SmallRobotsV2(bytes)
@@ -793,6 +799,7 @@ impl Route<'_> {
             | Self::PixelCrittersV1(bytes)
             | Self::PixelCrittersV2(bytes)
             | Self::PixelCrittersV3(bytes)
+            | Self::PixelCrittersV4(bytes)
             | Self::KnittedToysV1(bytes)
             | Self::KnittedToysV2(bytes)
             | Self::KnittedToysV3(bytes)
@@ -1892,7 +1899,7 @@ mod tests {
                 (WILD, "Wild", 5, &[1, 2, 3, 4, 5][..]),
                 (WILD_PLUS, "Wild++", 3, &[1, 2, 3][..]),
                 (SPROUTS, "Sprouts", 3, &[1, 2, 3][..]),
-                (PIXEL_CRITTERS, "Pixel critters", 3, &[1, 2, 3][..]),
+                (PIXEL_CRITTERS, "Pixel critters", 3, &[1, 2, 3, 4][..]),
                 (KNITTED_TOYS, "Knitted toys", 3, &[1, 2, 3][..]),
                 (SMALL_ROBOTS, "Small robots", 3, &[1, 2, 3, 4][..]),
                 (DRAWN_HEADS, "Drawn heads", 3, &[1, 2, 3, 4][..]),

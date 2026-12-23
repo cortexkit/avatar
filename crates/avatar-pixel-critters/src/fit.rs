@@ -285,7 +285,7 @@ fn room_for_anger(
 }
 
 /// Which group of parts reaches furthest from the axis.
-fn widest_group(built: &Built) -> &'static str {
+pub(crate) fn widest_group(built: &Built) -> &'static str {
     let b = built.bounds;
     let x = if AX - b.x0 > b.x1 - AX + 1 {
         b.x0
@@ -302,7 +302,7 @@ fn widest_group(built: &Built) -> &'static str {
 }
 
 /// Which group of parts reaches highest.
-fn tallest_group(built: &Built) -> &'static str {
+pub(crate) fn tallest_group(built: &Built) -> &'static str {
     let b = built.bounds;
     for x in b.x0..=b.x1 {
         let o = built.comp.own[(b.y0 * CW + x) as usize];
@@ -321,6 +321,19 @@ fn hop_of(memo: &Memo, mood: Mood) -> i32 {
     } else {
         0
     }
+}
+
+/// The frame of a creature that covers `b`, and whether it is too wide or
+/// too tall for one. The frame is centred on the axis; a tail may push it
+/// two cells aside.
+pub(crate) fn frame_of(b: &Box4) -> (Win, bool, bool) {
+    let fx = clamp(AX - N / 2, b.x1 - N + 1, b.x0);
+    let win = Win {
+        x0: fx,
+        y0: b.y0 - ((N - b.h + 1) >> 1),
+    };
+    let wide = b.w > N || (fx - (AX - N / 2)).abs() > 2;
+    (win, wide, b.h > N)
 }
 
 /// The fit: how much each part gave way, the frame, and each mood's shift
@@ -350,136 +363,19 @@ struct Crowded<'a> {
 /// `only` limits the poses fitted to one mood; each mood's pose is fitted on
 /// its own, so the others are not needed to draw it.
 pub(crate) fn fit(memo: &mut Memo, only: Option<Mood>) -> Fit {
+    if memo.grown.is_some() {
+        return crate::grow::frame::fit(memo, only);
+    }
     let mut lim = Lim::default();
     let least = least_head(memo.genes);
     let mut win = Win { x0: 0, y0: 0 };
     for _ in 0..80 {
         let neutral = build_sprite(memo, Mood::Neutral, lim, None, 0);
         let nb = neutral.bounds;
-        // The frame is centred on the axis; a tail may push it two cells aside.
-        let fx = clamp(AX - N / 2, nb.x1 - N + 1, nb.x0);
-        let wide = nb.w > N || (fx - (AX - N / 2)).abs() > 2;
-        let tall = nb.h > N;
-        win = Win {
-            x0: fx,
-            y0: nb.y0 - ((N - nb.h + 1) >> 1),
-        };
+        let (frame, wide, tall) = frame_of(&nb);
+        win = frame;
         if !wide && !tall {
-            // Each mood takes the fullest pose that fits the same frame.
-            let mut shifts = [(0, 0); 7];
-            let mut eases = [0; 7];
-            let mut anger = None;
-            for mood in MOODS {
-                if only.is_some_and(|m| m != mood) {
-                    continue;
-                }
-                let k = mood_index(mood);
-                let mut crowded: Vec<Crowded> = Vec::new();
-                // The pose is tried whole, then with one component at rest,
-                // then two, then all three: the ears first, the stretch and
-                // the hop last, because those carry most of a pose.
-                for ease in [0, 4, 1, 2, 5, 6, 3, 7] {
-                    let built = if ease == 0 && mood == Mood::Neutral {
-                        None
-                    } else {
-                        Some(build_sprite(memo, mood, lim, None, ease))
-                    };
-                    let b = built.as_ref().map_or(nb, |built| built.bounds);
-                    // A mood may slide a little to stay inside the frame.
-                    let mut dy = if ease & 2 != 0 {
-                        0
-                    } else {
-                        -hop_of(memo, mood)
-                    };
-                    if b.y0 + dy < win.y0 {
-                        dy = win.y0 - b.y0;
-                    }
-                    if b.y1 + dy > win.y0 + N - 1 {
-                        dy = win.y0 + N - 1 - b.y1;
-                    }
-                    let mut dx = 0;
-                    if b.x0 < win.x0 {
-                        dx = win.x0 - b.x0;
-                    }
-                    if b.x1 + dx > win.x0 + N - 1 {
-                        dx = win.x0 + N - 1 - b.x1;
-                    }
-                    let fits = b.w <= N && b.h <= N && b.x0 + dx >= win.x0 && b.y0 + dy >= win.y0;
-                    if !(fits || ease == 7) {
-                        continue;
-                    }
-                    // Version 3's Blocked draws no anger mark, so it needs
-                    // no room for one.
-                    if mood != Mood::Blocked || memo.blocked_waits {
-                        shifts[k] = (dx, dy);
-                        eases[k] = ease;
-                        break;
-                    }
-                    // The blocked pose must also leave the anger mark its
-                    // place beside the head. The creature may step up to three
-                    // cells aside, or further with the whole pose at rest.
-                    let built = built.expect("the blocked pose is built");
-                    let reach = if ease == 7 { 6 } else { 3 };
-                    if let Some(room) = room_for_anger(&built, win, b, dx, dy, reach, 0) {
-                        shifts[k] = (room.dx, room.dy);
-                        eases[k] = ease;
-                        anger = Some(room.at);
-                        break;
-                    }
-                    crowded.push(Crowded {
-                        dx,
-                        dy,
-                        ease,
-                        built,
-                        b,
-                    });
-                    if ease == 7 {
-                        // No room near the head: the creature fills its frame.
-                        // Now the mark may touch it, then lie lower than the
-                        // head, in the fullest pose that leaves such a place.
-                        let mut last: Option<(Room, u32)> = None;
-                        'loose: for loose in [1, 2] {
-                            for p in &crowded {
-                                if let Some(r) =
-                                    room_for_anger(&p.built, win, p.b, p.dx, p.dy, 6, loose)
-                                {
-                                    last = Some((r, p.ease));
-                                    break 'loose;
-                                }
-                            }
-                        }
-                        // Failing that, the mark is drawn at the right-hand
-                        // corner of the head, over whatever grows there.
-                        let (shift, ease, at) = last.map_or_else(
-                            || {
-                                let p = &crowded[0];
-                                let hd = &p.built.ctx.l.head;
-                                let size = ANGER_SHAPE.len() as i32;
-                                let at = (
-                                    clamp(
-                                        AX + p.built.ctx.head_dx - win.x0 + p.dx + hd.a - 2,
-                                        0,
-                                        N - size,
-                                    ),
-                                    clamp(hd.top - win.y0 + p.dy - 3, 0, N - size),
-                                );
-                                ((p.dx, p.dy), p.ease, at)
-                            },
-                            |(r, ease)| ((r.dx, r.dy), ease, r.at),
-                        );
-                        shifts[k] = shift;
-                        eases[k] = ease;
-                        anger = Some(at);
-                    }
-                }
-            }
-            return Fit {
-                lim,
-                win,
-                shifts,
-                eases,
-                anger,
-            };
+            return fit_moods(memo, only, lim, win, nb);
         }
         let l = &neutral.ctx.l;
         let rows = l.head.len();
@@ -544,6 +440,124 @@ pub(crate) fn fit(memo: &mut Memo, only: Option<Mood>) -> Fit {
         shifts: [(0, 0); 7],
         eases: [7; 7],
         anger: None,
+    }
+}
+
+/// Each mood's pose for a creature that fits the frame `win` at rest, where
+/// it covers `nb`.
+pub(crate) fn fit_moods(memo: &mut Memo, only: Option<Mood>, lim: Lim, win: Win, nb: Box4) -> Fit {
+    // Each mood takes the fullest pose that fits the same frame.
+    let mut shifts = [(0, 0); 7];
+    let mut eases = [0; 7];
+    let mut anger = None;
+    for mood in MOODS {
+        if only.is_some_and(|m| m != mood) {
+            continue;
+        }
+        let k = mood_index(mood);
+        let mut crowded: Vec<Crowded> = Vec::new();
+        // The pose is tried whole, then with one component at rest,
+        // then two, then all three: the ears first, the stretch and
+        // the hop last, because those carry most of a pose.
+        for ease in [0, 4, 1, 2, 5, 6, 3, 7] {
+            let built = if ease == 0 && mood == Mood::Neutral {
+                None
+            } else {
+                Some(build_sprite(memo, mood, lim, None, ease))
+            };
+            let b = built.as_ref().map_or(nb, |built| built.bounds);
+            // A mood may slide a little to stay inside the frame.
+            let mut dy = if ease & 2 != 0 {
+                0
+            } else {
+                -hop_of(memo, mood)
+            };
+            if b.y0 + dy < win.y0 {
+                dy = win.y0 - b.y0;
+            }
+            if b.y1 + dy > win.y0 + N - 1 {
+                dy = win.y0 + N - 1 - b.y1;
+            }
+            let mut dx = 0;
+            if b.x0 < win.x0 {
+                dx = win.x0 - b.x0;
+            }
+            if b.x1 + dx > win.x0 + N - 1 {
+                dx = win.x0 + N - 1 - b.x1;
+            }
+            let fits = b.w <= N && b.h <= N && b.x0 + dx >= win.x0 && b.y0 + dy >= win.y0;
+            if !(fits || ease == 7) {
+                continue;
+            }
+            // Version 3's Blocked draws no anger mark, so it needs
+            // no room for one.
+            if mood != Mood::Blocked || memo.blocked_waits {
+                shifts[k] = (dx, dy);
+                eases[k] = ease;
+                break;
+            }
+            // The blocked pose must also leave the anger mark its
+            // place beside the head. The creature may step up to three
+            // cells aside, or further with the whole pose at rest.
+            let built = built.expect("the blocked pose is built");
+            let reach = if ease == 7 { 6 } else { 3 };
+            if let Some(room) = room_for_anger(&built, win, b, dx, dy, reach, 0) {
+                shifts[k] = (room.dx, room.dy);
+                eases[k] = ease;
+                anger = Some(room.at);
+                break;
+            }
+            crowded.push(Crowded {
+                dx,
+                dy,
+                ease,
+                built,
+                b,
+            });
+            if ease == 7 {
+                // No room near the head: the creature fills its frame.
+                // Now the mark may touch it, then lie lower than the
+                // head, in the fullest pose that leaves such a place.
+                let mut last: Option<(Room, u32)> = None;
+                'loose: for loose in [1, 2] {
+                    for p in &crowded {
+                        if let Some(r) = room_for_anger(&p.built, win, p.b, p.dx, p.dy, 6, loose) {
+                            last = Some((r, p.ease));
+                            break 'loose;
+                        }
+                    }
+                }
+                // Failing that, the mark is drawn at the right-hand
+                // corner of the head, over whatever grows there.
+                let (shift, ease, at) = last.map_or_else(
+                    || {
+                        let p = &crowded[0];
+                        let hd = &p.built.ctx.l.head;
+                        let size = ANGER_SHAPE.len() as i32;
+                        let at = (
+                            clamp(
+                                AX + p.built.ctx.head_dx - win.x0 + p.dx + hd.a - 2,
+                                0,
+                                N - size,
+                            ),
+                            clamp(hd.top - win.y0 + p.dy - 3, 0, N - size),
+                        );
+                        ((p.dx, p.dy), p.ease, at)
+                    },
+                    |(r, ease)| ((r.dx, r.dy), ease, r.at),
+                );
+                shifts[k] = shift;
+                eases[k] = ease;
+                anger = Some(at);
+            }
+        }
+    }
+    Fit {
+        lim,
+        win,
+        shifts,
+        eases,
+        anger,
     }
 }
 

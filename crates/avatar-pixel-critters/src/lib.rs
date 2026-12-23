@@ -68,6 +68,7 @@ mod face;
 mod fit;
 mod genes;
 mod grid;
+mod grow;
 mod palette;
 mod pattern;
 mod render;
@@ -111,6 +112,8 @@ pub struct Creature {
     /// Whether Blocked is drawn as worried waiting, as version 3 draws it,
     /// rather than as anger.
     blocked_waits: bool,
+    /// What version 4 grows; `None` in every other version.
+    grown: Option<Box<grow::Grown>>,
 }
 
 /// How the neutral sprite draws its eyes and mouth, which a small or dark
@@ -166,7 +169,21 @@ fn decode_in(genome: &[u8; GENOME_LEN], tog: Option<TogColour>, blocked_waits: b
         palette,
         bytes: genome.to_vec(),
         blocked_waits,
+        grown: None,
     }
+}
+
+/// Reads a genome's genes and colours, as version 4 draws them: the creature
+/// [`decode_v3`] reads, grown from bytes 2,048 to 3,071
+/// ([`render_tree_v4`] describes it).
+pub fn decode_v4(genome: &[u8; GENOME_LEN]) -> Creature {
+    let mut creature = decode_v3(genome);
+    creature.grown = Some(Box::new(grow::Grown::read(
+        genome,
+        creature.picks(),
+        creature.genes.face.brows,
+    )));
+    creature
 }
 
 impl Creature {
@@ -180,6 +197,25 @@ impl Creature {
             l0: None,
             marks0: Vec::new(),
             anger: None,
+            grown: self.grown.as_deref(),
+            calm: grow::frame::Calm::default(),
+        }
+    }
+
+    /// What the creature's body and face settle on at rest.
+    fn picks(&self) -> grow::Picks {
+        let mut memo = self.memo();
+        let fit = fit::fit(&mut memo, Some(Mood::Neutral));
+        // The face takes its final form when it is drawn in the frame.
+        let built = sprite::build_sprite(&mut memo, Mood::Neutral, fit.lim, Some(fit.win), 0);
+        let shows = |group: &str| built.ctx.face.iter().any(|e| e.group == group);
+        grow::Picks {
+            lim: fit.lim,
+            cheeks: shows("cheeks"),
+            brows: shows("brows"),
+            knobs: built.ctx.parts.iter().any(|p| p.name == "horn-r"),
+            layout: memo.l0.expect("the neutral sprite was built"),
+            face: memo.f0.expect("the neutral sprite was built"),
         }
     }
 
@@ -251,4 +287,18 @@ pub fn render_tree_v2(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
 /// [`render_tree`].
 pub fn render_tree_v3(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
     decode_v3(genome).render_tree(mood)
+}
+
+/// Draws a stored genome in one mood as version 4 draws it: the creature
+/// [`render_tree_v3`] draws, in the same colours and the same poses, with
+/// the shapes of its body and its parts grown from bytes 2,048 to 3,071
+/// instead of taken from a few numbers.
+///
+/// Every kind of part, how many there are, and the kind and size of the eyes
+/// stay version 3's. The body's outline moves a cell in or out row by row;
+/// ears, horns, antennae, arms, legs and tails are walks over cells whose
+/// every step the genome gives; and about one creature in four is visibly
+/// lopsided. The arguments mean what they mean for [`render_tree`].
+pub fn render_tree_v4(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
+    decode_v4(genome).render_tree(mood)
 }

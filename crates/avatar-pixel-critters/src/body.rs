@@ -4,11 +4,72 @@
 use std::collections::BTreeSet;
 
 use crate::genes::{is_ear, CoatKind, EarDetail, LegKind, SideKind, TailKind, TopKind, WingKind};
-use crate::grid::{clamp, oval, rndi, running, spread, trail, Dir, Mask, Pt, AX, CH, CW, GY};
+use crate::grid::{
+    clamp, oval, rndi, running, spread, trail, Dir, Mask, Pt, AX, CELLS, CH, CW, GY,
+};
+use crate::grow::walk::{Room, Walk};
+use crate::grow::Grown;
 use crate::palette::{BELLY, GLOW, HORN, POINT, WING};
 use crate::sprite::{Car, Ctx, PartOpts, Z_ARM, Z_FEET, Z_FRONT, Z_HEAD, Z_HIND, Z_TAIL, Z_WING};
 
 use Dir::{Ne, Nw, Se, Sw, E, N, S, W};
+
+/// The limbs that version 4 grows, each from genes of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Limb {
+    Top,
+    Arm,
+    Leg,
+    Tail,
+}
+
+impl Ctx<'_> {
+    /// The cells the pen of a limb visits from (x, y): `moves` as the kind
+    /// gives them, or the limb's own walk along them on a grown creature.
+    /// The pen covers `d` cells, and the limb ends no further inward than
+    /// column `inner`.
+    fn walk(
+        &self,
+        limb: Limb,
+        x: i32,
+        y: i32,
+        moves: &[(Dir, i32)],
+        d: i32,
+        inner: i32,
+    ) -> Vec<Pt> {
+        let Some(grown) = self.grows(limb) else {
+            return trail(x, y, moves);
+        };
+        let mut room = Room::frame((d + 1) >> 1);
+        room.x0 = room.x0.max(inner);
+        if limb == Limb::Tail {
+            // The frame gives a tail two columns more.
+            room.x1 += 2;
+        }
+        self.genes_of(grown, limb).path((x, y), moves, room)
+    }
+
+    /// How many cells thicker a limb is at step `k` of its walk: 0 or 1.
+    fn swell(&self, limb: Limb, k: usize) -> i32 {
+        self.grows(limb)
+            .map_or(0, |g| i32::from(g.walk(limb).swells(k)))
+    }
+
+    /// What a limb grows by, unless the fit took all of it back.
+    fn grows(&self, limb: Limb) -> Option<&Grown> {
+        self.grown.filter(|_| !self.calm.plain[limb as usize])
+    }
+
+    /// The walk of a limb, less what the fit took back.
+    fn genes_of(&self, grown: &Grown, limb: Limb) -> Walk {
+        let walk = grown.walk(limb);
+        if limb == Limb::Top && self.calm.top {
+            walk.no_longer()
+        } else {
+            walk.clone()
+        }
+    }
+}
 
 /// A pointed flap from a tip cell down to a base that spans `x0..x0 + b` in
 /// `base_row`. A bend of -1 makes an edge bulge (it moves fastest near the
@@ -105,6 +166,13 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
     let up = car == Car::Up;
     let droop = car == Car::Droop;
     let back = car == Car::Back;
+    // The first column a grown ear may take: clear of the knobs between the
+    // ears, where the creature has them.
+    let first = if ctx.grown.is_some_and(|g| g.picks.knobs) && is_ear(t.kind) {
+        5
+    } else {
+        1
+    };
     match t.kind {
         TopKind::Horns => {
             // A short horn three cells wide with a one-cell tip; a leaning
@@ -142,6 +210,20 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
                 b = clamp(hv + t.wide, 3, 3.max(6.min(a - 2)));
                 hv = hv.min(b);
             }
+            let mut bends = [-1, -1];
+            let mut b = b;
+            let (mut out, mut tip) = (0, 0);
+            if let Some(ear) = ctx.grown.map(|g| &g.ear) {
+                b = clamp(b + ear.wide, 3, 3.max(6.min(a - 2)).max(b));
+                hv = (hv
+                    + if ctx.calm.top {
+                        ear.tall.min(0)
+                    } else {
+                        ear.tall
+                    })
+                .max(2);
+                (out, tip, bends) = (ear.out, ear.tip, ear.bends);
+            }
             hv = 1.max(hv - less);
             if up {
                 hv += 1;
@@ -150,7 +232,7 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
                 hv = 1.max(hv - 1);
             }
             let ex = place_x(b);
-            let x0 = AX + ex - (b >> 1);
+            let x0 = AX + clamp(ex - (b >> 1) + out, first, first.max(ac - b));
             let mut tip_off = if t.kind == TopKind::Bat {
                 b - 1 - t.lean
             } else {
@@ -163,10 +245,12 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
             } else {
                 0
             };
-            let tip_col = x0 + tip_off;
+            let tip_col = x0 + clamp(tip_off + tip, 0, tip_off.max(b));
             let base_row = top_at(clamp(x0 - AX, 0, a - 1)) + 1;
             let tip_row = base_row - 1 - hv;
-            pointed(&mut m, x0, b, base_row, tip_col, tip_row, -1, -1, 1);
+            pointed(
+                &mut m, x0, b, base_row, tip_col, tip_row, bends[0], bends[1], 1,
+            );
             for x in x0..x0 + b {
                 for y in base_row..=top_at((a - 1).min(x - AX)) + 1 {
                     m.put(x, y);
@@ -215,6 +299,11 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
                     + i32::from(droop);
             }
             m.disc(AX + ex - (d >> 1), top, d);
+            if let Some(ear) = ctx.grown.map(|g| &g.ear) {
+                let taller = !ctx.calm.top;
+                let root = top_at((a - 1).min(ex));
+                m = ear.round(&m, root, taller, [AX + first, AX + 11]);
+            }
         }
         TopKind::Long => {
             // Four cells wide on a large head, so that there is ear inside the outline.
@@ -237,14 +326,15 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
                     y0,
                     &[(N, k), (Ne, 1), (E, 0.max(a - r - 1)), (Se, 1), (S, hang)],
                 );
-                m.stroke(&pts, |_, _| 3);
+                m.stroke(&pts, |_, i| 3 + ctx.swell(Limb::Top, i));
                 for &(x, y) in &pts {
                     m.span(y, AX + r, x);
                 }
                 behind = true;
             } else if back {
                 // Ears laid back point up and out from the root.
-                m.stroke(&trail(c, yb, &[(N, 1), (Ne, 1.max(hv - 2))]), |_, _| 3);
+                let pts = ctx.walk(Limb::Top, c, yb, &[(N, 1), (Ne, 1.max(hv - 2))], 3, AX);
+                m.stroke(&pts, |_, i| 3 + ctx.swell(Limb::Top, i));
                 m.block(c - ((w - 1) >> 1), yb, w, 2);
             } else {
                 let tip_row = top_at((a - 1).min(ex)) - hv;
@@ -282,11 +372,12 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
             } else {
                 vec![(E, 1), (Ne, 1 + (len >> 1)), (E, len >> 1)]
             };
-            m.stroke(&trail(xe - 1, ys, &moves), |u, _| {
+            let pts = ctx.walk(Limb::Top, xe - 1, ys, &moves, 4 + wide, AX);
+            m.stroke(&pts, |u, i| {
                 if u < 0.45 {
                     4 + wide
                 } else if u < 0.85 {
-                    3
+                    3 + ctx.swell(Limb::Top, i)
                 } else {
                     1
                 }
@@ -295,16 +386,13 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
         TopKind::Bull => {
             let ex = clamp(place_x(3) + 1, 2, 2.max(ac - 2));
             let rise = 1.max(scaled([0.15, 0.25, 0.35, 0.45]) - less);
-            let pts = trail(
-                AX + ex,
-                top_at(ex) + 1,
-                &[(Ne, 1), (E, if a >= 8 { 2 } else { 1 }), (Ne, 1), (N, rise)],
-            );
-            m.stroke(&pts, |u, _| {
+            let moves = [(Ne, 1), (E, if a >= 8 { 2 } else { 1 }), (Ne, 1), (N, rise)];
+            let pts = ctx.walk(Limb::Top, AX + ex, top_at(ex) + 1, &moves, 4, AX + 1);
+            m.stroke(&pts, |u, i| {
                 if u < 0.35 {
                     3 + wide
                 } else if u < 0.8 {
-                    3
+                    3 + ctx.swell(Limb::Top, i)
                 } else {
                     1
                 }
@@ -327,7 +415,8 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
         TopKind::Antlers => {
             let ex = clamp(place_x(1), 1, 1.max(ac - 2));
             let rise = 0.max(scaled([0.1, 0.2, 0.3, 0.4]) - less);
-            let trunk = trail(AX + ex, top_at(ex), &[(N, 2), (Ne, 1), (N, rise), (Ne, 1)]);
+            let moves = [(N, 2), (Ne, 1), (N, rise), (Ne, 1)];
+            let trunk = ctx.walk(Limb::Top, AX + ex, top_at(ex), &moves, 1, AX + 1);
             m.stroke(&trunk, |_, _| 1);
             m.stroke(
                 &trail(trunk[2].0, trunk[2].1, &[(Ne, 1), (E, i32::from(a >= 8))]),
@@ -358,7 +447,7 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
                     (N, 0),
                 ]
             };
-            let pts = trail(AX + ex, top_at(ex), &moves);
+            let pts = ctx.walk(Limb::Top, AX + ex, top_at(ex), &moves, 3, AX + 2);
             m.stroke(&pts[..pts.len() - 1], |_, _| 1);
             out_knob = Some(pts[pts.len() - 1]);
         }
@@ -376,6 +465,18 @@ fn top_mask(ctx: &Ctx, car: Car, short: i32, quirk: i32) -> TopSide {
             }
         }
         TopKind::None | TopKind::Unicorn => {}
+    }
+    // What stands on the head as rows of cells, rather than as the walk of a
+    // pen, grows from its root up.
+    let stands = match t.kind {
+        TopKind::Long => !droop && !back,
+        TopKind::Horns | TopKind::Knobs => true,
+        _ => false,
+    };
+    if let (true, Some(grown), Some(b)) = (stands, ctx.grown, m.bounds()) {
+        let mid = clamp(((b.x0 + b.x1) >> 1) - AX, 0, a - 1);
+        let walk = ctx.genes_of(grown, Limb::Top);
+        m = walk.rise(&m, top_at(mid), Room::frame(0));
     }
     TopSide {
         m,
@@ -401,12 +502,28 @@ pub(crate) fn build_top(ctx: &mut Ctx) {
             6,
         );
         let mut m = Mask::new();
+        // A grown horn is a row taller or shorter, a cell broader or slimmer
+        // at its root, and bulges or runs hollow in between.
+        let (mut hv, mut broad, mut early) = (hv, 1 + t.wide, 0);
+        if let Some(ear) = ctx.grown.map(|g| &g.ear) {
+            hv = clamp(
+                hv + if ctx.calm.top {
+                    ear.tall.min(0)
+                } else {
+                    ear.tall
+                },
+                2,
+                7,
+            );
+            broad = clamp(broad + ear.wide, 0, 2);
+            early = if ear.tip > 0 { hv - 2 } else { 0 };
+        }
         let hw: Vec<i32> = (0..hv)
             .map(|j| {
                 if j == 0 {
                     1
                 } else {
-                    2 + (j - 1) * (1 + t.wide) / 1.max(hv - 1)
+                    2 + ((j - 1) * broad + early.min(j)) / 1.max(hv - 1)
                 }
             })
             .collect();
@@ -577,6 +694,9 @@ pub(crate) fn build_top(ctx: &mut Ctx) {
             );
             let mut room = true;
             let mut c = CW;
+            if let Some(grown) = ctx.grown {
+                (room, c) = (grown.picks.knobs, CELLS as i32);
+            }
             while c < CW * (CH - 1) && room {
                 if m.at(c) {
                     for d in [0, 1, -1, CW, -CW] {
@@ -635,12 +755,41 @@ fn arm_mask(ctx: &Ctx, car: Car) -> Mask {
     let s = &ctx.g.side;
     let mut m = Mask::new();
     let t = ctx.trunk();
-    let (ys, xe) = shoulder(ctx, s.high);
+    let (mut ys, mut xe) = shoulder(ctx, s.high);
+    let hand = ctx.grows(Limb::Arm).map(|g| g.arms.clone());
+    if let Some(hand) = &hand {
+        let to = clamp(ys + hand.low, t.top + 1, t.bottom - 2);
+        // On a split body the arm keeps under the head's chin.
+        if !ctx.l.split || to > ctx.l.head.bottom {
+            ys = to;
+            xe = AX + t.width_at(ys) - 1;
+        }
+    }
+    // How much thicker a grown arm is at point `i` of `n`.
+    let more = |i: usize, n: usize| hand.as_ref().map_or(0, |h| h.more(i, n));
+    if ctx.grown.is_some_and(|g| g.picks.cheeks) && !ctx.l.split {
+        // A grown flank may fall in where the arm leaves it. The arm keeps
+        // clear of the cheeks, which stand a cell out from the eyes, but it
+        // starts no further out than version 3's.
+        let f = &ctx.f;
+        let reach = f.eyes.iter().map(|e| e.x + e.w).max().unwrap_or(AX);
+        if (f.eye_bottom - 2..=f.eye_bottom + 4).contains(&ys) {
+            let own = AX + t.kind_width_at(ys) - 1;
+            xe = xe.max(own.min(reach + 2));
+        }
+    }
     let less = ctx.lim.arm;
     let g = GY - 1;
     let reach_in = xe - AX;
     let scaled = |shares: [f64; 4]| 1.max(rndi(f64::from(t.a) * shares[s.len as usize]));
     let thick = if t.a >= 6 { s.thick } else { 0 };
+    // An arm that hangs or is raised keeps to the outside of the body.
+    let inner = match car {
+        Car::Front | Car::Crossed => AX,
+        _ => xe,
+    };
+    let pen = |moves: &[(Dir, i32)], d: i32| ctx.walk(Limb::Arm, xe, ys, moves, d, inner);
+    let swell = |i: usize| ctx.swell(Limb::Arm, i);
     match s.kind {
         SideKind::Nub => {
             let d = 3 + thick + if t.a >= 8 { s.len >> 1 } else { 0 };
@@ -650,7 +799,15 @@ fn arm_mask(ctx: &Ctx, car: Car) -> Mask {
                 Car::Limp => 1,
                 _ => 0,
             };
-            m.dot(xe + i32::from(d < 5), ys + dy, d);
+            let (x, y) = (xe + i32::from(d < 5), ys + dy);
+            m.dot(x, y, d);
+            // A grown stub is a step long: straight out, up or down.
+            if let Some(grown) = ctx.grows(Limb::Arm) {
+                let walk = grown.walk(Limb::Arm);
+                if walk.raw(0) && x + 1 + (d >> 1) < AX + 12 {
+                    m.dot(x + 1, y + walk.turn(0), d);
+                }
+            }
         }
         SideKind::Short | SideKind::Long => {
             let d = 3 + thick;
@@ -671,15 +828,16 @@ fn arm_mask(ctx: &Ctx, car: Car) -> Mask {
                 _ => vec![(Se, 1), (S, n - 1)],
             };
             // An arm never reaches below the ground.
-            let pts: Vec<Pt> = trail(xe, ys, &moves)
+            let pts: Vec<Pt> = pen(&moves, d)
                 .into_iter()
                 .filter(|p| p.1 + (d >> 1) <= g)
                 .collect();
-            m.stroke(&pts, |_, _| d);
+            let n = pts.len();
+            m.stroke(&pts, |_, i| d + swell(i).max(more(i, n)));
         }
         SideKind::Claw => {
             let n = 0.max((s.len >> 1) - less);
-            let d = 5 + thick;
+            let d = 5 + (thick ^ more(1, 2));
             let moves: Vec<(Dir, i32)> = match car {
                 Car::Up => vec![(E, 1), (Ne, 1 + n)],
                 Car::Half | Car::Front => vec![(E, 1), (Ne, 1)],
@@ -687,7 +845,7 @@ fn arm_mask(ctx: &Ctx, car: Car) -> Mask {
                 Car::Out | Car::Crossed => vec![(E, 1 + n)],
                 _ => vec![(E, 1), (Se, n)],
             };
-            let pts = trail(xe, ys, &moves);
+            let pts = pen(&moves, 2 * d);
             let end = pts[pts.len() - 1];
             m.stroke(&pts, |_, _| 3);
             // The pincer: a disc with a notch cut from its outer side. It
@@ -724,17 +882,17 @@ fn arm_mask(ctx: &Ctx, car: Car) -> Mask {
                 Car::Front | Car::Crossed => vec![(S, 1), (Sw, 1.max(n - 1))],
                 _ => vec![(Se, 1), (S, 1.max(n - 1))],
             };
-            let pts: Vec<Pt> = trail(xe, ys, &moves)
+            let pts: Vec<Pt> = pen(&moves, 4 + thick)
                 .into_iter()
                 .filter(|p| p.1 < g)
                 .collect();
-            m.stroke(&pts, |u, _| {
+            m.stroke(&pts, |u, i| {
                 if u < 0.5 {
                     4 + thick
                 } else if u < 0.9 {
-                    3
+                    3 + swell(i)
                 } else {
-                    1
+                    1 + 2 * more(1, 2)
                 }
             });
         }
@@ -758,17 +916,17 @@ fn arm_mask(ctx: &Ctx, car: Car) -> Mask {
                     (if curl { W } else { E }, 1),
                 ],
             };
-            let pts: Vec<Pt> = trail(xe, ys, &moves)
+            let pts: Vec<Pt> = pen(&moves, 3 + thick)
                 .into_iter()
                 .filter(|p| p.1 < g)
                 .collect();
-            m.stroke(&pts, |u, _| {
+            m.stroke(&pts, |u, i| {
                 if u < 0.6 {
                     3 + thick
                 } else if u < 0.9 {
-                    3
+                    3 + swell(i)
                 } else {
-                    1
+                    1 + 2 * more(1, 2)
                 }
             });
         }
@@ -883,6 +1041,9 @@ fn wing_mask(ctx: &Ctx, car: Car) -> Mask {
             }
         }
     }
+    if let Some(grown) = ctx.grows(Limb::Arm) {
+        m = grown.wing.shape(&m, xs + 2);
+    }
     m
 }
 
@@ -965,6 +1126,11 @@ pub(crate) fn build_legs(ctx: &mut Ctx) {
     let room = t.width_at(t.top.max(bottom - 2));
     let inner = clamp(1 + l.spread, 1, 1.max(room - 3));
     let o = PartOpts::default();
+    if let Some(grown) = ctx.grown {
+        if crate::grow::legs::build(ctx, grown, &l, &t, room, inner) {
+            return;
+        }
+    }
     match l.kind {
         LegKind::Feet => {
             let w = 4 + l.big;
@@ -1098,9 +1264,14 @@ pub(crate) fn build_tail(ctx: &mut Ctx) {
     let down = car == Car::Down;
     let flick = car == Car::Flick;
     let bristle = car == Car::Bristle;
-    let yt = clamp(trunk.bottom - 1 - (t.curl & 1), trunk.top + 2, g - 1);
+    let form = ctx.grows(Limb::Tail).map(|g| g.tails.clone());
+    let low = form.as_ref().map_or(0, |f| f.low);
+    let more = |i: usize, n: usize| form.as_ref().map_or(0, |f| f.more(i, n));
+    let yt = clamp(trunk.bottom - 1 - (t.curl & 1) + low, trunk.top + 2, g - 1);
     let xe = AX + trunk.width_at(yt) - 1;
     let len = 0.max(t.len - less);
+    let pen = |moves: &[(Dir, i32)], d: i32| ctx.walk(Limb::Tail, xe, yt, moves, d, xe - 1);
+    let swell = |i: usize| ctx.swell(Limb::Tail, i);
     let mut m = Mask::new();
     let mut tip: Option<Vec<Pt>> = None;
     let mut line_only = false;
@@ -1116,6 +1287,13 @@ pub(crate) fn build_tail(ctx: &mut Ctx) {
                 1
             };
             m.dot(xe + 1, yt - rise, d);
+            // A grown stub is a step or two long.
+            if ctx.grows(Limb::Tail).is_some() {
+                let pts = pen(&[(E, 1), (Ne, 1)], d);
+                for &(x, y) in &pts[1..] {
+                    m.dot(x, y - rise, d - 1);
+                }
+            }
         }
         TailKind::Curl => {
             let d = if bristle { 4 } else { 3 };
@@ -1134,7 +1312,9 @@ pub(crate) fn build_tail(ctx: &mut Ctx) {
                     (if back { W } else { E }, 1),
                 ]
             };
-            m.stroke(&trail(xe, yt, &moves), |_, _| d);
+            let pts = pen(&moves, d);
+            let n = pts.len();
+            m.stroke(&pts, |_, i| d + swell(i).max(more(i, n)));
         }
         TailKind::Bushy => {
             // A plume that rises beside the body, no wider than it rises: a
@@ -1150,16 +1330,16 @@ pub(crate) fn build_tail(ctx: &mut Ctx) {
                     (if flick { Ne } else { Nw }, 1),
                 ]
             };
-            let pts = trail(xe, yt, &moves);
-            m.stroke(&pts, |u, _| {
+            let pts = pen(&moves, big);
+            m.stroke(&pts, |u, i| {
                 if u < 0.12 {
                     3
                 } else if u < 0.3 {
                     4
                 } else if u < 0.8 {
-                    big
+                    big + swell(i)
                 } else if u < 0.95 {
-                    4
+                    4 + swell(i)
                 } else {
                     3
                 }
@@ -1178,7 +1358,7 @@ pub(crate) fn build_tail(ctx: &mut Ctx) {
                     (if flick { Nw } else { Ne }, 1),
                 ]
             };
-            let pts = trail(xe, yt, &moves);
+            let pts = pen(&moves, 4);
             let end = pts[pts.len() - 1];
             let prev = pts[pts.len() - 2];
             m.stroke(&pts, |_, _| 1);
@@ -1188,7 +1368,7 @@ pub(crate) fn build_tail(ctx: &mut Ctx) {
             let (dx, dy) = (end.0 - prev.0, end.1 - prev.1);
             tm.dot(end.0, end.1, 3);
             tm.put(end.0 + dx, end.1 + dy);
-            if bristle {
+            if bristle || more(1, 2) > 0 {
                 tm.dot(end.0 + dx, end.1 + dy, 3);
             }
             tip_mask = Some(tm);
@@ -1196,7 +1376,7 @@ pub(crate) fn build_tail(ctx: &mut Ctx) {
         TailKind::Lizard => {
             // Thick where it leaves the body, tapering to a point along the ground.
             let n = 3 + len + i32::from(bristle);
-            let d0 = 4 + (t.curl >> 1);
+            let d0 = 4 + (t.curl >> 1) + more(0, 9);
             let ds: Vec<i32> = running(&spread(d0 - 1, n, 1))
                 .into_iter()
                 .map(|v| d0 - v)
@@ -1208,6 +1388,14 @@ pub(crate) fn build_tail(ctx: &mut Ctx) {
             } else {
                 0
             };
+            // A grown tail winds up and down along the ground.
+            let mut drift = vec![0; n as usize + 1];
+            if let Some(grown) = ctx.grows(Limb::Tail) {
+                for i in 2..=n as usize {
+                    let by = grown.walk(Limb::Tail).turn(i - 2);
+                    drift[i] = clamp(drift[i - 1] + by, 0, i as i32 / 2);
+                }
+            }
             for i in 0..=n {
                 let d = 1.max(ds[i as usize]);
                 let rise = if lifted != 0 {
@@ -1215,7 +1403,8 @@ pub(crate) fn build_tail(ctx: &mut Ctx) {
                 } else {
                     0
                 };
-                let yb = g.min(yt + 2) - rise;
+                let yb = g.min(yt + 2) - rise - drift[i as usize];
+                let d = d + if i < n - 1 { swell(i as usize) } else { 0 };
                 m.disc(xe - 1 + i, yb - d + 1, d);
             }
         }
@@ -1225,10 +1414,10 @@ pub(crate) fn build_tail(ctx: &mut Ctx) {
             } else {
                 vec![(E, 1), (Ne, 1 + (len >> 1)), (N, if up { 2 } else { 1 })]
             };
-            let pts = trail(xe, yt, &stem);
+            let pts = pen(&stem, 6);
             let end = pts[pts.len() - 1];
-            m.stroke(&pts, |_, _| 3);
-            let f = 1 + (len & 1) + i32::from(bristle);
+            m.stroke(&pts, |_, i| 3 + swell(i));
+            let f = 1 + ((len & 1) ^ more(1, 2)) + i32::from(bristle);
             let flukes: [(Dir, i32); 2] = if down {
                 [(Ne, f + 1), (Se, (f + 1).min(g - end.1))]
             } else {
@@ -1250,7 +1439,7 @@ pub(crate) fn build_tail(ctx: &mut Ctx) {
                     (if t.curl & 2 != 0 { N } else { E }, i32::from(!down)),
                 ]
             };
-            m.stroke(&trail(xe, yt, &moves), |_, _| 1);
+            m.stroke(&pen(&moves, 1), |_, _| 1);
             line_only = true;
         }
         TailKind::None => {}
