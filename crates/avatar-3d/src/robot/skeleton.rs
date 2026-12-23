@@ -27,7 +27,9 @@ pub(super) fn trunk(b: &mut Builder) {
 }
 
 /// The anchors: `ground` at the contact point; `headTop` above the highest
-/// point of the rest pose plus [`HEAD_TOP_CLEARANCE`]; `face` at the face
+/// point of the rest pose plus [`HEAD_TOP_CLEARANCE`], over the middle of the
+/// robot or, from version 4 on, whose heads may lean or sit to one side,
+/// over the middle of the head; `face` at the face
 /// region's centre on the head's front; and `hand.L`, `hand.R` at each hand's
 /// centre.
 pub(super) fn anchors(b: &Builder) -> Vec<Anchor> {
@@ -39,6 +41,18 @@ pub(super) fn anchors(b: &Builder) -> Vec<Anchor> {
         .flat_map(|p| p.mesh.positions.iter())
         .map(|p| p[1])
         .fold(f64::NEG_INFINITY, f64::max);
+    let over = if b.layout.grown.is_some() {
+        let (lo, hi) = b.parts[0]
+            .mesh
+            .positions
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                (lo.min(p[0]), hi.max(p[0]))
+            });
+        0.5 * (lo + hi)
+    } else {
+        0.0
+    };
     let mut anchors = vec![
         Anchor {
             name: "ground",
@@ -49,7 +63,7 @@ pub(super) fn anchors(b: &Builder) -> Vec<Anchor> {
             name: "headTop",
             bone: Some(head),
             offset: [
-                0.0 - head_joint[0],
+                over - head_joint[0],
                 top + HEAD_TOP_CLEARANCE - head_joint[1],
                 0.0 - head_joint[2],
             ]

@@ -1,11 +1,12 @@
 //! The face, stalk-eye and marks textures and their bindings.
 
 use avatar_raster::{rasterize_tree, ImageOptions};
-use avatar_small_robots::layout::{Layer, Layout};
+use avatar_small_robots::layout::{HullLayout, Layer, Layout};
 use avatar_small_robots::{Creature, Mood, MOODS};
 
 use super::build::Builder;
 use super::fittings::stalk_name;
+use super::hulls;
 use crate::model::{
     talk_index, BuildOptions, Texture, TextureBinding, TextureContent, TextureSurface,
     TALK_OPENINGS,
@@ -98,7 +99,9 @@ fn rasterize(layer: &Layer, px: u32) -> Vec<u8> {
 
 /// Every texture, in binding order: the face sets ([`face_plan`]), then the
 /// head's and the chassis's marks where their marks calls return a drawing,
-/// then the chest's drawing where the chest is a plate. With textures on,
+/// then the head's and the chassis's panels where they have any, then the
+/// chest's drawing where the chest is a plate; a chest painted straight onto
+/// its hull is among that hull's marks. With textures on,
 /// the marks, the chest and the face sets of `options.moods` are drawn at
 /// `options.texture_px`; every other texture keeps its binding without
 /// pixels.
@@ -106,7 +109,13 @@ pub(super) fn build(b: &Builder, options: BuildOptions) -> Vec<Texture> {
     let c = b.creature;
     let part = |name: &str| b.parts.iter().position(|p| p.name == name);
     let mut planned = face_plan(c, b.layout);
-    if let Some(layer) = c.head_marks() {
+    let painted = b.chest_painted;
+    let head = if painted {
+        c.head_marks_and_chest()
+    } else {
+        c.head_marks()
+    };
+    if let Some(layer) = head {
         planned.push(Planned {
             part: "head",
             content: TextureContent::Marks,
@@ -115,7 +124,12 @@ pub(super) fn build(b: &Builder, options: BuildOptions) -> Vec<Texture> {
             layer,
         });
     }
-    if let (Some(layer), Some(_)) = (c.chassis_marks(), part("chassis")) {
+    let chassis = if painted {
+        c.chassis_marks_and_chest()
+    } else {
+        c.chassis_marks()
+    };
+    if let (Some(layer), Some(_)) = (chassis, part("chassis")) {
         planned.push(Planned {
             part: "chassis",
             content: TextureContent::Marks,
@@ -123,6 +137,28 @@ pub(super) fn build(b: &Builder, options: BuildOptions) -> Vec<Texture> {
             origin: layer.region.origin,
             layer,
         });
+    }
+    // The cuts between a version 4 hull's panels go straight through it: the
+    // panels alone show wherever the marks on its front do not.
+    let turned = |field, h: &HullLayout| hulls::lathed(field, h.kind);
+    let round = turned("head", &b.layout.head);
+    let head = c.head_panels(round);
+    let round = b
+        .layout
+        .chassis
+        .as_ref()
+        .is_some_and(|h| turned("chassis", h));
+    let chassis = c.chassis_panels(round);
+    for (name, layer) in [("head", head), ("chassis", chassis)] {
+        if let (Some(layer), Some(_)) = (layer, part(name)) {
+            planned.push(Planned {
+                part: name,
+                content: TextureContent::Marks,
+                surface: TextureSurface::Through,
+                origin: layer.region.origin,
+                layer,
+            });
+        }
     }
     // Only a plate chest has a part named `chest`; its projection is in the
     // chest's frame, where the layer's canvas lies.

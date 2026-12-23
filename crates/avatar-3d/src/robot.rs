@@ -53,7 +53,9 @@
 //! lists every binding whichever textures were rasterized, in a fixed
 //! order: for each mood its face pair (as drawn, then blinking); on a
 //! stalk robot a pair for each stalk eye in each mood; then the head's and
-//! the chassis's marks; then a chest plate's drawing. [`face_set`] draws
+//! the chassis's marks; then, on a version 4 robot, the head's and the
+//! chassis's panels, whose cuts run straight through the hull; then a chest
+//! plate's drawing. [`face_set`] draws
 //! any mood's faces at any allowed edge from the genome alone.
 #![deny(missing_docs)]
 
@@ -61,6 +63,7 @@ mod build;
 mod depth;
 mod fittings;
 mod gear;
+mod grown;
 mod hulls;
 mod limbs;
 pub mod mapping;
@@ -176,6 +179,12 @@ pub enum Version {
     /// texture bindings are version 2's, and so is every mood but Blocked,
     /// whose face, lights and pose are version 3's.
     V3,
+    /// Version 4: version 3's robot with every part grown from more of the
+    /// genome ([`avatar_small_robots::decode_v4`]): its own outlines, arms,
+    /// hands, running gear and fittings, panels that run round its hulls,
+    /// and in some robots a body that leans or swells to one side. Its
+    /// skeleton's bones, its moods and its reactions are version 3's.
+    V4,
 }
 
 impl Version {
@@ -186,6 +195,7 @@ impl Version {
             1 => Some(Self::V1),
             2 => Some(Self::V2),
             3 => Some(Self::V3),
+            4 => Some(Self::V4),
             _ => None,
         }
     }
@@ -196,6 +206,7 @@ impl Version {
             Self::V1 => avatar_small_robots::decode(genome),
             Self::V2 => avatar_small_robots::decode_v2(genome),
             Self::V3 => avatar_small_robots::decode_v3(genome),
+            Self::V4 => avatar_small_robots::decode_v4(genome),
         }
     }
 }
@@ -211,8 +222,9 @@ pub fn build_with(genome: &[u8; GENOME_LEN], options: BuildOptions) -> Model {
 }
 
 /// Builds the robot a stored genome describes at `version` with the given
-/// options: [`build_with`] at version 1, and at version 2 the same model in
-/// the colours the genome picks.
+/// options: [`build_with`] at version 1, at version 2 the same model in the
+/// colours the genome picks, at version 3 with version 3's Blocked, and at
+/// version 4 with its grown parts.
 ///
 /// # Panics
 ///
@@ -222,7 +234,7 @@ pub fn build_at(genome: &[u8; GENOME_LEN], version: Version, options: BuildOptio
     let model = build::robot(
         &version.decode(genome),
         genome,
-        version == Version::V3,
+        matches!(version, Version::V3 | Version::V4),
         options,
     );
     let genome = Box::new(*genome);

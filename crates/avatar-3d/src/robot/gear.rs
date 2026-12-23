@@ -446,7 +446,7 @@ pub(super) fn build(b: &mut Builder) -> Vec<usize> {
 /// A support's side label for bone and part names: `L`, `R` or `M` for a
 /// single middle support; pairs of splayed legs and hoses add their pair's
 /// number from the front.
-fn label(s: &SupportLayout, i: usize, shape: &GearShape) -> String {
+pub(super) fn label(s: &SupportLayout, i: usize, shape: &GearShape) -> String {
     if s.class.ends_with("-c") || matches!(shape, GearShape::Pogo { .. }) {
         return "M".into();
     }

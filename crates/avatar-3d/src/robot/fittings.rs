@@ -10,8 +10,8 @@ use super::build::{Builder, NewPart, SkinSpec};
 use super::hulls::front_z;
 use super::materials::LightKind;
 use super::solids::{
-    self, add, ball, block, drum, ellipsoid, from_drawing, hose, merge, or_ball, quadratic, rod,
-    rods, scale, sub, unit, Affine, V3,
+    self, add, ball, block, drum, ellipsoid, hose, merge, or_ball, quadratic, rod, rods, scale,
+    sub, unit, Affine, V3,
 };
 use super::UNIT;
 use crate::mesh::{self, Axis, Extrusion, Mesh, Outline};
@@ -20,6 +20,9 @@ use crate::mesh::{self, Axis, Extrusion, Mesh, Outline};
 /// half width, thickened a little because a 3D rod has no ink outline
 /// round it to give it the weight it has in the 2D drawing.
 pub const ROD_RADIUS: f64 = 1.9;
+
+/// The radius of a version 4 robot's eye stalks, in robot units.
+pub const STALK_RADIUS: f64 = 2.7;
 
 /// A 2D drawing direction as a robot-space direction.
 pub(super) fn dir3(d: [f64; 2]) -> V3 {
@@ -217,7 +220,14 @@ pub(super) fn stalks(b: &mut Builder) {
     let stalks: Vec<StalkLayout> = b.layout.top.stalks.clone();
     let metal = b.mats.metal();
     let head = b.find("head");
-    let oy = b.oy(Frame::Head);
+    let place = b.drawing(Frame::Head);
+    // The drawing's stalks are thicker than its masts; from version 4 on so
+    // are the solid ones.
+    let radius = if b.layout.grown.is_some() {
+        STALK_RADIUS
+    } else {
+        ROD_RADIUS
+    };
     for s in &stalks {
         let name = stalk_name(s);
         let stem = s.rest.stem;
@@ -227,9 +237,9 @@ pub(super) fn stalks(b: &mut Builder) {
             .map(|p| b.at(Frame::Head, *p, 0.0))
             .collect();
         let mesh = if stem.straight {
-            rod(path[0], path[2], ROD_RADIUS)
+            rod(path[0], path[2], radius)
         } else {
-            rods(&path, ROD_RADIUS)
+            rods(&path, radius)
         };
         b.rigid(
             format!("{name}.stem"),
@@ -252,7 +262,7 @@ pub(super) fn stalks(b: &mut Builder) {
             s.rest.eye_centre,
             metal,
             bone,
-            solids::transform(mesh, &from_drawing(oy)),
+            solids::transform(mesh, &place),
         );
     }
 }
@@ -656,7 +666,7 @@ pub(super) fn chest(b: &mut Builder) {
                 let slot = (i % 4) as usize;
                 let name = ["led.0", "led.1", "led.2", "led.3"][slot];
                 let led = b.mats.light(name, LightKind::Led { slot });
-                let mesh = ellipsoid(at(b, [x, c[1]], front + 0.2), [r, r, r * 0.7]);
+                let mesh = ellipsoid(at(b, [c[0] + x, c[1]], front + 0.2), [r, r, r * 0.7]);
                 put(b, format!("chest.led.{i}"), "led", led, bone, mesh);
             }
         }

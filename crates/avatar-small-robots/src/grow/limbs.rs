@@ -11,9 +11,11 @@
 //! them. A mitt, a ball, a magnet and a sucker keep their form and take
 //! their own proportions.
 
+use crate::arms::{ArmPose, Arms};
 use crate::draw::{disc, hose, plate, rod, seam, Ctx, DiscOpts, El, Out, NO_DOT};
-use crate::geom::{cpp, line_path, place, rrect, unit_of, Path};
+use crate::geom::{cpp, line_path, place, rrect, unit_of, Cp, Path};
 use crate::grow::genes::Genes;
+use crate::grow::shapes::Taper;
 use crate::kit::{lerp, max, min, mix, Material, MAGNET, MAGNET_TIP, P2};
 use crate::mood::MoodSpec;
 use crate::robot::{Pose, Robot};
@@ -173,10 +175,11 @@ pub(crate) struct Limbs {
     pub(crate) hand: HandShape,
 }
 
-/// A straight part from `a` to `b`, `w` wide at its start, its middle and
-/// its end, with round ends: a fill with an outline as wide as a rod's. Too
-/// thin to show its outline, it is one dark stroke, as a thin rod is.
-pub(crate) fn taper(out: &mut Out, ctx: &Ctx, a: P2, b: P2, w: [f64; 3], mat: &Material) {
+/// Draws a tapering part with round ends: a fill with an outline as wide as
+/// a rod's. Too thin to show its outline, it is one dark stroke, as a thin
+/// rod is.
+pub(crate) fn taper(out: &mut Out, ctx: &Ctx, t: &Taper, mat: &Material) {
+    let Taper { a, b, w } = *t;
     let most = max(max(w[0], w[1]), w[2]);
     if most * ctx.px < 1.7 {
         rod(
@@ -242,53 +245,157 @@ pub(crate) fn taper(out: &mut Out, ctx: &Ctx, a: P2, b: P2, w: [f64; 3], mat: &M
     }
 }
 
-/// A bolt head at a joint: a square with corners as round as `j` says, `r`
-/// to each side, with a dark hub at sizes that show one.
-pub(crate) fn bolt(out: &mut Out, ctx: &Ctx, p: P2, r: f64, j: &Joint, mat: &Material) {
-    if r * ctx.px < 0.9 {
-        disc(out, ctx, p, r, mat, DiscOpts::default());
-        return;
+/// A bolt head at a joint, placed: its middle, half its width, how far its
+/// corners are cut and the radius of its hub.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BoltHead {
+    pub(crate) centre: P2,
+    pub(crate) r: f64,
+    corner: f64,
+    pub(crate) hub: f64,
+}
+
+impl BoltHead {
+    pub(crate) fn new(centre: P2, r: f64, j: &Joint) -> Self {
+        Self {
+            centre,
+            r,
+            corner: r * j.corner,
+            hub: r * j.hub,
+        }
     }
-    plate(
-        out,
-        ctx,
-        &rrect(p[0] - r, p[1] - r, p[0] + r, p[1] + r, r * j.corner),
-        mat,
-    );
-    if ctx.fine && r >= 3.5 {
-        out.put(El::circle(p, r * j.hub).fill(mat.dark));
+
+    /// The corners of its outline.
+    pub(crate) fn pts(&self) -> Vec<Cp> {
+        let ([x, y], r) = (self.centre, self.r);
+        rrect(x - r, y - r, x + r, y + r, self.corner)
     }
 }
 
-/// Bands round one part of an arm from `a` to `b`, `w` wide at its middle.
-#[allow(clippy::too_many_arguments)]
-fn bands(
-    out: &mut Out,
-    ctx: &Ctx,
-    a: P2,
-    b: P2,
-    w: f64,
-    list: &[Band],
-    part: usize,
-    mat: &Material,
-) {
-    if !ctx.fine {
+/// Draws a bolt head, with a dark hub at sizes that show one.
+pub(crate) fn bolt(out: &mut Out, ctx: &Ctx, b: &BoltHead, mat: &Material) {
+    if b.r * ctx.px < 0.9 {
+        disc(out, ctx, b.centre, b.r, mat, DiscOpts::default());
         return;
     }
-    let u = unit_of(a, b);
-    let len = crate::kit::hyp(b[0] - a[0], b[1] - a[1]);
-    for band in list.iter().filter(|band| band.part == part) {
-        let c = mix(a, b, band.at);
-        let half = max(1.6, band.w * len / 2.0);
-        rod(
-            out,
-            ctx,
-            &line_path(&[place(c, u, 0.0, -half), place(c, u, 0.0, half)], false),
-            w * 1.12,
-            mat,
-            false,
-        );
+    plate(out, ctx, &b.pts(), mat);
+    if ctx.fine && b.r >= 3.5 {
+        out.put(El::circle(b.centre, b.hub).fill(mat.dark));
     }
+}
+
+/// A band round one part of an arm: a short rod across it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ArmBand {
+    /// Which part it is on: 0 the upper, 1 the lower.
+    pub(crate) part: usize,
+    /// Its ends along the arm, and its width across it.
+    pub(crate) line: [P2; 2],
+    pub(crate) w: f64,
+}
+
+/// The bands of `list` on part `part`, which runs from `a` to `b` and is
+/// `w` wide at its middle.
+fn bands(t: &Taper, list: &[Band], part: usize) -> Vec<ArmBand> {
+    let u = unit_of(t.a, t.b);
+    let len = crate::kit::hyp(t.b[0] - t.a[0], t.b[1] - t.a[1]);
+    list.iter()
+        .filter(|band| band.part == part)
+        .map(|band| {
+            let c = mix(t.a, t.b, band.at);
+            let half = max(1.6, band.w * len / 2.0);
+            ArmBand {
+                part,
+                line: [place(c, u, 0.0, -half), place(c, u, 0.0, half)],
+                w: t.w[1] * 1.12,
+            }
+        })
+        .collect()
+}
+
+/// A hose arm: its ends and the point it bends towards, its width and how
+/// many ribs divide it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HoseArm {
+    pub(crate) from: P2,
+    pub(crate) bend: P2,
+    pub(crate) to: P2,
+    pub(crate) w: f64,
+    pub(crate) ribs: u32,
+}
+
+/// One grown arm, placed: everything it is made of but its hand.
+#[derive(Clone, Debug)]
+pub(crate) struct ArmParts {
+    /// The part from the shoulder to the elbow (to the wrist, on a stub),
+    /// and the part from the elbow to the wrist. A hose has neither.
+    pub(crate) upper: Option<Taper>,
+    pub(crate) lower: Option<Taper>,
+    pub(crate) hose: Option<HoseArm>,
+    pub(crate) bands: Vec<ArmBand>,
+    pub(crate) elbow: Option<BoltHead>,
+    /// The ball at the wrist: its middle and radius.
+    pub(crate) wrist: Option<(P2, f64)>,
+    pub(crate) shoulder: BoltHead,
+}
+
+/// Works out the arm `a` grown as `s` says, with its joints at `q`.
+pub(crate) fn arm_parts(a: &Arms, s: &ArmShape, q: &ArmPose) -> ArmParts {
+    let w = a.w;
+    let wd = s.widths.map(|k| k * w);
+    let elbow = |base: f64| Some(BoltHead::new(q.e, base * s.elbow.size * a.joint, &s.elbow));
+    let part = |a: P2, b: P2, w: [f64; 3]| Some(Taper { a, b, w });
+    let mut out = ArmParts {
+        upper: part(q.s, q.e, [wd[0], wd[1], wd[2]]),
+        lower: None,
+        hose: None,
+        bands: Vec::new(),
+        elbow: None,
+        wrist: (a.style != "hose").then(|| (q.t, max(3.0, w * 0.36) * s.wrist)),
+        shoulder: BoltHead::new(
+            q.s,
+            (w * 0.5 + 2.6) * a.joint * s.shoulder.size,
+            &s.shoulder,
+        ),
+    };
+    match a.style {
+        "rod" => {
+            out.lower = part(q.e, q.t, [wd[3], wd[4], wd[5]]);
+            out.elbow = elbow(w * 0.95);
+        }
+        "shell" => {
+            out.lower = part(q.e, q.t, [wd[3] * 0.9, wd[4] * 0.9, wd[5] * 0.9]);
+            out.elbow = elbow(w * 0.46);
+        }
+        "hose" => {
+            out.upper = None;
+            out.hose = Some(HoseArm {
+                from: q.s,
+                bend: [
+                    2.0 * q.e[0] - (q.s[0] + q.t[0]) / 2.0,
+                    2.0 * q.e[1] - (q.s[1] + q.t[1]) / 2.0,
+                ],
+                to: q.t,
+                w: w * (s.widths[0] + s.widths[5]) / 2.0,
+                ribs: s.ribs,
+            });
+        }
+        "telescope" => {
+            let thin = w * s.slide;
+            out.lower = part(q.e, q.t, [thin, thin, thin * 0.9]);
+            // The collar the sliding part comes out of.
+            out.elbow = elbow(w * 0.5);
+        }
+        _ => out.upper = part(q.s, q.t, [wd[0], wd[1], wd[5]]),
+    }
+    if let Some(t) = &out.upper {
+        out.bands.extend(bands(t, &s.bands, 0));
+    }
+    // A telescope's sliding part is bare.
+    if let Some(t) = out.lower.as_ref().filter(|_| a.style != "telescope") {
+        out.bands.extend(bands(t, &s.bands, 1));
+    }
+    out
 }
 
 /// One arm of a grown robot in one mood, with its hand.
@@ -304,79 +411,60 @@ pub(crate) fn arm_draw(
     let a = &c.arms;
     let p = &c.p;
     let q = pose.arm(side);
-    let w = a.w;
     let mat = &a.mat;
-    let s = &g.arm;
-    let wd = s.widths.map(|k| k * w);
-    let elbow_r = |base: f64| base * s.elbow.size * a.joint;
-    match a.style {
-        "rod" => {
-            taper(out, ctx, q.s, q.e, [wd[0], wd[1], wd[2]], mat);
-            taper(out, ctx, q.e, q.t, [wd[3], wd[4], wd[5]], mat);
-            bands(out, ctx, q.s, q.e, wd[1], &s.bands, 0, &p.metal);
-            bands(out, ctx, q.e, q.t, wd[4], &s.bands, 1, &p.metal);
-            bolt(out, ctx, q.e, elbow_r(w * 0.95), &s.elbow, &p.metal);
+    let parts = arm_parts(a, &g.arm, q);
+    let draw_bands = |out: &mut Out, part: usize| {
+        if ctx.fine {
+            for b in parts.bands.iter().filter(|b| b.part == part) {
+                rod(out, ctx, &line_path(&b.line, false), b.w, &p.metal, false);
+            }
         }
-        "shell" => {
-            taper(
-                out,
-                ctx,
-                q.e,
-                q.t,
-                [wd[3] * 0.9, wd[4] * 0.9, wd[5] * 0.9],
-                mat,
-            );
-            bands(out, ctx, q.e, q.t, wd[4] * 0.9, &s.bands, 1, &p.metal);
-            taper(out, ctx, q.s, q.e, [wd[0], wd[1], wd[2]], mat);
-            bands(out, ctx, q.s, q.e, wd[1], &s.bands, 0, &p.metal);
-            bolt(out, ctx, q.e, elbow_r(w * 0.46), &s.elbow, &p.metal);
+    };
+    let upper = |out: &mut Out| {
+        if let Some(t) = &parts.upper {
+            taper(out, ctx, t, mat);
         }
-        "hose" => hose(
-            out,
-            ctx,
-            q.s,
-            [
-                2.0 * q.e[0] - (q.s[0] + q.t[0]) / 2.0,
-                2.0 * q.e[1] - (q.s[1] + q.t[1]) / 2.0,
-            ],
-            q.t,
-            w * (s.widths[0] + s.widths[5]) / 2.0,
-            mat,
-            s.ribs,
-        ),
-        "telescope" => {
-            let thin = w * s.slide;
-            taper(out, ctx, q.e, q.t, [thin, thin, thin * 0.9], &p.metal);
-            taper(out, ctx, q.s, q.e, [wd[0], wd[1], wd[2]], mat);
-            bands(out, ctx, q.s, q.e, wd[1], &s.bands, 0, &p.metal);
-            // The collar the sliding part comes out of.
-            bolt(out, ctx, q.e, elbow_r(w * 0.5), &s.elbow, &p.metal);
+    };
+    let lower = |out: &mut Out| {
+        if let Some(t) = &parts.lower {
+            let mat = if a.style == "telescope" {
+                &p.metal
+            } else {
+                mat
+            };
+            taper(out, ctx, t, mat);
         }
-        _ => {
-            taper(out, ctx, q.s, q.t, [wd[0], wd[1], wd[5]], mat);
-            bands(out, ctx, q.s, q.t, wd[1], &s.bands, 0, &p.metal);
-        }
+    };
+    // The upper part covers the lower one where it is the wider: a shell
+    // over its forearm, a sleeve over what slides in it.
+    if matches!(a.style, "shell" | "telescope") {
+        lower(out);
+        draw_bands(out, 1);
+        upper(out);
+        draw_bands(out, 0);
+    } else {
+        upper(out);
+        lower(out);
+        draw_bands(out, 0);
+        draw_bands(out, 1);
+    }
+    if let Some(h) = &parts.hose {
+        hose(out, ctx, h.from, h.bend, h.to, h.w, mat, h.ribs);
+    }
+    if let Some(b) = &parts.elbow {
+        bolt(out, ctx, b, &p.metal);
     }
     let kind = if side < 0.0 { a.hand_l } else { a.hand };
-    hand(out, ctx, c, kind, q.t, q.u, a.hs, md.grip, &g.hand);
-    if a.style != "hose" {
-        disc(
-            out,
-            ctx,
-            q.t,
-            max(3.0, w * 0.36) * s.wrist,
-            &p.metal,
-            NO_DOT,
-        );
-    }
-    bolt(
+    hand(
         out,
         ctx,
-        q.s,
-        (w * 0.5 + 2.6) * a.joint * s.shoulder.size,
-        &s.shoulder,
-        &p.metal,
+        c,
+        &hand_parts(kind, q.t, q.u, a.hs, md.grip, &g.hand),
     );
+    if let Some((at, r)) = parts.wrist {
+        disc(out, ctx, at, r, &p.metal, NO_DOT);
+    }
+    bolt(out, ctx, &parts.shoulder, &p.metal);
 }
 
 /// One finger: its points from root to tip in the hand's frame (across,
@@ -386,6 +474,8 @@ struct Finger {
     w: f64,
     /// The knob at its tip, as a share of its width (0 for none).
     tip: f64,
+    /// Whether it closes when the hand grips.
+    closes: bool,
 }
 
 /// A grown gripping hand's fingers, from the kind's own drawing, `grip`
@@ -403,6 +493,7 @@ fn fingers(kind: &str, grip: f64, h: &HandShape) -> Vec<Finger> {
                 ],
                 w: 1.45,
                 tip: 0.0,
+                closes: false,
             },
             Finger {
                 pts: vec![
@@ -413,6 +504,7 @@ fn fingers(kind: &str, grip: f64, h: &HandShape) -> Vec<Finger> {
                 ],
                 w: 1.1,
                 tip: 0.0,
+                closes: false,
             },
         ],
         "claw" => {
@@ -421,11 +513,13 @@ fn fingers(kind: &str, grip: f64, h: &HandShape) -> Vec<Finger> {
                     pts: vec![[-2.5, 2.5], [-8.5, 9.0], [-7.5 + 3.5 * grip, 17.5]],
                     w: 1.0,
                     tip: 0.0,
+                    closes: false,
                 },
                 Finger {
                     pts: vec![[2.5, 2.5], [8.5, 9.0], [7.5 - 3.5 * grip, 17.5]],
                     w: 1.0,
                     tip: 0.0,
+                    closes: false,
                 },
             ];
             if h.extra {
@@ -434,6 +528,7 @@ fn fingers(kind: &str, grip: f64, h: &HandShape) -> Vec<Finger> {
                         pts: vec![[sd * 1.2, 3.0], [sd * 2.6, 11.0], [sd * (2.4 - grip), 19.0]],
                         w: 0.85,
                         tip: 0.0,
+                        closes: false,
                     });
                 }
             } else {
@@ -441,6 +536,7 @@ fn fingers(kind: &str, grip: f64, h: &HandShape) -> Vec<Finger> {
                     pts: vec![[0.0, 3.0], [0.0, 19.0]],
                     w: 1.0,
                     tip: 0.0,
+                    closes: false,
                 });
             }
             v
@@ -450,12 +546,14 @@ fn fingers(kind: &str, grip: f64, h: &HandShape) -> Vec<Finger> {
                 pts: vec![[-6.0, 17.5], [-6.0, 5.5], [6.0, 5.5], [6.0, 17.5]],
                 w: 1.0,
                 tip: 0.0,
+                closes: false,
             }];
             if h.extra {
                 v.push(Finger {
                     pts: vec![[0.0, 5.5], [0.0, 17.5]],
                     w: 0.9,
                     tip: 0.0,
+                    closes: false,
                 });
             }
             v
@@ -467,11 +565,13 @@ fn fingers(kind: &str, grip: f64, h: &HandShape) -> Vec<Finger> {
                     pts: vec![[-3.5, 4.0], [-9.0, 9.0], [-9.0, 14.5], [-g, 18.5]],
                     w: 1.0,
                     tip: 0.0,
+                    closes: false,
                 },
                 Finger {
                     pts: vec![[3.5, 4.0], [9.0, 9.0], [9.0, 14.5], [g, 18.5]],
                     w: 1.0,
                     tip: 0.0,
+                    closes: false,
                 },
             ]
         }
@@ -503,159 +603,178 @@ fn fingers(kind: &str, grip: f64, h: &HandShape) -> Vec<Finger> {
         }
         f.w *= h.width * own[2] * if inner { h.inner[1] } else { 1.0 };
         f.tip = h.tip * own[3];
+        // Only a finger beside the middle has anywhere to close to, and a
+        // fork is one bent rod.
+        f.closes = kind != "fork" && f.pts[0][0] != 0.0;
     }
     list
 }
 
-/// A grown hand at the wrist `t`, pointing along `u`.
-#[allow(clippy::too_many_arguments)]
-fn hand(
-    out: &mut Out,
-    ctx: &Ctx,
-    c: &Robot,
-    kind: &str,
-    t: P2,
-    u: P2,
-    hs: f64,
-    grip: f64,
-    h: &HandShape,
-) {
-    let pal = &c.p;
-    let met = &pal.metal;
+/// One finger, placed: its line, its width, the knob at its tip (its middle
+/// and radius) and whether it closes when the hand grips.
+#[derive(Clone, Debug)]
+pub(crate) struct FingerParts {
+    pub(crate) line: Vec<P2>,
+    pub(crate) w: f64,
+    pub(crate) knob: Option<(P2, f64)>,
+    pub(crate) closes: bool,
+}
+
+/// A magnet hand, placed: the line of its horseshoe and its width, and the
+/// two bare tips.
+#[derive(Clone, Debug)]
+pub(crate) struct MagnetParts {
+    pub(crate) line: Vec<P2>,
+    pub(crate) w: f64,
+    pub(crate) tips: [[P2; 2]; 2],
+}
+
+/// One grown hand, placed: what its kind is made of, and nothing of what it
+/// is not.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HandParts {
+    /// The body of a mitt, and the seam round its cuff.
+    pub(crate) mitt: Option<Vec<Cp>>,
+    pub(crate) cuff: Option<[P2; 2]>,
+    pub(crate) ball: Option<(P2, f64)>,
+    pub(crate) magnet: Option<MagnetParts>,
+    /// The rod a fork or a sucker stands on, and its width.
+    pub(crate) handle: Option<([P2; 2], f64)>,
+    pub(crate) cup: Option<Vec<Cp>>,
+    pub(crate) fingers: Vec<FingerParts>,
+    /// The plate a clamp's fingers come out of.
+    pub(crate) palm: Option<Vec<Cp>>,
+}
+
+/// Works out the hand of `kind` at the wrist `t`, pointing along `u`, `hs`
+/// its size and `grip` how far it is shut.
+pub(crate) fn hand_parts(kind: &str, t: P2, u: P2, hs: f64, grip: f64, h: &HandShape) -> HandParts {
     let p = |across: f64, along: f64| place(t, u, across * hs, along * hs);
     let w = max(2.6, 3.3 * hs);
-    let lp = |pts: &[P2]| line_path(pts, false);
+    let mut out = HandParts::default();
     match kind {
         "mitt" => {
             let [pw, pl, pc] = h.palm;
-            plate(
-                out,
-                ctx,
-                &[
-                    cpp(p(-7.0 * pw, 1.5), 2.0),
-                    cpp(p(-8.5 * pw, 12.5 * pl), lerp(3.0, 7.0, pc)),
-                    cpp(p(-4.0 * pw, 18.0 * pl), lerp(2.5, 5.5, pc)),
-                    cpp(p(4.0 * pw, 18.0 * pl), lerp(2.5, 5.5, pc)),
-                    cpp(p(8.5 * pw, 12.5 * pl), lerp(3.0, 7.0, pc)),
-                    cpp(p(7.0 * pw, 1.5), 2.0),
-                ],
-                if pal.accent_kind == 3 {
-                    &pal.rubber
-                } else {
-                    met
-                },
-            );
-            seam(
-                out,
-                ctx,
-                &lp(&[p(-7.0 * pw, 5.5 * pl), p(7.0 * pw, 5.5 * pl)]),
-                met.line,
-                1.2,
-                None,
-            );
+            out.mitt = Some(vec![
+                cpp(p(-7.0 * pw, 1.5), 2.0),
+                cpp(p(-8.5 * pw, 12.5 * pl), lerp(3.0, 7.0, pc)),
+                cpp(p(-4.0 * pw, 18.0 * pl), lerp(2.5, 5.5, pc)),
+                cpp(p(4.0 * pw, 18.0 * pl), lerp(2.5, 5.5, pc)),
+                cpp(p(8.5 * pw, 12.5 * pl), lerp(3.0, 7.0, pc)),
+                cpp(p(7.0 * pw, 1.5), 2.0),
+            ]);
+            out.cuff = Some([p(-7.0 * pw, 5.5 * pl), p(7.0 * pw, 5.5 * pl)]);
         }
-        "ball" => disc(
-            out,
-            ctx,
-            p(0.0, 8.5 * h.ball[1]),
-            8.2 * hs * h.ball[0],
-            met,
-            DiscOpts {
-                keep: true,
-                dot: false,
-                ..DiscOpts::default()
-            },
-        ),
+        "ball" => out.ball = Some((p(0.0, 8.5 * h.ball[1]), 8.2 * hs * h.ball[0])),
         "magnet" => {
             let [mw, ml, mt, tips] = h.magnet;
             let x = 6.5 * mw;
             let foot = 7.0 + 9.5 * ml;
-            rod(
-                out,
-                ctx,
-                &lp(&[
+            let band = min(2.5 * tips, foot - 8.0);
+            out.magnet = Some(MagnetParts {
+                line: vec![
                     p(-x, foot),
                     p(-x, 7.0),
                     p(-x + 2.5, 3.5),
                     p(x - 2.5, 3.5),
                     p(x, 7.0),
                     p(x, foot),
-                ]),
-                w * 1.5 * mt,
-                &MAGNET,
-                false,
-            );
-            if ctx.fine {
-                let band = min(2.5 * tips, foot - 8.0);
-                let mut d = lp(&[p(-x, foot - band), p(-x, foot)]);
-                d.append(lp(&[p(x, foot - band), p(x, foot)]));
-                out.put(
-                    El::path(&d)
-                        .stroke(MAGNET_TIP.base, w * 1.5 * mt)
-                        .round_cap(),
-                );
-            }
+                ],
+                w: w * 1.5 * mt,
+                tips: [
+                    [p(-x, foot - band), p(-x, foot)],
+                    [p(x, foot - band), p(x, foot)],
+                ],
+            });
         }
         "sucker" => {
             let [stem, cw, cd] = h.sucker;
             let top = 4.0 * stem;
-            rod(
-                out,
-                ctx,
-                &lp(&[p(0.0, 0.0), p(0.0, top + 1.0)]),
-                w * 1.1,
-                met,
-                true,
-            );
-            plate(
-                out,
-                ctx,
-                &[
-                    cpp(p(-3.5, top), 1.5),
-                    cpp(p(-10.5 * cw, top + 10.5 * cd), 2.5),
-                    cpp(p(10.5 * cw, top + 10.5 * cd), 2.5),
-                    cpp(p(3.5, top), 1.5),
-                ],
-                &pal.rubber,
-            );
+            out.handle = Some(([p(0.0, 0.0), p(0.0, top + 1.0)], w * 1.1));
+            out.cup = Some(vec![
+                cpp(p(-3.5, top), 1.5),
+                cpp(p(-10.5 * cw, top + 10.5 * cd), 2.5),
+                cpp(p(10.5 * cw, top + 10.5 * cd), 2.5),
+                cpp(p(3.5, top), 1.5),
+            ]);
         }
         _ => {
-            let list = fingers(kind, grip, h);
             if kind == "fork" {
-                rod(
-                    out,
-                    ctx,
-                    &lp(&[p(0.0, 0.0), p(0.0, 5.5)]),
-                    w * 1.1 * h.width,
-                    met,
-                    true,
-                );
+                out.handle = Some(([p(0.0, 0.0), p(0.0, 5.5)], w * 1.1 * h.width));
             }
-            for f in &list {
-                let pts: Vec<P2> = f.pts.iter().map(|q| p(q[0], q[1])).collect();
-                rod(out, ctx, &lp(&pts), w * f.w, met, true);
-                if f.tip > 0.05 {
-                    if let Some(end) = pts.last() {
-                        let r = w * f.w * (0.5 + 0.45 * min(f.tip, 1.2));
-                        disc(out, ctx, *end, r, met, NO_DOT);
+            out.fingers = fingers(kind, grip, h)
+                .iter()
+                .map(|f| {
+                    let line: Vec<P2> = f.pts.iter().map(|q| p(q[0], q[1])).collect();
+                    let r = w * f.w * (0.5 + 0.45 * min(f.tip, 1.2));
+                    FingerParts {
+                        knob: line.last().filter(|_| f.tip > 0.05).map(|end| (*end, r)),
+                        w: w * f.w,
+                        closes: f.closes,
+                        line,
                     }
-                }
-            }
+                })
+                .collect();
             if kind == "clamp" {
                 let [pw, pl, pc] = h.palm;
                 let (x, y0, y1) = (4.6 * pw, -1.0, 4.6 * pl);
-                plate(
-                    out,
-                    ctx,
-                    &[
-                        cpp(p(-x, y0), lerp(0.6, 2.6, pc)),
-                        cpp(p(-x, y1), lerp(0.6, 2.6, pc)),
-                        cpp(p(x, y1), lerp(0.6, 2.6, pc)),
-                        cpp(p(x, y0), lerp(0.6, 2.6, pc)),
-                    ],
-                    met,
-                );
+                out.palm = Some(vec![
+                    cpp(p(-x, y0), lerp(0.6, 2.6, pc)),
+                    cpp(p(-x, y1), lerp(0.6, 2.6, pc)),
+                    cpp(p(x, y1), lerp(0.6, 2.6, pc)),
+                    cpp(p(x, y0), lerp(0.6, 2.6, pc)),
+                ]);
             }
         }
+    }
+    out
+}
+
+/// Draws a grown hand.
+fn hand(out: &mut Out, ctx: &Ctx, c: &Robot, h: &HandParts) {
+    let pal = &c.p;
+    let met = &pal.metal;
+    let lp = |pts: &[P2]| line_path(pts, false);
+    if let Some(mitt) = &h.mitt {
+        let mat = if pal.accent_kind == 3 {
+            &pal.rubber
+        } else {
+            met
+        };
+        plate(out, ctx, mitt, mat);
+    }
+    if let Some(cuff) = &h.cuff {
+        seam(out, ctx, &lp(cuff), met.line, 1.2, None);
+    }
+    if let Some((at, r)) = h.ball {
+        let opts = DiscOpts {
+            keep: true,
+            dot: false,
+            ..DiscOpts::default()
+        };
+        disc(out, ctx, at, r, met, opts);
+    }
+    if let Some(m) = &h.magnet {
+        rod(out, ctx, &lp(&m.line), m.w, &MAGNET, false);
+        if ctx.fine {
+            let mut d = lp(&m.tips[0]);
+            d.append(lp(&m.tips[1]));
+            out.put(El::path(&d).stroke(MAGNET_TIP.base, m.w).round_cap());
+        }
+    }
+    if let Some((line, w)) = &h.handle {
+        rod(out, ctx, &lp(line), *w, met, true);
+    }
+    if let Some(cup) = &h.cup {
+        plate(out, ctx, cup, &pal.rubber);
+    }
+    for f in &h.fingers {
+        rod(out, ctx, &lp(&f.line), f.w, met, true);
+        if let Some((at, r)) = f.knob {
+            disc(out, ctx, at, r, met, NO_DOT);
+        }
+    }
+    if let Some(palm) = &h.palm {
+        plate(out, ctx, palm, met);
     }
 }

@@ -7,6 +7,7 @@
 mod bounds;
 mod catalogue;
 mod fittings;
+mod grown;
 mod layers;
 mod palette;
 mod support;
@@ -14,9 +15,11 @@ mod support;
 mod tests;
 
 pub use crate::gear::{Limb as GearLimb, MultiLeg as GearMultiLeg, Shape as GearShape};
+pub use crate::grow::shapes::{Bolt, Disc, Spring, Stem, Turned};
 pub use crate::kit::{Material, Status};
 pub use catalogue::*;
 pub use fittings::*;
+pub use grown::*;
 pub use layers::{Layer, Region, LAYER_MARGIN};
 pub use palette::*;
 pub use support::*;
@@ -44,7 +47,9 @@ pub struct HullLayout {
     pub profile: &'static str,
     /// Outline in hull-local robot units, closed by connecting last to first.
     pub outline: Vec<[f64; 2]>,
-    /// Hull base in the rest upper-body frame, before rise is applied.
+    /// Hull base in the rest upper-body frame, before rise is applied. Its x
+    /// is 0 but for a head over a lopsided chassis, which sits over the
+    /// middle of the chassis's top.
     pub origin: [f64; 2],
     /// Half-width in robot units.
     pub half_width: f64,
@@ -53,12 +58,12 @@ pub struct HullLayout {
 }
 
 impl HullLayout {
-    fn new(kind: &'static str, hull: &Hull, y: f64) -> Self {
+    fn new(kind: &'static str, hull: &Hull, origin: [f64; 2]) -> Self {
         Self {
             kind,
             profile: hull.kind,
             outline: poly_sample(&hull.pts, HULL_CORNER_STEPS),
-            origin: [0.0, y],
+            origin,
             half_width: hull.w,
             height: hull.h,
         }
@@ -190,6 +195,10 @@ pub struct Layout {
     pub joints: BodyJoints,
     /// Tail fitting, if there is one; its fitted frame depends on the kind.
     pub back: Option<BackLayout>,
+    /// The finished geometry of a version 4 robot's grown parts; `None`
+    /// before version 4, whose parts are drawn from their kinds and sizes
+    /// alone.
+    pub grown: Option<GrownLayout>,
     /// Resolved sRGB palette and status light colour table.
     pub palette: PaletteLayout,
     /// Resolved pose and carried mood fields, in [`MOODS`] order.
@@ -204,13 +213,16 @@ impl Layout {
             plan: c.plan,
             scale: c.scale,
             rise: c.rise,
-            head: HullLayout::new(c.head.kind, &c.head, c.head_y),
+            head: HullLayout::new(c.head.kind, &c.head, [c.head_x, c.head_y]),
             chassis: c
                 .body
                 .as_ref()
                 .zip(c.body_kind)
-                .map(|(h, k)| HullLayout::new(k, h, c.body_y)),
-            pelvis: c.pelvis.as_ref().map(|h| HullLayout::new(h.kind, h, 0.0)),
+                .map(|(h, k)| HullLayout::new(k, h, [0.0, c.body_y])),
+            pelvis: c
+                .pelvis
+                .as_ref()
+                .map(|h| HullLayout::new(h.kind, h, [0.0, 0.0])),
             chassis_top: c.body.as_ref().map(|_| c.body_top),
             face: FaceLayout::new(c),
             top: TopLayout::new(c),
@@ -221,6 +233,7 @@ impl Layout {
             decor: DecorLayout::new(c),
             joints: BodyJoints::new(c),
             back: back(c),
+            grown: GrownLayout::new(c),
             palette: PaletteLayout::new(&c.p),
             moods: MOODS.map(|m| MoodLayout::new(c, m)),
         }

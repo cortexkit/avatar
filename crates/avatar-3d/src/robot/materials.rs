@@ -119,6 +119,11 @@ impl<'a> Materials<'a> {
         )
     }
 
+    /// Dark glass, unlit.
+    pub fn glass(&mut self) -> usize {
+        self.add("glass", self.palette.glass, "glass", Emission::None)
+    }
+
     /// The secondary paint.
     pub fn accent(&mut self) -> usize {
         self.add("accent", self.palette.accent.base, "vinyl", Emission::None)

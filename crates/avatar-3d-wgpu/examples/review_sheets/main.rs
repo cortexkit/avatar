@@ -5,6 +5,11 @@
 //! ```text
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
 //!     --out DIR [--only random,random-509,moods,reactions,views,plaza]
+//! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
+//!     --small-robots-4 DIR [--seed S] [--only random-three-quarter,random-side,
+//!                                             random-back,lopsided,lopsided-side,
+//!                                             moods,reactions,beside-2d-and-3,
+//!                                             close-N,close-lopsided-N]
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- --numbers
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- --knit-plaza
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
@@ -59,7 +64,10 @@
 //! `ffmpeg` found on `PATH` (see the `film` module). With `--desk` it
 //! draws the robots typing at workstations fitted to them in two sheets,
 //! one seen from the side and one from a three-quarter view, and a film
-//! (see the `desk` module). With `--wild` it draws the 3D Wild creatures'
+//! (see the `desk` module). With `--small-robots-4` it draws version 4 of
+//! the robots, whose parts grow from the genome, on their own and beside
+//! their 2D drawings and version 3 (see the `grown_robots` module); the
+//! other robots' sheets show version 1. With `--wild` it draws the 3D Wild creatures'
 //! sheets instead (see the `wild` module), with `--wild-plus` the 3D
 //! Wild++ creatures' (see the `wild_plus` module), with
 //! `--pixel-critters` the 3D Pixel critters' (see the `pixel_critters`
@@ -100,6 +108,7 @@
 mod blocked;
 mod desk;
 mod film;
+mod grown_robots;
 mod knit_plaza;
 mod knitted_toys;
 mod numbers;
@@ -136,6 +145,7 @@ const FRAME: u32 = 288;
 /// How to run it.
 const USAGE: &str = "\
 usage: review_sheets --out DIR [--only random,random-509,moods,reactions,views,plaza]
+       review_sheets --small-robots-4 DIR [--seed S] [--only random-three-quarter,...]
        review_sheets --numbers
        review_sheets --knit-plaza
        review_sheets --film DIR [--only stage,variety,plaza]
@@ -152,6 +162,9 @@ usage: review_sheets --out DIR [--only random,random-509,moods,reactions,views,p
 const OPTIONS: &str = "\
 options:
   --out DIR     draw the small robots' review sheets into DIR
+  --small-robots-4 DIR
+                draw version 4 of the small robots, alone and beside their 2D drawings, into DIR
+  --seed S      draw the robots of seed S instead (with --small-robots-4)
   --numbers     draw no sheet; print the first numbers of the stage and the plaza
   --knit-plaza  draw no sheet; print the GPU frame time of 42 robots, plain and knitted
   --film DIR    draw no sheet; film the robots moving into DIR as MP4 videos, encoded with the ffmpeg found on PATH
@@ -458,6 +471,8 @@ fn main() -> ExitCode {
     let mut picture_fit_dir: Option<PathBuf> = None;
     let mut picture_pitch_dir: Option<PathBuf> = None;
     let mut blocked_dir: Option<PathBuf> = None;
+    let mut grown_dir: Option<PathBuf> = None;
+    let mut seed = grown_robots::SEED;
     let mut only: Option<Vec<String>> = None;
     let mut numbers = false;
     let mut knit_numbers = false;
@@ -483,6 +498,14 @@ fn main() -> ExitCode {
             "--picture-fit" => picture_fit_dir = args.next().map(PathBuf::from),
             "--picture-pitch" => picture_pitch_dir = args.next().map(PathBuf::from),
             "--blocked" => blocked_dir = args.next().map(PathBuf::from),
+            "--small-robots-4" => grown_dir = args.next().map(PathBuf::from),
+            "--seed" => match args.next().and_then(|s| s.parse().ok()) {
+                Some(s) => seed = s,
+                None => {
+                    eprintln!("review_sheets: --seed takes a whole number");
+                    return ExitCode::FAILURE;
+                }
+            },
             "--only" => {
                 only = args
                     .next()
@@ -513,6 +536,15 @@ fn main() -> ExitCode {
         };
     }
     let wanted = |name: &str| only.as_ref().is_none_or(|o| o.iter().any(|s| s == name));
+    if let Some(dir) = grown_dir {
+        return match grown_robots::run(&dir, seed, only.as_deref()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("review_sheets: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let Some(dir) = film {
         return match film::run(&dir, &wanted) {
             Ok(()) => ExitCode::SUCCESS,

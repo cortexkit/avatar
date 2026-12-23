@@ -7,9 +7,11 @@ use crate::gear::{gear_weights, legged, splayed, zigzag, GEAR_NAMES};
 use crate::geom::{cp, line_path, rrect, shift_pts, Cp, Path};
 use crate::grow::fittings::NeckShape;
 use crate::grow::outline::{self, grow, Lopsided, Outline, Posture};
+use crate::grow::panels::Skin;
+use crate::grow::shapes::Spring;
 use crate::grow::{genes, grow_head, Picks};
 use crate::hull::{hull_aspect, make_hull, Hull, HULL_NAMES};
-use crate::kit::{clamp, js_round, lerp, max, min, Reader};
+use crate::kit::{clamp, js_round, lerp, max, min, Reader, P2};
 use crate::marks::{chest_draw, head_marks};
 use crate::mood::MoodSpec;
 use crate::robot::{Pose, Robot};
@@ -332,7 +334,7 @@ pub(crate) fn neck_draw(out: &mut Out, ctx: &Ctx, c: &Robot, pose: &Pose) {
         return;
     }
     if let Some(g) = &n.shape {
-        grown_neck(out, ctx, c, n.kind, [y0, y1], w, g);
+        grown_neck(out, ctx, c, &neck_parts(n.kind, [y0, y1], w, g));
         return;
     }
     match n.kind {
@@ -409,48 +411,51 @@ pub(crate) fn neck_draw(out: &mut Out, ctx: &Ctx, c: &Robot, pose: &Pose) {
     }
 }
 
-/// A grown neck from `y[0]` (the top of the chassis) up to `y[1]` (the base
-/// of the head): version 3's neck of the same kind, with its own widths at
-/// its base, middle and top, and its own number of rings.
-fn grown_neck(out: &mut Out, ctx: &Ctx, c: &Robot, kind: &str, y: [f64; 2], w: f64, g: &NeckShape) {
-    let p = &c.p;
+/// A grown neck, placed about x = 0: what its kind is made of.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct NeckParts {
+    /// Its turned stages, each seen from the side, and whether they are
+    /// rubber rather than metal.
+    pub(crate) stages: Vec<Vec<Cp>>,
+    pub(crate) rubber: bool,
+    /// The seams turned into a collar, each from edge to edge.
+    pub(crate) rings: Vec<[P2; 2]>,
+    /// Its balls: each one's middle and radius.
+    pub(crate) balls: Vec<(P2, f64)>,
+    pub(crate) spring: Option<Spring>,
+}
+
+/// Works out a grown neck of `kind` from `y[0]` (the top of the chassis) up
+/// to `y[1]` (the base of the head), `w` wide to each side in version 3:
+/// version 3's neck of the same kind, with its own widths at its base,
+/// middle and top, and its own number of rings.
+pub(crate) fn neck_parts(kind: &str, y: [f64; 2], w: f64, g: &NeckShape) -> NeckParts {
     let [y0, y1] = y;
     let h = y0 - y1;
     let [wt, wm, wb] = g.widths;
     let more = |k: f64| (g.rings * k).round();
+    let mut out = NeckParts::default();
     match kind {
         "collar" => {
-            plate(
-                out,
-                ctx,
-                &[
-                    cp(-w * wb, y0, 2.5),
-                    cp(-w * wt, y1, 2.5),
-                    cp(w * wt, y1, 2.5),
-                    cp(w * wb, y0, 2.5),
-                ],
-                &p.metal,
-            );
+            out.stages.push(vec![
+                cp(-w * wb, y0, 2.5),
+                cp(-w * wt, y1, 2.5),
+                cp(w * wt, y1, 2.5),
+                cp(w * wb, y0, 2.5),
+            ]);
             let n = clamp(2.0 + more(1.6), 1.0, 3.0) as u32;
-            let mut d = Path::new();
             for i in 1..=n {
                 let f = f64::from(i) / f64::from(n + 1);
                 let x = w * lerp(wb, wt, f) - 2.0;
                 let yy = lerp(y0, y1, f);
-                d.move_to([-x, yy]);
-                d.line_to([x, yy]);
+                out.rings.push([[-x, yy], [x, yy]]);
             }
-            seam(out, ctx, &d, p.metal.line, 1.1, None);
         }
         "piston" => {
             let r = w * 0.5 * wt;
-            plate(out, ctx, &rrect(-r, y1, r, y0, 1.5), &p.metal);
-            plate(
-                out,
-                ctx,
-                &rrect(-w * wb, y1 + h * g.split, w * wb, y0, 2.5),
-                &p.metal,
-            );
+            out.stages.push(rrect(-r, y1, r, y0, 1.5));
+            out.stages
+                .push(rrect(-w * wb, y1 + h * g.split, w * wb, y0, 2.5));
         }
         "bellows" => {
             let n = max(2.0, js_round(h / 5.0) + more(1.5)) as u32;
@@ -468,7 +473,8 @@ fn grown_neck(out: &mut Out, ctx: &Ctx, c: &Robot, kind: &str, y: [f64; 2], w: f
                 right.insert(0, cp(x, yy, 0.8));
             }
             left.extend(right);
-            plate(out, ctx, &left, &p.rubber);
+            out.stages.push(left);
+            out.rubber = true;
         }
         "ball" => {
             let r = min(w, max(4.5, h * 0.5)) * wm;
@@ -489,34 +495,56 @@ fn grown_neck(out: &mut Out, ctx: &Ctx, c: &Robot, kind: &str, y: [f64; 2], w: f
                 } else {
                     0.5
                 };
-                let rr = r * lerp(wb, wt, f);
-                disc(
-                    out,
-                    ctx,
-                    [0.0, yy],
-                    rr,
-                    &p.metal,
-                    DiscOpts {
-                        keep: true,
-                        ..DiscOpts::default()
-                    },
-                );
+                out.balls.push(([0.0, yy], r * lerp(wb, wt, f)));
             }
         }
-        _ => rod(
-            out,
-            ctx,
-            &zigzag(
-                [0.0, y0],
-                [0.0, y1],
-                max(4.0, js_round(h / 3.6) + more(2.0)) as u32,
-                w * 0.9 * wm,
-            ),
-            3.2 * wb,
-            &p.metal,
-            true,
-        ),
+        _ => {
+            out.spring = Some(Spring {
+                ends: [[0.0, y0], [0.0, y1]],
+                swing: w * 0.9 * wm,
+                runs: max(4.0, js_round(h / 3.6) + more(2.0)) as u32,
+                half_width: 3.2 * wb / 2.0,
+            });
+        }
     }
+    out
+}
+
+/// Draws a grown neck.
+fn grown_neck(out: &mut Out, ctx: &Ctx, c: &Robot, n: &NeckParts) {
+    let p = &c.p;
+    let mat = if n.rubber { &p.rubber } else { &p.metal };
+    for stage in &n.stages {
+        plate(out, ctx, stage, mat);
+    }
+    if !n.rings.is_empty() {
+        let mut d = Path::new();
+        for ring in &n.rings {
+            d.append(line_path(ring, false));
+        }
+        seam(out, ctx, &d, p.metal.line, 1.1, None);
+    }
+    for (at, r) in &n.balls {
+        let opts = DiscOpts {
+            keep: true,
+            ..DiscOpts::default()
+        };
+        disc(out, ctx, *at, *r, &p.metal, opts);
+    }
+    if let Some(s) = &n.spring {
+        let d = line_path(&s.zigzag(), false);
+        rod(out, ctx, &d, s.half_width * 2.0, &p.metal, true);
+    }
+}
+
+/// The half-width of the joint between a stack's two segments.
+pub(crate) fn waist_half_width(c: &Robot, pelvis: &Hull, body: &Hull) -> f64 {
+    let grown = c
+        .neck
+        .as_ref()
+        .and_then(|n| n.shape.as_ref())
+        .map_or(1.0, |g| g.waist);
+    min(pelvis.hw_at(-pelvis.h + 2.0), body.hw_at(-2.0)) * 0.56 * grown
 }
 
 pub(crate) fn body_draw(out: &mut Out, ctx: &Ctx, c: &Robot, md: &MoodSpec) {
@@ -526,12 +554,7 @@ pub(crate) fn body_draw(out: &mut Out, ctx: &Ctx, c: &Robot, md: &MoodSpec) {
         .as_ref()
         .expect("a chassis is drawn only when there is one");
     if let Some(pelvis) = &c.pelvis {
-        let ww = min(pelvis.hw_at(-pelvis.h + 2.0), b.hw_at(-2.0))
-            * 0.56
-            * c.neck
-                .as_ref()
-                .and_then(|n| n.shape.as_ref())
-                .map_or(1.0, |g| g.waist);
+        let ww = waist_half_width(c, pelvis, b);
         out.group("rb-waist", &[], |out| {
             plate(
                 out,
@@ -546,7 +569,7 @@ pub(crate) fn body_draw(out: &mut Out, ctx: &Ctx, c: &Robot, md: &MoodSpec) {
     }
     out.group("rb-chassis-shell", &[], |out| {
         let mut over = out.sub();
-        chassis_rivets(&mut over, ctx, c);
+        chassis_rivets(&mut over, ctx, c, Skin::Drawn);
         shell(
             out,
             ctx,
@@ -573,7 +596,8 @@ pub(crate) fn chassis_rivet_points(c: &Robot) -> Option<[[f64; 2]; 4]> {
     ])
 }
 
-pub(crate) fn chassis_rivets(out: &mut Out, ctx: &Ctx, c: &Robot) {
+/// The panels of a grown chassis, as `skin` says.
+pub(crate) fn chassis_skin(out: &mut Out, ctx: &Ctx, c: &Robot, skin: Skin) {
     if let Some(b) = &c.body {
         let p = &c.p;
         let line = if p.dark { p.paint.lite } else { p.paint.line };
@@ -586,8 +610,14 @@ pub(crate) fn chassis_rivets(out: &mut Out, ctx: &Ctx, c: &Robot) {
             &p.paint,
             &p.metal,
             line,
+            skin,
         );
     }
+}
+
+/// The markings of a chassis: its panels, as `skin` says, and its rivets.
+pub(crate) fn chassis_rivets(out: &mut Out, ctx: &Ctx, c: &Robot, skin: Skin) {
+    chassis_skin(out, ctx, c, skin);
     if let Some(points) = chassis_rivet_points(c) {
         rivets(out, ctx, &points, &c.p.metal);
     }

@@ -1,6 +1,7 @@
 //! Deterministic solids: extrusions of a 2D outline with bevelled
-//! edges, lathes of a half outline, and cylinders, capsules, tubes along a
-//! path, domes, spheres, tori and belts; and, for creatures drawn in 2D,
+//! edges, lathes of a half outline, stacks of elliptical levels, and
+//! cylinders, capsules, tubes and tapering limbs along a path, domes,
+//! spheres, tori and belts; and, for creatures drawn in 2D,
 //! filled regions inflated into rounded solids and tubes swept along a
 //! limb's spine.
 //!
@@ -38,6 +39,7 @@
 //! holds the soundness checks their tests apply.
 #![deny(missing_docs)]
 
+mod bend;
 pub mod check;
 mod extrude;
 mod inflate;
@@ -48,10 +50,12 @@ mod quad;
 mod region;
 mod revolve;
 mod spine;
+mod stack;
 mod sweep;
 #[cfg(test)]
 mod tests;
 
+pub use bend::deepen;
 pub use extrude::{extrude, Extrusion};
 pub use inflate::{inflate, DepthScale, Inflation, Solid};
 pub use knit::KnitCoord;
@@ -61,7 +65,8 @@ pub use quad::{Direction, QuadCorner};
 pub use region::Region;
 pub use revolve::{capsule, cylinder, dome, lathe, sphere, torus};
 pub use spine::{spine_tube, SpineTube, ROOT_DOME, TIP_LENGTH, TIP_POINT};
-pub use sweep::{belt, tube, Belt};
+pub use stack::{stack, Level};
+pub use sweep::{belt, limb, loop_band, tube, Belt, LimbEnd};
 
 use std::f64::consts::FRAC_PI_2;
 use std::fmt;

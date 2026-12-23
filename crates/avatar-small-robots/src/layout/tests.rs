@@ -8,6 +8,7 @@ use crate::body::chassis_rivets;
 use crate::draw::{El, Out};
 use crate::face_draw::{face, lens_eye};
 use crate::geom::{tree_ops, Op, Path};
+use crate::grow::panels::Skin;
 use crate::marks::{chest_draw, head_marks};
 use crate::mood::Shut;
 use crate::parts::{pod_eye, stalk_at};
@@ -87,7 +88,9 @@ fn layout_face_and_marks_match_emitter_and_full_tree_transform_chain() {
         let mut head = Out::new();
         head.group("rb-head-shell", &[], |out| head_marks(out, &ctx, c));
         let mut chassis = Out::new();
-        chassis.group("rb-chassis-shell", &[], |out| chassis_rivets(out, &ctx, c));
+        chassis.group("rb-chassis-shell", &[], |out| {
+            chassis_rivets(out, &ctx, c, Skin::Drawn)
+        });
         let marks: Vec<_> = head
             .prims
             .iter()

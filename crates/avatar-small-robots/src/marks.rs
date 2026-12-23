@@ -4,6 +4,7 @@
 use crate::draw::{disc, lamp, rays, rivets, seam, Ctx, DiscOpts, El, Out, NO_DOT};
 use crate::face::Face;
 use crate::geom::{line_path, poly_path, rrect, up_dir, Op, Path};
+use crate::grow::panels::Skin;
 use crate::hull::Hull;
 use crate::kit::{hex, lerp, max, min, min3, Reader, Status, P2};
 use crate::mood::MoodSpec;
@@ -439,25 +440,34 @@ impl Decor {
 /// The seams, rivets and markings of a head, drawn between its paint and
 /// its outline. All but the paint scheme is for the large sizes.
 pub(crate) fn head_marks(out: &mut Out, ctx: &Ctx, c: &Robot) {
-    draw_head_marks(out, ctx, c, true);
+    draw_head_marks(out, ctx, c, Skin::Drawn);
 }
 
-pub(crate) fn draw_head_marks(out: &mut Out, ctx: &Ctx, c: &Robot, include_lid: bool) {
+/// The panels of a grown head, as `skin` says.
+pub(crate) fn head_skin(out: &mut Out, ctx: &Ctx, c: &Robot, skin: Skin) {
+    let p = &c.p;
+    crate::grow::panels::draw(
+        out,
+        ctx,
+        &c.head_panels,
+        &c.head.poly,
+        0.0,
+        &p.paint,
+        &p.metal,
+        if p.dark { p.paint.lite } else { p.paint.line },
+        skin,
+    );
+}
+
+/// The head's markings with its panels drawn as `skin` says. The lid of a
+/// can-shaped hull is a shape of its own, so it is only in the 2D drawing.
+pub(crate) fn draw_head_marks(out: &mut Out, ctx: &Ctx, c: &Robot, skin: Skin) {
     let d = &c.decor;
     let p = &c.p;
     let hull = &c.head;
     let line = if p.dark { p.paint.lite } else { p.paint.line };
     let clip = || crate::draw::clip_of(&poly_path(&hull.pts));
-    crate::grow::panels::draw(
-        out,
-        ctx,
-        &c.head_panels,
-        &hull.poly,
-        0.0,
-        &p.paint,
-        &p.metal,
-        line,
-    );
+    head_skin(out, ctx, c, skin);
     // A stripe of the second paint down the middle of the crown.
     if d.scheme == "stripe" {
         out.put(
@@ -475,7 +485,7 @@ pub(crate) fn draw_head_marks(out: &mut Out, ctx: &Ctx, c: &Robot, include_lid: 
     if !ctx.fine {
         return;
     }
-    if include_lid && hull.kind == "can" {
+    if skin == Skin::Drawn && hull.kind == "can" {
         let e = lerp(6.0, 10.0, hull.a);
         let lid = if c.picks.is_some() {
             // A grown can's lid sits on its own top, as wide as the top is,

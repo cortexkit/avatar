@@ -18,21 +18,22 @@ use avatar_wild_plus::Version as WildPlusVersion;
 pub const SMALL_ROBOTS: &str = "creature.small-robots";
 
 /// The version of [`SMALL_ROBOTS`] [`CreatureSpec::small_robot`] stores:
-/// version 1, today's colours. The stage draws versions 1 to 3, version 2
-/// being the same robot in the colours bit 0 of byte 16,002 picks and
-/// version 3 version 2's robot blocked as worried waiting rather than
-/// anger; a row of a later version is refused as an unknown version until
-/// 3D supports it.
+/// version 1, today's colours. The stage draws versions 1 to 4, version 2
+/// being the same robot in the colours bit 0 of byte 16,002 picks, version 3
+/// version 2's robot blocked as worried waiting rather than anger, and
+/// version 4 version 3's robot with every part grown from the genome; a row
+/// of a later version is refused as an unknown version until 3D supports
+/// it.
 pub const SMALL_ROBOTS_VERSION: u32 = 1;
 
 /// The versions of [`SMALL_ROBOTS`] the stage draws in 3D, each with the
 /// 3D robot version that draws it. This is the one list of them, so a
-/// later version that changes only colours or a mood joins by an entry
-/// here.
-const ROBOT_VERSIONS: [(u32, RobotVersion); 3] = [
+/// later version joins by an entry here.
+const ROBOT_VERSIONS: [(u32, RobotVersion); 4] = [
     (1, RobotVersion::V1),
     (2, RobotVersion::V2),
     (3, RobotVersion::V3),
+    (4, RobotVersion::V4),
 ];
 
 /// The Wild creatures, a creature type the stage draws in 3D: the shipped
@@ -551,6 +552,8 @@ mod tests {
         row.avatar_version = 3;
         assert_eq!(refusal(&row), None);
         row.avatar_version = 4;
+        assert_eq!(refusal(&row), None);
+        row.avatar_version = 5;
         assert_eq!(refusal(&row), Some(SkipReason::UnknownVersion));
     }
 
@@ -570,7 +573,7 @@ mod tests {
     #[test]
     fn each_key_keeps_its_first_valid_row_and_reports_the_other_once() {
         let mut bad = robot("a", 2);
-        bad.avatar_version = 4;
+        bad.avatar_version = 5;
 
         // A valid row, then a duplicate.
         let cast = check(&[robot("a", 1), robot("a", 2)]);
@@ -619,8 +622,12 @@ mod tests {
             kind(SMALL_ROBOTS, 3),
             Some(Kind::SmallRobot(RobotVersion::V3))
         );
+        assert_eq!(
+            kind(SMALL_ROBOTS, 4),
+            Some(Kind::SmallRobot(RobotVersion::V4))
+        );
         assert_eq!(kind(WILD, SMALL_ROBOTS_VERSION), None);
-        assert_eq!(kind(SMALL_ROBOTS, 4), None);
+        assert_eq!(kind(SMALL_ROBOTS, 5), None);
         assert_eq!(kind("creature.drawn-heads", 1), None);
     }
 

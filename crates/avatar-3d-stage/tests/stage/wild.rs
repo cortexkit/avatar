@@ -86,15 +86,16 @@ fn rows_of_other_types_and_wild_versions_1_and_2_are_skipped_and_reported() {
         at("v2", 2),
         head,
         at("v6", 6),
-        robot_at("r4", 4),
+        robot_at("r5", 5),
         wild("w", 5),
         at("v4", 4),
         spec("r", 1),
         robot_at("r2", 2),
         at("v5", 5),
         robot_at("r3", 3),
+        robot_at("r4", 4),
     ]);
-    let drawn = ["w", "v4", "r", "r2", "v5", "r3"];
+    let drawn = ["w", "v4", "r", "r2", "v5", "r3", "r4"];
     h.until_drawn(&drawn);
     assert_eq!(h.last().unwrap().keys(), drawn);
     assert_eq!(
@@ -104,11 +105,11 @@ fn rows_of_other_types_and_wild_versions_1_and_2_are_skipped_and_reported() {
             ("v2".to_owned(), SkipReason::UnknownVersion),
             ("s".to_owned(), SkipReason::UnknownType),
             ("v6".to_owned(), SkipReason::UnknownVersion),
-            ("r4".to_owned(), SkipReason::UnknownVersion),
+            ("r5".to_owned(), SkipReason::UnknownVersion),
         ]
     );
     // Each accepted row is built as its own type and version: Wild versions
-    // 3 to 5 and small robots versions 1 to 3.
+    // 3 to 5 and small robots versions 1 to 4.
     let kinds: Vec<_> = h
         .builder
         .calls()
@@ -124,6 +125,7 @@ fn rows_of_other_types_and_wild_versions_1_and_2_are_skipped_and_reported() {
             ("r2".to_owned(), (SMALL_ROBOTS.to_owned(), 2)),
             ("v5".to_owned(), (WILD.to_owned(), 5)),
             ("r3".to_owned(), (SMALL_ROBOTS.to_owned(), 3)),
+            ("r4".to_owned(), (SMALL_ROBOTS.to_owned(), 4)),
         ]
     );
 }

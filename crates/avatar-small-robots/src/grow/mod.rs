@@ -25,6 +25,8 @@ pub(crate) mod limbs;
 pub(crate) mod outline;
 pub(crate) mod panels;
 pub(crate) mod running;
+pub(crate) mod shapes;
+pub(crate) mod stand;
 #[cfg(test)]
 mod tests;
 

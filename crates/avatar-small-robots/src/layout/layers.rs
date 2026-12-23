@@ -2,12 +2,15 @@
 
 use avatar_svg::{Primitive, RenderTree, Transform, TransformOp};
 
-use crate::body::chassis_rivets;
+use crate::body::{chassis_rivets, chassis_skin};
 use crate::draw::{Ctx, Out};
 use crate::face::{Eye, Tech};
 use crate::face_draw::{face, lens_eye};
+use crate::geom::box_of;
+use crate::grow::panels::Skin;
+use crate::hull::Hull;
 use crate::kit::P2;
-use crate::marks::{chest_draw, draw_head_marks};
+use crate::marks::{chest_draw, draw_head_marks, head_skin};
 use crate::parts::{pod_eye, stalk_at};
 use crate::robot::Robot;
 use crate::{Creature, Mood, FULL_DETAIL_PX, MOODS};
@@ -187,6 +190,21 @@ fn marks_layer(out: Out) -> Option<Layer> {
     Some(Layer::new(out.prims, region))
 }
 
+/// A layer of a hull's skin. The panels of a grown hull run on past its
+/// outline, so a drawing with panels takes the hull's own box, `dy` below
+/// where the hull stands; one without takes the box it fills.
+fn skin_layer(out: Out, hull: &Hull, dy: f64, panels: bool) -> Option<Layer> {
+    if !panels {
+        return marks_layer(out);
+    }
+    let [x0, y0, x1, y1] = box_of(&hull.poly);
+    let region = Region::from_bounds(Bounds {
+        min: [x0, y0 + dy],
+        max: [x1, y1 + dy],
+    });
+    Some(Layer::new(out.prims, region))
+}
+
 impl Creature {
     /// Full-detail face in head-local robot units. With `blinking`, open eyes
     /// use a flat shut stroke; mood-closed eyes keep their own form. On a
@@ -231,22 +249,88 @@ impl Creature {
 
     /// Full-detail head surface marks in head-local robot units, retaining
     /// hull clipping. The lid on a can-shaped hull is geometry, not a mark.
+    /// A version 4 head's panels are among its marks; they and their seams
+    /// run on past its outline, for the edge of a solid to end.
     pub fn head_marks(&self) -> Option<Layer> {
+        self.head_layer(false)
+    }
+
+    /// [`Self::head_marks`] with a pod's chest fitting ([`Self::chest_layer`])
+    /// drawn over them, for a fitting that is painted straight onto the hull.
+    pub fn head_marks_and_chest(&self) -> Option<Layer> {
+        self.head_layer(self.robot.body.is_none())
+    }
+
+    fn head_layer(&self, chest: bool) -> Option<Layer> {
+        let c = &self.robot;
         let mut out = Out::new();
         out.group("rb-head-shell", &[], |out| {
-            draw_head_marks(out, &detail(), &self.robot, false)
+            draw_head_marks(out, &detail(), c, Skin::Front)
         });
-        marks_layer(out)
+        if chest {
+            chest_draw(&mut out, &detail(), c, c.mood(Mood::Neutral));
+        }
+        skin_layer(out, &c.head, 0.0, !c.head_panels.cuts.is_empty())
+    }
+
+    /// The panels and seams of a version 4 head alone, over the same region
+    /// as [`Self::head_marks`]: the cuts go straight through the hull, so
+    /// this is what its sides and back show. `None` when the head has no
+    /// panels. `round` says that the solid is round about its upright axis:
+    /// a seam is then drawn thinner where the solid's surface runs along
+    /// its cut, so that it looks as wide there as elsewhere.
+    pub fn head_panels(&self, round: bool) -> Option<Layer> {
+        let c = &self.robot;
+        if c.head_panels.cuts.is_empty() {
+            return None;
+        }
+        let mut out = Out::new();
+        out.group("rb-head-shell", &[], |out| {
+            head_skin(out, &detail(), c, Skin::Through { round })
+        });
+        skin_layer(out, &c.head, 0.0, true)
+    }
+
+    /// The panels and seams of a version 4 chassis alone, over the same
+    /// region as [`Self::chassis_marks`]; `None` when it has no panels.
+    /// `round` is as for [`Self::head_panels`].
+    pub fn chassis_panels(&self, round: bool) -> Option<Layer> {
+        let c = &self.robot;
+        let body = c.body.as_ref().filter(|_| !c.body_panels.cuts.is_empty())?;
+        let mut out = Out::new();
+        out.group("rb-chassis-shell", &[], |out| {
+            chassis_skin(out, &detail(), c, Skin::Through { round })
+        });
+        skin_layer(out, body, c.body_y, true)
     }
 
     /// Full-detail chassis rivets in upper-body-local robot units (including
-    /// the chassis vertical offset). Returns `None` with no chassis rivets.
+    /// the chassis vertical offset), and a version 4 chassis's panels, which
+    /// run on past its outline. Returns `None` with neither.
     pub fn chassis_marks(&self) -> Option<Layer> {
+        self.chassis_layer(false)
+    }
+
+    /// [`Self::chassis_marks`] with the chest fitting
+    /// ([`Self::chest_layer`]) drawn over them, for a fitting that is
+    /// painted straight onto the hull.
+    pub fn chassis_marks_and_chest(&self) -> Option<Layer> {
+        self.chassis_layer(self.robot.body.is_some())
+    }
+
+    fn chassis_layer(&self, chest: bool) -> Option<Layer> {
+        let c = &self.robot;
         let mut out = Out::new();
         out.group("rb-chassis-shell", &[], |out| {
-            chassis_rivets(out, &detail(), &self.robot)
+            chassis_rivets(out, &detail(), c, Skin::Front)
         });
-        marks_layer(out)
+        if chest {
+            chest_draw(&mut out, &detail(), c, c.mood(Mood::Neutral));
+        }
+        match &c.body {
+            Some(b) => skin_layer(out, b, c.body_y, !c.body_panels.cuts.is_empty()),
+            None => marks_layer(out),
+        }
     }
 
     /// Full-detail chest fitting drawing in the chest's frame

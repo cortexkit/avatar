@@ -18,13 +18,13 @@ const FLOOR: f64 = -1e-9;
 /// carries or weights, and which parts those are. A bone's matrix carries
 /// its bounds' corners to a height below every such vertex, so only a bone
 /// whose bound dips below the floor needs its vertices posed.
-struct Bounds {
+pub struct Bounds {
     boxes: Vec<Option<[V3; 2]>>,
     parts: Vec<Vec<usize>>,
 }
 
 impl Bounds {
-    fn new(robot: &Model) -> Self {
+    pub fn new(robot: &Model) -> Self {
         let n = robot.bones.len();
         let mut boxes: Vec<Option<[V3; 2]>> = vec![None; n];
         let mut parts = vec![Vec::new(); n];
@@ -64,6 +64,15 @@ impl Bounds {
 
     /// Panics naming the first part with a vertex below the floor.
     fn check(&self, robot: &Model, pose: &Pose, label: &str) {
+        if let Some((part, y)) = self.lowest(robot, pose) {
+            assert!(y >= FLOOR, "{label}: {part} goes {y} below the floor");
+        }
+    }
+
+    /// The lowest part a bone that may dip below the floor carries, with its
+    /// lowest height; `None` when no bone may.
+    pub fn lowest<'r>(&self, robot: &'r Model, pose: &Pose) -> Option<(&'r str, f64)> {
+        let mut lowest: Option<(&str, f64)> = None;
         for (j, bx) in self.boxes.iter().enumerate() {
             let Some([lo, hi]) = bx else { continue };
             let m = &pose.bones[j];
@@ -79,13 +88,12 @@ impl Bounds {
                     .iter()
                     .map(|p| p[1])
                     .fold(f64::INFINITY, f64::min);
-                assert!(
-                    y >= FLOOR,
-                    "{label}: {} goes {y} below the floor",
-                    robot.parts[i].name
-                );
+                if lowest.is_none_or(|(_, least)| y < least) {
+                    lowest = Some((&robot.parts[i].name, y));
+                }
             }
         }
+        lowest
     }
 }
 
