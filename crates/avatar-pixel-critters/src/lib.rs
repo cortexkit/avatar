@@ -41,6 +41,10 @@
 //! describes, with the body taken from the classic creature's palette
 //! table. Version 3 ([`render_tree_v3`]) draws what version 2 draws in
 //! every mood but Blocked, which reads as worried waiting rather than anger.
+//! Version 4 ([`render_tree_v4`]) draws version 3's creature grown: the same
+//! kinds and counts of parts in the same colours and poses, with outlines,
+//! limbs, markings, shading and small face details of its own, from bytes
+//! 2,048 to 3,071, and in about one creature of four a visibly lopsided body.
 //! A stored row names its version, and each version keeps drawing what it
 //! drew when it shipped.
 //!
@@ -51,7 +55,7 @@
 //! mask, each mood's pose and each mood's face drawn on its own ([`Grid`]):
 //! what a 3D creature is built from. It changes nothing the trees draw.
 //! [`decode_v2`] reads the creature version 2 draws, for its grid, and
-//! [`decode_v3`] the creature version 3 draws.
+//! [`decode_v3`] and [`decode_v4`] the creatures versions 3 and 4 draw.
 //!
 //! ```
 //! use avatar_pixel_critters::{render_tree, GENOME_LEN};
@@ -300,10 +304,11 @@ pub fn render_tree_v3(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
 /// instead of taken from a few numbers.
 ///
 /// Every kind of part, how many there are, and the kind and size of the eyes
-/// stay version 3's. The body's outline moves a cell in or out row by row;
-/// ears, horns, antennae, arms, legs and tails are walks over cells whose
-/// every step the genome gives; and about one creature in four is visibly
-/// lopsided. The arguments mean what they mean for [`render_tree`].
+/// stay version 3's. The body's outline walks a cell in or out from row to
+/// row; horns, long ears, antennae, arms, legs and tails are walks over cells
+/// whose every step the genome gives, and short ears have proportions of
+/// their own; markings are patches of a map; and about one creature in four
+/// is visibly lopsided. The arguments mean what they mean for [`render_tree`].
 pub fn render_tree_v4(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
     decode_v4(genome).render_tree(mood)
 }
