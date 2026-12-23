@@ -129,6 +129,12 @@ pub fn build_ears(g: &mut Toy) {
     let bend = x.bend.unwrap_or(0.0) * 0.55;
     let form = limbs(g).map(|l| l.ears);
     let lean = form.as_ref().map_or(0.0, |f| f.lean);
+    // A hanging ear leans out only so far that it still hangs.
+    let lean = if x.kind == "floppy" {
+        max(lean, -0.04)
+    } else {
+        lean
+    };
     let specs_at = |k: f64| -> Vec<EarSpecT> {
         let sz = base * x.size * k;
         let wd = base * x.width * k;
@@ -599,11 +605,13 @@ pub fn build_top(g: &mut Toy) {
         a + ang_delta(a, -PI / 2.0) * k
     };
     let grown = g.t.grown.is_some();
+    // Antlers branch inwards too, so they need more room between them.
+    let least = sz * if hd.kind == "antlers" { 0.27 } else { 0.16 };
     let pair_pts = |th: f64| {
         let mut th = max(0.03, th);
         // A grown crown may be narrower than its plan's. A pair on it moves
         // down until the two don't grow into each other.
-        while grown && th < 0.3 * PI && p.at(th).0[0] < sz * 0.16 {
+        while grown && th < 0.3 * PI && p.at(th).0[0] < least {
             th += 0.005 * PI;
         }
         p.at(th)
@@ -1096,6 +1104,14 @@ pub fn build_arms(g: &mut Toy) {
             }
         }
     }
+    // A grown one-piece toy may have its eyes low. Its shoulders are lower
+    // still: round arms beside the eyes read as earmuffs.
+    if forms.is_some() && g.head.is_none() && !g.face().off_face {
+        let below = g.face().eyes[0].y + g.face().line_r() * 0.6;
+        while th < 0.66 * PI && b.at(th).0[1] < below {
+            th += 0.01 * PI;
+        }
+    }
     // Arms are sized from the body's half-width, held to a share of its
     // height.
     let rf = clamp(b.w, 28.0, max(28.0, b.h * 0.52));
@@ -1208,7 +1224,7 @@ pub fn build_arms(g: &mut Toy) {
             for _ in 0..8 {
                 let ys = tb.outline.iter().map(|q| q[1]);
                 let middle = ys.clone().sum::<f64>() / tb.outline.len() as f64;
-                let fat = max_of(tb.ws.iter().copied()) > 0.17 * b.w;
+                let fat = max_of(tb.ws.iter().copied()) > 0.13 * b.w;
                 if g.head.is_some()
                     || f.off_face
                     || (middle > eye_y + f.line_r() * 1.4 && (!fat || min_of(ys) > eye_y))
@@ -1437,7 +1453,7 @@ pub fn build_legs(g: &mut Toy) {
             if let Some(mut form) = own {
                 let mut x = x;
                 for _ in 0..8 {
-                    let over = 1.2 - min_of(tb.outline.iter().map(|q| q[0]));
+                    let over = max(1.2, w * 0.3) - min_of(tb.outline.iter().map(|q| q[0]));
                     if over <= 0.0 {
                         break;
                     }
@@ -1567,15 +1583,22 @@ pub fn build_tail(g: &mut Toy) {
         match tl.kind {
             "curly" => {
                 let w = rf * 0.075 * sz;
+                // A grown one is longer: it runs out from the body first and
+                // then winds up on itself, all of it in view.
+                let (len, curl, late) = if tail.is_some() {
+                    (1.3, 6.4 + 0.9 * curl, 0.3)
+                } else {
+                    (0.62, 3.6 + 1.2 * curl, 0.0)
+                };
                 tube(
                     tail,
                     Course {
                         base: [x - w * 1.5, y - up],
                         ang: -0.25 + turn,
-                        len: rf * 0.62 * sz * k,
-                        curl: -(3.6 + 1.2 * curl),
-                        n: Some(30),
-                        late: 0.0,
+                        len: rf * len * sz * k,
+                        curl: -curl,
+                        n: Some(if tail.is_some() { 44 } else { 30 }),
+                        late,
                     },
                     &|t| 1.0 - 0.3 * t,
                     w,
@@ -1648,10 +1671,11 @@ pub fn build_tail(g: &mut Toy) {
     //
     // Nor does its tip come back to the body: closed, a tail reads as the
     // handle of a teapot. A long one curls less until it is open; a curly
-    // one, which is a pig's tail, curls in on itself instead.
+    // one winds tighter towards its tip, so that it ends inside its own
+    // coil.
     if let Some(mut form) = own {
         if tl.kind == "curly" {
-            form.bends = form.bends.map(|b| b * 0.6 - 0.75);
+            form.bends = [form.bends[0] * 0.5, form.bends[1] * 0.5 - 0.8];
             own = Some(form);
             tb = make(own.as_ref(), k, 0.0, turn);
         }

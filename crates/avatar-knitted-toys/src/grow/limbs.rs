@@ -190,6 +190,10 @@ pub fn read(bytes: &[u8; avatar_svg::wild::GENOME_LEN], t: &Traits) -> Limbs {
     for f in &mut ear_tubes {
         // An ear much wider at its base than above it reads as a party hat.
         f.widths[0] = 1.0 + 0.3 * (f.widths[0] - 1.0);
+        // A hanging ear may curl out at its end but not lift itself up.
+        if t.ears.kind == "floppy" {
+            f.bends = f.bends.map(|b| b.max(-0.15));
+        }
     }
     Limbs {
         ears: EarForm {
