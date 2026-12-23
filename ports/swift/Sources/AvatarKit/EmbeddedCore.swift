@@ -193,10 +193,9 @@ public func identityColourViaCore(
 /// `identityColourViaCore` does, and refuses a row with the same errors. Each
 /// call owns its inputs and result; no shared state or main thread is used.
 /// With `appearance` `.dark` it returns the background's version for a dark
-/// page: in OKLCH a deep tint, at lightness 0.27 and chroma 0.045, in the
-/// light background's hue, or, for a dark creature whose identity colour's
-/// lightness is below 0.56, a lighter card in its own hue. The row is checked
-/// and refused exactly as for `.light`, classic included.
+/// page: the identity colour's hue at HSB saturation 38% and brightness 15%,
+/// so every avatar's is equally dark. The two bytes do not change it. The row
+/// is checked and refused exactly as for `.light`, classic included.
 public func backgroundColourViaCore(
     genomeBytes: [UInt8],
     type: String,

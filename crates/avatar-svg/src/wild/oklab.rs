@@ -6,16 +6,16 @@
 //! made for light pages. On a dark page the light background glares, and a
 //! dark creature's identity colour all but disappears. [`dark_identity`]
 //! and [`dark_background`] give the colours to use on a dark page instead.
-//! They read nothing but the light colours and the two genome bytes that
-//! pick the background, so they agree across types and versions exactly as
-//! the light colours do.
+//! They read nothing but the light identity colour, so they agree across
+//! types and versions exactly as it does.
 //!
-//! Both are worked in OKLCH, the polar form of Björn Ottosson's OKLab:
-//! lightness L, chroma C = √(a² + b²) and hue h = atan2(b, a). Equal OKLab
-//! lightness looks equally light whatever the hue, which HSL lightness does
-//! not: an HSL yellow looks far brighter than an HSL blue at the same
-//! lightness. So one lightness bound gives every hue the same contrast
-//! against a dark page.
+//! The dark identity colour is worked in OKLCH, the polar form of Björn
+//! Ottosson's OKLab: lightness L, chroma C = √(a² + b²) and hue
+//! h = atan2(b, a). Equal OKLab lightness looks equally light whatever the
+//! hue, which HSL lightness does not: an HSL yellow looks far brighter than
+//! an HSL blue at the same lightness. So one lightness bound gives every hue
+//! the same contrast against a dark page. The dark background needs none of
+//! this: it is so dark that a hue's own brightness hardly shows.
 //!
 //! # The same bytes on every platform
 //!
@@ -36,21 +36,12 @@ const DARK_IDENTITY_LIGHTNESS: [f64; 2] = [0.72, 0.82];
 /// The most chroma the dark identity colour keeps, so vivid colours lose
 /// their neon edge on a dark page.
 const DARK_IDENTITY_CHROMA: f64 = 0.13;
-/// An identity colour darker than this is a dark creature's. A deep tile
-/// would swallow it, and its outline is darker still, so its dark
-/// background is a lighter card in its own colour instead.
-const DARK_CREATURE_LIGHTNESS: f64 = 0.56;
-/// How much lighter than a dark creature's identity colour its dark
-/// background is, up to [`LIFTED_TILE_LIGHTNESS`].
-const LIFT: f64 = 0.28;
-/// The lightest a dark creature's dark background is.
-const LIFTED_TILE_LIGHTNESS: f64 = 0.66;
-/// The most chroma a dark creature's dark background keeps.
-const LIFTED_TILE_CHROMA: f64 = 0.06;
-/// Every other creature's dark background: a deep tint at this lightness
-/// and chroma.
-const DEEP_TILE_LIGHTNESS: f64 = 0.27;
-const DEEP_TILE_CHROMA: f64 = 0.045;
+/// The HSB brightness of every dark background: its largest channel, as a
+/// share of 255.
+const DARK_BACKGROUND_BRIGHTNESS: f64 = 0.15;
+/// The HSB saturation of every dark background: how far its smallest channel
+/// lies below its largest, as a share of the largest.
+const DARK_BACKGROUND_SATURATION: f64 = 0.38;
 
 /// A chroma below this is a grey's. Converting a grey to OKLab leaves a
 /// chroma of at most 4e-8, rounding in the published matrices rather than
@@ -83,28 +74,42 @@ pub fn dark_identity(identity: Rgb) -> Rgb {
 }
 
 /// The background colour for a dark page, from `identity`, the light
-/// identity colour (`avatar::identity_colour`'s result), and genome bytes
-/// 16,000 and 16,001, which pick the light background
-/// ([`super::palette::background`]).
+/// identity colour (`avatar::identity_colour`'s result).
 ///
-/// In OKLCH, when `identity`'s lightness is below 0.56, a dark creature's,
-/// it is a lighter card in the creature's own colour: `identity`'s hue, its
-/// lightness plus 0.28 up to at most 0.66, and its chroma up to at most
-/// 0.06, so a grey creature's card is grey. Otherwise it is a deep tint:
-/// the light background's hue, at lightness 0.27 and chroma 0.045. The two
-/// bytes therefore change only the deep tint. A colour outside sRGB then
-/// keeps its lightness and hue and loses chroma until it fits, and each
-/// channel is rounded to 8 bits, half away from zero.
+/// It is `identity`'s hue at HSB saturation 38% and brightness 15%: a very
+/// dark page with a little of the creature's own colour, equally dark behind
+/// every creature. A grey has no hue, and gives the grey whose channels lie
+/// halfway between the smallest and largest channel of the other
+/// backgrounds. Each channel is rounded to 8 bits, half away from zero.
 ///
-/// A dark creature's card does not take the light background's hue: at
-/// that lightness and chroma most hues the bytes pick read as muddy olive
-/// or khaki.
-pub fn dark_background(identity: Rgb, b16000: u8, b16001: u8) -> Rgb {
-    let light_background = super::palette::background(identity, b16000, b16001);
-    srgb(dark_background_oklch(
-        oklch(identity),
-        oklch(light_background),
-    ))
+/// A stronger or lighter background was tried and looked wrong on a whole
+/// page: a lighter one behind dark creatures, to set them off, reads as a
+/// pale haze between the dark cards. A very dark creature therefore blends
+/// in a little at its edges, and its face still shows.
+///
+/// The last two arguments, genome bytes 16,000 and 16,001, pick the light
+/// background ([`super::palette::background`]) and do not change this one.
+/// They stay because published versions of `cortexkit-avatar` pass them.
+pub fn dark_background(identity: Rgb, _b16000: u8, _b16001: u8) -> Rgb {
+    let [r, g, b] = [identity.r, identity.g, identity.b].map(f64::from);
+    let least = r.min(g).min(b);
+    let most = r.max(g).max(b);
+    // Moving each channel to the same place between the new smallest and
+    // largest channel keeps the hue exactly.
+    let channel = |value: f64| {
+        let place = if most > least {
+            (value - least) / (most - least)
+        } else {
+            0.5
+        };
+        let share = DARK_BACKGROUND_BRIGHTNESS * (1.0 - DARK_BACKGROUND_SATURATION * (1.0 - place));
+        (share * 255.0).round() as u8
+    };
+    Rgb {
+        r: channel(r),
+        g: channel(g),
+        b: channel(b),
+    }
 }
 
 /// [`dark_identity`]'s colour in OKLCH, before it is fitted to sRGB.
@@ -114,24 +119,6 @@ fn dark_identity_oklch(identity: Oklch) -> Oklch {
         lightness: identity.lightness.clamp(darkest, lightest),
         chroma: identity.chroma.min(DARK_IDENTITY_CHROMA),
         hue: identity.hue,
-    }
-}
-
-/// [`dark_background`]'s colour in OKLCH, before it is fitted to sRGB, from
-/// the light identity and background colours in OKLCH.
-fn dark_background_oklch(identity: Oklch, light_background: Oklch) -> Oklch {
-    if identity.lightness < DARK_CREATURE_LIGHTNESS {
-        Oklch {
-            lightness: (identity.lightness + LIFT).min(LIFTED_TILE_LIGHTNESS),
-            chroma: identity.chroma.min(LIFTED_TILE_CHROMA),
-            hue: identity.hue,
-        }
-    } else {
-        Oklch {
-            lightness: DEEP_TILE_LIGHTNESS,
-            chroma: DEEP_TILE_CHROMA,
-            hue: light_background.hue,
-        }
     }
 }
 
@@ -314,87 +301,42 @@ mod tests {
         Rgb { r, g, b }
     }
 
-    /// Byte 16,001 values that pick the light background's own hue, the
-    /// opposite hue and a matching hue; byte 16,000 is 0, so the matching
-    /// hue is the identity's turned by 120 degrees.
-    const OWN: (u8, u8) = (0, 0);
-    const OPPOSITE: (u8, u8) = (0, 1);
-    const MATCHING: (u8, u8) = (0, 2);
-
-    /// Checks one identity colour's dark identity colour, and its dark
-    /// background for the own, opposite and matching light backgrounds.
-    fn check(identity: Rgb, dark: Rgb, backgrounds: [Rgb; 3]) {
-        assert_eq!(
-            dark_identity(identity),
-            dark,
-            "dark identity of {identity:?}"
-        );
-        for ((b16000, b16001), expected) in [OWN, OPPOSITE, MATCHING].into_iter().zip(backgrounds) {
-            assert_eq!(
-                dark_background(identity, b16000, b16001),
-                expected,
-                "dark background of {identity:?}, bytes {b16000} and {b16001}"
-            );
-        }
-    }
-
-    // The values below were worked out independently in double precision
-    // with library powers, roots and trigonometry. Hues are in degrees
-    // here; the code works in radians. None of these colours needs its
-    // chroma cut to fit sRGB.
+    // The dark identity colours below were worked out independently in
+    // double precision with library powers, roots and trigonometry. Hues are
+    // in degrees here; the code works in radians. None of these colours needs
+    // its chroma cut to fit sRGB. The dark backgrounds were worked out by
+    // hand: the largest channel becomes 0.15 of 255, 38.25, the smallest
+    // 0.62 of that, 23.7, and one between them keeps its place.
 
     /// rgb(255, 0, 0) is L 0.6280, C 0.2577, h 29.2. Its dark identity
-    /// colour is raised to L 0.72 and cut to C 0.13. At L 0.6280 it is not
-    /// a dark creature, so its dark background is L 0.27, C 0.045 at the
-    /// light background's hue: rgb(248, 221, 221) (own) is h 17.7,
-    /// rgb(221, 248, 248) (opposite) h -163.3 and rgb(221, 248, 221) (a
-    /// 120-degree turn) h 145.2.
+    /// colour is raised to L 0.72 and cut to C 0.13.
     #[test]
     fn pure_red() {
-        check(
-            rgb(255, 0, 0),
-            rgb(235, 131, 116),
-            [rgb(58, 29, 30), rgb(1, 45, 46), rgb(23, 44, 24)],
-        );
-    }
-
-    /// rgb(128, 128, 128) is L 0.5999 and a grey: its dark identity colour
-    /// is the grey at L 0.72. It is not a dark creature, so its dark
-    /// background is the deep tint at the light background's hue. A grey's
-    /// light background takes hue 0, as pure red's does, so the tints are
-    /// pure red's.
-    #[test]
-    fn a_grey() {
-        check(
-            rgb(128, 128, 128),
-            rgb(164, 164, 164),
-            [rgb(58, 29, 30), rgb(1, 45, 46), rgb(23, 44, 24)],
-        );
+        let red = rgb(255, 0, 0);
+        assert_eq!(dark_identity(red), rgb(235, 131, 116));
+        assert_eq!(dark_background(red, 0, 0), rgb(38, 24, 24));
     }
 
     /// rgb(66, 41, 91), the dark recipe's body at hue 270, is L 0.3366,
     /// C 0.0885, h -54.8. Its dark identity colour is raised to L 0.72 and
-    /// keeps its chroma. It is a dark creature, so whatever the bytes pick,
-    /// its dark background is its own hue at L 0.3366 + 0.28 = 0.6166 and
-    /// C 0.06.
+    /// keeps its chroma. Its red lies halfway between its green and blue, so
+    /// its dark background's does too, at 31.0.
     #[test]
     fn a_dark_purple() {
-        let card = rgb(142, 124, 163);
-        check(rgb(66, 41, 91), rgb(178, 151, 209), [card; 3]);
+        let purple = rgb(66, 41, 91);
+        assert_eq!(dark_identity(purple), rgb(178, 151, 209));
+        assert_eq!(dark_background(purple, 0, 0), rgb(31, 24, 38));
     }
 
     /// rgb(233, 227, 216), the cream recipe's body at hue 40, is L 0.9175,
     /// C 0.0161, h 82.8. Its dark identity colour is lowered to L 0.82 and
-    /// keeps its chroma. Its HSL hue is 38.8, printed as 39, so its light
-    /// backgrounds are rgb(248, 239, 221) (own, h 84.6), rgb(221, 231, 248)
-    /// (opposite, h -98.9) and rgb(221, 248, 239) (turned to 159, h 173.6).
+    /// keeps its chroma. Its green lies 11/17 of the way from its blue to its
+    /// red, which is 33.1 in its dark background.
     #[test]
     fn a_near_white_cream() {
-        check(
-            rgb(233, 227, 216),
-            rgb(201, 195, 185),
-            [rgb(49, 36, 9), rgb(26, 38, 60), rgb(8, 45, 37)],
-        );
+        let cream = rgb(233, 227, 216);
+        assert_eq!(dark_identity(cream), rgb(201, 195, 185));
+        assert_eq!(dark_background(cream, 0, 0), rgb(38, 33, 24));
     }
 
     /// Every grey's OKLab chroma is far below [`GREY_CHROMA`], and every
@@ -429,11 +371,10 @@ mod tests {
         assert!(greys * 100.0 < GREY_CHROMA && GREY_CHROMA * 100.0 < nearest);
     }
 
-    /// A grey identity colour gives a grey dark identity colour, and a grey
-    /// dark creature a grey card.
+    /// A grey identity colour gives a grey dark identity colour, and the one
+    /// grey background.
     #[test]
     fn greys_stay_grey() {
-        let mut dark_creatures = 0;
         for value in 0..=255_u8 {
             let grey = rgb(value, value, value);
             let colour = oklch(grey);
@@ -443,32 +384,49 @@ mod tests {
                 dark.r == dark.g && dark.g == dark.b,
                 "{grey:?} gives {dark:?}"
             );
-            if colour.lightness < DARK_CREATURE_LIGHTNESS {
-                dark_creatures += 1;
-                for (b16000, b16001) in [OWN, OPPOSITE, MATCHING] {
-                    let card = dark_background(grey, b16000, b16001);
-                    assert!(
-                        card.r == card.g && card.g == card.b,
-                        "{grey:?} gives {card:?}"
-                    );
+            assert_eq!(dark_background(grey, 0, 0), rgb(31, 31, 31), "{grey:?}");
+        }
+    }
+
+    /// Whatever the identity colour, the dark background is equally dark and
+    /// equally coloured, keeps the order of the channels, and does not read
+    /// the two genome bytes.
+    #[test]
+    fn every_dark_background_is_equally_dark() {
+        let values: Vec<u8> = (0..=255).step_by(15).collect();
+        for &r in &values {
+            for &g in &values {
+                for &b in &values {
+                    if r == g && g == b {
+                        continue;
+                    }
+                    let dark = dark_background(rgb(r, g, b), 0, 0);
+                    let from = [r, g, b];
+                    let to = [dark.r, dark.g, dark.b];
+                    for i in 0..3 {
+                        if from[i] == r.max(g).max(b) {
+                            assert_eq!(to[i], 38, "{from:?} gives {to:?}");
+                        } else if from[i] == r.min(g).min(b) {
+                            assert_eq!(to[i], 24, "{from:?} gives {to:?}");
+                        } else {
+                            assert!((24..=38).contains(&to[i]), "{from:?} gives {to:?}");
+                        }
+                    }
+                    assert_eq!(dark_background(rgb(r, g, b), 200, 131), dark);
                 }
             }
         }
-        // rgb(116, 116, 116) is the lightest dark creature among the greys.
-        assert_eq!(dark_creatures, 117);
     }
 
     /// For colours across the whole sRGB cube: before rounding, every dark
-    /// colour's lightness and chroma are within the rule's bounds, and
+    /// identity colour's lightness and chroma are within the rule's bounds, and
     /// fitting it to sRGB keeps its lightness and hue and never adds
     /// chroma. The 8-bit colour, read back, is within rounding of them.
     #[test]
-    fn every_dark_colour_keeps_its_lightness_and_chroma_bounds() {
+    fn every_dark_identity_colour_keeps_its_lightness_and_chroma_bounds() {
         // Reading back an 8-bit colour moves its lightness and chroma by
         // less than this, as half a step of each channel can.
         const ROUNDING: f64 = 0.005;
-        let mut lifted = 0;
-        let mut deep = 0;
         let mut fitted = 0;
         let values: Vec<u8> = (0..=255).step_by(15).collect();
         for &r in &values {
@@ -495,86 +453,11 @@ mod tests {
                         back.chroma < DARK_IDENTITY_CHROMA + ROUNDING,
                         "{identity:?}: {back:?}"
                     );
-
-                    for (b16000, b16001) in [OWN, OPPOSITE, MATCHING, (4, 2), (200, 131)] {
-                        let light =
-                            oklch(super::super::palette::background(identity, b16000, b16001));
-                        let target = dark_background_oklch(colour, light);
-                        let (lightness, chroma) = if colour.lightness < DARK_CREATURE_LIGHTNESS {
-                            lifted += 1;
-                            assert!(target.lightness <= LIFTED_TILE_LIGHTNESS);
-                            assert!(target.lightness > colour.lightness);
-                            assert!(target.chroma <= LIFTED_TILE_CHROMA);
-                            assert_eq!(target.hue, colour.hue);
-                            (target.lightness, target.chroma)
-                        } else {
-                            deep += 1;
-                            assert_eq!(target.lightness, DEEP_TILE_LIGHTNESS);
-                            assert_eq!(target.chroma, DEEP_TILE_CHROMA);
-                            assert_eq!(target.hue, light.hue);
-                            (DEEP_TILE_LIGHTNESS, DEEP_TILE_CHROMA)
-                        };
-                        let fitted_target = in_srgb(target);
-                        assert_eq!(fitted_target.lightness, target.lightness);
-                        assert!(fitted_target.chroma <= target.chroma);
-                        let back = oklch(dark_background(identity, b16000, b16001));
-                        assert!(
-                            (back.lightness - lightness).abs() < ROUNDING,
-                            "{identity:?}, bytes {b16000} and {b16001}: {back:?}"
-                        );
-                        assert!(
-                            back.chroma < chroma + ROUNDING,
-                            "{identity:?}, bytes {b16000} and {b16001}: {back:?}"
-                        );
-                    }
                 }
             }
         }
-        // Both branches of the dark background were reached, and some
-        // identity colours, on the edge of sRGB, needed fitting.
-        assert!(lifted > 0 && deep > 0);
+        // Some identity colours, on the edge of sRGB, needed fitting.
         assert!(fitted > 0);
-    }
-
-    /// An identity colour below lightness 0.56 is a dark creature's, and
-    /// one at 0.56 is not.
-    #[test]
-    fn the_lifted_card_starts_below_lightness_0_56() {
-        let light_background = oklch(rgb(248, 221, 221));
-        let below = f64::from_bits(DARK_CREATURE_LIGHTNESS.to_bits() - 1);
-        for (lightness, expected) in [
-            (DARK_CREATURE_LIGHTNESS, DEEP_TILE_LIGHTNESS),
-            (below, LIFTED_TILE_LIGHTNESS),
-            (0.3, 0.58),
-        ] {
-            let identity = Oklch {
-                lightness,
-                chroma: 0.1,
-                hue: 1.0,
-            };
-            let dark = dark_background_oklch(identity, light_background);
-            assert!(
-                (dark.lightness - expected).abs() < 1e-12,
-                "lightness {lightness}: {dark:?}"
-            );
-        }
-
-        // The greys on either side: rgb(116, 116, 116) is L 0.5590, a dark
-        // creature, whose card is the grey at L 0.66 whatever the bytes;
-        // rgb(117, 117, 117) is L 0.5624, whose deep tint follows the bytes.
-        assert!(oklch(rgb(116, 116, 116)).lightness < DARK_CREATURE_LIGHTNESS);
-        assert!(oklch(rgb(117, 117, 117)).lightness > DARK_CREATURE_LIGHTNESS);
-        for (b16000, b16001) in [OWN, OPPOSITE, MATCHING] {
-            assert_eq!(
-                dark_background(rgb(116, 116, 116), b16000, b16001),
-                rgb(146, 146, 146)
-            );
-        }
-        check(
-            rgb(117, 117, 117),
-            rgb(164, 164, 164),
-            [rgb(58, 29, 30), rgb(1, 45, 46), rgb(23, 44, 24)],
-        );
     }
 
     /// A colour outside sRGB keeps its lightness and hue, and its chroma is

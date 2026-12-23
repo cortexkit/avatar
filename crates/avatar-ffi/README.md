@@ -135,11 +135,11 @@ let page = try backgroundColourViaCore(
     genomeBytes: genomeBytes, type: "creature.wild", version: 4, appearance: .dark)
 ```
 
-Both are made from the light colours in OKLCH. The dark identity colour
-keeps the hue, with lightness held to 0.72 to 0.82 and chroma to at most
-0.13. The dark background is a deep tint, at lightness 0.27 and chroma
-0.045, in the light background's hue; a dark creature, whose identity
-colour's lightness is below 0.56, gets a lighter card in its own hue instead.
+Both are made from the light identity colour and keep its hue. The dark
+identity colour's OKLCH lightness is held to 0.72 to 0.82 and its chroma to
+at most 0.13. The dark background is at HSB saturation 38% and brightness
+15%, so every avatar's is equally dark, whatever bytes 16,000 and 16,001
+pick for the light one.
 `vectors/dark-colours/pairs.json` lists the light and dark colours for the
 rows of `vectors/background-colour/pairs.json` and the classic corpus
 genomes.

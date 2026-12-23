@@ -455,14 +455,11 @@ pub fn identity_colour_dark(
     Ok(wild::palette::dark_identity(identity))
 }
 
-/// The background colour for a dark page, from the row's [`identity_colour`]
-/// and genome bytes 16,000 and 16,001.
-/// [`avatar_svg::wild::palette::dark_background`] documents the rule; this
-/// call passes it the identity colour and those two bytes. In OKLCH it is a
-/// deep tint, at lightness 0.27 and chroma 0.045, in the hue of the light
-/// [`background_colour`]. A dark creature, whose identity colour's
-/// lightness is below 0.56, would vanish on that tint, so it gets a lighter
-/// card in its own hue instead, and the two bytes do not change it.
+/// The background colour for a dark page: the hue of the row's
+/// [`identity_colour`] at HSB saturation 38% and brightness 15%, so every
+/// avatar's background is equally dark. Genome bytes 16,000 and 16,001,
+/// which pick the light [`background_colour`], do not change it.
+/// [`avatar_svg::wild::palette::dark_background`] documents the rule.
 ///
 /// The row is checked exactly as [`background_colour`] checks it, with the
 /// same errors: only the types [`types`] lists have a background, and

@@ -39,13 +39,12 @@ AvatarKit's `identityColourViaCore` and `backgroundColourViaCore` with
 `appearance: .dark`, return the same colours, and an app checks its bindings
 against every row.
 
-The dark colours are made from the light ones in OKLCH (OKLab lightness,
-chroma and hue). The dark identity colour keeps the identity colour's hue,
-holds its lightness to 0.72 to 0.82 and its chroma to at most 0.13. The dark
-background is the light background's hue at lightness 0.27 and chroma 0.045,
-except for a dark creature, whose identity colour's lightness is below 0.56:
-its dark background is its own hue at its lightness plus 0.28, up to 0.66,
-and its chroma up to 0.06. `avatar_svg::wild::palette::dark_identity` and
+Both dark colours are made from the light identity colour. The dark identity
+colour keeps its hue and, in OKLCH (OKLab lightness, chroma and hue), holds
+its lightness to 0.72 to 0.82 and its chroma to at most 0.13. The dark
+background is the identity colour's hue at HSB saturation 38% and brightness
+15%, so every avatar's is equally dark; the bytes that pick the light
+background do not change it. `avatar_svg::wild::palette::dark_identity` and
 `avatar_svg::wild::palette::dark_background` document the rules.
 
 Each row has these keys:
@@ -68,7 +67,8 @@ The rows are, in this order:
   wild reference genomes in `vectors/wild/`, each followed by its derived
   genome `<id>-flip`, at every type and version `avatar::types` lists, then
   the first reference genome and its derived genome again with seven pairs
-  of values written into bytes 16,000 and 16,001, which pick the background.
+  of values written into bytes 16,000 and 16,001, which pick the light
+  background.
 - The classic corpus genomes in `vectors/dna/`, at `creature.classic` 2,
   with their identity colours only: classic has no background, light or
   dark, and `avatar::background_colour_dark` refuses it as an unsupported
@@ -327,8 +327,7 @@ fn every_committed_row_matches_the_four_calls_with_its_overrides_applied() {
 
 /// The wild rows are `vectors/background-colour/pairs.json`'s, in its order
 /// and with its values, each with its two dark colours added. The classic
-/// rows follow, one for each classic corpus genome. Both kinds of dark
-/// background are reached.
+/// rows follow, one for each classic corpus genome.
 #[test]
 fn dark_colour_rows_extend_the_background_colour_rows_and_list_classic() {
     let rows = pairs();
@@ -361,25 +360,11 @@ fn dark_colour_rows_extend_the_background_colour_rows_and_list_classic() {
         assert!(row.overrides.is_empty() && row.background_rgb.is_none());
     }
 
-    // A dark creature's dark background is its own hue whatever byte
-    // 16,001 picks, and every other creature's follows the byte. Rows that
-    // never reached one branch could not show that a binding took it.
-    let (mut lifted, mut deep) = (0, 0);
-    for row in rows[..wild].iter().filter(|row| row.overrides.is_empty()) {
-        let mut genome = read_genome_hex(&row.genome_hex);
-        let mut dark_background = |choice: u8| {
-            genome[16_001] = choice;
-            background_colour_dark(&genome, &row.avatar_type, row.version)
-                .unwrap_or_else(|error| panic!("{}: {error}", row.label()))
-        };
-        if dark_background(0) == dark_background(1) {
-            lifted += 1;
-        } else {
-            deep += 1;
-        }
-    }
-    assert!(lifted > 0, "no reference genome is a dark creature");
-    assert!(deep > 0, "every reference genome is a dark creature");
     let identities: BTreeSet<[u8; 3]> = rows.iter().map(|row| row.identity_dark_rgb).collect();
     assert!(identities.len() > 1);
+    let backgrounds: BTreeSet<[u8; 3]> = rows
+        .iter()
+        .filter_map(|row| row.background_dark_rgb)
+        .collect();
+    assert!(backgrounds.len() > 1);
 }
