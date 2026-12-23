@@ -15,16 +15,68 @@ use crate::organs::lens;
 use crate::palette::{Palette, WHITE};
 use crate::reader::{dna, Reader};
 
+/// Where one thorn, spine cluster, hair or bract grows: its place on the
+/// body's edge, the outward direction there and its length as a factor.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct CoatSite {
-    p: V,
-    n: V,
-    k: f64,
+    pub(crate) p: V,
+    pub(crate) n: V,
+    pub(crate) k: f64,
+    /// How far it leans from the direction its kind grows in, clockwise.
+    pub(crate) lean: f64,
+    /// How broad it is, a factor.
+    pub(crate) wide: f64,
+}
+
+impl CoatSite {
+    pub(crate) fn mirrored(self) -> Self {
+        Self {
+            p: [-self.p[0], self.p[1]],
+            n: [-self.n[0], self.n[1]],
+            lean: -self.lean,
+            ..self
+        }
+    }
 }
 
 pub(crate) struct Coat {
     pub(crate) kind: &'static str,
-    len: f64,
-    sites: Vec<CoatSite>,
+    pub(crate) len: f64,
+    /// The right side's.
+    pub(crate) sites: Vec<CoatSite>,
+    /// The left side's, when it is not the right side's mirror image.
+    pub(crate) left: Option<Vec<CoatSite>>,
+}
+
+impl Coat {
+    /// Moves every place on an even body's edge by `map`, which keeps the
+    /// body even, and turns the outward directions to fit.
+    pub(crate) fn stretch(&mut self, map: impl Fn(V) -> V) {
+        for s in self.sites.iter_mut().chain(self.left.iter_mut().flatten()) {
+            let (e, p) = ([-s.n[1], s.n[0]], s.p);
+            let a = map([p[0] - 2.0 * e[0], p[1] - 2.0 * e[1]]);
+            let b = map([p[0] + 2.0 * e[0], p[1] + 2.0 * e[1]]);
+            let edge = unit(b[0] - a[0], b[1] - a[1]);
+            s.n = [edge[1], -edge[0]];
+            s.p = map(p);
+        }
+    }
+
+    /// Moves every place on the edge by `map` and every direction there by
+    /// `turn`.
+    pub(crate) fn bend(&mut self, map: impl Fn(V) -> V, turn: impl Fn(V, V) -> V) {
+        let mut left = self
+            .left
+            .take()
+            .unwrap_or_else(|| self.sites.iter().map(|s| s.mirrored()).collect());
+        for s in self.sites.iter_mut().chain(left.iter_mut()) {
+            // The edge turns, and its outward direction with it.
+            let edge = turn(s.p, [-s.n[1], s.n[0]]);
+            s.n = [edge[1], -edge[0]];
+            s.p = map(s.p);
+        }
+        self.left = Some(left);
+    }
 }
 
 pub(crate) fn build_coat(r: &Reader<'_>, b: &Body) -> Coat {
@@ -36,6 +88,7 @@ pub(crate) fn build_coat(r: &Reader<'_>, b: &Body) -> Coat {
         kind,
         len: 0.0,
         sites: Vec::new(),
+        left: None,
     };
     if kind == "none" {
         return coat;
@@ -65,6 +118,8 @@ pub(crate) fn build_coat(r: &Reader<'_>, b: &Body) -> Coat {
             } else {
                 r.lin(o + 8 + (i % 40), 0.55, 1.45)
             },
+            lean: 0.0,
+            wide: 1.0,
         });
         i += 1;
     }
@@ -113,9 +168,14 @@ pub(crate) fn coat_parts(
     let mut pts = Vec::new();
     let mut d = PathD::default();
     for side in [1.0, -1.0] {
-        for s in &coat.sites {
-            let q = [side * s.p[0], s.p[1]];
-            let n = [side * s.n[0], s.n[1]];
+        for (i, s) in coat.sites.iter().enumerate() {
+            let s = match &coat.left {
+                Some(left) if side < 0.0 => left[i],
+                _ if side < 0.0 => s.mirrored(),
+                _ => *s,
+            };
+            let (q, n) = (s.p, s.n);
+            let lean = |v: V| if s.lean == 0.0 { v } else { rot(v, s.lean) };
             let l = len * s.k;
             // Each element as its root, direction, tip and half-width.
             let mut elements: Vec<(V, V, V, f64)> = Vec::new();
@@ -125,8 +185,9 @@ pub(crate) fn coat_parts(
                 } else {
                     unit(n[0], n[1] - 0.25)
                 };
+                let v = lean(v);
                 let t = [-v[1], v[0]];
-                let w = coat.len * if coat.kind == "bracts" { 0.62 } else { 0.4 };
+                let w = coat.len * if coat.kind == "bracts" { 0.62 } else { 0.4 } * s.wide;
                 let base = [q[0] - n[0] * 2.5, q[1] - n[1] * 2.5];
                 let tri = [
                     [base[0] - t[0] * w, base[1] - t[1] * w],
@@ -143,14 +204,14 @@ pub(crate) fn coat_parts(
                     &[0.0]
                 };
                 for &a in angles {
-                    let v = rot(
+                    let v = lean(rot(
                         if coat.kind == "spines" {
                             n
                         } else {
                             unit(n[0], n[1] + 0.15)
                         },
-                        a,
-                    );
+                        a * s.wide,
+                    ));
                     let k = if a != 0.0 { 0.8 } else { 1.0 };
                     let e = [q[0] + v[0] * l * k, q[1] + v[1] * l * k];
                     let root = [q[0] - n[0], q[1] - n[1]];
@@ -196,6 +257,8 @@ pub(crate) fn coat_parts(
 pub(crate) struct Skin {
     pub(crate) kind: &'static str,
     pub(crate) items: Vec<Node>,
+    /// Whether the last item is a soft highlight.
+    pub(crate) gloss: bool,
 }
 
 /// The skin's marks. They are the same in every mood, clipped to the body
@@ -518,7 +581,8 @@ pub(crate) fn build_skin(r: &Reader<'_>, b: &Body, p: &Palette) -> Skin {
         }
     }
     // A soft highlight on a glossy skin.
-    if r.chance(o + 5, 0.4) {
+    let gloss = r.chance(o + 5, 0.4);
+    if gloss {
         let y = y_at(if b.kind == Kind::Bulb || b.kind == Kind::Gourd {
             0.5
         } else {
@@ -533,5 +597,5 @@ pub(crate) fn build_skin(r: &Reader<'_>, b: &Body, p: &Palette) -> Skin {
             Style::fill(WHITE, "sp-gloss").op(0.22),
         ));
     }
-    Skin { kind, items }
+    Skin { kind, items, gloss }
 }

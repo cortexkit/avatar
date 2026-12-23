@@ -37,13 +37,16 @@
 //! table. And a waiting sprout keeps its own resting mouth where version 1
 //! opens it in a small o. Version 3 ([`render_tree_v3`]) draws what version
 //! 2 draws in every mood but Blocked, which reads as stuck and waiting on
-//! something rather than as anger. A stored row names its version, and each
-//! version keeps drawing what it drew when it shipped.
+//! something rather than as anger. Version 4 ([`render_tree_v4`]) grows the
+//! sprout version 3 draws from far more of its genome. A stored row names
+//! its version, and each version keeps drawing what it drew when it
+//! shipped.
 
 mod body;
 mod creature;
 mod face;
 mod geometry;
+mod grow;
 mod growth;
 pub mod layout;
 mod limits;
@@ -61,7 +64,8 @@ use avatar_svg::wild::Scheme;
 use avatar_svg::{Mood, RenderTree, Rgb};
 
 pub use crate::body::BODY_KINDS;
-pub use crate::mood::Version;
+pub use crate::layout::Version;
+use crate::mood::Version as Drawn;
 pub use crate::reader::GENOME_LEN;
 
 /// The creature type this crate draws.
@@ -73,7 +77,7 @@ pub const TYPE: &str = "creature.sprouts";
 ///
 /// This is the generator itself, with no type or version routing.
 pub fn render_tree(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
-    let creature = creature::creature(genome, None, Version::V1);
+    let creature = creature::creature(genome, None, Drawn::V1);
     render::render(&creature, mood_index(mood))
 }
 
@@ -94,7 +98,7 @@ pub fn render_tree(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
 /// the neutral mood, with Waiting's eyes, brows and posture. The arguments
 /// mean what they mean for [`render_tree`].
 pub fn render_tree_v2(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
-    render_at(genome, mood, Version::V2)
+    render_at(genome, mood, Drawn::V2)
 }
 
 /// Draws a genome in one mood as version 3 draws it: version 2's tree in
@@ -107,12 +111,28 @@ pub fn render_tree_v2(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
 /// pressed mouth, eyes glancing aside, and a calm plant that sags a little.
 /// The arguments mean what they mean for [`render_tree`].
 pub fn render_tree_v3(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
-    render_at(genome, mood, Version::V3)
+    render_at(genome, mood, Drawn::V3)
+}
+
+/// Draws a genome in one mood as version 4 draws it: the sprout version 3
+/// draws, in the same colours and with the same moods, grown from far more
+/// of its genome.
+///
+/// Version 3 draws every leaf of a plant alike, and picks its body, stems
+/// and roots from a few numbers. Version 4 keeps every choice version 3
+/// makes and also reads bytes 2,048 to 3,071: the body's outline has its own
+/// curve, every leaf, stem, root, petal and thorn its own shape, and the
+/// marks on the skin their own course. Bytes 2,048 and 2,051 say how
+/// lopsided the sprout is (`avatar_svg::wild::lopsided`); at strength 0 its
+/// body is exactly its own mirror image. The arguments mean what they mean
+/// for [`render_tree`].
+pub fn render_tree_v4(genome: &[u8; GENOME_LEN], mood: Mood) -> RenderTree {
+    render_at(genome, mood, Drawn::V4)
 }
 
 /// Draws a genome in one mood at version 2 or later, in the colours bit 0
 /// of byte 16,002 picks.
-fn render_at(genome: &[u8; GENOME_LEN], mood: Mood, version: Version) -> RenderTree {
+fn render_at(genome: &[u8; GENOME_LEN], mood: Mood, version: Drawn) -> RenderTree {
     let tog = match Scheme::of_genome(genome) {
         Scheme::Today => None,
         Scheme::Tog => Some(TogColour::from_hue_bytes(genome[161], genome[162])),
@@ -179,7 +199,7 @@ pub struct Sprout {
 /// Decodes a genome into the discrete traits of the creature version 1
 /// draws.
 pub fn decode(genome: &[u8; GENOME_LEN]) -> Sprout {
-    let c = creature::creature(genome, None, Version::V1);
+    let c = creature::creature(genome, None, Drawn::V1);
     Sprout {
         body: c.b.kind.name(),
         recipe: c.p.recipe,

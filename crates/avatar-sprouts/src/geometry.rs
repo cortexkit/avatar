@@ -553,6 +553,68 @@ impl Node {
     }
 }
 
+/// Where a piece of path data ends, in the body's units.
+pub(crate) fn end_of(s: &Segment) -> V {
+    let (x, y) = match s {
+        Segment::MoveTo { x, y } | Segment::LineTo { x, y } | Segment::CubicTo { x, y, .. } => {
+            (*x, *y)
+        }
+    };
+    [x as f64 / 100.0, y as f64 / 100.0]
+}
+
+impl Node {
+    /// Moves every point the item is drawn from by `map`. A circle or an
+    /// oval keeps its size, and a curve keeps its handles, moved like its
+    /// points: near enough for a map that changes little over their length.
+    pub(crate) fn map(&mut self, map: &dyn Fn(V) -> V) {
+        match self {
+            Node::Group { items, bx } => {
+                for item in items.iter_mut() {
+                    item.map(map);
+                }
+                *bx = items.iter().fold(None, |b, it| join_box(b, it.bx()));
+            }
+            Node::Item { geo, bx, .. } => match geo {
+                Geo::Circle { cx, cy, .. } | Geo::Ellipse { cx, cy, .. } => {
+                    let q = map([*cx, *cy]);
+                    let (dx, dy) = (q[0] - *cx, q[1] - *cy);
+                    (*cx, *cy) = (q[0], q[1]);
+                    *bx = [bx[0] + dx, bx[1] + dy, bx[2] + dx, bx[3] + dy];
+                }
+                Geo::Path(d) => {
+                    let mut points = Vec::new();
+                    let mut moved = |x: &mut i64, y: &mut i64| {
+                        let q = map([*x as f64 / 100.0, *y as f64 / 100.0]);
+                        (*x, *y) = (tenths(q[0]), tenths(q[1]));
+                        points.push(q);
+                    };
+                    for s in d.subs.iter_mut().flat_map(|s| s.segments.iter_mut()) {
+                        match s {
+                            Segment::MoveTo { x, y } | Segment::LineTo { x, y } => moved(x, y),
+                            Segment::CubicTo {
+                                cp1x,
+                                cp1y,
+                                cp2x,
+                                cp2y,
+                                x,
+                                y,
+                            } => {
+                                moved(cp1x, cp1y);
+                                moved(cp2x, cp2y);
+                                moved(x, y);
+                            }
+                        }
+                    }
+                    if !points.is_empty() {
+                        *bx = box_of(points);
+                    }
+                }
+            },
+        }
+    }
+}
+
 pub(crate) fn group(items: Vec<Node>) -> Node {
     let bx = items.iter().fold(None, |b, it| join_box(b, it.bx()));
     Node::Group { items, bx }

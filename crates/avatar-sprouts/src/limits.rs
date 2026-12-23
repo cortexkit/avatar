@@ -10,7 +10,7 @@ use crate::geometry::{inside, join_box, limb_box, Bx};
 use crate::growth::{count, interpret, Grown, Organ, SiteName};
 use crate::maths::{clamp, hyp, lerp, max, max3, min, rot};
 use crate::mood::{Mood, BLOCKED, HAPPY, NEUTRAL};
-use crate::organs::organ_item;
+use crate::organs::{organ_item, LeafOwn};
 
 fn sides(pair: bool) -> &'static [f64] {
     if pair {
@@ -90,10 +90,17 @@ pub(crate) fn limit_reach(c: &mut Creature, only: Option<usize>) {
             }
             let most = max3(wide, high, stem_high);
             let organ_k = site.organ_k;
-            if site.scale > 0.45 {
-                site.scale = max(0.45, site.scale * max(0.62, 1.0 / most));
-            } else if organ_k > 0.62 && max(wide, high) > 1.03 {
-                site.organ_k = max(0.62, organ_k * max(0.8, 1.0 / max(wide, high)));
+            // A stem of its own shape is kept long enough to show it: its
+            // leaves are drawn smaller sooner.
+            let (short, small) = if site.own.is_some() {
+                (0.7, 0.62)
+            } else {
+                (0.45, 0.62)
+            };
+            if site.scale > short {
+                site.scale = max(short, site.scale * max(0.62, 1.0 / most));
+            } else if organ_k > small && max(wide, high) > 1.03 {
+                site.organ_k = max(small, organ_k * max(0.8, 1.0 / max(wide, high)));
             } else {
                 break;
             }
@@ -123,10 +130,11 @@ pub(crate) fn limit_ears(c: &mut Creature) {
         let mut over = 1.0_f64;
         for side in [1.0, -1.0] {
             for o in interpret(&c.hb, &c.s[index], side, &m).organs {
+                let own = LeafOwn::of(c, &o);
                 over = max3(
                     over,
-                    across * o.size / (0.3 * head),
-                    along * o.size / (0.4 * head),
+                    across * o.size * own.len * own.wide / (0.3 * head),
+                    along * o.size * own.len / (0.4 * head),
                 );
             }
         }
@@ -337,9 +345,31 @@ pub(crate) fn blooms_beside_face(c: &Creature) -> bool {
     false
 }
 
+/// Holds what a grown pair bears clear of the head. Version 3 took the
+/// flowers and fruit off a pair that held them too close; a grown one keeps
+/// what version 3 left it, so its arms are made longer and what they bear
+/// smaller until it is clear, as far as that goes.
+pub(crate) fn keep_clear(c: &mut Creature) {
+    for _ in 0..6 {
+        if !(blooms_too_close(c) || blooms_beside_face(c)) {
+            return;
+        }
+        for index in 0..c.s.len() {
+            if !c.s[index].pair {
+                continue;
+            }
+            let more = 0.1 * c.b.w;
+            let site = &mut c.s[index];
+            site.lead = min(0.9 * c.b.w, site.lead + more);
+            site.organ_k *= 0.94;
+            limit_reach(c, Some(index));
+        }
+    }
+}
+
 /// Whether a point is inside the head: the body's outline, whatever is
 /// welded to it, and the lobes of a rosette as they lie at rest.
-fn head_has(c: &Creature, x: f64, y: f64) -> bool {
+pub(crate) fn head_has(c: &Creature, x: f64, y: f64) -> bool {
     let b = &c.b;
     if inside(&b.poly, x, y) {
         return true;
@@ -362,7 +392,7 @@ fn head_has(c: &Creature, x: f64, y: f64) -> bool {
 }
 
 /// How far a point stands from the head; 0 inside it.
-fn head_gap(c: &Creature, x: f64, y: f64) -> f64 {
+pub(crate) fn head_gap(c: &Creature, x: f64, y: f64) -> f64 {
     if head_has(c, x, y) {
         return 0.0;
     }

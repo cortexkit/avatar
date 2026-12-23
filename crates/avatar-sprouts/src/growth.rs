@@ -9,6 +9,7 @@
 
 use crate::body::{outline_at, ApexStyle, Body, Kind};
 use crate::face::Face;
+use crate::grow::step;
 use crate::maths::{clamp, grounded, hyp, lerp, max, min, rot, toward, unit, DEG, DOWN, UP, V};
 use crate::mood::Mood;
 use crate::reader::{dna, Reader, Stream};
@@ -378,6 +379,56 @@ impl SiteName {
     }
 }
 
+/// How one stem differs from the stem its shoot's genes describe.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StemOwn {
+    /// How far it is turned up (positive) or down where it starts, in
+    /// radians.
+    pub(crate) raise: f64,
+    /// Its length, as a factor.
+    pub(crate) len: f64,
+    /// How far its lower and its upper half bend, in radians.
+    pub(crate) bend: [f64; 2],
+    /// Its width at its foot, its middle and its tip, as factors.
+    pub(crate) wide: [f64; 3],
+}
+
+/// The shapes of a shoot's own stems and where its organs' shapes are kept,
+/// for a plant whose parts are not all alike. Each pair is the right side's
+/// and the left side's.
+#[derive(Clone, Debug)]
+pub(crate) struct ShootOwn {
+    /// Each side's stems, its main stem first.
+    pub(crate) stems: [Vec<StemOwn>; 2],
+    /// Where each side's organs start in the plant's list of organ shapes.
+    pub(crate) organs: [usize; 2],
+    /// How far below its node each organ of each side grows from the stem,
+    /// as a share of the stretch below the node.
+    pub(crate) below: [Vec<f64>; 2],
+}
+
+/// How many points each stretch of a stem with bends of its own has. A stem
+/// without them has two; these bends turn further and need more to be
+/// smooth.
+const FINE_STEPS: usize = 4;
+
+/// How many stretches the stem that the string `s` goes on with has, from
+/// here to the end of the axis.
+fn stretches(s: &[u8]) -> usize {
+    let mut n = 0;
+    let mut depth = 0_i32;
+    for &c in s {
+        match c {
+            b'[' => depth += 1,
+            b']' if depth == 0 => break,
+            b']' => depth -= 1,
+            b'I' if depth == 0 => n += 1,
+            _ => {}
+        }
+    }
+    n
+}
+
 /// One shoot: where it grows, how, and what it grew.
 #[derive(Clone, Debug)]
 pub(crate) struct Site {
@@ -415,6 +466,9 @@ pub(crate) struct Site {
     pub(crate) late: usize,
     pub(crate) bunch_k: Vec<Option<f64>>,
     pub(crate) held_k: Option<f64>,
+    /// The shapes its stems and organs have of their own; `None` for a
+    /// plant whose parts are all alike.
+    pub(crate) own: Option<ShootOwn>,
 }
 
 impl Site {
@@ -454,6 +508,7 @@ impl Site {
             late: 0,
             bunch_k: Vec::new(),
             held_k: None,
+            own: None,
         }
     }
 
@@ -539,7 +594,7 @@ pub(crate) fn build_sites(
         let lean = r.sgn(o + 7) * 0.22;
         let mut s = Site::new(
             SiteName::Apex,
-            [0.0, b.half[0].y + 5.0],
+            [0.0, b.half[0].y + b.apex_deep],
             rot(UP, lean),
             stream(0),
         );
@@ -827,6 +882,8 @@ pub(crate) struct Organ {
     pub(crate) at: usize,
     pub(crate) size: f64,
     pub(crate) late: bool,
+    /// The organ's place in the plant's list of its organs' own shapes.
+    pub(crate) slot: Option<usize>,
 }
 
 /// What one shoot draws in one mood.
@@ -871,6 +928,21 @@ pub(crate) fn interpret(hb: &Habit, site: &Site, m: f64, mood: &Mood) -> Grown {
     if site.pair && m > 0.0 && site.tilt != 0.0 {
         h = rot(h, -site.tilt);
     }
+    let side = usize::from(m < 0.0);
+    let shapes = site.own.as_ref();
+    let stem_of = |axis: usize| {
+        shapes.and_then(|own| {
+            let stems = &own.stems[side];
+            (!stems.is_empty()).then(|| stems[axis % stems.len()])
+        })
+    };
+    if let Some(stem) = stem_of(0) {
+        h = rot(h, -m * stem.raise);
+    }
+    let steps = if shapes.is_some() { FINE_STEPS } else { 2 };
+    let part = 2.0 / steps as f64;
+    // For each stem, how many stretches it has and how many are grown.
+    let mut spans: Vec<[usize; 2]> = Vec::new();
     // The whole shoot gives way at its base, then each stretch a little more.
     let fall = m * site.fall;
     if mood.droop > 0.0 {
@@ -915,6 +987,7 @@ pub(crate) fn interpret(hb: &Habit, site: &Site, m: f64, mood: &Mood) -> Grown {
                             from_at: st.from_at,
                         });
                         st.axis = Some(axes.len() - 1);
+                        spans.push([stretches(&s[i..]), 0]);
                         axes.len() - 1
                     }
                 };
@@ -927,19 +1000,33 @@ pub(crate) fn interpret(hb: &Habit, site: &Site, m: f64, mood: &Mood) -> Grown {
                 } else {
                     site.lead
                 };
-                for _ in 0..2 {
+                let stem = stem_of(axis);
+                let len = len * stem.map_or(1.0, |stem| stem.len);
+                let [stretches, grown] = spans[axis];
+                spans[axis][1] += 1;
+                for j in 0..steps {
                     let give = min(1.3, 0.35 + 0.3 * f64::from(st.k))
                         * if st.order != 0 { 1.2 } else { 1.0 }
-                        * site.give;
+                        * site.give
+                        * part;
                     let mut hh = rot(
                         st.h,
-                        m * st.curl * hb.bend * if site.cactus { 0.2 } else { site.curve },
+                        m * st.curl * hb.bend * part * if site.cactus { 0.2 } else { site.curve },
                     );
+                    if let Some(stem) = stem {
+                        // The lower half bends one way and the upper its
+                        // own, with an easy change from one to the other.
+                        let all = (stretches * steps) as f64;
+                        let at = ((grown * steps + j) as f64 + 0.5) / all;
+                        let bend = lerp(stem.bend[0], stem.bend[1], step(0.3, 0.7, at));
+                        hh = rot(hh, m * 2.0 * bend / all);
+                    }
                     // Growth turns up towards the light, or weeps; a cactus
                     // arm sets out sideways before it turns up.
                     let pull = mood.droop * give * 0.42
                         - (if st.order != 0 { hb.trop } else { trop })
                             * 0.25
+                            * part
                             * if site.cactus && st.k == 0 { 0.5 } else { 1.0 };
                     hh = if pull > 0.0 {
                         toward(hh, DOWN, pull, fall)
@@ -950,9 +1037,10 @@ pub(crate) fn interpret(hb: &Habit, site: &Site, m: f64, mood: &Mood) -> Grown {
                         hh = rot(hh, mood.lean * 0.07 * give);
                     }
                     // A shoot that reaches the ground runs along it.
-                    hh = grounded(st.p, hh, len / 2.0, mood.floor - 4.0);
+                    let run = steps as f64;
+                    hh = grounded(st.p, hh, len / run, mood.floor - 4.0);
                     st.h = hh;
-                    st.p = [st.p[0] + hh[0] * len / 2.0, st.p[1] + hh[1] * len / 2.0];
+                    st.p = [st.p[0] + hh[0] * len / run, st.p[1] + hh[1] * len / run];
                     nodes += 1;
                     st.node = nodes;
                     axes[axis].pts.push([st.p[0], st.p[1], 0.0]);
@@ -965,9 +1053,24 @@ pub(crate) fn interpret(hb: &Habit, site: &Site, m: f64, mood: &Mood) -> Grown {
                 let parent = st.clone();
                 st.from = parent.axis;
                 st.from_at = parent.axis.map_or(0, |a| axes[a].pts.len() - 1);
+                // A side growth may leave the stem a little below its node,
+                // so that a plant bears leaves along its stem and not in a
+                // bunch at each node.
+                if let (Some(own), Some(axis)) = (shapes, parent.axis) {
+                    let below = own.below[side].get(organs.len()).copied();
+                    let below = below.unwrap_or(0.0) * steps as f64;
+                    let at = max(1.0, st.from_at as f64 - below);
+                    let pts = &axes[axis].pts;
+                    let i = at.ceil() as usize;
+                    let (a, b) = (pts[i - 1], pts[i]);
+                    let t = at - (i as f64 - 1.0);
+                    st.from_at = i;
+                    st.p = [lerp(a[0], b[0], t), lerp(a[1], b[1], t)];
+                    st.h = unit(b[0] - a[0], b[1] - a[1]);
+                }
                 st.axis = None;
                 st.order = parent.order + 1;
-                st.stem = parent.h;
+                st.stem = st.h;
                 st.base = parent.order;
                 stack.push(parent);
             }
@@ -1041,6 +1144,7 @@ pub(crate) fn interpret(hb: &Habit, site: &Site, m: f64, mood: &Mood) -> Grown {
                     },
                     size,
                     late: false,
+                    slot: shapes.map(|own| own.organs[side] + organs.len()),
                 });
             }
             _ => {}
@@ -1075,6 +1179,14 @@ pub(crate) fn interpret(hb: &Habit, site: &Site, m: f64, mood: &Mood) -> Grown {
             } else {
                 lerp(base, end, t)
             };
+            if let Some(stem) = stem_of(index) {
+                let w = stem.wide;
+                p[2] *= if t < 0.5 {
+                    lerp(w[0], w[1], step(0.0, 0.5, t))
+                } else {
+                    lerp(w[1], w[2], step(0.5, 1.0, t))
+                };
+            }
         }
         if !site.weld && from.is_none() {
             axes[index].pts[0][2] *= 1.25;

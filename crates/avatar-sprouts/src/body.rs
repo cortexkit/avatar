@@ -232,11 +232,20 @@ pub(crate) enum Weld {
     Axis(Vec<W>),
 }
 
-/// A built body.
+/// A built body. Its half-widths, its top and its bottom are those of an
+/// even body: the bend that makes a sprout lopsided moves only its outline
+/// (`ctrl`, `poly`, `d` and `bx`) and what is welded to it.
 #[derive(Clone, Debug)]
 pub(crate) struct Body {
     pub(crate) kind: Kind,
+    /// The right half's control points, from the top of the axis to the
+    /// bottom.
     pub(crate) half: Vec<Pt>,
+    /// The whole outline's control points: the right half, then the left
+    /// half back up, its mirror image unless a sprout is lopsided.
+    pub(crate) ctrl: Vec<Pt>,
+    /// How many points of `poly` lie on one piece of the outline.
+    pub(crate) per: usize,
     pub(crate) poly: Vec<V>,
     pub(crate) d: PathD,
     pub(crate) bx: Bx,
@@ -251,6 +260,8 @@ pub(crate) struct Body {
     pub(crate) arm: Option<[f64; 2]>,
     pub(crate) apex_w: f64,
     pub(crate) apex_chance: f64,
+    /// How far below the top a trunk starts.
+    pub(crate) apex_deep: f64,
     pub(crate) arm_scale: Option<f64>,
     pub(crate) welds: Vec<Weld>,
     pub(crate) seeds: usize,
@@ -573,7 +584,7 @@ pub(crate) fn bottom_at(b: &Body, x: f64) -> f64 {
 pub(crate) fn walk_outline(b: &Body, gap: f64, y0: f64, y1: f64) -> Vec<OutlinePoint> {
     let mut out = Vec::new();
     let poly = &b.poly;
-    let count = (b.half.len() - 1) * 6;
+    let count = (b.half.len() - 1) * b.per;
     let mut acc = gap * 0.5;
     for i in 1..=count {
         let a = poly[i - 1];
@@ -593,33 +604,38 @@ pub(crate) fn walk_outline(b: &Body, gap: f64, y0: f64, y1: f64) -> Vec<OutlineP
     out
 }
 
-pub(crate) fn build_body(r: &Reader<'_>) -> Body {
-    let kind = BODY_SLOTS[r.pick(dna::BODY, &BODY_WEIGHTS)];
-    let k = spec(kind);
-    let mut extras = Extras::default();
-    let mut half = outline_half(kind, r, dna::BODY + 2, &mut extras);
-    // No two bodies of a kind have quite the same outline. A tuber's own
-    // lumps are larger and come from the same bytes.
-    if kind != Kind::Tuber {
-        let last = half.len() - 1;
-        for (i, p) in half.iter_mut().enumerate().take(last).skip(1) {
-            p.x *= 1.0 + r.sgn(dna::BODY + 16 + i) * 0.06;
-        }
-    }
-    let mut ctrl = half.clone();
+/// How many points of the outline are measured on each piece of a body whose
+/// kind gives its control points.
+const PER: usize = 6;
+
+/// The control points of the whole outline whose right half is `half`.
+pub(crate) fn mirrored(half: &[Pt]) -> Vec<Pt> {
+    let mut ctrl = half.to_vec();
     for i in (1..half.len() - 1).rev() {
         let p = half[i];
         ctrl.push(Pt { x: -p.x, ..p });
     }
-    let poly = sample_of(&ctrl, true, 6);
-    let d = path_of(&ctrl, true);
+    ctrl
+}
+
+/// What is measured of an outline once its control points are known.
+pub(crate) struct Measures {
+    pub(crate) poly: Vec<V>,
+    pub(crate) d: PathD,
+    pub(crate) bx: Bx,
+    hw_y0: f64,
+    hw_tab: Vec<f64>,
+    pub(crate) w: f64,
+}
+
+/// Measures the outline through `ctrl`, `per` points to a piece.
+pub(crate) fn measure(ctrl: &[Pt], per: usize) -> Measures {
+    let poly = sample_of(ctrl, true, per);
+    let d = path_of(ctrl, true);
     let bx = box_of(poly.iter().copied());
-    let top = bx[1];
-    let bottom = bx[3];
-    let h = bottom - top;
     // Half-width at each whole unit of height.
-    let y0 = top.floor();
-    let rows = (bottom.ceil() - y0 + 1.0) as usize;
+    let y0 = bx[1].floor();
+    let rows = (bx[3].ceil() - y0 + 1.0) as usize;
     let mut tab = vec![0.0; rows];
     for i in 0..poly.len() {
         let a = poly[i];
@@ -642,6 +658,62 @@ pub(crate) fn build_body(r: &Reader<'_>) -> Body {
         }
     }
     let w = tab.iter().fold(0.0, |m, &v| if v > m { v } else { m });
+    Measures {
+        poly,
+        d,
+        bx,
+        hw_y0: y0,
+        hw_tab: tab,
+        w,
+    }
+}
+
+impl Body {
+    /// Gives the body the outline through the right half `half`, `per`
+    /// points to a piece, and measures it again. The bands, welds and shoots'
+    /// numbers stay as they were.
+    pub(crate) fn reshape(&mut self, half: Vec<Pt>, per: usize) {
+        self.ctrl = mirrored(&half);
+        self.half = half;
+        self.per = per;
+        let m = measure(&self.ctrl, per);
+        self.poly = m.poly;
+        self.d = m.d;
+        self.bx = m.bx;
+        self.top = m.bx[1];
+        self.bottom = m.bx[3];
+        self.h = self.bottom - self.top;
+        self.w = m.w;
+        self.hw_y0 = m.hw_y0;
+        self.hw_tab = m.hw_tab;
+    }
+}
+
+pub(crate) fn build_body(r: &Reader<'_>) -> Body {
+    let kind = BODY_SLOTS[r.pick(dna::BODY, &BODY_WEIGHTS)];
+    let k = spec(kind);
+    let mut extras = Extras::default();
+    let mut half = outline_half(kind, r, dna::BODY + 2, &mut extras);
+    // No two bodies of a kind have quite the same outline. A tuber's own
+    // lumps are larger and come from the same bytes.
+    if kind != Kind::Tuber {
+        let last = half.len() - 1;
+        for (i, p) in half.iter_mut().enumerate().take(last).skip(1) {
+            p.x *= 1.0 + r.sgn(dna::BODY + 16 + i) * 0.06;
+        }
+    }
+    let ctrl = mirrored(&half);
+    let Measures {
+        poly,
+        d,
+        bx,
+        hw_y0,
+        hw_tab,
+        w,
+    } = measure(&ctrl, PER);
+    let top = bx[1];
+    let bottom = bx[3];
+    let h = bottom - top;
     let at = |t: f64| top + t * h;
     let band2 = |b: Option<[f64; 2]>| b.map(|b| [at(b[0]), at(b[1])]);
     let eye = extras.eye.unwrap_or_else(|| {
@@ -654,6 +726,8 @@ pub(crate) fn build_body(r: &Reader<'_>) -> Body {
     let mut body = Body {
         kind,
         half,
+        ctrl,
+        per: PER,
         poly,
         d,
         bx,
@@ -661,13 +735,14 @@ pub(crate) fn build_body(r: &Reader<'_>) -> Body {
         bottom,
         h,
         w,
-        hw_y0: y0,
-        hw_tab: tab,
+        hw_y0,
+        hw_tab,
         eye,
         ear,
         arm,
         apex_w: extras.apex_w,
         apex_chance: min(1.0, k.apex + extras.apex_boost),
+        apex_deep: 5.0,
         arm_scale: extras.arm_scale,
         welds: Vec::new(),
         seeds: extras.seeds,

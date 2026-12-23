@@ -74,26 +74,50 @@ use avatar_svg::{Mood as Mood2d, Primitive, RenderTree, Rgb, TransformOp};
 
 pub use avatar_svg::wild::layout::Bounds;
 
+use self::shapes::{dir, Frame};
 pub use self::shapes::{
     Axis, Berry, Blade, Body, Bud, Coat, CoatElement, CoatSite, Crozier, Curl, Disc, DrawOrder,
     Eye, Fan, Flower, FlowerHead, Fruit, Leaflet, Leaflets, Lens, Line, Lobes, Needles, Organ,
     OrganKind, OrganShape, Point, Root, RootPiece, Rose, Shoot, Side, Spline, SplinePoint,
     SupportSpan, Thorn, Tube,
 };
-pub use crate::mood::Version;
-
-use self::shapes::{dir, Frame};
 use crate::body::Weld;
 use crate::creature::{body_tf, creature, shoot_side, Creature};
 use crate::face::{face_groups, talk_depth, FaceDraw, FaceMark, TALK_STEPS};
-use crate::geometry::{group, smooth_axis, Node, Pt};
+use crate::geometry::{group, smooth_axis, Node};
 use crate::maths::{r3, rot, DEG};
-use crate::mood::{mood_of, BLOCKED, MOODS, NEUTRAL, WAITING};
+use crate::mood::{mood_of, Version as Drawn, BLOCKED, MOODS, NEUTRAL, WAITING};
 use crate::organs::lobe_parts;
 use crate::reader::GENOME_LEN;
 use crate::render::{draw_nodes, draw_skin, posed_ops};
 use crate::roots::leg_parts;
 use crate::skin::coat_parts;
+
+/// The versions of `creature.sprouts` a [`Layout`] describes. Version 4 is
+/// not among them: nothing builds a 3D creature from it yet, and its body
+/// need not be symmetric.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Version {
+    /// Version 1: a waiting sprout opens its mouth in a small oval o.
+    V1,
+    /// Version 2: a waiting sprout keeps its own resting mouth, the one the
+    /// neutral mood draws, because the o read as a startled "Oh!".
+    V2,
+    /// Version 3: version 2's sprout, except that Blocked reads as waiting
+    /// on something rather than anger: no gritted teeth, knit brows or
+    /// bristling.
+    V3,
+}
+
+impl From<Version> for Drawn {
+    fn from(version: Version) -> Self {
+        match version {
+            Version::V1 => Drawn::V1,
+            Version::V2 => Drawn::V2,
+            Version::V3 => Drawn::V3,
+        }
+    }
+}
 
 /// The edge of the square canvas every creature is drawn on, in canvas
 /// units.
@@ -244,7 +268,7 @@ impl Layout {
                 ),
             },
         };
-        Self::of(creature(bytes, tog, version), version, scheme)
+        Self::of(creature(bytes, tog, version.into()), version, scheme)
     }
 
     fn of(c: Creature, version: Version, scheme: Scheme) -> Self {
@@ -262,13 +286,6 @@ impl Layout {
             scale: fit.s,
         };
         let b = &c.b;
-        // The outline's control points: the right half, top to bottom, then
-        // the left half back up, as the body was built.
-        let mut ctrl = b.half.clone();
-        for i in (1..b.half.len() - 1).rev() {
-            let p = b.half[i];
-            ctrl.push(Pt { x: -p.x, ..p });
-        }
         let mut discs = Vec::new();
         let mut curls = Vec::new();
         for weld in &b.welds {
@@ -287,7 +304,7 @@ impl Layout {
             .flatten();
         let body = Body {
             kind: b.kind.name(),
-            outline: rest.spline(&ctrl, true),
+            outline: rest.spline(&b.ctrl, true),
             axis_x: rest.point([0.0, 0.0]).0,
             top: rest.point([0.0, b.top]).1,
             bottom: rest.point([0.0, b.bottom]).1,
@@ -602,13 +619,13 @@ impl Layout {
             |index, version| mood_of(index, &c.t, c.b.bottom, c.b.w, c.b.h, c.rt.lift, version);
         match self.version {
             // The other version's waiting mouth.
-            Version::V1 => moods.push(mood_at(WAITING, Version::V2)),
-            Version::V2 => moods.push(mood_at(WAITING, Version::V1)),
+            Version::V1 => moods.push(mood_at(WAITING, Drawn::V2)),
+            Version::V2 => moods.push(mood_at(WAITING, Drawn::V1)),
             // Version 1's waiting mouth and version 2's Blocked face, so
             // that version 3's box holds version 2's.
             Version::V3 => {
-                moods.push(mood_at(WAITING, Version::V1));
-                moods.push(mood_at(BLOCKED, Version::V2));
+                moods.push(mood_at(WAITING, Drawn::V1));
+                moods.push(mood_at(BLOCKED, Drawn::V2));
             }
         }
         let mut all: Option<Bounds> = None;

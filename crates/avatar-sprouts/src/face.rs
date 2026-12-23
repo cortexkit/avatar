@@ -9,7 +9,7 @@ use crate::geometry::{
     box_of, clip_half, curve, curve_v, disc, ellipse_poly, group, inside, line_path, oval,
     path_item, polygon, pt, ptt, shape, Node, PathD, Pt, Style,
 };
-use crate::maths::{clamp, cos, hyp, max, min, rot, sin, unit, DEG, DOWN, TAU, UP, V};
+use crate::maths::{clamp, cos, hyp, lerp, max, min, rot, sin, unit, DEG, DOWN, TAU, UP, V};
 use crate::mood::{Brows, Mood, MouthMood, BLOCKED, HAPPY, SAD, SLEEPY, WORKING};
 use crate::organs::{blade, lens, BladeForm};
 use crate::palette::{hsl, WHITE};
@@ -52,9 +52,128 @@ pub(crate) struct Face {
     pub(crate) mw: f64,
     pub(crate) eyes: Vec<Eye>,
     pub(crate) cheek: Option<V>,
+    /// How far the eyes, with the brows and the cheeks, and the mouth stand
+    /// to the right of the body's axis, on a lopsided body. The eyes'
+    /// places include it.
+    pub(crate) dx: f64,
+    pub(crate) mouth_dx: f64,
+    /// Its own finer amounts.
+    pub(crate) own: FaceOwn,
 }
 
-pub(crate) fn build_face(r: &Reader<'_>, b: &Body, lobes: &[[V; 4]]) -> Face {
+/// Finer amounts of one face, on top of what its kind and its genes give.
+/// [`FaceOwn::PLAIN`] changes nothing.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FaceOwn {
+    /// The eyes' size as a factor, and what is added to how tall they are
+    /// for their width and to the gap between them.
+    pub(crate) size: f64,
+    pub(crate) aspect: f64,
+    pub(crate) gap: f64,
+    /// What is added to how far below the eyes the mouth sits, and to its
+    /// width.
+    pub(crate) drop: f64,
+    pub(crate) wide: f64,
+    /// The size of the pupils and of an iris, as factors.
+    pub(crate) pupil: f64,
+    pub(crate) iris: f64,
+    /// How far the pupils look towards the nose at rest.
+    pub(crate) look_in: f64,
+    /// The size of the shine as a factor, and how far round the pupil it is
+    /// turned, in radians.
+    pub(crate) shine: f64,
+    pub(crate) shine_turn: f64,
+    /// The width and height of the blush as factors, and how far a cheek
+    /// moves out and down, in eye radii.
+    pub(crate) cheek: [f64; 2],
+    pub(crate) cheek_at: [f64; 2],
+    /// What is added to a brow's shape, as [`brow_line`] takes it; its
+    /// length and its weight as factors.
+    pub(crate) brow: [f64; 4],
+    pub(crate) brow_long: f64,
+    pub(crate) brow_weight: f64,
+    /// How deep the mouth's curve is, as a factor, and how much higher its
+    /// left corner is than its right.
+    pub(crate) mouth_deep: f64,
+    pub(crate) mouth_lift: f64,
+    /// How far teeth stand further from the middle, and how long they are,
+    /// as a factor.
+    pub(crate) tooth_at: f64,
+    pub(crate) tooth_long: f64,
+    /// How far each freckle of a cheek moves, in eye radii.
+    pub(crate) freckles: [[f64; 2]; 3],
+    /// What is added to how far a heavy lid covers the eye.
+    pub(crate) lid: f64,
+}
+
+impl FaceOwn {
+    pub(crate) const PLAIN: Self = Self {
+        size: 1.0,
+        aspect: 0.0,
+        gap: 0.0,
+        drop: 0.0,
+        wide: 0.0,
+        pupil: 1.0,
+        iris: 1.0,
+        look_in: 0.0,
+        shine: 1.0,
+        shine_turn: 0.0,
+        cheek: [1.0, 1.0],
+        cheek_at: [0.0, 0.0],
+        brow: [0.0; 4],
+        brow_long: 1.0,
+        brow_weight: 1.0,
+        mouth_deep: 1.0,
+        mouth_lift: 0.0,
+        tooth_at: 0.0,
+        tooth_long: 1.0,
+        freckles: [[0.0; 2]; 3],
+        lid: 0.0,
+    };
+
+    /// Where the shine of a pupil is, given its place with nothing changed.
+    fn shine_at(&self, at: V) -> V {
+        if self.shine_turn == 0.0 {
+            at
+        } else {
+            rot(at, self.shine_turn)
+        }
+    }
+}
+
+impl Face {
+    /// Moves the eyes, brows and cheeks sideways by `eyes`, and the mouth by
+    /// `mouth`.
+    pub(crate) fn shift_by(&mut self, eyes: f64, mouth: f64) {
+        self.dx = eyes;
+        self.mouth_dx = mouth;
+        for e in self.eyes.iter_mut() {
+            e.x += eyes;
+        }
+    }
+}
+
+/// What a grown body's face keeps from the face version 3 gave the same
+/// genome.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Kept {
+    pub(crate) plan: &'static str,
+    pub(crate) brow: &'static str,
+    /// The eye radius.
+    pub(crate) r: f64,
+    /// Whether it has room for cheeks.
+    pub(crate) cheek: bool,
+    /// The finer amounts the grown face gets.
+    pub(crate) own: FaceOwn,
+    /// Whether the face keeps its features even where they barely fit: set
+    /// for the last body that is tried.
+    pub(crate) sure: bool,
+}
+
+/// Lays the face out on the body `b`. With `kept`, the body is a grown one:
+/// its face has the features and the eye size of version 3's as far as the
+/// body holds them, and the caller judges what it lost.
+pub(crate) fn build_face(r: &Reader<'_>, b: &Body, lobes: &[[V; 4]], kept: Option<&Kept>) -> Face {
     let o = dna::FACE;
     let mut plan = EYE_PLANS[r.pick(o, &[22, 2, 2])];
     let style = EYE_STYLES[r.pick(o + 1, &[4, 5, 3, 3, 2, 2])];
@@ -66,17 +185,27 @@ pub(crate) fn build_face(r: &Reader<'_>, b: &Body, lobes: &[[V; 4]]) -> Face {
     let wonk = r.sgn(o + 14);
     let iris = (style == "iris").then(|| hsl(r.lin(o + 15, 0.0, 360.0), 62.0, 52.0));
     // Above 1 the eyes are taller than wide.
-    let aspect = r.lin(o + 4, 0.86, 1.22);
+    let own = kept.map_or(FaceOwn::PLAIN, |k| k.own);
+    let aspect = r.lin(o + 4, 0.86, 1.22) + own.aspect;
     // Half the distance between the eyes, in eye radii.
     let gap = r.lin(o + 3, 1.16, 1.8);
+    let gap = match kept {
+        // Wide eyes set close would touch and read as a pair of glasses.
+        Some(_) => max(gap + own.gap, 1.12 / aspect.sqrt()),
+        None => gap,
+    };
+    let sure = kept.is_some_and(|k| k.sure);
     // How far the mouth sits under the eyes, in eye radii.
-    let drop = r.lin(o + 10, 0.3, 0.75);
-    let wide = r.lin(o + 9, 0.75, 1.3);
+    let drop = r.lin(o + 10, 0.3, 0.75) + own.drop;
+    let wide = r.lin(o + 9, 0.75, 1.3) + own.wide;
     let [y0, y1, pref] = b.eye;
     // A gourd with its face on the lower lobe has its brows just under the
     // waist (the fifth point of its outline), where a pair of leaves reads
     // as the brim of a hat: its brows are lines.
-    if brow == "leaf" && b.kind == Kind::Gourd && b.half[4].y < pref {
+    if let Some(kept) = kept {
+        plan = kept.plan;
+        brow = kept.brow;
+    } else if brow == "leaf" && b.kind == Kind::Gourd && b.half[4].y < pref {
         brow = "thick";
     }
     let at = clamp(pref + r.sgn(o + 5) * (y1 - y0) * 0.3, y0, y1);
@@ -99,7 +228,10 @@ pub(crate) fn build_face(r: &Reader<'_>, b: &Body, lobes: &[[V; 4]]) -> Face {
     };
     // The largest face that fits: try the eye line a little higher and
     // lower, and only then make the face smaller.
-    let mut radius = clamp(r.lin(o + 2, 0.27, 0.39) * b.hw(pref), 10.0, 21.0);
+    let mut radius = match kept {
+        Some(kept) => min(kept.r * own.size, 21.0),
+        None => clamp(r.lin(o + 2, 0.27, 0.39) * b.hw(pref), 10.0, 21.0),
+    };
     let mut ey = at;
     let mut found = false;
     while !found && radius >= 6.5 {
@@ -150,7 +282,7 @@ pub(crate) fn build_face(r: &Reader<'_>, b: &Body, lobes: &[[V; 4]]) -> Face {
                 break;
             }
         }
-        if !moved {
+        if !moved && !sure {
             brow = "none";
         }
     }
@@ -187,7 +319,7 @@ pub(crate) fn build_face(r: &Reader<'_>, b: &Body, lobes: &[[V; 4]]) -> Face {
         // A third, smaller eye above the other two, if the forehead has room.
         let k = 0.6;
         let y3 = ey - ry - rad * k * ky * 1.08;
-        if room(rad * k * kx * 1.15, y3 - rad * k * ky * 1.15, 1.5) {
+        if sure || room(rad * k * kx * 1.15, y3 - rad * k * ky * 1.15, 1.5) {
             eyes.push(Eye {
                 x: 0.0,
                 y: y3,
@@ -213,7 +345,11 @@ pub(crate) fn build_face(r: &Reader<'_>, b: &Body, lobes: &[[V; 4]]) -> Face {
     if cx + rad * 0.4 > b.hw(cy) {
         cx = b.hw(cy) - rad * 0.45;
     }
-    let cheek = (cx > if plan == "one" { rad * 1.2 } else { ex * 0.75 }).then_some([cx, cy]);
+    let fits_cheek = cx > if plan == "one" { rad * 1.2 } else { ex * 0.75 };
+    let cheek = match kept {
+        Some(kept) => (kept.cheek && (fits_cheek || sure)).then_some([cx, cy]),
+        None => fits_cheek.then_some([cx, cy]),
+    };
     Face {
         plan,
         style,
@@ -231,6 +367,9 @@ pub(crate) fn build_face(r: &Reader<'_>, b: &Body, lobes: &[[V; 4]]) -> Face {
         mw,
         eyes,
         cheek,
+        dx: 0.0,
+        mouth_dx: 0.0,
+        own,
     }
 }
 
@@ -317,9 +456,21 @@ fn brow_on_body(b: &Body, lobes: &[[V; 4]], line: &[V; 3], brow: &str) -> bool {
 /// of the line the lips meet on.
 fn mouth_items(c: &Creature, kind: &str, w: f64, d: f64, y: f64) -> Vec<Node> {
     let p = &c.p;
+    let x0 = c.f.mouth_dx;
     let mut items = Vec::new();
     let pen = || Style::line(p.mouth, 2.4, "sp-mouth-line");
-    let at = |u: f64, v: f64| pt(u * w, y + v * d);
+    let own = &c.f.own;
+    // The mouth's own depth, and one corner higher than the other.
+    let at = |u: f64, v: f64| {
+        pt(
+            x0 + u * w,
+            y + v * d * own.mouth_deep + u * own.mouth_lift * d,
+        )
+    };
+    let att = |u: f64, v: f64, t: f64| Pt {
+        t: Some(t),
+        ..at(u, v)
+    };
     // On a dark body the lips of an open mouth are drawn pale.
     let inside = || {
         Style::filled(
@@ -338,11 +489,12 @@ fn mouth_items(c: &Creature, kind: &str, w: f64, d: f64, y: f64) -> Vec<Node> {
         )
     };
     let tongue = |u: f64, v: f64, k: f64| {
+        let at = at(u, v);
         oval(
-            u * w,
-            y + v * d,
+            at.x,
+            at.y,
             w * 0.42 * k,
-            d * 0.42 * k,
+            d * 0.42 * k * own.mouth_deep,
             Style::fill(p.tongue, "sp-tongue"),
         )
     };
@@ -356,7 +508,7 @@ fn mouth_items(c: &Creature, kind: &str, w: f64, d: f64, y: f64) -> Vec<Node> {
             &[
                 at(-1.0, 0.0),
                 at(-0.5, 0.7),
-                ptt(0.0, y, 0.1),
+                att(0.0, 0.0, 0.1),
                 at(0.5, 0.7),
                 at(1.0, 0.0),
             ],
@@ -365,11 +517,11 @@ fn mouth_items(c: &Creature, kind: &str, w: f64, d: f64, y: f64) -> Vec<Node> {
         "open" => {
             items.push(shape(
                 &[
-                    ptt(-w, y, 0.2),
+                    att(-1.0, 0.0, 0.2),
                     at(-0.6, 1.2),
                     at(0.0, 1.55),
                     at(0.6, 1.2),
-                    ptt(w, y, 0.2),
+                    att(1.0, 0.0, 0.2),
                 ],
                 inside(),
             ));
@@ -378,11 +530,11 @@ fn mouth_items(c: &Creature, kind: &str, w: f64, d: f64, y: f64) -> Vec<Node> {
         "bigopen" => {
             items.push(shape(
                 &[
-                    ptt(-w * 1.15, y - d * 0.1, 0.2),
+                    att(-1.15, -0.1, 0.2),
                     at(-0.7, 1.5),
                     at(0.0, 2.0),
                     at(0.7, 1.5),
-                    ptt(w * 1.15, y - d * 0.1, 0.2),
+                    att(1.15, -0.1, 0.2),
                 ],
                 inside(),
             ));
@@ -390,33 +542,51 @@ fn mouth_items(c: &Creature, kind: &str, w: f64, d: f64, y: f64) -> Vec<Node> {
         }
         "snaggle" => {
             items.push(curve(&[at(-1.0, 0.0), at(0.0, 0.8), at(1.0, 0.0)], pen()));
-            items.push(tooth(&[at(0.2, 0.6), at(0.62, 0.42), at(0.46, 1.5)]));
+            let out = own.tooth_at;
+            // The tooth keeps its root on the lip wherever it stands.
+            let up = 0.8 * ((0.41 + out) * (0.41 + out) - 0.41 * 0.41);
+            // A deeper mouth does not make its tooth longer too.
+            let tip = 0.51 + 0.99 * own.tooth_long / max(1.0, own.mouth_deep);
+            items.push(tooth(&[
+                at(0.2 + out, 0.6 - up),
+                at(0.62 + out, 0.42 - up),
+                at(0.46 + out, tip - up),
+            ]));
         }
         "fangs" => {
             items.push(curve(&[at(-1.0, 0.0), at(0.0, 0.7), at(1.0, 0.0)], pen()));
-            items.push(tooth(&[at(-0.66, 0.3), at(-0.32, 0.56), at(-0.5, 1.4)]));
-            items.push(tooth(&[at(0.66, 0.3), at(0.32, 0.56), at(0.5, 1.4)]));
+            let out = 0.7 * own.tooth_at;
+            let up = 0.7 * ((0.49 + out) * (0.49 + out) - 0.49 * 0.49);
+            for (s, k) in [(-1.0, own.tooth_long), (1.0, 2.0 - own.tooth_long)] {
+                // The longer one of the two takes from the other.
+                let tip = 0.43 + 0.97 * lerp(1.0, k, 0.6);
+                items.push(tooth(&[
+                    at(s * (0.66 + out), 0.3 - up),
+                    at(s * (0.32 + out), 0.56 - up),
+                    at(s * (0.5 + out), tip - up),
+                ]));
+            }
         }
         "flat" => items.push(curve(&[at(-0.9, 0.2), at(0.9, 0.2)], pen())),
         "pressed" => items.push(curve(&[at(-0.6, 0.3), at(0.6, 0.3)], pen())),
         "tongue" => {
             items.push(curve(&[at(-0.6, 0.3), at(0.6, 0.3)], pen()));
             items.push(oval(
-                w * 0.42,
+                x0 + w * 0.42,
                 y + d * 0.62,
                 w * 0.24,
                 d * 0.38,
                 Style::filled(p.tongue, p.outline, 1.2, "sp-tongue"),
             ));
         }
-        "o" => items.push(oval(0.0, y + d * 0.5, w * 0.34, d * 0.52, inside())),
-        "sleep" => items.push(oval(0.0, y + d * 0.45, w * 0.22, d * 0.3, inside())),
+        "o" => items.push(oval(x0, y + d * 0.5, w * 0.34, d * 0.52, inside())),
+        "sleep" => items.push(oval(x0, y + d * 0.45, w * 0.22, d * 0.3, inside())),
         "grin" => {
             items.push(shape(
                 &[
-                    ptt(-w, y, 0.2),
+                    att(-1.0, 0.0, 0.2),
                     at(0.0, 0.5),
-                    ptt(w, y, 0.2),
+                    att(1.0, 0.0, 0.2),
                     at(0.55, 1.2),
                     at(0.0, 1.45),
                     at(-0.55, 1.2),
@@ -441,11 +611,11 @@ fn mouth_items(c: &Creature, kind: &str, w: f64, d: f64, y: f64) -> Vec<Node> {
         "jag" => {
             let mut item = curve(
                 &[
-                    ptt(-w, y, 0.0),
-                    ptt(-w * 0.5, y + d * 0.8, 0.0),
-                    ptt(0.0, y + d * 0.1, 0.0),
-                    ptt(w * 0.5, y + d * 0.8, 0.0),
-                    ptt(w, y, 0.0),
+                    att(-1.0, 0.0, 0.0),
+                    att(-0.5, 0.8, 0.0),
+                    att(0.0, 0.1, 0.0),
+                    att(0.5, 0.8, 0.0),
+                    att(1.0, 0.0, 0.0),
                 ],
                 pen(),
             );
@@ -479,7 +649,7 @@ fn mouth_items(c: &Creature, kind: &str, w: f64, d: f64, y: f64) -> Vec<Node> {
             lines.push_line(at(-0.88, 0.5).v(), at(0.88, 0.5).v());
             items.push(path_item(
                 lines,
-                [-w, y, w, y + d],
+                [x0 - w, y, x0 + w, y + d],
                 Style::line(p.outline, 1.0, "sp-mouth-line"),
             ));
         }
@@ -574,6 +744,7 @@ pub(crate) fn face_items(c: &Creature, m: &Mood) -> Vec<Node> {
 /// The face in one mood, drawn as `how` says.
 pub(crate) fn face_groups(c: &Creature, m: &Mood, how: FaceDraw) -> FaceGroups {
     let f = &c.f;
+    let own = &f.own;
     let p = &c.p;
     let t = &c.t;
     let r = f.r;
@@ -586,24 +757,25 @@ pub(crate) fn face_groups(c: &Creature, m: &Mood, how: FaceDraw) -> FaceGroups {
     let whites = f.style != "bead" && f.style != "sparkle";
     if let (Some(cheek), true) = (f.cheek, f.cheeks != "none") {
         for s in [1.0, -1.0] {
-            let cx = s * cheek[0];
+            let cx = f.dx + s * cheek[0];
             let cy = cheek[1];
             if f.cheeks == "blush" {
                 cheeks.push(oval(
-                    cx,
-                    cy,
-                    r * 0.55,
-                    r * 0.33,
+                    cx + s * own.cheek_at[0] * r,
+                    cy + own.cheek_at[1] * r,
+                    r * 0.55 * own.cheek[0],
+                    r * 0.33 * own.cheek[1],
                     Style::fill(p.blush, "sp-cheek").op(min(
                         1.0,
                         p.blush_alpha * if m.index == HAPPY { 1.2 } else { 1.0 },
                     )),
                 ));
             } else {
-                for [u, v] in [[-0.3, 0.0], [0.3, -0.05], [0.0, 0.3]] {
+                let spots = [[-0.3, 0.0], [0.3, -0.05], [0.0, 0.3]];
+                for ([u, v], [du, dv]) in spots.into_iter().zip(own.freckles) {
                     cheeks.push(disc(
-                        cx + u * r,
-                        cy + v * r,
+                        cx + (u + s * du) * r,
+                        cy + (v + dv) * r,
                         1.3,
                         Style::fill(p.deep, "sp-freckle").op(0.55),
                     ));
@@ -664,7 +836,7 @@ pub(crate) fn face_groups(c: &Creature, m: &Mood, how: FaceDraw) -> FaceGroups {
             lid.push(path_item(line_path(&ends, false), box_of(ends), style));
         } else {
             // Where it looks. A wonky pair looks two ways at once.
-            let mut gx = m.gaze[0];
+            let mut gx = m.gaze[0] - side * own.look_in;
             let mut gy = m.gaze[1];
             if f.style == "wonky" && side != 0.0 {
                 gx = clamp(gx + side * 0.45, -1.0, 1.0);
@@ -678,10 +850,11 @@ pub(crate) fn face_groups(c: &Creature, m: &Mood, how: FaceDraw) -> FaceGroups {
                     b,
                     Style::filled(p.white, p.outline, 1.6, "sp-sclera"),
                 ));
-                let mut pr = f.pupil * min(a, b) * if m.index == BLOCKED { 0.82 } else { 1.0 };
+                let mut pr =
+                    f.pupil * own.pupil * min(a, b) * if m.index == BLOCKED { 0.82 } else { 1.0 };
                 let (px, py);
                 if f.style == "iris" {
-                    let ir = min(a, b) * 0.8;
+                    let ir = min(a, b) * 0.8 * own.iris;
                     px = x + gx * (a - ir) * 0.9;
                     py = y + gy * (b - ir) * 0.9;
                     one.push(disc(
@@ -690,16 +863,17 @@ pub(crate) fn face_groups(c: &Creature, m: &Mood, how: FaceDraw) -> FaceGroups {
                         ir,
                         Style::fill(f.iris.expect("an iris eye has an iris colour"), "sp-iris"),
                     ));
-                    pr = ir * 0.56;
+                    pr = ir * 0.56 * own.pupil;
                 } else {
                     px = x + gx * (a - pr) * 0.85;
                     py = y + gy * (b - pr) * 0.85;
                 }
                 one.push(disc(px, py, pr, Style::fill(p.pupil, "sp-pupil")));
+                let shine = own.shine_at([pr * 0.32, -pr * 0.36]);
                 one.push(disc(
-                    px + pr * 0.32,
-                    py - pr * 0.36,
-                    pr * 0.3,
+                    px + shine[0],
+                    py + shine[1],
+                    pr * 0.3 * own.shine,
                     Style::fill(WHITE, "sp-shine").op(0.92),
                 ));
             } else {
@@ -722,24 +896,33 @@ pub(crate) fn face_groups(c: &Creature, m: &Mood, how: FaceDraw) -> FaceGroups {
                     b * 0.9,
                     Style::fill(p.pupil, "sp-pupil"),
                 ));
+                let shine = own.shine_at([a * 0.3, -b * 0.34]);
                 one.push(disc(
-                    px + a * 0.3,
-                    py - b * 0.34,
-                    a * 0.26,
+                    px + shine[0],
+                    py + shine[1],
+                    a * 0.26 * own.shine,
                     Style::fill(WHITE, "sp-shine").op(0.92),
                 ));
                 if f.style == "sparkle" {
+                    let shine = own.shine_at([-a * 0.3, b * 0.32]);
                     one.push(disc(
-                        px - a * 0.3,
-                        py + b * 0.32,
-                        a * 0.13,
+                        px + shine[0],
+                        py + shine[1],
+                        a * 0.13 * own.shine,
                         Style::fill(WHITE, "sp-shine").op(0.85),
                     ));
                 }
             }
             // The upper lid: the body's own colour over the top of the eye,
             // down to a line that tilts with the mood.
-            let cover = max(m.lid, if f.style == "lidded" { 0.26 } else { 0.0 });
+            let cover = max(
+                m.lid,
+                if f.style == "lidded" {
+                    0.26 + own.lid
+                } else {
+                    0.0
+                },
+            );
             let grow = if p.dark && !whites { 1.24 } else { 1.1 };
             if cover > 0.02 {
                 let o = [x, y - b + 2.0 * b * cover];
@@ -790,6 +973,7 @@ pub(crate) fn face_groups(c: &Creature, m: &Mood, how: FaceDraw) -> FaceGroups {
                 Brows::Knit => [0.36, 0.5, -0.12, 0.0],
                 Brows::Worry => [0.5, -0.42, 0.14, 0.04],
             };
+            let shape: [f64; 4] = std::array::from_fn(|i| shape[i] + own.brow[i]);
             // A third eye sits between the brows; they stop short of it,
             // clear of its outline.
             let clear = if f.plan == "three" {
@@ -802,10 +986,24 @@ pub(crate) fn face_groups(c: &Creature, m: &Mood, how: FaceDraw) -> FaceGroups {
             let room = max(0.0, r * (shape[0] - 0.15));
             let lobes = c.lobes.as_ref().map_or(&[][..], |l| l.quads.as_slice());
             let mut drop = 0.0;
-            let mut line = brow_line(x, y, a, b, r, side, shape, clear, drop);
+            let brow = |drop: f64| {
+                brow_line(
+                    x - f.dx,
+                    y,
+                    a * own.brow_long,
+                    b,
+                    r,
+                    side,
+                    shape,
+                    clear,
+                    drop,
+                )
+                .map(|p| [p[0] + f.dx, p[1]])
+            };
+            let mut line = brow(drop);
             while drop < room && !brow_on_body(&c.b, lobes, &line, f.brow) {
                 drop = min(room, drop + 1.0);
-                line = brow_line(x, y, a, b, r, side, shape, clear, drop);
+                line = brow(drop);
             }
             let [pin, pmid, pout] = line;
             if f.brow == "leaf" {
@@ -819,13 +1017,14 @@ pub(crate) fn face_groups(c: &Creature, m: &Mood, how: FaceDraw) -> FaceGroups {
                     &[pin, pmid, pout],
                     Style::line(
                         p.ink,
-                        if f.brow == "thick" {
-                            3.6
-                        } else if f.brow == "thin" {
-                            2.3
-                        } else {
-                            3.0
-                        },
+                        own.brow_weight
+                            * if f.brow == "thick" {
+                                3.6
+                            } else if f.brow == "thin" {
+                                2.3
+                            } else {
+                                3.0
+                            },
                         "sp-brow",
                     ),
                 ));
@@ -887,7 +1086,7 @@ pub(crate) fn face_groups(c: &Creature, m: &Mood, how: FaceDraw) -> FaceGroups {
     };
     if m.index == WORKING {
         let b = blade(
-            [t.side * (f.ex + f.rx + r * 0.5), f.ey - f.ry * 1.25],
+            [f.dx + t.side * (f.ex + f.rx + r * 0.5), f.ey - f.ry * 1.25],
             DOWN,
             r * 0.95,
             r * 0.3,
@@ -900,7 +1099,7 @@ pub(crate) fn face_groups(c: &Creature, m: &Mood, how: FaceDraw) -> FaceGroups {
     }
     if m.index == SAD {
         let b = blade(
-            [-t.side * (f.ex + f.rx * 0.35), f.ey + f.ry * 0.9],
+            [f.dx - t.side * (f.ex + f.rx * 0.35), f.ey + f.ry * 0.9],
             DOWN,
             r * 0.85,
             r * 0.27,
@@ -912,7 +1111,7 @@ pub(crate) fn face_groups(c: &Creature, m: &Mood, how: FaceDraw) -> FaceGroups {
         marks.push((FaceMark::Tear, shape(&b.out, wet())));
     }
     if m.index == SLEEPY {
-        let x0 = t.side * (c.b.hw(f.ey - f.ry * 2.0) * 0.7 + r * 0.9);
+        let x0 = f.dx + t.side * (c.b.hw(f.ey - f.ry * 2.0) * 0.7 + r * 0.9);
         let y0 = f.ey - f.ry - r * 1.5;
         for [u, v, k] in [[0.0, 0.0, 1.0], [t.side * 0.95, -1.05, 0.68]] {
             let x = x0 + u * r;

@@ -22,6 +22,9 @@ pub(crate) enum Toe {
 pub(crate) struct Leg {
     pub(crate) skirt: bool,
     pub(crate) hip: V,
+    /// Where the left leg of a pair leaves a lopsided body; `None` for the
+    /// mirror image of `hip`.
+    pub(crate) hip_l: Option<V>,
     pub(crate) foot: f64,
     pub(crate) w0: f64,
     pub(crate) w1: f64,
@@ -34,6 +37,30 @@ pub(crate) struct Leg {
     pub(crate) side: f64,
     /// The leg's length at rest.
     pub(crate) l: f64,
+    /// The right and the left leg's own shape; `None` for legs that are all
+    /// drawn alike.
+    pub(crate) own: Option<[LegOwn; 2]>,
+}
+
+/// How one leg differs from the leg its plant's genes describe.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LegOwn {
+    /// How much further out its foot stands, in the body's units.
+    pub(crate) foot: f64,
+    /// How much more slack it has between hip and foot, so that it bends
+    /// further at the knee, as a share of its length.
+    pub(crate) slack: f64,
+    /// Where its knee is, from the hip (0) to the ankle (1).
+    pub(crate) knee: f64,
+    /// How far its thigh and its shin bow to its outer side, as shares of
+    /// its length.
+    pub(crate) bow: [f64; 2],
+    /// Its width at the hip, the knee and the ankle, as factors.
+    pub(crate) wide: [f64; 3],
+    /// Its toes' length and thickness, as factors, and how far they turn
+    /// up, in radians.
+    pub(crate) toe: [f64; 2],
+    pub(crate) toe_up: f64,
 }
 
 impl Leg {
@@ -41,6 +68,7 @@ impl Leg {
         Self {
             skirt: false,
             hip,
+            hip_l: None,
             foot,
             w0,
             w1: 0.0,
@@ -52,6 +80,7 @@ impl Leg {
             curl: 0.0,
             side: 1.0,
             l: 0.0,
+            own: None,
         }
     }
 }
@@ -63,7 +92,9 @@ pub(crate) struct Roots {
     pub(crate) legs: Vec<Leg>,
 }
 
-pub(crate) fn build_roots(r: &Reader<'_>, b: &Body, least: f64) -> Roots {
+/// The legs under the body `b`, which stands at least `least` high on them.
+/// `long` multiplies the height the leg genes give: 1 leaves it as it is.
+pub(crate) fn build_roots(r: &Reader<'_>, b: &Body, least: f64, long: f64) -> Roots {
     let o = dna::ROOTS;
     let layout = r.pick(o, &crate::body::spec(b.kind).roots);
     let mut legs = Vec::new();
@@ -190,7 +221,7 @@ pub(crate) fn build_roots(r: &Reader<'_>, b: &Body, least: f64) -> Roots {
         }
     }
     // A body with growth hanging under it stands at least `least` high.
-    let lift = max(lift, least);
+    let lift = max(lift * long, least);
     for leg in legs.iter_mut() {
         if leg.skirt {
             continue;
@@ -223,40 +254,57 @@ pub(crate) fn leg_parts(
     tf: &dyn Fn(V) -> V,
     frame: Option<&Frame>,
 ) -> (Vec<(PathD, Bx)>, Option<LRoot>) {
-    let hip = tf([m * leg.hip[0], leg.hip[1]]);
+    let hip = tf(match leg.hip_l {
+        Some(left) if m < 0.0 => left,
+        _ => [m * leg.hip[0], leg.hip[1]],
+    });
     let side = if leg.pair { m } else { leg.side };
-    let fx = m * leg.foot;
+    let own = leg.own.map(|own| own[usize::from(m < 0.0)]);
+    let [toe_long, toe_wide] = own.map_or([1.0, 1.0], |o| o.toe);
+    let toe_up = own.map_or(0.0, |o| o.toe_up);
+    let wide = own.map_or([1.0, 1.0, 1.0], |o| o.wide);
+    let fx = m * (leg.foot + own.map_or(0.0, |o| o.foot));
     // The leg from hip to ankle, its knee, its ankle and floor disc, and the
     // pieces beyond the disc.
     let (upper, knee, ankle, floor, beyond) = if leg.skirt {
-        let w = leg.w0;
+        let w = leg.w0 * wide[1];
         let g = [fx, -w * 0.36];
-        let c = leg.curl;
+        let c = leg.curl * toe_long;
         // Down to the ground in one stretch, then along it and up into a
         // curl in another: each bends gently on its own.
-        let bend = [
+        let mut bend = [
             (hip[0] + g[0]) / 2.0 + side * w * 0.45,
             (hip[1] + g[1]) / 2.0,
         ];
+        let foot = w * 0.72 * wide[2];
+        if let Some(own) = own {
+            // The root bows out or in, lower down or higher up.
+            bend[0] += side * own.bow[0] * 2.0 * w;
+            bend[1] += (own.knee - 0.5) * (g[1] - hip[1]);
+        }
         let upper = smooth_axis(
             &[
-                [hip[0], hip[1], w * 1.1],
+                [hip[0], hip[1], leg.w0 * wide[0] * 1.1],
                 [bend[0], bend[1], w * 0.95],
-                [g[0], g[1], w * 0.72],
+                [g[0], g[1], foot],
             ],
             4,
         );
         let curl = smooth_axis(
             &[
-                [g[0], g[1], w * 0.72],
-                [g[0] + side * c * 0.75, g[1] - c * 0.12, w * 0.5],
-                [g[0] + side * c * 1.15, g[1] - c * 0.7, w * 0.32],
+                [g[0], g[1], foot],
+                [g[0] + side * c * 0.75, g[1] - c * 0.12, w * 0.5 * toe_wide],
+                [
+                    g[0] + side * c * (1.15 - 0.5 * toe_up),
+                    g[1] - c * (0.7 + 0.6 * toe_up),
+                    w * 0.32 * toe_wide,
+                ],
             ],
             4,
         );
-        (upper, bend, g, w * 0.36, vec![Piece::Limb(curl)])
+        (upper, bend, g, foot / 2.0, vec![Piece::Limb(curl)])
     } else {
-        let w = leg.w1;
+        let w = leg.w1 * wide[2];
         let a = [fx, -w / 2.0];
         let dx = a[0] - hip[0];
         let dy = a[1] - hip[1];
@@ -270,7 +318,8 @@ pub(crate) fn leg_parts(
         };
         // The knee: where a leg of fixed length has to bend to fit between
         // hip and ankle. It bends outwards.
-        let bulge = max(0.0, leg.l * leg.l / 4.0 - d * d / 4.0).sqrt();
+        let l = leg.l * own.map_or(1.0, |o| 1.0 + o.slack);
+        let bulge = max(0.0, l * l / 4.0 - d * d / 4.0).sqrt();
         let mut nx = -dy / d;
         let mut ny = dx / d;
         if nx * side < 0.0 {
@@ -281,42 +330,86 @@ pub(crate) fn leg_parts(
             (hip[0] + a[0]) / 2.0 + nx * bulge,
             (hip[1] + a[1]) / 2.0 + ny * bulge,
         ];
-        let upper = smooth_axis(
-            &[
-                [hip[0], hip[1], leg.w0 * 1.12],
+        let thigh = leg.w0 * wide[0] * 1.12;
+        let (knee, upper) = if let Some(own) = own {
+            // The knee higher up or lower down, and the thigh and the shin
+            // each with a bow of its own.
+            let slide = own.knee - 0.5;
+            let knee = [knee[0] + slide * dx, knee[1] + slide * dy];
+            let bow = |p: V, q: V, k: f64| {
+                let out = k * d;
+                [
+                    (p[0] + q[0]) / 2.0 + nx * out,
+                    (p[1] + q[1]) / 2.0 + ny * out,
+                ]
+            };
+            let kw = (leg.w0 + leg.w1) / 2.0 * wide[1];
+            let (t, s) = (bow(hip, knee, own.bow[0]), bow(knee, a, own.bow[1]));
+            let axis = [
+                [hip[0], hip[1], thigh],
+                [t[0], t[1], (thigh + kw) / 2.0],
+                [knee[0], knee[1], kw],
+                [s[0], s[1], (kw + w) / 2.0],
+                [a[0], a[1], w],
+            ];
+            (knee, smooth_axis(&axis, 3))
+        } else {
+            let axis = [
+                [hip[0], hip[1], thigh],
                 [knee[0], knee[1], (leg.w0 + w) / 2.0],
                 [a[0], a[1], w],
-            ],
-            4,
-        );
-        let tl = leg.toe_len;
+            ];
+            (knee, smooth_axis(&axis, 4))
+        };
+        let tl = leg.toe_len * toe_long;
+        // A point beyond the ankle, turned up as far as the toes are.
+        let ahead = |x: f64, y: f64| {
+            if toe_up == 0.0 {
+                [a[0] + side * x, a[1] + y]
+            } else {
+                let v = rot([side * x, y], -side * toe_up);
+                [a[0] + v[0], min(a[1] + v[1], 0.0)]
+            }
+        };
         let beyond = match leg.toe {
-            Toe::Foot => vec![Piece::Limb(vec![
-                [a[0], a[1], w],
-                [a[0] + side * tl * 0.55, a[1] + w * 0.04, w * 0.86],
-                [a[0] + side * tl, a[1] + w * 0.12, w * 0.62],
-            ])],
+            Toe::Foot => {
+                let (p, q) = (ahead(tl * 0.55, w * 0.04), ahead(tl, w * 0.12));
+                vec![Piece::Limb(vec![
+                    [a[0], a[1], w],
+                    [p[0], p[1], w * 0.86 * toe_wide],
+                    [q[0], q[1], w * 0.62 * toe_wide],
+                ])]
+            }
             Toe::Toes => [[0.1, 1.0], [0.75, 0.7], [2.75, 0.5]]
                 .iter()
                 .map(|&[angle, k]| {
-                    let v = rot([side, 0.0], -side * angle);
+                    let v = rot([side, 0.0], -side * (angle + toe_up * angle));
                     Piece::Limb(vec![
                         [a[0], a[1], w * 0.7],
-                        [a[0] + v[0] * tl * k, a[1] + v[1] * tl * k, w * 0.4],
+                        [
+                            a[0] + v[0] * tl * k,
+                            a[1] + v[1] * tl * k,
+                            w * 0.4 * toe_wide,
+                        ],
                     ])
                 })
                 .collect(),
-            Toe::Curl => vec![Piece::Limb(smooth_axis(
-                &[
-                    [a[0], a[1], w],
-                    [a[0] + side * tl * 0.7, a[1], w * 0.8],
-                    [a[0] + side * tl, a[1] - tl * 0.45, w * 0.55],
-                    [a[0] + side * tl * 0.72, a[1] - tl * 0.85, w * 0.38],
-                ],
-                3,
-            ))],
+            Toe::Curl => {
+                let p = ahead(tl * 0.7, 0.0);
+                let q = ahead(tl, -tl * 0.45);
+                let e = ahead(tl * 0.72, -tl * 0.85);
+                vec![Piece::Limb(smooth_axis(
+                    &[
+                        [a[0], a[1], w],
+                        [p[0], p[1], w * 0.8 * toe_wide],
+                        [q[0], q[1], w * 0.55 * toe_wide],
+                        [e[0], e[1], w * 0.38 * toe_wide],
+                    ],
+                    3,
+                ))]
+            }
             Toe::Nub => {
-                let r = w * 0.74;
+                let r = w * 0.74 * toe_wide;
                 vec![Piece::Disc([a[0] + side * w * 0.16, -r], r)]
             }
         };
