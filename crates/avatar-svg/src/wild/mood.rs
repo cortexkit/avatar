@@ -301,14 +301,23 @@ pub fn squint_overlay(
 
 /// Brow strokes; `side` is -1 left, +1 right.
 pub fn brow(kind: Brows, x: f64, y: f64, r: f64, side: f64, ink: &str) -> Vec<Primitive> {
-    let offsets = match kind {
-        Brows::None => return Vec::new(),
-        Brows::Focus => (0.1 * r, 0.0, 0.0),
-        Brows::Raised => (-0.15 * r, -0.05 * r, -r * 0.5),
-        Brows::Knit => (0.55 * r, -0.15 * r, 0.1 * r),
-        Brows::Worry => (-0.55 * r, 0.15 * r, 0.0),
-    };
-    brow_stroke(offsets, x, y, r, side, ink)
+    match brow_offsets(kind, r) {
+        Some(offsets) => brow_stroke(offsets, x, y, r, side, ink),
+        None => Vec::new(),
+    }
+}
+
+/// How far below the brow line the inner and the outer end of a brow of
+/// `kind` lie over an eye of radius `r`, and how far both are lifted, or
+/// `None` for no brow.
+pub(crate) fn brow_offsets(kind: Brows, r: f64) -> Option<(f64, f64, f64)> {
+    match kind {
+        Brows::None => None,
+        Brows::Focus => Some((0.1 * r, 0.0, 0.0)),
+        Brows::Raised => Some((-0.15 * r, -0.05 * r, -r * 0.5)),
+        Brows::Knit => Some((0.55 * r, -0.15 * r, 0.1 * r)),
+        Brows::Worry => Some((-0.55 * r, 0.15 * r, 0.0)),
+    }
 }
 
 /// Whether `generation` draws mood `m`'s brows as the fretting shape
@@ -322,7 +331,12 @@ pub(crate) fn frets(m: Mood, generation: Generation) -> bool {
 /// little less steep and raised a little, so the creature reads as fretting
 /// while it waits rather than grieving. `side` is -1 left, +1 right.
 pub(crate) fn fret_brow(x: f64, y: f64, r: f64, side: f64, ink: &str) -> Vec<Primitive> {
-    brow_stroke((-0.48 * r, 0.12 * r, -0.12 * r), x, y, r, side, ink)
+    brow_stroke(fret_offsets(r), x, y, r, side, ink)
+}
+
+/// [`fret_brow`]'s offsets, as [`brow_offsets`] gives them.
+pub(crate) fn fret_offsets(r: f64) -> (f64, f64, f64) {
+    (-0.48 * r, 0.12 * r, -0.12 * r)
 }
 
 /// One brow stroke from its inner and outer ends' offsets and the lift of

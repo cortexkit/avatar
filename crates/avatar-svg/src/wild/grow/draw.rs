@@ -3,9 +3,9 @@
 
 use super::{Grown, Pt};
 use crate::wild::{
-    belly_and_blush_of, body_mask, creature_colors, face_fade_mask, face_features, hide_primitives,
-    limb_fill, mood, palette, render, shape as wild, Creature, FaceInputs, FacePlacement,
-    Generation,
+    append_mask, belly_and_blush_of, body_mask, creature_colors, face_fade_mask, face_features,
+    hide_primitives, limb_fill, mood, palette, render, shape as wild, Creature, FaceInputs,
+    FacePlacement, Generation, BLUSH_OPACITY,
 };
 use crate::{Mood, Primitive, Role, StrokeCap, StrokeJoin};
 
@@ -67,10 +67,14 @@ pub(crate) fn draw(c: &Creature, g: &Grown, m: Mood, cx: f64, cy: f64) -> Vec<Pr
         ..f.placement
     });
     let fade = placement.map(|p| face_fade_mask(p, bbox));
+    let (light, dark) = palette::mottle(c.recipe, c.hue);
     let cells: Vec<(Vec<Pt>, String)> = g
         .hide
         .iter()
-        .map(|(cell, fill)| (place(cell), fill.clone()))
+        .map(|patch| {
+            let fill = if patch.dark { &dark } else { &light };
+            (place(&patch.outline), fill.clone())
+        })
         .collect();
     primitives.extend(hide_primitives(&cells, &mask, fade.as_deref()));
 
@@ -83,7 +87,20 @@ pub(crate) fn draw(c: &Creature, g: &Grown, m: Mood, cx: f64, cy: f64) -> Vec<Pr
             palette::belly_fill(c.recipe, c.hue, c.belly_variant),
         )
     });
-    primitives.extend(belly_and_blush_of(belly, &colors, p, &mask));
+    primitives.extend(belly_and_blush_of(belly, None, &colors, &mask));
+    for spot in g.blush.iter().flatten() {
+        let (x, y) = (spot.centre.0 + cx, spot.centre.1 + cy);
+        let mut blush = render::filled(
+            render::ellipse(x, y, spot.radii.0, spot.radii.1),
+            &colors.blush,
+            BLUSH_OPACITY,
+            None,
+            "wild-blush",
+        );
+        blush.transform = Some(render::transform(vec![render::rotate(spot.tilt, x, y)]));
+        append_mask(std::slice::from_mut(&mut blush), &mask);
+        primitives.push(blush);
+    }
     let inputs = FaceInputs {
         eyes: c.eyes,
         mouth: c.mouth,

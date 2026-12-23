@@ -15,6 +15,21 @@ pub(super) const LOPSIDED: usize = 2048;
 /// The trunk's outline: broad genes, then the knots down its side
 /// ([`super::trunk`]). 96 bytes.
 pub(super) const TRUNK: usize = 2064;
+/// The form of each limb pair, 20 bytes to a pair ([`super::limbs`]). 80
+/// bytes.
+pub(super) const LIMBS: usize = 2160;
+/// The belly's size, place and outline ([`super::marks`]). 16 bytes.
+pub(super) const BELLY: usize = 2240;
+/// The blush's size, place and tilt ([`super::marks`]). 16 bytes.
+pub(super) const BLUSH: usize = 2256;
+/// The face: eyes, brows and mouth ([`super::face`]). 48 bytes.
+pub(super) const FACE: usize = 2272;
+/// The hide pattern: its flow, then 5 bytes for each of up to 13 pairs of
+/// blotches ([`super::hide`]). 80 bytes.
+pub(super) const HIDE: usize = 2320;
+/// The first byte after the regions: everything up to 3,071 is free.
+#[cfg(test)]
+pub(super) const END: usize = 2400;
 
 /// The genes of one region, read by their place in it.
 #[derive(Clone, Copy)]

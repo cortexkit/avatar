@@ -56,7 +56,7 @@ pub fn decode_sites(bytes: &[u8]) -> Vec<Site> {
 }
 
 /// Polygon centroid (area-weighted; falls back to vertex mean for slivers).
-fn centroid(poly: &[(f64, f64)]) -> (f64, f64) {
+pub(super) fn centroid(poly: &[(f64, f64)]) -> (f64, f64) {
     let n = poly.len();
     let mut a2 = 0.0;
     let (mut cx, mut cy) = (0.0, 0.0);

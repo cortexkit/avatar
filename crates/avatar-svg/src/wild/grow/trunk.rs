@@ -1,31 +1,42 @@
 //! The outline's second level: the spoke ring of version 5, reshaped.
 //!
-//! The spokes give the big shape, and it stays. Broad genes then make the
-//! crown, the middle and the base a little wider or narrower and the whole
-//! body a little taller or shorter, which is what tells two creatures apart
-//! at icon size. Twenty knots down one side make small features on the big
-//! shape: a shoulder, a notch, a hump, a toe. Each knot has a place, a size
-//! and a softness. A knot's size grows with the cube of its gene, so most
-//! knots barely show and a few are clear: twenty knots of one strength would
-//! make every creature the same wobbly pebble.
+//! The spokes give the big shape, and it stays: every horn, hook and notch
+//! that version 5's outline has is still there. Broad genes make the crown,
+//! the middle and the base a little wider or narrower and the whole body a
+//! little taller or shorter, which is what tells two creatures apart at icon
+//! size. Twenty knots down one side add soft shoulders, humps and waists to
+//! the big shape. Each has a place, a size and a softness. A knot's size
+//! grows with the fourth power of its gene, so most knots are silent, the
+//! curves between them stay long and calm, and two or three show clearly:
+//! twenty knots of one strength would make every creature the same wobbly
+//! pebble. The larger a knot, the wider it is, so that none makes a hook or
+//! a notch of its own, and where the outline already turns a lot, at a horn
+//! or a hook, the knots leave it alone.
 //!
 //! Only the right half is ever built. The left half is its mirror image, so
 //! the outline is symmetric to the last bit.
 
 use super::genes::{Genes, TRUNK};
 use super::Pt;
-use crate::wild::math;
+use crate::wild::{math, shape::extents_at};
 
 /// How far a broad gene widens or narrows the body, and how far it makes it
 /// taller or shorter, as shares. A person must see the version 5 creature
 /// in the version 6 one, so this stays small.
 const BROAD: f64 = 0.12;
+/// How far up or down the middle of the body moves, as a share of its
+/// height, and how far the shoulders and the hips move apart in width.
+const SINK: f64 = 0.055;
+const SLOPE: f64 = 0.07;
 /// How many knots run down the side.
 const KNOTS: usize = 20;
 /// The furthest a knot moves the outline out and in, as shares of the
 /// trunk's size on a calm outline. In is less: a deep notch reads as a tear.
-const OUT: f64 = 0.24;
-const IN: f64 = 0.18;
+const OUT: f64 = 0.3;
+const IN: f64 = 0.22;
+/// How much wider than its push a knot must at least be. It limits how far
+/// the outline's direction turns on a knot's flank, to about 25 degrees.
+const FLANK: f64 = 3.4;
 
 /// One knot of the outline.
 #[derive(Clone, Copy, Debug)]
@@ -36,26 +47,31 @@ pub struct Knot {
     /// How far it moves the outline: out above 0, in below, up to 1.
     pub push: f64,
     /// How far along the outline it reaches to either side, as a share of
-    /// the half outline's length.
+    /// the half outline's length. A strong knot reaches further, as far as
+    /// its flanks need.
     pub reach: f64,
 }
 
 /// The trunk's own genes.
 #[derive(Clone, Debug)]
 pub struct TrunkGenes {
-    /// Widths of the crown, the middle and the base, and height over width:
-    /// each -1 to 1.
-    pub broad: [f64; 4],
+    /// Widths of the crown, the middle and the base, height over width, how
+    /// low the middle sits, and shoulders over hips: each -1 to 1.
+    pub broad: [f64; 6],
     pub knots: Vec<Knot>,
 }
 
 impl TrunkGenes {
-    /// How much taller than version 5's the body is, for its spokes.
-    pub(super) fn tall(&self) -> f64 {
-        1.0 + BROAD * self.broad[3]
+    /// Where the broad genes move height `y` of a body between `top` and
+    /// `bottom`. The ring's middle, height 0, moves with its surroundings.
+    pub(super) fn height(&self, y: f64, top: f64, bottom: f64) -> f64 {
+        let tall = (bottom - top).max(1e-9);
+        let t = ((y - top) / tall).clamp(0.0, 1.0);
+        let middle = 4.0 * t * (1.0 - t);
+        y * (1.0 + BROAD * self.broad[3]) + SINK * tall * self.broad[4] * middle
     }
 
-    /// Bytes 0 to 3 of the region are the broad genes; each knot has three
+    /// Bytes 0 to 5 of the region are the broad genes; each knot has three
     /// bytes from byte 8 on: its size, its place and its softness.
     pub(super) fn read(bytes: &[u8; crate::wild::GENOME_LEN]) -> Self {
         let g = Genes::new(bytes, TRUNK);
@@ -64,20 +80,17 @@ impl TrunkGenes {
             .map(|k| {
                 let slot = 8 + 3 * k;
                 let v = g.centred(slot);
-                let push = v * v * v;
+                let push = v * v * v * v.abs();
                 let soft = g.unit(slot + 2);
-                // A notch is never narrow, and neither is anything at the
-                // crown: a narrow bump there reads as a hat's button.
-                let least = if push < 0.0 || k < 2 { 1.5 } else { 0.95 };
                 Knot {
                     at: spacing * (k as f64 + 0.5 + 0.8 * (g.unit(slot + 1) - 0.5)),
                     push: if k < 2 { 0.6 * push } else { push },
-                    reach: spacing * (least + 2.0 * soft * soft),
+                    reach: spacing * (1.6 + 1.9 * soft * soft),
                 }
             })
             .collect();
         Self {
-            broad: [0, 1, 2, 3].map(|i| g.centred(i)),
+            broad: std::array::from_fn(|i| g.centred(i)),
             knots,
         }
     }
@@ -124,55 +137,63 @@ pub(super) fn right_half(pts: &[Pt]) -> Vec<Pt> {
 }
 
 /// The width, as a share of the body's size, below which a neck between two
-/// stretches of outline is little more than a line: about two canvas units.
-const PINCH: f64 = 0.03;
+/// stretches of outline is no more than the pen's own line: about a canvas
+/// unit.
+const PINCH: f64 = 0.02;
+/// The most outline that is cut away at one place, as a share of the body's
+/// size. What is longer is a horn or a hook that people know the creature
+/// by, however thin it is.
+const SPECK: f64 = 0.16;
 
 /// Cleans the half outline `right` of a body of size `size`: what is too
 /// small to be a shape would only show as dirt on the line.
 fn tidy(right: Vec<Pt>, size: f64) -> Vec<Pt> {
-    let mut right = trim(right, PINCH * size);
+    let mut right = trim(right, size);
     right.reverse();
-    let mut right = trim(right, PINCH * size);
+    let mut right = trim(right, size);
     right.reverse();
     for p in &mut right {
         p.0 = p.0.max(0.0);
     }
-    unpinch(unloop(right), PINCH * size)
+    unpinch(unloop(right, SPECK * size), size)
 }
 
 /// Cuts the start of `right`, which lies on the axis, back to where the line
 /// leaves the axis for good. Before that it may cross the axis or all but
-/// touch it, which would be drawn as a bead on the body or a pinhole in it,
-/// or run along it as a whisker thinner than the pen.
-fn trim(mut right: Vec<Pt>, neck: f64) -> Vec<Pt> {
-    let third = right.len() / 3;
-    let near = |i: usize| right[i].0 <= 0.6 * neck;
-    let back = (1..third).rev().find(|&i| near(i));
-    if let Some(i) = back {
-        let crossed = right[..=i].iter().any(|p| p.0 < 0.0);
-        let left = right[..i].iter().any(|p| p.0 > neck);
-        let along = (right[i].1 - right[0].1).abs() > 2.0 * neck;
-        if crossed || left || along {
-            right.drain(..i);
+/// touch it, which would be drawn as a bead on the body or a pinhole in it.
+fn trim(mut right: Vec<Pt>, size: f64) -> Vec<Pt> {
+    let neck = PINCH * size;
+    let mut way = 0.0;
+    let mut cut = None;
+    for i in 1..right.len() / 3 {
+        way += dist(right[i - 1], right[i]);
+        let touches = || {
+            let left = right[..i].iter().any(|p| p.0 > 2.0 * neck);
+            way <= SPECK * size && right[i].0 <= neck && left
+        };
+        if right[i].0 <= 0.0 || touches() {
+            cut = Some(i);
         }
+    }
+    if let Some(i) = cut {
+        right.drain(..i);
     }
     right[0].0 = 0.0;
     right
 }
 
-/// Cuts off whatever hangs on the open line `pts` by a neck narrower than
-/// `neck`: the end of a horn thinner than the pen, which shows as a
-/// whisker, and the inside of a notch whose mouth the pen closes, which
-/// shows as a pinhole. A long stretch stays whatever its neck.
-fn unpinch(mut pts: Vec<Pt>, neck: f64) -> Vec<Pt> {
-    let longest = length(&pts) / 7.0;
+/// Cuts off the specks that hang on the open line `pts` by a neck no wider
+/// than the pen's line: the last bit of a tip, and the inside of a notch
+/// whose mouth the pen closes.
+fn unpinch(mut pts: Vec<Pt>, size: f64) -> Vec<Pt> {
+    let neck = PINCH * size;
     let mut i = 0;
     while i + 3 < pts.len() {
         let mut way = 0.0;
         let mut cut = None;
         for j in i + 1..pts.len() {
             way += dist(pts[j - 1], pts[j]);
-            if way > longest {
+            if way > SPECK * size {
                 break;
             }
             if way > 3.0 * neck && dist(pts[i], pts[j]) < neck {
@@ -203,10 +224,9 @@ fn crossing(a: Pt, b: Pt, c: Pt, d: Pt) -> Option<Pt> {
 
 /// Cuts the small loops out of the open line `pts`. A spline drawn tightly
 /// round a sharp turn crosses itself there, and the loop shows as a bead, a
-/// hook or a pinhole at the tip. A loop longer than a seventh of the line
-/// is a shape of its own and stays.
-pub(super) fn unloop(mut pts: Vec<Pt>) -> Vec<Pt> {
-    let longest = length(&pts) / 7.0;
+/// hook or a pinhole at the tip. A loop longer than `longest` is a shape of
+/// its own and stays.
+pub(super) fn unloop(mut pts: Vec<Pt>, longest: f64) -> Vec<Pt> {
     let mut i = 0;
     while i + 3 < pts.len() {
         let mut way = 0.0;
@@ -365,7 +385,7 @@ fn normals(right: &[Pt]) -> Vec<Pt> {
 
 /// Two passes of a three-point average over `values`, each end's missing
 /// neighbour being its mirror image, which equals the one it has.
-fn soften(values: &mut [f64]) {
+pub(super) fn soften(values: &mut [f64]) {
     let n = values.len();
     for _ in 0..2 {
         let before = values.to_vec();
@@ -405,6 +425,38 @@ fn top_share(right: &[Pt], brows: f64) -> f64 {
     1.0 - 0.92 * smooth((steep - 0.45) / 0.5)
 }
 
+/// The neck under a top that is wider than it: the height at which the body
+/// is narrowest between the brows and the widest part above them, or `None`
+/// for a top that widens on its way down. Widened further, such a top reads
+/// as a chef's hat or a vase.
+fn neck_below_top(right: &[Pt], brows: f64) -> Option<f64> {
+    let ring = close(right);
+    let top = right[0].1;
+    let (mut widest, mut neck) = ((0.0_f64, top), (f64::MAX, top));
+    for i in 1..=24 {
+        let y = top + (brows - top) * f64::from(i) / 24.0;
+        let Some(half) = half_width_at(&ring, y) else {
+            continue;
+        };
+        if half > widest.0 {
+            widest = (half, y);
+            neck = (half, y);
+        } else if half < neck.0 {
+            neck = (half, y);
+        }
+    }
+    (widest.0 > 1.03 * neck.0).then_some(neck.1)
+}
+
+/// How far the body reaches to each side of the axis at height `y`, in the
+/// stretch that holds the axis.
+pub(super) fn half_width_at(ring: &[Pt], y: f64) -> Option<f64> {
+    extents_at(ring, y)
+        .into_iter()
+        .find(|&(l, r)| l <= 0.0 && 0.0 <= r)
+        .map(|(_, r)| r)
+}
+
 /// Reshapes the half outline `right` by its genes, on the `terms` given.
 pub(super) fn grow(right: &[Pt], genes: &TrunkGenes, terms: Terms) -> Vec<Pt> {
     let Terms {
@@ -427,18 +479,29 @@ pub(super) fn grow(right: &[Pt], genes: &TrunkGenes, terms: Terms) -> Vec<Pt> {
     };
     let keep = |v: f64, y: f64| if v < 0.0 { v * (1.0 - guarded(y)) } else { v };
 
-    let [crown, middle, base, _] = genes.broad;
+    let [crown, middle, base, _, _, slope] = genes.broad;
+    let wide = |y: f64| {
+        // The three widths share the height out between them, each fading
+        // smoothly into the next.
+        let t = (y - top) / tall;
+        let upper = smooth(1.0 - t / 0.55);
+        let lower = smooth((t - 0.45) / 0.55);
+        let wide = crown * upper + middle * (1.0 - upper - lower) + base * lower;
+        // Shoulders a quarter of the way down, hips a quarter of the way up.
+        let hump = |at: f64| (1.0 - ((t - at) / 0.27) * ((t - at) / 0.27)).max(0.0);
+        let shoulders = slope * (hump(0.27) - hump(0.73));
+        keep(BROAD * wide + SLOPE * shoulders, y)
+    };
+    let neck = brows.and_then(|b| neck_below_top(right, b));
     let mut pts: Vec<Pt> = right
         .iter()
         .map(|&(x, y)| {
-            // The three widths share the height out between them, each fading
-            // smoothly into the next. The ring's origin stays where it is,
-            // because the limbs are placed round it.
-            let t = (y - top) / tall;
-            let upper = smooth(1.0 - t / 0.55);
-            let lower = smooth((t - 0.45) / 0.55);
-            let wide = crown * upper + middle * (1.0 - upper - lower) + base * lower;
-            (x * (1.0 + keep(BROAD * wide, y)), y * genes.tall())
+            // A top wider than its neck gains no more width than the neck.
+            let wide = match neck {
+                Some(n) if y < n => wide(y).min(wide(n)),
+                _ => wide(y),
+            };
+            (x * (1.0 + wide), genes.height(y, top, bottom))
         })
         .collect();
     if !knots {
@@ -453,15 +516,41 @@ pub(super) fn grow(right: &[Pt], genes: &TrunkGenes, terms: Terms) -> Vec<Pt> {
     let high = |y: f64| brows.map_or(0.0, |b| less * (1.0 - smooth((y - b) / (0.1 * tall))));
     let normals = normals(&pts);
     let room = room(&pts);
-    let mut along = 0.0;
+    // Where each point lies down the outline, and how far the outline has
+    // turned on the way there.
+    let mut stations = vec![(0.0, 0.0)];
+    for i in 1..pts.len() {
+        let (way, turned) = stations[i - 1];
+        let (a, b) = (normals[i - 1], normals[i]);
+        let turn = math::atan2(a.0 * b.1 - a.1 * b.0, a.0 * b.0 + a.1 * b.1);
+        stations.push((way + dist(pts[i - 1], pts[i]) / total, turned + turn.abs()));
+    }
+    // The knots as this outline takes them: wide enough for their push, and
+    // quiet where the outline has a shape of its own.
+    let taken: Vec<Knot> = genes
+        .knots
+        .iter()
+        .map(|k| {
+            let reach = k
+                .reach
+                .max(FLANK * calm * OUT * size * k.push.abs() / total);
+            let turned = |at: f64| {
+                let i = stations.partition_point(|s| s.0 < at);
+                stations[i.min(stations.len() - 1)].1
+            };
+            let turn = turned(k.at + 0.8 * reach) - turned(k.at - 0.8 * reach);
+            Knot {
+                push: k.push * (1.0 - 0.9 * smooth((turn - 0.8) / 1.3)),
+                reach,
+                ..*k
+            }
+        })
+        .collect();
     let mut moves: Vec<f64> = Vec::with_capacity(pts.len());
     for i in 0..pts.len() {
-        if i > 0 {
-            along += dist(pts[i - 1], pts[i]);
-        }
-        let s = along / total;
+        let s = stations[i].0;
         let mut push = 0.0;
-        for k in &genes.knots {
+        for k in &taken {
             // A knot near an end acts on the other side of the axis too, so
             // that the two halves meet smoothly.
             for at in [k.at, -k.at, 2.0 - k.at] {
@@ -474,6 +563,12 @@ pub(super) fn grow(right: &[Pt], genes: &TrunkGenes, terms: Terms) -> Vec<Pt> {
         }
         let push = calm * size * if push < 0.0 { IN * push } else { OUT * push };
         let push = keep(push, right[i].1) * (1.0 - high(right[i].1));
+        // Nor do the knots widen such a top, or narrow the neck under it.
+        let push = match neck {
+            Some(n) if right[i].1 < n - 0.06 * tall => push.min(0.0),
+            Some(n) if right[i].1 < n + 0.06 * tall => 0.0,
+            _ => push,
+        };
         // Both sides of a horn may move at once, so each takes only a small
         // share of the room between them, and less of it inwards: a pinched
         // horn ends in a whisker.

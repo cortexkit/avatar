@@ -18,18 +18,25 @@
 //! nothing.
 
 pub mod draw;
+pub mod face;
 mod genes;
-mod limbs;
+pub mod hide;
+pub mod limbs;
 pub mod lopsided;
+pub mod marks;
 mod place;
 pub mod trunk;
 mod weld;
 
 use super::{
-    belly, belly_patch, belly_top_for, face_placement, hide_cells, merge::Poly, ring_r_at,
-    shape as wild, Creature, FacePlacement, Generation, Scene, Scheme, GENOME_LEN,
+    belly, belly_patch, belly_top_for, face_placement, merge::Poly, ring_r_at, shape as wild,
+    Creature, FacePlacement, Generation, Scene, Scheme, GENOME_LEN,
 };
+use face::FaceForm;
+use hide::Patch;
+use limbs::LimbForm;
 use lopsided::Lopsided;
+use marks::Blush;
 use trunk::{close, Guard, Terms, TrunkGenes};
 
 /// A point: x to the right and y down.
@@ -48,6 +55,7 @@ const FACE_SLACK: f64 = 0.97;
 pub struct Limb {
     /// The limb pair it belongs to: its index in the creature's `exts`.
     pub pair: usize,
+    pub form: LimbForm,
     /// Its closed outline.
     pub outline: Vec<Pt>,
 }
@@ -59,6 +67,7 @@ pub struct Face {
     /// How far to the right of the middle between the eyes the mouth sits:
     /// 0 on an even creature.
     pub mouth_dx: f64,
+    pub form: FaceForm,
 }
 
 /// Every shape version 6 grows, in canvas units about the middle of the
@@ -80,8 +89,10 @@ pub struct Grown {
     pub face: Option<Face>,
     /// The belly patch, when the creature has one.
     pub belly: Option<Vec<Pt>>,
-    /// The hide pattern's cells and their fills.
-    pub hide: Vec<(Vec<Pt>, String)>,
+    /// The two blush spots, left then right, when the creature has a face.
+    pub blush: Option<[Blush; 2]>,
+    /// The hide pattern's blotches.
+    pub hide: Vec<Patch>,
     /// How busy the outline is, from 0 (calm) to 1.
     pub busy: f64,
 }
@@ -116,6 +127,13 @@ fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
     let ring = trunk::right_half(&old.raw.pts);
     let busy = busyness(&ring, &old);
     let genes = TrunkGenes::read(bytes);
+    let face_form = FaceForm::read(bytes);
+    let forms: Vec<LimbForm> = c
+        .exts
+        .iter()
+        .enumerate()
+        .map(|(pair, e)| LimbForm::read(bytes, pair, e))
+        .collect();
 
     // Grow it freely first. If the face then comes out smaller than version
     // 5's, grow it again with the face's stretch of the body kept from
@@ -134,7 +152,7 @@ fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
             guard,
             brows,
         };
-        let next = build(c, &old, old_face, &ring, &genes, terms);
+        let next = build(c, &old, old_face, &ring, &genes, &forms, &face_form, terms);
         let fit = old_face.map_or(1.0, |f| face_fit(&next, &old.outline, f));
         if best.as_ref().is_none_or(|(b, _)| fit > *b) {
             best = Some((fit, next));
@@ -146,13 +164,10 @@ fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
     let (_, even) = best.expect("a body is grown at least once");
 
     let (left, top, right, bottom) = wild::bbox(&even.outline);
-    let highest = even
-        .limbs
-        .iter()
-        .flat_map(|(_, l)| l.iter())
-        .fold(top, |m, p| m.min(p.1));
-    let (_, _, half_width, _) = wild::bbox(&even.trunk);
-    let lopsided = Lopsided::read(bytes, bottom, bottom - highest, half_width);
+    let lopsided = Lopsided::read(bytes, &even.trunk).map(|l| {
+        let points = even.limbs.iter().flat_map(|(_, limb)| limb.iter());
+        l.within_canvas(points.chain(&even.outline))
+    });
     let bend = |p: &Pt| lopsided.as_ref().map_or(*p, |l| l.bend(*p));
     let bend_all = |pts: &[Pt]| -> Vec<Pt> { pts.iter().map(bend).collect() };
 
@@ -161,23 +176,34 @@ fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
         None => Face {
             placement,
             mouth_dx: 0.0,
+            form: face_form,
         },
         Some(l) => {
             let (placement, mouth_dx) = place::on_bent_body(&outline, placement, l);
             Face {
                 placement,
                 mouth_dx,
+                form: face_form,
             }
         }
     });
     let had_belly = old_face.is_some_and(|f| belly(c, f, &old.outline, 0.0).is_some());
     let belly = even.face.filter(|_| had_belly).and_then(|f| {
         let patch = belly_patch(&even.outline, 0.0, belly_top_for(f.eye_y, f.r), 0.72);
-        (patch.len() >= 3).then(|| bend_all(&patch))
+        (patch.len() >= 3).then(|| bend_all(&marks::belly(bytes, &patch, &even.outline)))
     });
-    let hide = hide_cells(c, 0.0, (left, top, right, bottom))
+    let blush = face.map(|f| marks::blush(bytes, f.placement));
+    let hide = if c.voronoi {
+        hide::grow(bytes, &c.sites, (left, top, right, bottom))
+    } else {
+        Vec::new()
+    };
+    let hide = hide
         .into_iter()
-        .map(|(cell, fill)| (bend_all(&cell), fill))
+        .map(|patch| Patch {
+            outline: bend_all(&patch.outline),
+            ..patch
+        })
         .collect();
     let limbs = even
         .limbs
@@ -186,6 +212,7 @@ fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
             let left: Vec<Pt> = right.iter().map(|p| (-p.0, p.1)).collect();
             [right.clone(), left].map(|l| Limb {
                 pair: *pair,
+                form: forms[*pair],
                 outline: bend_all(&l),
             })
         })
@@ -198,6 +225,7 @@ fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
         lopsided,
         face,
         belly,
+        blush,
         hide,
         busy,
     }
@@ -259,10 +287,13 @@ fn build(
     old_face: Option<FacePlacement>,
     ring: &[Pt],
     genes: &TrunkGenes,
+    forms: &[LimbForm],
+    face_form: &FaceForm,
     terms: Terms,
 ) -> Even {
     let right = trunk::grow(ring, genes, terms);
     let trunk = close(&right);
+    let (_, ring_top, _, ring_bottom) = wild::bbox(ring);
     let old_trunk = close(ring);
     let limbs: Vec<(usize, Vec<Pt>)> = if old.merge_failed {
         Vec::new()
@@ -280,7 +311,10 @@ fn build(
                     (Some(new), Some(old)) => (new / old).clamp(0.8, 1.25),
                     _ => 1.0,
                 };
-                (i, limbs::outline(e, root * moved, old.mean_r, &trunk))
+                (
+                    i,
+                    limbs::outline(e, &forms[i], root * moved, old.mean_r, &trunk),
+                )
             })
             .collect()
     };
@@ -316,9 +350,11 @@ fn build(
         let y = (f.eye_y - old.cy) / old.scale + old.my;
         let wanted = place::Wanted {
             face: FacePlacement {
-                eye_y: (y * genes.tall() - my) * scale,
+                eye_y: (genes.height(y, ring_top, ring_bottom) - my
+                    + face_form.lower * (bottom - top))
+                    * scale,
                 half_w: f.half_w * resize,
-                ipd: f.ipd * resize,
+                ipd: f.ipd * resize * face_form.apart,
                 r: f.r * resize.clamp(0.97, 1.03),
                 ..f
             },

@@ -972,14 +972,15 @@ fn belly_and_blush(
     cx: f64,
     body_mask: &[Primitive],
 ) -> Vec<Primitive> {
-    belly_and_blush_of(belly(c, p, outline, cx), colors, p, body_mask)
+    belly_and_blush_of(belly(c, p, outline, cx), Some(p), colors, body_mask)
 }
 
-/// The same for a belly patch that is worked out already, with its fill.
+/// The same for a belly patch that is worked out already, with its fill, and
+/// the blush beside `face`, if any is wanted.
 fn belly_and_blush_of(
     belly: Option<(Vec<(f64, f64)>, String)>,
+    face: Option<FacePlacement>,
     colors: &palette::Colors,
-    p: FacePlacement,
     body_mask: &[Primitive],
 ) -> Vec<Primitive> {
     let mut primitives = Vec::new();
@@ -990,7 +991,7 @@ fn belly_and_blush_of(
         });
         primitives.push(primitive);
     }
-    for (x, y, rx, ry) in blush_ellipses(p) {
+    for (x, y, rx, ry) in face.map(blush_ellipses).into_iter().flatten() {
         let mut primitive = render::filled(
             render::ellipse(x, y, rx, ry),
             &colors.blush,
@@ -1067,20 +1068,16 @@ pub(crate) fn face_features(
     let mut eyes = if blinking && face::has_open_eyes(eye_kind) {
         face::shut_eyes(eye_kind, &shim, p.fx, face_cy, &colors.ink, st.eye_wonk)
     } else {
-        face::eyes_inked(
-            eye_kind,
-            &shim,
-            p.fx,
-            face_cy,
-            0.0,
-            face::EyeInk {
-                accent: &colors.outline,
-                ink: &colors.ink,
-                pupil: &colors.pupil,
-                sclera: colors.sclera.as_deref(),
-            },
-            st.eye_wonk,
-        )
+        let ink = face::EyeInk {
+            accent: &colors.outline,
+            ink: &colors.ink,
+            pupil: &colors.pupil,
+            sclera: colors.sclera.as_deref(),
+        };
+        match grown {
+            Some(g) => grow::face::eyes(&g.form.eyes, eye_kind, &f, ink, st.eye_wonk),
+            None => face::eyes_inked(eye_kind, &shim, p.fx, face_cy, 0.0, ink, st.eye_wonk),
+        }
     };
     let (gaze_x, gaze_y) = mood::gaze_at(m, generation);
     if gaze_x != 0.0 || gaze_y != 0.0 {
@@ -1139,6 +1136,11 @@ pub(crate) fn face_features(
         // including the wonk shrink; an overlay sized for the full
         // radius floats free of a shrunk eye.
         let (er, ey) = match eye_kind {
+            _ if grown.is_some() => {
+                let form = &grown.expect("checked by the guard").form.eyes;
+                let (size, down) = grow::face::disc(form, eye_kind, st.eye_wonk, side);
+                (f.r * size, f.y + f.r * down)
+            }
             face::EyeKind::Uneven if side < 0.0 => (f.r * 1.25, f.y),
             face::EyeKind::Uneven => (f.r * 0.62, f.y + f.r * 0.15),
             _ => (
@@ -1185,7 +1187,17 @@ pub(crate) fn face_features(
         } else {
             spec.brows
         };
-        let mut brows = if mood::frets(m, generation) {
+        let frets = mood::frets(m, generation);
+        let mut brows = if let Some(g) = grown {
+            let offsets = if frets {
+                Some(mood::fret_offsets(f.r))
+            } else {
+                mood::brow_offsets(brows, f.r)
+            };
+            offsets.map_or_else(Vec::new, |offsets| {
+                grow::face::brow(&g.form.brows, offsets, (x, f.y), f.r, side, &colors.ink)
+            })
+        } else if frets {
             mood::fret_brow(x, f.y, f.r, side, &colors.ink)
         } else {
             mood::brow(brows, x, f.y, f.r, side, &colors.ink)
@@ -1210,14 +1222,21 @@ pub(crate) fn face_features(
     let mut mouth = if !p.mouth_fits {
         Vec::new()
     } else if opening == 0 {
-        face::mouth_inked(
-            mouth_kind,
-            &shim,
-            mouth_x,
-            face_cy,
-            &colors.outline,
-            &colors.ink,
-        )
+        match grown {
+            Some(g) => {
+                let (r, y) = face::mouth_frame(&shim, face_cy);
+                let at = (mouth_x, y);
+                grow::face::mouth(&g.form.mouth, mouth_kind, at, r, &colors.outline)
+            }
+            None => face::mouth_inked(
+                mouth_kind,
+                &shim,
+                mouth_x,
+                face_cy,
+                &colors.outline,
+                &colors.ink,
+            ),
+        }
     } else {
         face::talking_mouth(
             mouth_kind,
