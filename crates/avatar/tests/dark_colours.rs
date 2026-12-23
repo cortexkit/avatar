@@ -82,14 +82,13 @@ fn catalogue_rows() -> Vec<(&'static str, u32)> {
 /// background, with byte values of 128 and above.
 const BACKGROUND_BYTES: [(u8, u8); 4] = [(0, 0), (200, 130), (130, 2), (254, 200)];
 
-/// Each dark call passes its rule the row's own light identity colour, and
-/// the dark background the row's bytes 16,000 and 16,001, for every type
-/// and version a person can pick, in both schemes.
+/// Each dark call passes its rule the row's own light identity colour, for
+/// every type and version a person can pick, in both schemes, and the bytes
+/// that pick the light background do not change the dark one.
 #[test]
 fn the_dark_colours_are_the_rules_applied_to_the_light_identity_colour() {
     let rows = catalogue_rows();
-    let mut lifted = 0;
-    let mut deep = 0;
+    let mut backgrounds = BTreeSet::new();
     for (name, genome) in wild_genomes() {
         for bit in [0, 1] {
             let genome = set_scheme_bit(&genome, bit);
@@ -111,23 +110,13 @@ fn the_dark_colours_are_the_rules_applied_to_the_light_identity_colour() {
                     );
                     let dark = background_colour_dark(&genome, avatar_type, version)
                         .unwrap_or_else(|error| panic!("{label}: {error}"));
-                    assert_eq!(dark, dark_background(identity, b16000, b16001), "{label}");
-                    // A dark creature's card ignores the two bytes, so it is
-                    // the same as with both bytes 0.
-                    if dark == dark_background(identity, 0, 0)
-                        && dark == dark_background(identity, 0, 1)
-                    {
-                        lifted += 1;
-                    } else {
-                        deep += 1;
-                    }
+                    assert_eq!(dark, dark_background(identity, 0, 0), "{label}");
+                    backgrounds.insert((dark.r, dark.g, dark.b));
                 }
             }
         }
     }
-    // The genomes must reach both kinds of dark background.
-    assert!(lifted > 0, "no reference genome is a dark creature");
-    assert!(deep > 0, "every reference genome is a dark creature");
+    assert!(backgrounds.len() > 1);
 }
 
 /// Classic has a dark identity colour: its light one under the same rule.

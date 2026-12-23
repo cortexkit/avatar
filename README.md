@@ -361,7 +361,7 @@ version and genome length as `render_tree_for_bytes` does:
   avatar, for tinting what belongs to it. For wild and the six newer types
   it is wild's body colour for the genome, the same for every type within
   one colour generation: wild 1 to 3 with the newer types at 1, and wild 4
-  with the newer types at 2. The two generations agree when bit 0 of byte
+  and 5 with the newer types at 2 and 3. The two generations agree when bit 0 of byte
   16,002 is 0. Classic gives its body's base colour.
 - **`avatar::background_colour`** gives the colour an app draws behind the
   avatar: a light tint whose hue is the identity colour's own, the opposite
@@ -375,13 +375,11 @@ version and genome length as `render_tree_for_bytes` does:
 - **`avatar::identity_colour_dark`** and **`avatar::background_colour_dark`**
   give the same two colours for a dark page. The dark identity colour keeps
   the identity colour's hue at a lightness that shows on a dark page; the
-  dark background is a deep tint in the light background's hue, or, for a
-  dark creature, a lighter card in the creature's own colour, so the
-  creature never sinks into its background. Both are worked in OKLCH, so
-  equal numbers look equally light across hues
+  dark background is a very dark tint of that same hue, equally dark for
+  every avatar, whatever bytes 16,000 and 16,001 pick for the light one
   (`avatar_svg::wild::palette::dark_identity` and `dark_background` have
-  the rule). Classic has a dark identity
-  colour and, as in light, no background.
+  the rules). Classic has a dark identity colour and, as in light, no
+  background.
 
 The C boundary's `avatar_identity_colour`, `avatar_background_colour` and
 their `_dark` versions return the same colours
@@ -439,10 +437,12 @@ solver (`roots_real` in tiny-skia's `src/path64/cubic64.rs`) calls the
 platform's `acos` and `cos`, and Apple's maths library and glibc can
 differ in the last bit. On the golden images that moved one pixel of one
 small-robots image by 6/255 between macOS and Linux. So an image is
-byte-identical on any one platform, and between platforms it agrees
-within a fixed rule: identical, or no channel more than 8/255 off on at
-most max(1, 0.1%) of its pixels (`scripts/wild-port/compare_images.py`).
-The tree it is drawn from is still identical everywhere.
+byte-identical on any one platform, and between platforms the golden
+images agree within a fixed rule: identical, or no channel more than 8/255
+off on at most max(1, 0.1%) of its pixels
+(`scripts/wild-port/compare_images.py`). Another genome's image can differ
+a little more in a few pixels (11/255 is the most seen), so don't compare
+or name images by a hash of their pixels across computers. The tree it is drawn from is still identical everywhere.
 
 How it is checked:
 
@@ -558,6 +558,9 @@ reproduction, fix.
 This repository has a particular reason to hold that line: every visual
 change is somebody's agent's face. Read `docs/design/012` before
 proposing one.
+
+Report a security problem privately, as `SECURITY.md` describes, not in an
+issue.
 
 ## License
 

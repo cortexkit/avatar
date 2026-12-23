@@ -109,11 +109,9 @@ int32_t avatar_identity_colour_dark(const uint8_t *genome_ptr,
                                     uint8_t *out_g, uint8_t *out_b);
 
 /* Writes the background colour for a dark page to *out_r, *out_g and *out_b
- * as sRGB 8-bit channels. In OKLCH it is a deep tint, at lightness 0.27 and
- * chroma 0.045, in the hue of the background avatar_background_colour gives.
- * When the identity colour's lightness is below 0.56, a dark creature that
- * would vanish on that tint, it is instead a lighter card in the identity
- * colour's own hue, which genome bytes 16,000 and 16,001 do not change.
+ * as sRGB 8-bit channels: the identity colour's hue at HSB saturation 38%
+ * and brightness 15%, so every avatar's is equally dark. Genome bytes 16,000
+ * and 16,001, which pick the light background, do not change it.
  * Arguments, checks and statuses are those of avatar_background_colour:
  * creature.classic, which has no background, returns
  * AVATAR_STATUS_UNKNOWN_TYPE at every version and genome length. */
