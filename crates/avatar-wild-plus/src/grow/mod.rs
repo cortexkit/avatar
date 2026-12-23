@@ -32,7 +32,7 @@ use avatar_svg::wild::tog::TogColour;
 
 use crate::creature::{compose, creature, finish, Built};
 use crate::genes::Reader;
-use crate::geom::{clamp, lerp, max, smooth01};
+use crate::geom::{clamp, lerp, max, min, smooth01};
 use crate::mood::Version;
 use crate::parts::Part;
 use picks::Picks;
@@ -46,10 +46,11 @@ pub struct Grow<'a> {
     calm: f64,
     /// How far broad genes reach: 1, or less where the full reach left the
     /// face too little room.
-    pub ease: f64,
-    /// Whether the masses must leave the face its room: the head keeps its
-    /// width where the face is, and nothing under it grows, because a larger
-    /// trunk makes the head smaller in the frame.
+    ease: f64,
+    /// Whether the creature must leave the face its room: the head keeps its
+    /// width where the face is, and nothing round it grows past its version 3
+    /// size, because a larger trunk or longer limbs make the head smaller in
+    /// the frame.
     pub guard: bool,
 }
 
@@ -59,6 +60,16 @@ impl Grow<'_> {
     pub fn broad(&self, at: usize, lo: f64, hi: f64) -> f64 {
         let s = self.r.sgn(at) * self.ease * lerp(1.0, self.calm, 0.5);
         1.0 + s * (if s < 0.0 { 1.0 - lo } else { hi - 1.0 })
+    }
+
+    /// A factor on the size of something round the head, held to 1 where the
+    /// face needs the room.
+    pub fn held(&self, factor: f64) -> f64 {
+        if self.guard {
+            min(factor, 1.0)
+        } else {
+            factor
+        }
     }
 
     /// The factor gene `at` gives a part of the body: as [`Self::broad`],
@@ -194,12 +205,17 @@ impl Grow<'_> {
         (1.0 / BUILD_SLACK..=BUILD_SLACK).contains(&k)
     }
 
-    /// Whether `c` has version 3's eyes and mouth, at nearly their size.
+    /// Whether `c` is all in one piece and has version 3's eyes and mouth, at
+    /// nearly their size.
     fn holds_face(&self, c: &Built) -> bool {
         let f = &c.face;
         let k = &self.picks;
         let size = if f.eye_plan == 1 { f.p.big } else { f.p.r };
-        f.eyes.len() == k.eyes
+        // The outline follows the piece the head belongs to. A mass that has
+        // come loose from it leaves the outline hanging over the ground.
+        let hangs = c.ground_y - c.bbox[3];
+        (c.b.plan == 6 || hangs < k.hangs + 6.0)
+            && f.eyes.len() == k.eyes
             && f.p.mouth_fits == k.mouth_fits
             && f.mouth_plan == k.mouth_plan
             && f.eye_plan == k.eye_plan

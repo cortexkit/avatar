@@ -34,15 +34,20 @@ pub struct SlotPick {
 pub struct Picks {
     /// The limbs on top are turned outward to make room for a low face.
     pub spread: bool,
+    /// The finished head, which version 4 grows from.
+    pub head: Vec<P>,
     /// The width over the height of the body's masses.
     pub ratio: f64,
     pub slots: Vec<SlotPick>,
+    /// How far the crest stands out from the head (`Body::crest_shows`).
+    pub crest_shows: f64,
     pub eye_plan: usize,
     pub mouth_plan: usize,
     pub mouth_fits: bool,
     /// How many eyes the face has.
     pub eyes: usize,
     pub extras_moved: bool,
+    pub extras: [bool; 3],
     pub rest_brows: bool,
     pub marking: usize,
     /// The eyes' radius, or a single eye's, in frame units.
@@ -50,6 +55,8 @@ pub struct Picks {
     /// The eye line's height on the head, from 0 at its top to 1 at its
     /// base.
     pub eye_line: f64,
+    /// How far over the ground its outline ends, in frame units.
+    pub hangs: f64,
     /// The belly has a patch, and creases across it.
     pub belly: bool,
     pub plated: bool,
@@ -78,17 +85,21 @@ impl Picks {
             + [0.0, 0.0, 0.4, 0.3, 0.0, 0.6, 0.3][c.b.plan];
         Self {
             spread: c.spread,
+            head: c.b.first_head.clone(),
             ratio: ratio(c.b.mass),
             slots: c.b.slots.clone(),
+            crest_shows: c.b.crest_shows,
             eye_plan: f.eye_plan,
             mouth_plan: f.mouth_plan,
             mouth_fits: f.p.mouth_fits,
             eyes: f.eyes.len(),
             extras_moved: f.extras_moved,
+            extras: f.extras,
             rest_brows: rests_with_brows(c),
             marking: f.marking,
             eye_size: if f.eye_plan == 1 { f.p.big } else { f.p.r },
             eye_line: (f.p.eye_y - hb[1]) / (hb[3] - hb[1]),
+            hangs: c.ground_y - c.bbox[3],
             belly: !c.surface.belly.is_empty(),
             plated: c.surface.belly.len() > 1,
             fills: c

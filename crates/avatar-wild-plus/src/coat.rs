@@ -83,14 +83,15 @@ pub fn coat_genes(r: &Reader, grow: Option<&Grow>) -> CoatGenes {
             ][kind],
     );
     // everywhere, the crown only, or the lower body only
+    let region = r.pick(1555, &[5.0, 2.0, 2.0]);
     CoatGenes {
         kind,
         chord,
         amp,
         reach: amp * 1.3,
-        region: r.pick(1555, &[5.0, 2.0, 2.0]),
+        region,
         lean: r.lin(1556, 0.1, 0.9),
-        course: grow.map(Course::read),
+        course: grow.map(|g| Course::read(g, region)),
     }
 }
 

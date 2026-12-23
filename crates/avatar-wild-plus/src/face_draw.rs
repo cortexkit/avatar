@@ -288,7 +288,11 @@ pub fn face_prims_with(c: &Built, mood: Mood, how: FaceDraw) -> FaceOut {
         if !e.main || bk == 0 {
             return None;
         }
-        let cx = if on_stalk { e.x } else { fx + (e.x - fx) * sx };
+        let cx = if on_stalk {
+            e.x
+        } else {
+            fx + (e.x - fx) * sx + f.brow_over
+        };
         let cy = if on_stalk {
             e.y
         } else {
@@ -729,9 +733,11 @@ pub fn face_prims_with(c: &Built, mood: Mood, how: FaceDraw) -> FaceOut {
                     if i == 0 {
                         d.m2(q[0], q[1]);
                     } else if f.fine.arch != 0.0 && b.pts.len() == 2 {
-                        // A brow of version 4 arches or dips in its middle.
+                        // A brow of version 4 arches in its middle. A mood's
+                        // brow does so less: its slant is what says the mood.
                         let a = b.pts[0];
-                        let over = (a[1] + q[1]) / 2.0 - f.fine.arch * r;
+                        let share = if b.resting { 1.0 } else { 0.4 };
+                        let over = (a[1] + q[1]) / 2.0 - share * f.fine.arch * r;
                         d.quad_to(a[0], a[1], (a[0] + q[0]) / 2.0, over, q[0], q[1]);
                     } else {
                         d.l2(q[0], q[1]);

@@ -100,7 +100,7 @@ impl LimbGrow {
     fn with(g: &Grow, at: usize, reach: &Reach) -> Self {
         let f = |i: usize, r: [f64; 2]| g.fine(at + i, r[0], r[1]);
         Self {
-            len: f(0, reach.len),
+            len: g.held(f(0, reach.len)),
             width: [
                 f(1, reach.root),
                 f(2, reach.middle),

@@ -21,7 +21,7 @@ pub struct FaceGrow {
     /// How far each pupil looks toward the nose, in eye radii.
     pub look: f64,
     /// How far a brow arches in its middle, in eye radii, and the factor on
-    /// its length.
+    /// its length. It hardly dips: a brow that sags toward its eye scowls.
     pub arch: f64,
     pub brow: f64,
     /// Factors on the blush's width and height, how far down it moves in eye
@@ -58,7 +58,7 @@ impl FaceGrow {
             muzzle: [g.fine(o + 2, 0.86, 1.16), g.fine(o + 3, 0.86, 1.14)],
             shine: g.fine(o + 4, 0.65, 1.35),
             look: 0.13 * g.signed(o + 5),
-            arch: 0.34 * g.signed(o + 6),
+            arch: 0.1 + 0.26 * g.signed(o + 6),
             brow: g.fine(o + 7, 0.8, 1.2),
             blush: [g.fine(o + 8, 0.7, 1.3), g.fine(o + 9, 0.7, 1.35)],
             blush_down: 0.22 * g.signed(o + 10),

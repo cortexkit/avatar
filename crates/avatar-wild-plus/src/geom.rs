@@ -140,12 +140,19 @@ pub fn poly_sdf(pts: &[P], x: f64, y: f64) -> f64 {
         let (x1, y1) = (p1[0], p1[1]);
         let (ex, ey) = (p2[0] - x1, p2[1] - y1);
         let (px, py) = (x - x1, y - y1);
-        let mut t = (px * ex + py * ey) / or(ex * ex + ey * ey, 1e-12);
-        t = clamp(t, 0.0, 1.0);
-        let (qx, qy) = (px - ex * t, py - ey * t);
-        let q = qx * qx + qy * qy;
-        if q < d2 {
-            d2 = q;
+        // An edge whose bounding box is farther away than the nearest edge
+        // so far cannot be nearer. Leaving it out saves most of the work and
+        // changes nothing; the hair of room covers rounding.
+        let gap = |v: f64, a: f64, b: f64| max(max(min(a, b) - v, v - max(a, b)), 0.0);
+        let (gx, gy) = (gap(x, x1, p2[0]), gap(y, y1, p2[1]));
+        if gx * gx + gy * gy <= d2 * 1.000_001 {
+            let mut t = (px * ex + py * ey) / or(ex * ex + ey * ey, 1e-12);
+            t = clamp(t, 0.0, 1.0);
+            let (qx, qy) = (px - ex * t, py - ey * t);
+            let q = qx * qx + qy * qy;
+            if q < d2 {
+                d2 = q;
+            }
         }
         let cross = ex * py - ey * px;
         if y1 <= y {

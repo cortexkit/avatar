@@ -152,9 +152,14 @@ pub struct Face {
     /// How far to the right of the eyes' middle the nose and mouth sit: 0
     /// but on a lopsided creature.
     pub mouth_over: f64,
+    /// How far to the right of their eyes the brows sit, likewise.
+    pub brow_over: f64,
     /// The extra eyes found no room in their own place and took the second
     /// one, nearer the pair.
     pub extras_moved: bool,
+    /// Which extra eyes found room: a first pair, a second pair and one on
+    /// the axis.
+    pub extras: [bool; 3],
     /// Whether the resting brows are drawn, where that is settled already:
     /// version 4 draws them if version 3 does. `None` leaves it to the room
     /// above the eyes.
@@ -548,6 +553,16 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
     // nearer the pair. Version 4 keeps the place version 3 found for them.
     let skip_first = c.grow.is_some_and(|g| g.picks.extras_moved);
     let lower = Cell::new(false);
+    // Which extra eyes find room: a first pair, a second pair and one on the
+    // axis. A grown head may have room for an eye that version 3's had none
+    // for, but the creature has the eyes it had.
+    let extras = Cell::new([false; 3]);
+    let placed = |which: usize, yes: bool| {
+        let mut now = extras.get();
+        now[which] = yes;
+        extras.set(now);
+    };
+    let wants = |which: usize| c.grow.is_none_or(|g| g.picks.extras[which]);
     // How often an extra eye without room is tried smaller, and its least
     // size. Version 4 has every eye version 3 has, so it tries longer.
     let (tries, least) = if c.grow.is_some() { (8, 0.2) } else { (4, 0.3) };
@@ -616,51 +631,51 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
                 eyes.push(eye(fx - p.ipd, p.eye_y, r * wonk(false), -1.0, true));
                 eyes.push(eye(fx + p.ipd, p.eye_y, r * wonk(true), 1.0, true));
             }
-            if eye_plan == 2 {
-                if skip_first
-                    || !add_mid(
+            if eye_plan == 2 && wants(2) {
+                let own = !skip_first
+                    && add_mid(
                         &mut eyes,
                         -r * reader.lin(2478, 1.9, 2.6),
                         r * reader.lin(2479, 0.6, 0.95),
-                    )
-                {
-                    lower.set(true);
-                    add_mid(&mut eyes, -r * 1.3, r * 0.45);
-                }
-            } else if eye_plan == 3 {
-                if skip_first
-                    || !add_pair(
+                    );
+                lower.set(!own);
+                placed(2, own || add_mid(&mut eyes, -r * 1.3, r * 0.45));
+            } else if eye_plan == 3 && wants(0) {
+                let own = !skip_first
+                    && add_pair(
                         &mut eyes,
                         p.ipd * reader.lin(2478, 1.5, 1.95),
                         -r * reader.lin(2479, 0.8, 1.7),
                         r * reader.lin(2480, 0.45, 0.72),
-                    )
-                {
-                    lower.set(true);
-                    add_pair(&mut eyes, p.ipd * 0.45, -r * 1.95, r * 0.5);
-                }
+                    );
+                lower.set(!own);
+                placed(
+                    0,
+                    own || add_pair(&mut eyes, p.ipd * 0.45, -r * 1.95, r * 0.5),
+                );
             } else if eye_plan == 4 {
-                add_pair(
-                    &mut eyes,
-                    p.ipd * reader.lin(2478, 1.5, 1.9),
-                    -r * reader.lin(2479, 0.7, 1.5),
-                    r * reader.lin(2480, 0.4, 0.62),
-                );
-                add_pair(
-                    &mut eyes,
-                    p.ipd * reader.lin(2481, 0.4, 0.75),
-                    -r * reader.lin(2482, 1.6, 2.2),
-                    r * reader.lin(2483, 0.35, 0.55),
-                );
-                if eyes.len() < 6 {
-                    add_mid(&mut eyes, -r * 2.4, r * 0.5);
+                if wants(0) {
+                    let added = add_pair(
+                        &mut eyes,
+                        p.ipd * reader.lin(2478, 1.5, 1.9),
+                        -r * reader.lin(2479, 0.7, 1.5),
+                        r * reader.lin(2480, 0.4, 0.62),
+                    );
+                    placed(0, added);
+                }
+                if wants(1) {
+                    let added = add_pair(
+                        &mut eyes,
+                        p.ipd * reader.lin(2481, 0.4, 0.75),
+                        -r * reader.lin(2482, 1.6, 2.2),
+                        r * reader.lin(2483, 0.35, 0.55),
+                    );
+                    placed(1, added);
+                }
+                if eyes.len() < 6 && wants(2) {
+                    placed(2, add_mid(&mut eyes, -r * 2.4, r * 0.5));
                 }
             }
-        }
-        if let Some(g) = c.grow {
-            // A grown head may have room for an extra eye that version 3's
-            // had none for; the creature still has the eyes it had.
-            eyes.truncate(g.picks.eyes);
         }
         eyes
     };
@@ -711,6 +726,7 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
     let low = eye_plan != 5 && p.mid.is_some_and(|m| m > lowest);
     let (fx, rr) = (p.fx, p.r);
     lower.set(false);
+    extras.set([false; 3]);
     let mut eyes = eyes_at(&p, eye_plan);
     // Googly eyes each look their own way.
     if style == 5 {
@@ -869,7 +885,9 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
         freckles,
         mole,
         mouth_over: 0.0,
+        brow_over: 0.0,
         extras_moved: lower.get(),
+        extras: extras.get(),
         rest_brows: c.grow.map(|g| g.picks.rest_brows),
         fine: c.grow.map_or(FaceGrow::PLAIN, FaceGrow::read),
     }

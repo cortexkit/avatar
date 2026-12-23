@@ -9,7 +9,7 @@
 //! a top that falls round.
 
 use super::{Features, Grow};
-use crate::geom::{bbox_of, clamp, lerp, max, min, smooth01, P};
+use crate::geom::{bbox_of, clamp, lerp, max, min, smooth01, span_through, P};
 use crate::grow::genes::{HEAD, TRUNK};
 
 /// Genes for features down the side of the head.
@@ -62,20 +62,19 @@ impl Masses {
             return Self::PLAIN;
         };
         let t = TRUNK;
-        let less = |f: f64| if g.guard { min(f, 1.0) } else { f };
         let three = |at: usize, lo: f64, hi: f64| -> [f64; 3] {
             std::array::from_fn(|i| g.broad(at + i, lo, hi))
         };
         Self {
             head_ratio: g.broad(HEAD + 3, 0.84, 1.18),
-            under_h: less(g.broad(t, 0.68, 1.3)),
-            under_w: less(g.broad(t + 1, 0.68, 1.27)),
+            under_h: g.held(g.broad(t, 0.68, 1.3)),
+            under_w: g.held(g.broad(t + 1, 0.68, 1.27)),
             shoulders: g.broad(t + 2, 0.6, 1.27),
             chest: g.broad(t + 3, 0.72, 1.24),
             belly: g.broad(t + 4, 0.76, 1.25),
             hips: g.broad(t + 5, 0.72, 1.27),
             base: g.broad(t + 6, 0.9, 1.08),
-            neck_len: less(g.broad(t + 7, 0.6, 1.35)),
+            neck_len: g.held(g.broad(t + 7, 0.6, 1.35)),
             neck: three(t + 8, 0.7, 1.35),
             size: three(t + 11, 0.72, 1.25),
             flat: three(t + 14, 0.76, 1.25),
@@ -94,11 +93,11 @@ struct HeadForm {
 
 impl HeadForm {
     fn read(g: &Grow) -> Self {
-        let middle = g.broad(HEAD + 1, 0.82, 1.16);
+        let middle = g.broad(HEAD + 1, 0.84, 1.13);
         // A crown wider than what is under it reads as a lamp or a mushroom,
         // so the crown spreads less than it narrows, and never much past the
         // middle.
-        let crown = min(g.broad(HEAD, 0.84, 1.12), middle + 0.1);
+        let crown = min(g.broad(HEAD, 0.87, 1.12), middle + 0.1);
         let base = g.broad(HEAD + 2, 0.75, 1.22);
         Self {
             crown,
@@ -148,6 +147,17 @@ pub fn grow_head(g: &Grow, ratio: f64, head: &mut [P]) {
             0.0
         }
     };
+    // The head's narrowest half-width from a height down to its middle.
+    let widths: Vec<f64> = (0..=20)
+        .map(|i| {
+            let y = bx[1] + 0.025 * f64::from(i) * h;
+            span_through(head, y, 0.0).map_or(f64::INFINITY, |s| s[1])
+        })
+        .collect();
+    let waist = |t: f64| {
+        let from = (clamp(t / 0.025, 0.0, 20.0)).ceil() as usize;
+        widths[from..].iter().fold(f64::INFINITY, |w, &v| min(w, v))
+    };
     for p in head.iter_mut() {
         let t = (p[1] - bx[1]) / h;
         let f = form.at(t);
@@ -158,8 +168,12 @@ pub fn grow_head(g: &Grow, ratio: f64, head: &mut [P]) {
         let k = if f < 1.0 {
             smooth01((share - 0.3) / 0.55)
         } else {
-            1.0 - 0.45 * smooth01((share - 0.75) / 0.25)
+            1.0 - 0.55 * smooth01((share - 0.7) / 0.25)
         };
+        // A crown that hangs over what is under it already spreads no
+        // further, or it reads as a cap.
+        let over = t < 0.4 && p[0].abs() > 1.04 * waist(t);
+        let f = if over { min(f, 1.0) } else { f };
         let f = lerp(1.0, f, k);
         p[0] *= if f < 1.0 { lerp(f, 1.0, face(t)) } else { f };
     }
@@ -176,37 +190,33 @@ pub fn crown_width(head: &[P]) -> f64 {
         .fold(0.0, |w, p| max(w, p[0]))
 }
 
-/// Lowers the shoulders of a flat top until it falls round from its middle: a
+/// Lowers the corners of a flat top until it falls round from its middle: a
 /// head cut off flat reads as a block or a felled tree, all the more once it
 /// leans. A top that already falls away keeps its form, and so does one with
 /// a hollow in its middle, whose two sides stand up as ears.
 fn round_top(head: &mut [P]) {
-    /// Where the fall is measured, and how much of it a round top has, as
-    /// shares of the crown's half-width.
-    const AT: f64 = 0.62;
-    const FALL: f64 = 0.3;
     let bx = bbox_of(head);
-    let (w, h) = (crown_width(head), bx[3] - bx[1]);
-    // The height of the head's upper skin at `x` from its axis.
-    let skin = |x: f64| -> f64 {
-        let mut top = f64::INFINITY;
-        for i in 0..head.len() {
-            let (a, b) = (head[i], head[(i + 1) % head.len()]);
-            if (a[0] <= x) != (b[0] <= x) {
-                top = min(top, a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]));
-            }
-        }
-        top
+    let h = bx[3] - bx[1];
+    // The half-width a little below the top, and how far a round top falls
+    // up to there.
+    let half = |depth: f64| {
+        let span = span_through(head, bx[1] + depth * h, 0.0);
+        span.map_or(0.0, |s| s[1])
     };
-    let fall = (skin(AT * w) - skin(1e-6)) / w;
-    let missing = clamp((FALL - fall) / FALL, 0.0, 1.0) * smooth01((fall + 0.22) / 0.16);
-    if missing == 0.0 {
+    let w = half(0.14);
+    let fall = min(0.23 * h, 0.62 * w);
+    let middle = head
+        .iter()
+        .filter(|p| p[0].abs() < 0.12 * w)
+        .fold(f64::INFINITY, |y, p| min(y, p[1]));
+    if w == 0.0 || middle > bx[1] + 0.035 * h {
         return;
     }
     for p in head.iter_mut() {
-        let t = (p[1] - bx[1]) / h;
-        let u = min(p[0].abs() / (AT * w), 1.2);
-        p[1] += missing * FALL * w * u * u * (1.0 - smooth01(t / 0.55));
+        let u = p[0].abs() / w;
+        if u <= 1.3 {
+            p[1] = max(p[1], middle + fall * u * u);
+        }
     }
 }
 

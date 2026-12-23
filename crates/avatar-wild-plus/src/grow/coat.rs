@@ -25,7 +25,9 @@ pub struct Course {
 }
 
 impl Course {
-    pub fn read(g: &Grow) -> Self {
+    /// The course of a coat in `region`: everywhere (0), on the crown only (1)
+    /// or on the lower body only (2).
+    pub fn read(g: &Grow, region: usize) -> Self {
         let raw: Vec<f64> = (0..LENGTHS)
             .map(|i| {
                 // Bent toward the ends of the range, so that long and short
@@ -35,10 +37,15 @@ impl Course {
                 1.0 + s * (if s < 0.0 { 0.82 } else { 0.7 })
             })
             .collect();
-        let longest = raw.iter().fold(0.0, |m, &v| max(m, v));
+        // The coat is long somewhere, and where it grows at all.
+        let grows = [0..LENGTHS, 0..3, LENGTHS - 4..LENGTHS][region].clone();
+        let longest = raw[grows].iter().fold(0.0, |m, &v| max(m, v));
         let up = max(1.0, 1.15 / longest);
         Self {
-            length: raw.iter().map(|v| v * up).collect(),
+            length: raw
+                .iter()
+                .map(|v| min(v * up, if g.guard { 1.15 } else { 1.7 }))
+                .collect(),
             lean: (0..LEANS).map(|i| 0.4 * g.signed(COAT + 12 + i)).collect(),
         }
     }

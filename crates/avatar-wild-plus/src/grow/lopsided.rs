@@ -9,9 +9,9 @@
 //! what is painted on it and what lies on it are bent point by point. A limb
 //! that grows out of the body moves and turns as a whole with the place it
 //! grows from, so a round ball stays round. The face is not bent: each
-//! feature moves sideways as a whole, by as much as the middle of the body
-//! moves at its height, so the eyes stay level and the face sits halfway
-//! between the two edges where it is drawn. The ground stays where it is, so
+//! feature moves sideways as a whole to the middle of the head at its
+//! height, so the eyes stay level and the face sits halfway between the two
+//! edges where it is drawn. The ground stays where it is, so
 //! the creature still stands firmly.
 
 use avatar_svg::wild::lopsided::strength;
@@ -21,7 +21,8 @@ use super::genes::LOPSIDED;
 use super::Grow;
 use crate::coat::Seg;
 use crate::creature::Built;
-use crate::geom::{clamp, lerp, max, min, smooth01, P};
+use crate::face::{out_k, FaceEye};
+use crate::geom::{clamp, lerp, max, min, poly_sdf, smooth01, span_through, P};
 use crate::parts::{map_part, Part};
 
 /// The three ways a body is lopsided.
@@ -39,7 +40,7 @@ const KINDS: [FormKind; 3] = [FormKind::Lean, FormKind::Bulge, FormKind::Rise];
 
 /// The most a form dares, as a share of the body's half-width: how far the
 /// top of the head moves over in a lean, or how much further one side
-/// reaches than the other in a bulge, about. A rise is measured on the head alone.
+/// reaches than the other in a bulge, about.
 const MOST: f64 = 0.36;
 
 /// One form of a lopsided body.
@@ -109,7 +110,7 @@ impl Lopsided {
                     lerp(from, low, x / 0.7)
                 }
             }
-            FormKind::Rise => clamp(eyes + lerp(0.0, 0.1, x), 0.45, 0.75),
+            FormKind::Rise => clamp(eyes + lerp(-0.04, 0.06, x), 0.42, 0.64),
         };
         let main = KINDS[usize::from(g.r.u8(o + 2)) * 3 / 256];
         let mut forms = vec![Form {
@@ -179,13 +180,17 @@ impl Lopsided {
         )
     }
 
-    /// An eye stalk: its foot goes with the skin, and its eye only
-    /// sideways, so that the two eyes stay level however the head is bent.
+    /// An eye stalk: its foot goes with the skin, and its eye sideways, so
+    /// that the two eyes stay level however the head is bent. Where one side
+    /// of the head rises, both eyes rise by as much, or the head would cover
+    /// one of them.
     fn stalk(&self, f: &Frame, part: &Part) -> Part {
         let eye = part.eye.expect("a stalk carries an eye");
         let o = part.root;
         let to = self.warp(f, o);
         let over = self.shift(f, o[1]);
+        let twin = [2.0 * f.axis - o[0], o[1]];
+        let up = min(min(to[1] - o[1], self.warp(f, twin)[1] - o[1]), 0.0);
         let reach = max(o[1] - eye.y, 1e-9);
         map_part(
             part,
@@ -193,7 +198,7 @@ impl Lopsided {
                 let k = smooth01((o[1] - p[1]) / reach);
                 [
                     p[0] + lerp(to[0] - o[0], over, k),
-                    p[1] + lerp(to[1] - o[1], 0.0, k),
+                    p[1] + lerp(to[1] - o[1], up, k),
                 ]
             },
             1.0,
@@ -215,6 +220,7 @@ impl Lopsided {
         for p in c.head.iter_mut() {
             *p = to(*p);
         }
+        let skin: Vec<P> = c.body_segs.iter().map(Seg::end).collect();
         let s = &mut c.surface;
         for prim in s
             .flat
@@ -227,15 +233,71 @@ impl Lopsided {
         }
         s.fade[0] += (self.shift(f, s.fade[1] as f64 / 100.0) * 100.0).round() as i64;
         let face = &mut c.face;
-        let eyes = self.shift(f, face.p.eye_y);
-        let mouth = self.shift(f, face.p.mouth_y);
+        // Halfway between the two edges of the head at a height, over a few
+        // rows so that one spike does not pull the face aside.
+        let head = &c.head;
+        let size = face.p.r;
+        let middle = |y: f64| {
+            let over = self.shift(f, y);
+            let (mut sum, mut n) = (0.0, 0.0);
+            for i in -2..=2 {
+                let row = y + 0.4 * f64::from(i) * size;
+                if let Some(s) = span_through(head, row, f.axis + over) {
+                    sum += (s[0] + s[1]) / 2.0 - f.axis;
+                    n += 1.0;
+                }
+            }
+            if n == 0.0 {
+                over
+            } else {
+                sum / n
+            }
+        };
+        let eyes = middle(face.p.eye_y);
+        let mouth = middle(face.p.mouth_y);
         for e in face.eyes.iter_mut().filter(|e| e.part.is_none()) {
-            e.x += eyes;
+            // An extra eye higher on the head moves over with the head
+            // there. The two eyes of a row share a height, so they stay
+            // level and as far apart.
+            e.x += if e.main { eyes } else { middle(e.y) };
         }
         face.p.fx += eyes;
         face.mouth_over = mouth - eyes;
+        // The brows lie about an eye's height above the eyes' middle.
+        let size = if face.p.big > 0.0 {
+            face.p.big
+        } else {
+            face.p.r
+        };
+        face.brow_over = middle(face.p.eye_y - 1.5 * size) - eyes;
         for p in face.sparse.iter_mut() {
             *p = to(*p);
+        }
+        // Where the bend has made the head narrower than the pair is wide,
+        // both its eyes shrink a little, and a small extra eye by as much as
+        // it needs to stay on the head.
+        let out = 1.06 * out_k(face.style);
+        let fits = |e: &FaceEye| {
+            let room = min(face.inside(e.x, e.y), -poly_sdf(&skin, e.x, e.y));
+            room / (e.r * out)
+        };
+        let main = |e: &&FaceEye| e.part.is_none() && e.main;
+        let pair = face.eyes.iter().filter(main).map(fits).fold(1.0, min);
+        let shrink: Vec<f64> = face
+            .eyes
+            .iter()
+            .map(|e| {
+                if e.main {
+                    max(pair, 0.78)
+                } else {
+                    clamp(fits(e), 0.5, 1.0)
+                }
+            })
+            .collect();
+        for (e, k) in face.eyes.iter_mut().zip(shrink) {
+            if e.part.is_none() {
+                e.r *= k;
+            }
         }
     }
 
@@ -309,21 +371,21 @@ fn bend(form: &Form, f: &Frame, p: P) -> P {
             // middle, where the face is, by half the amount. A swelling is
             // spread over so much of the side that it needs to be larger
             // than the amount to be seen as clearly as a lean of that much.
-            let out = step(0.15, 0.7, u.abs()) * (if u > 0.0 { 1.2 } else { -0.4 });
-            [p[0] + far * hill(t, form.at, 0.38) * (0.5 + out), p[1]]
+            let out = step(0.15, 0.7, u.abs()) * (if u > 0.0 { 1.1 } else { -0.4 });
+            [p[0] + far * hill(t, form.at, 0.45) * (0.5 + out), p[1]]
         }
         FormKind::Rise => {
             // Above the eyes one side of the head, with what stands on it,
-            // rises higher and a little wider. It rises most halfway out and
+            // rises higher and a little wider. It rises most near its middle and
             // less toward its edge: a square head raised by its corner gets
             // a point there that reads as a single ear. The far side sinks a
             // little.
             let u = form.side * (p[0] - f.axis) / f.crown;
-            let most = form.amount * min(f.head, 1.5 * f.crown);
+            let most = form.amount * min(f.w, 1.6 * f.crown);
             let top = step(form.at, form.at + 0.34, t);
-            let up = hill(u, 0.5, 1.0) - 0.35 * hill(u, -0.6, 0.7);
+            let up = hill(u, 0.45, 1.3) - 0.45 * hill(u, -0.8, 0.9);
             [
-                p[0] + 0.4 * form.side * most * top * max(up, 0.0),
+                p[0] + 0.6 * form.side * most * top * max(up, 0.0),
                 p[1] - 1.15 * most * top * up,
             ]
         }

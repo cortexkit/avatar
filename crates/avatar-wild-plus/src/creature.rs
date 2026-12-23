@@ -54,8 +54,6 @@ pub struct Built {
     /// How the creature is lopsided, or `None` for one that is its own
     /// mirror image.
     pub lopsided: Option<Lopsided>,
-    /// How far version 4's broad genes reached (`grow::Grow`), 0 before it.
-    pub ease: f64,
 }
 
 /// A face that sits low on its body is raised where the head has room.
@@ -289,7 +287,10 @@ pub fn finish(
         |x: f64, y: f64| -field(&b.shapes, ((x - 120.0) / s).abs(), (y - 120.0) / s + my) * s;
     let bottom_f = t([0.0, bbox_of(&outline_m)[3]])[1];
     let half_f = match grow {
-        Some(g) => grow_skin(g, &framed, bottom_f, coat_kind != 0, &depth),
+        Some(g) => {
+            let eyes = t([0.0, lerp(b.ct, b.ct + b.ch, g.picks.eye_line)])[1];
+            grow_skin(g, &framed, bottom_f, coat_kind != 0, eyes, &depth)
+        }
         None => wobble_half(&r, &framed, bottom_f),
     };
     let mut outline = half_f.clone();
@@ -371,7 +372,6 @@ pub fn finish(
         version,
         spread,
         lopsided: None,
-        ease: grow.map_or(0.0, |g| g.ease),
     };
     if let Some(l) = lopsided {
         let frame = Frame {
