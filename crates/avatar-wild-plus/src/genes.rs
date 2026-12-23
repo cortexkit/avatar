@@ -80,6 +80,7 @@ pub struct Site {
 }
 
 /// The genes the wild creature reads from bytes 0..255.
+#[derive(Clone)]
 pub struct Wild {
     pub spokes: Vec<Spoke>,
     pub exts: Vec<Ext>,
