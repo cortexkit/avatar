@@ -37,13 +37,50 @@ pub struct CoatGenes {
 }
 
 impl CoatGenes {
-    /// How far the coat stands out over the crown and down the side, which
-    /// the fit into the frame leaves room for.
-    pub fn room(&self) -> [f64; 2] {
-        match &self.course {
-            Some(c) => c.most().map(|k| self.reach * clamp(k, 0.4, 1.5)),
-            None => [self.reach; 2],
+    /// The largest scale at which a grown coat still fits the frame.
+    /// `half` is the right half of the outline and `both` the whole one, bent
+    /// if the creature is lopsided, in model units; `mid` is the height-wise
+    /// line the drawing is centred on, and `side` and `tall` are how far the
+    /// drawing may reach from it and from its base.
+    ///
+    /// The room is measured where the coat grows: long locks over a waist
+    /// need none, and counting them would only make the creature smaller.
+    pub fn grown_fit(&self, half: &[P], both: &[P], mid: f64, side: f64, tall: f64) -> f64 {
+        let Some(course) = &self.course else {
+            return f64::INFINITY;
+        };
+        let cum = cumulative(half);
+        let n = half.len();
+        let total = cum[n - 1];
+        let (top, base) = (half[0][1], half[n - 1][1]);
+        let mut fit = f64::INFINITY;
+        for i in 1..n - 1 {
+            let v = (half[i][1] - top) / (base - top);
+            let long = course.length(cum[i] / total) * region_share(self.region, v);
+            let t = unit(
+                half[i + 1][0] - half[i - 1][0],
+                half[i + 1][1] - half[i - 1][1],
+            );
+            let out = long * self.reach;
+            for p in [both[i], both[both.len() - i]] {
+                let away = max((p[0] - mid).abs(), 1e-9);
+                fit = min(fit, (side - 0.85 * out * max(t[1], 0.0)) / away);
+            }
+            let up = max(base - half[i][1], 1e-9);
+            fit = min(fit, (tall - 1.2 * out * max(t[0], 0.0)) / up);
         }
+        fit
+    }
+}
+
+/// How much of the coat grows at the share `v` of the body's height, from 0
+/// at the crown: all of it, or only over the crown (region 1) or on the lower
+/// body (region 2).
+fn region_share(region: usize, v: f64) -> f64 {
+    match region {
+        1 => 1.0 - smooth01((v - 0.3) / 0.2),
+        2 => smooth01((v - 0.4) / 0.2),
+        _ => 1.0,
     }
 }
 
@@ -235,12 +272,7 @@ pub fn coat_half(
             w = 0.0;
         }
         let v = (pm[1] - top_y) / height;
-        if region == 1 {
-            w *= 1.0 - smooth01((v - 0.3) / 0.2);
-        }
-        if region == 2 {
-            w *= smooth01((v - 0.4) / 0.2);
-        }
+        w *= region_share(region, v);
         let gene = r.u8(1568 + k % 256);
         let own = f64::from(gene) / 255.0;
         let (a, lean) = match &g.course {

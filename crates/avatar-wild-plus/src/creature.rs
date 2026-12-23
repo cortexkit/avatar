@@ -220,16 +220,15 @@ pub fn finish(
     // A tail makes the creature lopsided. The drawing is then centred on
     // its whole extent, by at most 20 units.
     let hgt = bx[3] - bx[1];
-    let [over, aside] = g.room();
-    let w_box = 176.0 - 1.7 * aside;
-    let h_box = 198.0 - 1.2 * over;
+    let w_box = 176.0 - 1.7 * g.reach;
+    let h_box = 198.0 - 1.2 * g.reach;
     let fit = |mid: f64| min(w_box / 2.0 / max(bx[2] - mid, mid - bx[0]), h_box / hgt);
     let mut mid = (bx[0] + bx[2]) / 2.0;
     for _ in 0..5 {
         let s = fit(mid);
         mid = clamp((bx[0] + bx[2]) / 2.0, -20.0 / s, 20.0 / s);
     }
-    let mut s = fit(mid);
+    let mut s = min(fit(mid), g.grown_fit(&half, &bent_m, mid, 88.0, 198.0));
     let my = (bx[1] + bx[3]) / 2.0;
     let temper = Temper {
         side: if r.u8(2760) & 1 == 1 { 1.0 } else { -1.0 },

@@ -65,14 +65,6 @@ impl Course {
         lerp(0.72, 1.12, min(self.length(t) / 1.4, 1.0))
     }
 
-    /// The most the coat stands out past version 3's, over the crown and
-    /// down the side, which the fit into the frame makes room for.
-    pub fn most(&self) -> [f64; 2] {
-        let over =
-            |from: usize, to: usize| self.length[from..to].iter().fold(0.0, |m, &v| max(m, v));
-        [over(0, 3), over(2, LENGTHS)]
-    }
-
     /// Where the teeth of a coat begin and end along a side `total` long,
     /// `chord` the width of one of version 3's.
     pub fn teeth(&self, total: f64, chord: f64) -> Vec<f64> {
