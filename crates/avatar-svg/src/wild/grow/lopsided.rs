@@ -165,6 +165,21 @@ impl Lopsided {
         )
     }
 
+    /// Where the bend takes the point of the axis at height `y`: its x, and
+    /// its height as drawn. The face keeps to the height it has on the even
+    /// creature, whatever the bend lifts beside it.
+    pub(super) fn bend_axis(&self, y: f64) -> (f64, f64) {
+        let drawn = self.ground + (y - self.ground) * self.scale;
+        (self.bend((0.0, y)).0, drawn)
+    }
+
+    /// How far to the right the axis is at the height `drawn` on the bent
+    /// creature.
+    pub(super) fn axis_at(&self, drawn: f64) -> f64 {
+        self.bend((0.0, self.ground + (drawn - self.ground) / self.scale))
+            .0
+    }
+
     /// How far the trunk reaches to each side at height `t`.
     fn width(&self, t: f64) -> f64 {
         let at = t.clamp(0.0, 1.0) * STEPS as f64;

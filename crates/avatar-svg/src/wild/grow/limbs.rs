@@ -93,9 +93,30 @@ impl LimbForm {
         }
     }
 
+    /// How round the tip is: 0 for a point, 1 for a round or a forked one.
+    pub(super) fn round(&self) -> f64 {
+        smooth(self.tip / 0.34)
+    }
+
+    /// How far the tip is forked, from 0 to 1.
+    pub(super) fn forked(&self) -> f64 {
+        ((self.tip - FORK) / (1.0 - FORK)).max(0.0)
+    }
+
+    /// How far the second bend turns the limb at `t` down it: a wave that
+    /// ends where it began, so the tip stays about where version 5's is.
+    pub(super) fn turn(&self, t: f64) -> f64 {
+        let w = if t < self.knee {
+            0.5 * t / self.knee
+        } else {
+            0.5 + 0.5 * (t - self.knee) / (1.0 - self.knee)
+        };
+        self.bend * math::sin(TAU * w)
+    }
+
     /// The width at `t` down the limb, as a multiple of version 5's: a
     /// smooth curve through the four.
-    fn width(&self, t: f64) -> f64 {
+    pub(super) fn width(&self, t: f64) -> f64 {
         let w = self.widths;
         let at = t.clamp(0.0, 1.0) * 3.0;
         let i = (at as usize).min(2);
@@ -135,25 +156,17 @@ pub(super) fn outline(
 
     // The tip takes up the end of the limb, so that a long point does not
     // make the limb longer.
-    let round = smooth(form.tip / 0.34);
+    let round = form.round();
     let end = width(1.0);
     let tip_long = (end * (1.0 + (1.0 - round) * (1.4 + 1.8 * form.long))).min(0.5 * len);
     let stem = 1.0 - ((tip_long - end * e.taper.min(0.5)) / len).clamp(0.0, 0.45);
 
-    // The middle line. The second bend is a wave that ends where it began,
-    // so the tip stays about where version 5's is.
+    // The middle line.
     let start = (
         math::cos(e.theta) * root * 0.85,
         math::sin(e.theta) * root * 0.85,
     );
-    let turn = |t: f64| {
-        let w = if t < form.knee {
-            0.5 * t / form.knee
-        } else {
-            0.5 + 0.5 * (t - form.knee) / (1.0 - form.knee)
-        };
-        e.theta + e.curl * t + form.bend * math::sin(TAU * w)
-    };
+    let turn = |t: f64| e.theta + e.curl * t + form.turn(t);
     let step = stem / STEPS as f64;
     let mut line = Vec::with_capacity(STEPS + 1);
     let mut p = start;
@@ -184,7 +197,7 @@ pub(super) fn outline(
     };
     let (tip_at, dir, _) = line[STEPS];
     let w = widths[STEPS];
-    let forked = ((form.tip - FORK) / (1.0 - FORK)).max(0.0);
+    let forked = form.forked();
     let tip = (1..TIP).map(|k| {
         // Round the tip from the left side to the right, `f` from 1 to -1.
         let f = 1.0 - 2.0 * k as f64 / TIP as f64;

@@ -32,7 +32,7 @@ const SLOPE: f64 = 0.07;
 const KNOTS: usize = 20;
 /// The furthest a knot moves the outline out and in, as shares of the
 /// trunk's size on a calm outline. In is less: a deep notch reads as a tear.
-const OUT: f64 = 0.3;
+const OUT: f64 = 0.27;
 const IN: f64 = 0.22;
 /// How much wider than its push a knot must at least be. It limits how far
 /// the outline's direction turns on a knot's flank, to about 25 degrees.

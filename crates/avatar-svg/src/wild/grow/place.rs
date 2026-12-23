@@ -90,33 +90,51 @@ fn middle(outline: &[Pt], x: f64, y: f64) -> f64 {
 
 /// The face `even` moved onto the bent body `outline`, and how far to the
 /// right of the eyes' middle the mouth sits.
+///
+/// The eyes go to the middle of the body as drawn. Where a limb or a horn
+/// is part of the outline at their height, that middle can lie where they
+/// don't fit, and they then go towards the point the bend takes the axis to.
+/// Where there is still less room than on the even body, they move a little
+/// up, down or together before they get smaller.
 pub(super) fn on_bent_body(
     outline: &[Pt],
     even: FacePlacement,
     lopsided: &Lopsided,
 ) -> (FacePlacement, f64) {
     let poly = Poly::new(outline, 1);
-    let y = even.eye_y;
-    // Where the bend takes the axis, and the middle of the body as drawn.
-    // They differ where a limb or a horn is part of the outline at this
-    // height; the middle counts unless the eyes would not fit there.
-    let axis = lopsided.bend((0.0, y)).0;
-    let wanted = middle(outline, axis, y);
-    let depth = |fx: f64| -poly.sdf(fx - even.ipd, y).max(poly.sdf(fx + even.ipd, y));
-    let need = even.r * CLEAR;
-    let mut fx = wanted;
-    for share in [0.25, 0.5, 0.75, 1.0] {
-        if depth(fx) >= need {
-            break;
-        }
-        let nearer = wanted + (axis - wanted) * share;
-        if depth(nearer) > depth(fx) {
-            fx = nearer;
+    let largest = even.r * lopsided.scale;
+    let mut best: Option<(f64, FacePlacement)> = None;
+    'search: for down in [0.0, -0.4, 0.4, -0.8, 0.8] {
+        let (axis, y) = lopsided.bend_axis(even.eye_y + down * even.r);
+        let wanted = middle(outline, axis, y);
+        for share in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let fx = wanted + (axis - wanted) * share;
+            for apart in [1.0, 0.92, 0.84] {
+                let ipd = even.ipd * lopsided.scale * apart;
+                let depth = -poly.sdf(fx - ipd, y).max(poly.sdf(fx + ipd, y));
+                let r = (depth / 1.12).min(largest).min(ipd / 1.45);
+                let away = f64::abs(down) + 0.5 * share + (1.0 - apart);
+                let score = r * (1.0 - 0.06 * away);
+                if r > 0.0 && best.as_ref().is_none_or(|(s, _)| score > *s) {
+                    let face = FacePlacement {
+                        fx,
+                        eye_y: y,
+                        ipd,
+                        r,
+                        half_w: even.half_w * lopsided.scale,
+                        ..even
+                    };
+                    best = Some((score, face));
+                }
+                if away == 0.0 && r >= largest {
+                    break 'search;
+                }
+            }
         }
     }
-    let r = even.r.min((depth(fx) / 1.08).max(0.6 * even.r));
-    let mouth_y = y + r * 1.9;
-    let mouth = middle(outline, lopsided.bend((0.0, mouth_y)).0, mouth_y);
-    let shift = (mouth - fx).clamp(-0.55 * r, 0.55 * r);
-    (FacePlacement { fx, r, ..even }, shift)
+    let face = best.map_or(even, |(_, f)| f);
+    let line = face.eye_y + 1.9 * face.r;
+    let mouth = middle(outline, lopsided.axis_at(line), line);
+    let shift = (mouth - face.fx).clamp(-0.55 * face.r, 0.55 * face.r);
+    (face, shift)
 }

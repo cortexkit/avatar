@@ -25,6 +25,8 @@ pub mod limbs;
 pub mod lopsided;
 pub mod marks;
 mod place;
+#[cfg(test)]
+mod tests;
 pub mod trunk;
 mod weld;
 
@@ -111,6 +113,8 @@ struct Even {
     limbs: Vec<(usize, Vec<Pt>)>,
     outline: Vec<Pt>,
     face: Option<FacePlacement>,
+    /// The belly patch before it takes its own outline.
+    belly: Option<Vec<Pt>>,
 }
 
 fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
@@ -165,7 +169,8 @@ fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
 
     let (left, top, right, bottom) = wild::bbox(&even.outline);
     let lopsided = Lopsided::read(bytes, &even.trunk).map(|l| {
-        let points = even.limbs.iter().flat_map(|(_, limb)| limb.iter());
+        let loose = even.limbs.iter().filter(|_| !old.merged_mode);
+        let points = loose.flat_map(|(_, limb)| limb.iter());
         l.within_canvas(points.chain(&even.outline))
     });
     let bend = |p: &Pt| lopsided.as_ref().map_or(*p, |l| l.bend(*p));
@@ -187,11 +192,10 @@ fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
             }
         }
     });
-    let had_belly = old_face.is_some_and(|f| belly(c, f, &old.outline, 0.0).is_some());
-    let belly = even.face.filter(|_| had_belly).and_then(|f| {
-        let patch = belly_patch(&even.outline, 0.0, belly_top_for(f.eye_y, f.r), 0.72);
-        (patch.len() >= 3).then(|| bend_all(&marks::belly(bytes, &patch, &even.outline)))
-    });
+    let belly = even
+        .belly
+        .as_ref()
+        .map(|patch| bend_all(&marks::belly(bytes, patch, &even.outline)));
     let blush = face.map(|f| marks::blush(bytes, f.placement));
     let hide = if c.voronoi {
         hide::grow(bytes, &c.sites, (left, top, right, bottom))
@@ -318,15 +322,29 @@ fn build(
             })
             .collect()
     };
-    let welded = (old.merged_mode && !limbs.is_empty()).then(|| {
-        let both: Vec<Vec<Pt>> = limbs
+    let body = if old.merged_mode && !old.merge_failed {
+        // The right half of version 5's silhouette, back on the ring.
+        let half = &old.outline[..=old.outline.len() / 2];
+        let silhouette: Vec<Pt> = half
             .iter()
-            .flat_map(|(_, l)| [l.clone(), l.iter().map(|p| (-p.0, p.1)).collect()])
+            .map(|p| {
+                let y = (p.1 - old.cy) / old.scale + old.my;
+                ((p.0 - old.cx) / old.scale, y)
+            })
             .collect();
-        let both: Vec<&[Pt]> = both.iter().map(Vec::as_slice).collect();
-        weld::weld(&right, &both, 0.16 * old.mean_r)
-    });
-    let body = welded.flatten().unwrap_or_else(|| right.clone());
+        let bones: Vec<weld::Bone> = limbs
+            .iter()
+            .map(|&(i, _)| weld::Bone {
+                limb: &c.exts[i],
+                form: &forms[i],
+                root: ring_r_at(&old.raw, old.mean_r, &c.exts[i]),
+            })
+            .collect();
+        let silhouette = weld::grow_limbs(&silhouette, ring, &bones, old.mean_r);
+        trunk::grow(&silhouette, genes, terms)
+    } else {
+        right.clone()
+    };
 
     // Fit the whole creature into its box, the axis in the middle.
     let mut wide = 0.0_f64;
@@ -363,10 +381,29 @@ fn build(
         };
         place::on_even_body(&outline, &wanted)
     });
+    // A belly where version 5 has one: the grown body's own patch below the
+    // face, or, where that comes out too small to draw, version 5's.
+    let old_belly = old_face.and_then(|f| belly(c, f, &old.outline, 0.0));
+    let belly = face.zip(old_belly).map(|(f, (old_patch, _))| {
+        let patch = belly_patch(&outline, 0.0, belly_top_for(f.eye_y, f.r), 0.72);
+        if patch.len() >= 3 {
+            return patch;
+        }
+        let resize = scale / old.scale;
+        old_patch
+            .iter()
+            .map(|&(x, y)| {
+                let y = (y - old.cy) / old.scale + old.my;
+                let y = (genes.height(y, ring_top, ring_bottom) - my) * scale;
+                (x * resize, y)
+            })
+            .collect()
+    });
     Even {
         trunk: close(&place(&right)),
         limbs: limbs.iter().map(|(i, l)| (*i, place(l))).collect(),
         outline,
         face,
+        belly,
     }
 }
