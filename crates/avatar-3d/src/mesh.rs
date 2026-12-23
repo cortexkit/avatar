@@ -39,6 +39,7 @@
 //! holds the soundness checks their tests apply.
 #![deny(missing_docs)]
 
+mod bend;
 pub mod check;
 mod extrude;
 mod inflate;
@@ -54,6 +55,7 @@ mod sweep;
 #[cfg(test)]
 mod tests;
 
+pub use bend::deepen;
 pub use extrude::{extrude, Extrusion};
 pub use inflate::{inflate, DepthScale, Inflation, Solid};
 pub use knit::KnitCoord;

@@ -12,7 +12,9 @@
 //! merged into the part they belong to, so a richer robot takes hardly more
 //! draw calls than a plain one.
 
+mod anchor;
 pub(super) mod fittings;
 pub(super) mod gear;
 pub(super) mod limbs;
 pub(super) mod shapes;
+pub(super) mod taper;

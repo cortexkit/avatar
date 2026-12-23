@@ -2,11 +2,12 @@
 //! and the cable or pipe behind.
 
 use avatar_small_robots::layout::{
-    BackLayout, Disc, Frame, GrownBack, GrownEnd, GrownLayout, GrownSide, MastLayout, Status, Stem,
-    Turned,
+    BackLayout, ChestLayout, Disc, Frame, GrownBack, GrownEnd, GrownLayout, GrownSide, HullLayout,
+    MastLayout, Status, Stem, Turned,
 };
 use avatar_small_robots::Mood;
 
+use super::anchor::strut;
 use super::shapes::{
     self, boss, brick, coil, lathed, plate, profile, simplified, stem, Mouth, STRAY, TURNS,
 };
@@ -128,6 +129,20 @@ pub fn neck(b: &mut Builder, g: &GrownLayout) {
     });
 }
 
+/// How far into the hull a mast's line is carried on, in robot units: the
+/// drawing starts it on the outline.
+const ROOT: f64 = 4.0;
+
+/// A line that starts [`ROOT`] before its first point, straight on.
+fn rooted(line: &Stem) -> Stem {
+    let mut out = line.clone();
+    let (a, b) = (line.points[0], line.points[1]);
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-9);
+    out.points[0] = [0, 1].map(|k| a[k] - ROOT * d[k] / l);
+    out
+}
+
 /// The masts on the head, each on its own bone at its socket, leaning toward
 /// or away from the viewer by the antenna-tilt trait.
 pub fn masts(b: &mut Builder, g: &GrownLayout) {
@@ -182,8 +197,9 @@ pub fn masts(b: &mut Builder, g: &GrownLayout) {
             let (r, half) = (0.5 * (hi[0] - lo[0]), 0.5 * (hi[1] - lo[1]));
             parts.push(boss(c, [0.0, 1.0, 0.0], r, half, 1.2, 16));
         }
+        parts.extend(strut(b, root, 2.2));
         if let Some(line) = &grown.line {
-            parts.push(stem(line, MAST_INK, |p| at(b, p)));
+            parts.push(stem(&rooted(line), MAST_INK, |p| at(b, p)));
         }
         if let Some(s) = &grown.coil {
             parts.push(coil(s, MAST_INK, |p| at(b, p)));
@@ -366,28 +382,48 @@ pub fn sides(b: &mut Builder, g: &GrownLayout) {
     }
 }
 
+/// Whether a hull's front is flat and upright enough behind the chest
+/// fitting for a plate to lie on it all round.
+fn level(
+    b: &Builder,
+    front: &impl Fn(&Builder, [f64; 2]) -> Option<f64>,
+    ch: &ChestLayout,
+    hull: &HullLayout,
+) -> bool {
+    let field = if b.layout.chassis.is_some() {
+        "chassis"
+    } else {
+        "head"
+    };
+    if hulls::lathed(field, hull.kind) {
+        return false;
+    }
+    let ([x, y], [w, h]) = (ch.centre, ch.radii);
+    let places = [
+        [x, y],
+        [x - w, y - h],
+        [x + w, y - h],
+        [x - w, y + h],
+        [x + w, y + h],
+    ];
+    let z: Vec<f64> = places.iter().filter_map(|p| front(b, *p)).collect();
+    let most = z.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let least = z.iter().copied().fold(f64::INFINITY, f64::min);
+    z.len() == places.len() && most - least < 0.5
+}
+
 /// The chest fitting. What is cut into the hull or painted on it (a vent, a
 /// grille, a stencil) is drawn straight onto it, and so is every flat
-/// fitting on a round hull, where a plate would stand off at its edges. A
-/// door, a panel or a warning sign on a flat hull is a plate, as before
-/// version 4. A lamp sits square to the hull where it is, and each light of
+/// fitting where the hull curves or leans, where a plate would stand off at
+/// its edges. A door, a panel or a warning sign on a flat, upright front is
+/// a plate, as before version 4. A lamp sits square to the hull where it is, and each light of
 /// a row lies on the hull's surface.
 pub fn chest(b: &mut Builder) {
     let ch = b.layout.chest.clone();
-    let (field, hull, part, bone) = match &b.layout.chassis {
-        Some(h) => ("chassis", h, "chassis", b.find("body")),
-        None => ("head", &b.layout.head, "head", b.find("head")),
+    let (hull, part, bone) = match &b.layout.chassis {
+        Some(h) => (h, "chassis", b.find("body")),
+        None => (&b.layout.head, "head", b.find("head")),
     };
-    let round = hulls::lathed(field, hull.kind);
-    let plate = matches!(ch.kind, "panel" | "hatch" | "hazard");
-    if matches!(ch.kind, "vent" | "grille" | "stencil") || (plate && round) {
-        b.chest_painted = true;
-        return;
-    }
-    if !matches!(ch.kind, "light" | "gauge" | "leds") {
-        crate::robot::fittings::chest(b);
-        return;
-    }
     let host = b.parts.iter().position(|p| p.name == part);
     let deepest = b.body_half_depth();
     // The hull's front over a point of the drawing, in robot units.
@@ -396,6 +432,15 @@ pub fn chest(b: &mut Builder) {
             .map(|z| z / UNIT)
     };
     let c = ch.centre;
+    let plate = matches!(ch.kind, "panel" | "hatch" | "hazard");
+    if matches!(ch.kind, "vent" | "grille" | "stencil") || (plate && !level(b, &front, &ch, hull)) {
+        b.chest_painted = true;
+        return;
+    }
+    if !matches!(ch.kind, "light" | "gauge" | "leds") {
+        crate::robot::fittings::chest(b);
+        return;
+    }
     let z = front(b, c).unwrap_or(deepest);
     let [w, h] = ch.radii;
     let raise = b.depth.panel_raise;
@@ -406,24 +451,32 @@ pub fn chest(b: &mut Builder) {
             name, entry, role, "rb-chest", frame, c, material, bone, mesh,
         );
     };
-    // The way the hull faces at a point.
-    let normal = |b: &Builder, p: [f64; 2]| {
-        let step = 2.0;
-        let slope = |k: usize| {
-            let mut q = [p, p];
-            q[0][k] -= step;
-            q[1][k] += step;
-            match (front(b, q[0]), front(b, q[1])) {
-                (Some(a), Some(c)) => (a - c) / (2.0 * step),
-                _ => 0.0,
-            }
+    // Where something `r` wide lies on the hull at a point, and which way it
+    // faces: on the plane that touches the hull there, turned no further
+    // than a lamp may look away from the front, and far enough out that the
+    // hull is nowhere in front of it.
+    let seat = |b: &Builder, p: [f64; 2], r: f64| {
+        let step = 0.7 * r;
+        let around = [[-step, 0.0], [step, 0.0], [0.0, -step], [0.0, step]]
+            .map(|d| (d, front(b, [p[0] + d[0], p[1] + d[1]])));
+        let slope = |i: usize, j: usize| match (around[i].1, around[j].1) {
+            (Some(a), Some(c)) => ((c - a) / (2.0 * step)).clamp(-0.7, 0.7),
+            _ => 0.0,
         };
-        unit([slope(0), -slope(1), 1.0])
+        let (sx, sy) = (slope(0, 1), slope(2, 3));
+        let z = around
+            .iter()
+            .filter_map(|(d, z)| z.map(|z| z - sx * d[0] - sy * d[1]))
+            .chain(front(b, p))
+            .fold(f64::NEG_INFINITY, f64::max);
+        let z = if z.is_finite() { z } else { deepest };
+        // The drawing's y runs down, the robot's up.
+        (b.at(frame, p, z), unit([-sx, sy, 1.0]))
     };
     // A low dome `r` wide and `high`, standing on `at` along `n`.
     let dome = |at: V3, n: V3, r: f64, high: f64| {
         use avatar_svg::wild::math::{cos, sin};
-        let mut points = vec![[0.0, -1.0], [r, -1.0]];
+        let mut points = vec![[0.0, -1.5], [r, -1.5]];
         for i in 0..=4 {
             let a = 0.5 * std::f64::consts::PI * f64::from(i) / 4.0;
             points.push([if i == 4 { 0.0 } else { r * cos(a) }, high * sin(a)]);
@@ -433,11 +486,11 @@ pub fn chest(b: &mut Builder) {
     match ch.kind {
         "light" => {
             let r = w.min(h).min(9.0);
-            let (at, n) = (b.at(frame, c, z), normal(b, c));
             let (rim, top) = (r + 2.4, raise + 0.6);
+            let (at, n) = seat(b, c, rim);
             let ring = [
-                [0.0, -5.0],
-                [rim, -5.0],
+                [0.0, -7.0],
+                [rim, -7.0],
                 [rim, top - 0.8],
                 [rim - 0.8, top],
                 [r + 0.5, top],
@@ -495,12 +548,41 @@ pub fn chest(b: &mut Builder) {
                 let name = ["led.0", "led.1", "led.2", "led.3"][slot];
                 let led = b.mats.light(name, LightKind::Led { slot });
                 let p = [c[0] + x, c[1]];
-                let at = b.at(frame, p, front(b, p).unwrap_or(z));
-                let mesh = dome(at, normal(b, p), r, 0.7 * r);
+                let (at, n) = seat(b, p, r);
+                let mesh = dome(at, n, r, 0.7 * r);
                 put(b, format!("chest.led.{i}"), "led", led, bone, mesh);
             }
         }
     }
+}
+
+/// How far behind the robot's middle something mounted on the back of hull
+/// `part` at `mount`, a point of the hull's own drawing on or near its
+/// outline, starts: `share` of the way to the hull's back a little inside
+/// the outline there, in robot units.
+fn behind(b: &Builder, part: &str, mount: [f64; 2], share: f64) -> f64 {
+    let Some(hull) = b.parts.iter().find(|p| p.name == part) else {
+        return 0.0;
+    };
+    let points = &hull.mesh.projection;
+    let (lo, hi) = points
+        .iter()
+        .fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| {
+            (
+                [lo[0].min(p[0]), lo[1].min(p[1])],
+                [hi[0].max(p[0]), hi[1].max(p[1])],
+            )
+        });
+    // Step by step toward the hull's middle until the hull is there and has
+    // some depth.
+    let middle = [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])];
+    (1..=10)
+        .find_map(|i| {
+            let t = 0.06 * f64::from(i);
+            let p = [0, 1].map(|k| mount[k] + (middle[k] - mount[k]) * t);
+            hulls::back_z(&hull.mesh, p).filter(|z| *z < -0.03)
+        })
+        .map_or(0.0, |z| share * z / UNIT)
 }
 
 /// The cable or exhaust pipe at the robot's back.
@@ -514,7 +596,7 @@ pub fn back(b: &mut Builder, g: &GrownLayout) {
         ) => cable(b, class, rest.base, line, plug, prongs),
         (Some(BackLayout::Pipe { class, base, .. }), Some(GrownBack::Pipe { line, cap, .. })) => {
             let head = b.find("head");
-            let z = -b.head_half_depth * 0.5;
+            let z = behind(b, "head", base, 0.5);
             let at = |b: &Builder, p: [f64; 2]| b.at(Frame::Head, p, z);
             let bone = b.bone("pipe", Some(head), at(b, base));
             let n = line.points.len();
@@ -536,10 +618,12 @@ pub fn back(b: &mut Builder, g: &GrownLayout) {
                 [0.6 * wide, -0.4 * half],
                 [0.0, -0.4 * half],
             ];
-            let mesh = merge(vec![
+            let mut parts = vec![
                 stem(line, 0.6, |p| at(b, p)),
                 lathed(&collar, end, out, TURNS),
-            ]);
+            ];
+            parts.extend(strut(b, at(b, base), line.half_widths[0]));
+            let mesh = merge(parts);
             let metal = b.mats.metal();
             let entry = ("back", "pipe");
             b.rigid(
@@ -567,7 +651,14 @@ fn cable(
     plug: &Turned,
     prongs: &[Stem; 2],
 ) {
-    let behind = -b.body_half_depth();
+    // It leaves the lowest hull, whose drawing is the upper body's.
+    let part = ["pelvis", "chassis", "head"]
+        .into_iter()
+        .find(|name| b.parts.iter().any(|p| p.name == *name))
+        .unwrap_or("head");
+    let lift = b.oy(Frame::Ground) - b.oy(Frame::UpperBody);
+    let start = behind(b, part, [mount[0], mount[1] + lift], 0.55);
+    let end = (-1.1 * b.body_half_depth()).min(1.3 * start);
     let (body, root) = (b.find("body"), b.find("root"));
     let last = line.points.len() - 1;
     let radius = line.half_widths[0] + 0.5;
@@ -581,7 +672,7 @@ fn cable(
         .enumerate()
         .map(|(i, p)| {
             let t = i as f64 / last as f64;
-            let z = behind * (0.5 + 0.8 * t - 0.2 * t * t);
+            let z = start + (end - start) * t * (1.35 - 0.35 * t);
             let [x, y, z] = b.at(Frame::Ground, *p, z);
             // The last stretch rises to the middle of the plug.
             let rise = t * t * t * (tip_height + line.points[last][1]);

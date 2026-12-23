@@ -9,6 +9,7 @@
 
 use avatar_small_robots::layout::{ArmLayout, Frame, GrownArm, GrownHand, GrownLayout, Stem};
 
+use super::anchor::strut;
 use super::shapes::{self, bolt, boss, lathed, plate, profile, stem, Mouth};
 use crate::mesh::{LimbEnd, Mesh};
 use crate::robot::build::{Builder, NewPart, SkinSpec};
@@ -208,6 +209,7 @@ fn arm_parts(
         transform(bolt(s, 0.5 * ARM_INK, half), &place.upright(s.centre))
     };
     let mut top = vec![joint(&g.shoulder, thickest(&g.upper) + 0.8)];
+    top.extend(strut(b, at(r.shoulder), 0.7 * g.shoulder.radius));
     top.extend(bands(&g.bands[0], &g.upper, place));
     let mut low = g
         .lower

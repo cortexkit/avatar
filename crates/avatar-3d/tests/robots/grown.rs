@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use avatar_3d::mesh::check;
+use avatar_3d::mesh::{check, Mesh};
 use avatar_3d::model::{BuildOptions, Model};
 use avatar_3d::robot::mapping::{entry, Kind, Solid};
 use avatar_3d::robot::{build_at, extension, Version, UNIT};
@@ -94,33 +94,44 @@ fn every_grown_part_is_sound() {
 }
 
 /// How wide the rounded edge of a hull extruded from its outline is: how far
-/// its flat front ends inside its outline, at the side where that is least.
-/// With it the hull's smaller side; `None` for a round hull, whose front is
-/// not flat.
+/// its front, whose triangles face neither left nor right, ends inside its
+/// outline at the side where that is least. With it the hull's smaller
+/// side; `None` for a round hull, which has no such front.
 fn bevel(model: &Model, part: &str) -> Option<[f64; 2]> {
     let mesh = &model.parts.iter().find(|p| p.name == part)?.mesh;
-    let front = mesh.positions.iter().map(|p| p[2]).fold(0.0, f64::max);
-    let cap: Vec<_> = mesh
-        .positions
-        .iter()
-        .filter(|p| front - p[2] < 1e-9)
-        .collect();
-    let round = cap.len() < 8;
-    let most = |points: &mut dyn Iterator<Item = &[f64; 3]>, k: usize, sign: f64| {
+    let mut front = Vec::new();
+    for t in &mesh.triangles {
+        let [a, b, c] = t.map(|v| mesh.positions[v as usize]);
+        let (u, v) = (
+            [0, 1, 2].map(|k| b[k] - a[k]),
+            [0, 1, 2].map(|k| c[k] - a[k]),
+        );
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        let long = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if n[2] > 0.7 * long && n[0].abs() < 1e-6 * long {
+            front.extend([a, b, c]);
+        }
+    }
+    let most = |points: &[[f64; 3]], k: usize, sign: f64| {
         points
+            .iter()
             .map(|p| sign * p[k])
             .fold(f64::NEG_INFINITY, f64::max)
     };
-    let least = [(0, 1.0), (0, -1.0), (1, 1.0), (1, -1.0)]
+    let all = &mesh.positions;
+    let side = |k: usize| most(all, k, 1.0) + most(all, k, -1.0);
+    let across = most(&front, 0, 1.0) + most(&front, 0, -1.0);
+    // A round hull has at most a stray triangle that faces straight ahead.
+    let flat = across > 0.4 * side(0);
+    let least = [1.0, -1.0]
+        .map(|sign| most(all, 0, sign) - most(&front, 0, sign))
         .into_iter()
-        .map(|(k, sign)| {
-            most(&mut mesh.positions.iter(), k, sign) - most(&mut cap.iter().copied(), k, sign)
-        })
         .fold(f64::INFINITY, f64::min);
-    let side = |k: usize| {
-        most(&mut mesh.positions.iter(), k, 1.0) + most(&mut mesh.positions.iter(), k, -1.0)
-    };
-    (!round).then_some([least / UNIT, side(0).min(side(1)) / UNIT])
+    flat.then_some([least / UNIT, side(0).min(side(1)) / UNIT])
 }
 
 fn median(values: &mut [f64]) -> f64 {
@@ -198,4 +209,88 @@ fn grown_round_hulls_stay_round() {
     let (round, flat) = (round.into_inner(), flat.into_inner());
     println!("{flat} of {round} round hulls are extruded instead");
     assert!(round > 600 && 50 * flat <= round, "{flat} of {round}");
+}
+
+/// How often a closed mesh, whose solids may overlap, goes round a point: 0
+/// outside all of them.
+fn winding(mesh: &Mesh, p: [f64; 3]) -> i32 {
+    let mut round = 0;
+    for t in &mesh.triangles {
+        let [a, b, c] = t.map(|v| mesh.positions[v as usize]);
+        // The ray along +x, a hair off the grid the vertices lie on.
+        let (y, z) = (p[1] + 1.234_567e-7, p[2] + 2.345_678e-7);
+        let side =
+            |a: [f64; 3], b: [f64; 3]| (b[1] - a[1]) * (z - a[2]) - (b[2] - a[2]) * (y - a[1]);
+        let (sa, sb, sc) = (side(b, c), side(c, a), side(a, b));
+        let area = sa + sb + sc;
+        let inside = (sa > 0.0 && sb > 0.0 && sc > 0.0) || (sa < 0.0 && sb < 0.0 && sc < 0.0);
+        if inside && (sa * a[0] + sb * b[0] + sc * c[0]) / area > p[0] {
+            round += if area > 0.0 { 1 } else { -1 };
+        }
+    }
+    round
+}
+
+/// Whether two meshes overlap: a vertex or the middle of an edge of one is
+/// inside the other.
+fn touch(a: &Mesh, b: &Mesh) -> bool {
+    let bounds = |m: &Mesh| {
+        m.positions
+            .iter()
+            .fold(([f64::MAX; 3], [f64::MIN; 3]), |(lo, hi), p| {
+                (
+                    [0, 1, 2].map(|k: usize| lo[k].min(p[k])),
+                    [0, 1, 2].map(|k: usize| hi[k].max(p[k])),
+                )
+            })
+    };
+    let ((alo, ahi), (blo, bhi)) = (bounds(a), bounds(b));
+    let holds =
+        |lo: [f64; 3], hi: [f64; 3], p: [f64; 3]| (0..3).all(|k| p[k] >= lo[k] && p[k] <= hi[k]);
+    let into = |m: &Mesh, other: &Mesh, lo: [f64; 3], hi: [f64; 3]| {
+        let edges = m.triangles.iter().map(|t| {
+            let [p, q] = [t[0], t[1]].map(|v| m.positions[v as usize]);
+            [0, 1, 2].map(|k| 0.5 * (p[k] + q[k]))
+        });
+        m.positions
+            .iter()
+            .copied()
+            .chain(edges)
+            .any(|p| holds(lo, hi, p) && winding(other, p) != 0)
+    };
+    (0..3).all(|k| alo[k] <= bhi[k] && blo[k] <= ahi[k])
+        && (into(a, b, blo, bhi) || into(b, a, alo, ahi))
+}
+
+/// Nothing floats: at rest every part of a robot is joined to the head
+/// through parts that run into each other, but for the light under a robot
+/// that hovers.
+#[test]
+fn grown_robots_hold_together() {
+    let reports = each(300, |i| {
+        let genome = genome(i, 200);
+        let model = untextured(&genome, Version::V4);
+        let roles = &extension(&model).parts;
+        let mut joined = vec![0];
+        let mut left: Vec<usize> = (1..model.parts.len())
+            .filter(|&p| !matches!(roles[p].role, "ring" | "flame"))
+            .collect();
+        let mut from = 0;
+        while from < joined.len() {
+            let host = &model.parts[joined[from]].mesh;
+            let (near, far) = left
+                .into_iter()
+                .partition(|&p: &usize| touch(&model.parts[p].mesh, host));
+            joined.extend::<Vec<usize>>(near);
+            left = far;
+            from += 1;
+        }
+        left.into_iter()
+            .map(|p| {
+                let (kind, name) = (roles[p].entry, &model.parts[p].name);
+                format!("{name} {kind:?} of robot {i} floats")
+            })
+            .collect()
+    });
+    assert_none(&reports);
 }

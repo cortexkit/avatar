@@ -1,11 +1,15 @@
 //! The hulls: head, chassis and pelvis, each the 2D outline extruded with a
-//! bevelled edge or, for round kinds, its right half turned on a lathe.
+//! bevelled edge or, for round kinds, its right half turned on a lathe. From
+//! version 4 on a flat hull is less deep where it is narrower
+//! ([`super::grown::taper`]), and a round one is stacked from the outline's
+//! widths, so that it may lean.
 
 use avatar_small_robots::layout::{Frame, HullLayout};
 
 use super::build::Builder;
 use super::depth::Depth;
 use super::grown::shapes::{simplified, simplified_outline};
+use super::grown::taper;
 use super::mapping::{self, Kind, Solid};
 use super::solids::{self, from_drawing, Affine, V3};
 use crate::mesh::{self, Extrusion, Level, Mesh, Outline};
@@ -180,10 +184,12 @@ pub(super) fn hull(
             return made;
         }
     }
-    let depth = width * ratio;
+    let mut depth = width * ratio;
     if !grown {
         return extrusion(&pts, width, h.height, depth, round, elements, 1.0);
     }
+    // Much deeper than it is wide or high, it would be a bar.
+    depth = depth.min(MOST_DEEP[0] * width).min(MOST_DEEP[1] * h.height);
     // The bevel is limited by the outline's shortest steps where it bends
     // inward, and a grown outline has many: the first outline without its
     // tiniest steps that has room for nearly all of the bevel is taken, or
@@ -211,8 +217,26 @@ pub(super) fn hull(
         }
     }
     let pts = best.map_or(pts, |(_, fewer)| fewer);
-    extrusion(&pts, width, h.height, depth, round, elements, FACE_ON_EDGE)
+    let made = extrusion(&pts, width, h.height, depth, round, elements, FACE_ON_EDGE);
+    // The face takes the heights from the top of the eyes to the bottom of
+    // the mouth, its screen included.
+    let face = elements
+        .iter()
+        .flat_map(|(e, _)| e)
+        .fold(None, |span: Option<[f64; 2]>, p| {
+            let [lo, hi] = span.unwrap_or([p[1]; 2]);
+            Some([lo.min(p[1]), hi.max(p[1])])
+        });
+    let profile = taper::profile(&pts, made.half_depth, face);
+    match mesh::deepen(made.mesh.clone(), &profile) {
+        Ok(mesh) => Made { mesh, ..made },
+        Err(_) => made,
+    }
 }
+
+/// The deepest a grown flat hull is, as shares of its width and of its
+/// height.
+const MOST_DEEP: [f64; 2] = [1.1, 1.15];
 
 /// How far the outline of a grown flat hull may stray, in robot units, when
 /// points it does not need are left out: each is tried in turn.
@@ -637,6 +661,31 @@ pub(super) fn front_z(mesh: &Mesh, point: [f64; 2]) -> Option<f64> {
         let [za, zb, zc] = t.map(|i| mesh.positions[i as usize][2]);
         let z = wa * za + wb * zb + wc * zc;
         best = Some(best.map_or(z, |v: f64| v.max(z)));
+    }
+    best
+}
+
+/// How far back a mesh reaches over a projection point, in model space: the
+/// least z of the triangles that face the back and hold the point, or
+/// `None` beside the mesh.
+pub(super) fn back_z(mesh: &Mesh, point: [f64; 2]) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for t in &mesh.triangles {
+        let [a, b, c] = t.map(|i| mesh.projection[i as usize]);
+        let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if area == 0.0 {
+            continue;
+        }
+        let w = |p: [f64; 2], q: [f64; 2]| {
+            ((q[0] - p[0]) * (point[1] - p[1]) - (q[1] - p[1]) * (point[0] - p[0])) / area
+        };
+        let (wa, wb, wc) = (w(b, c), w(c, a), w(a, b));
+        if wa < 0.0 || wb < 0.0 || wc < 0.0 {
+            continue;
+        }
+        let [za, zb, zc] = t.map(|i| mesh.positions[i as usize][2]);
+        let z = wa * za + wb * zb + wc * zc;
+        best = Some(best.map_or(z, |v: f64| v.min(z)));
     }
     best
 }

@@ -7,6 +7,7 @@ use avatar_small_robots::layout::{
 };
 use avatar_svg::wild::math::{cos, sin};
 
+use super::anchor::strut;
 use super::shapes::{
     self, bolt, boss, brick, coil, lathed, plate, profile, ribbed, simplified, standing,
     stem_ending, Mouth, STRAY, TURNS,
@@ -386,7 +387,7 @@ fn leg(b: &mut Builder, i: usize, count: usize, s: &SupportLayout, g: &GrownLeg)
         let last = line.points.len() - 1;
         let stands = near(line.points[last], end);
         let mesh = if stands {
-            on_foot(b, line, &place)
+            on_foot(b, line, foot_height(&g.foot), &place)
         } else {
             shapes::stem(line, LEG_INK, |p| place(b, p))
         };
@@ -399,6 +400,15 @@ fn leg(b: &mut Builder, i: usize, count: usize, s: &SupportLayout, g: &GrownLeg)
             bare.push(boss(c, sub(c, a), r, 1.9, 0.9, 16));
         }
     }
+    // The hip may stand beside its hull.
+    let thigh = g
+        .parts
+        .iter()
+        .map(|(line, _)| line)
+        .chain(g.hose.iter().map(|(line, _)| line))
+        .find(|line| near(line.points[0], hip))
+        .map(|line| line.half_widths[0] + LEG_INK);
+    bare.extend(thigh.and_then(|r| strut(b, place(b, hip), r)));
     if let Some(knee) = &g.knee {
         let c = place(b, knee.centre);
         let limb = g
@@ -433,7 +443,11 @@ fn leg(b: &mut Builder, i: usize, count: usize, s: &SupportLayout, g: &GrownLeg)
         }));
     }
     if !bare.is_empty() {
-        part(b, format!("leg.{x}"), "leg", s, metal, bone, merge(bare));
+        let name = match hose {
+            Some(_) => format!("leg.{x}.hip"),
+            None => format!("leg.{x}"),
+        };
+        part(b, name, "leg", s, metal, bone, merge(bare));
     }
     if !painted.is_empty() {
         let paint = b.mats.paint();
@@ -494,26 +508,53 @@ fn near(a: [f64; 2], b: [f64; 2]) -> bool {
     (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6
 }
 
-/// The last part of a leg, cut square where it meets its foot and shortened
-/// where its rim would reach below the floor.
-fn on_foot(b: &Builder, line: &Stem, place: &impl Fn(&Builder, [f64; 2]) -> V3) -> Mesh {
+/// How high a foot is, in robot units.
+fn foot_height(foot: &GrownFoot) -> f64 {
+    match foot {
+        GrownFoot::Dome(outline)
+        | GrownFoot::Block(outline)
+        | GrownFoot::Pad(outline, _)
+        | GrownFoot::Sucker(outline) => {
+            let [_, y0, _, y1] = bounds(outline);
+            y1 - y0
+        }
+        GrownFoot::Toes(_, joint) => joint.radius - joint.centre[1],
+        GrownFoot::Ball(d) | GrownFoot::Roller(d, _) => 2.0 * d.radius,
+        _ => 0.0,
+    }
+}
+
+/// The last part of a leg, which goes `height` high into its foot. Into a
+/// high foot it goes cut square, a little way down; in a low one, such as
+/// the pad of a splayed leg, it stands with a round end as in a socket.
+/// Neither reaches below the floor.
+fn on_foot(
+    b: &Builder,
+    line: &Stem,
+    height: f64,
+    place: &impl Fn(&Builder, [f64; 2]) -> V3,
+) -> Mesh {
     let last = line.points.len() - 1;
     let (a, c) = (place(b, line.points[last - 1]), place(b, line.points[last]));
     let r = line.half_widths[last] + LEG_INK;
     let d = unit(sub(a, c));
-    // How far the rim hangs below the middle of the cut.
+    // How far the rim hangs below the middle of a square cut.
     let hang = r * (1.0 - d[1] * d[1]).max(0.0).sqrt() + 0.3;
-    let up = if d[1] > 1e-3 {
-        ((hang - c[1]) / d[1]).max(0.0)
+    let (level, end) = if height < 1.8 * r || height - 1.5 < hang {
+        (r + 0.15, LimbEnd::Round)
+    } else {
+        (c[1].min(height - 1.5).max(hang), LimbEnd::Flat)
+    };
+    let up = if d[1] > 0.2 {
+        (level - c[1]) / d[1]
     } else {
         0.0
     };
     let whole = dot(sub(a, c), sub(a, c)).sqrt();
-    let end = add(c, scale(d, up.min(0.9 * whole)));
-    let ends = [LimbEnd::Round, LimbEnd::Flat];
-    stem_ending(line, LEG_INK, ends, |p| {
+    let tip = add(c, scale(d, up.min(0.9 * whole)));
+    stem_ending(line, LEG_INK, [LimbEnd::Round, end], |p| {
         if near(p, line.points[last]) {
-            end
+            tip
         } else {
             place(b, p)
         }
