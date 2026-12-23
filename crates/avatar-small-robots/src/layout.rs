@@ -47,12 +47,6 @@ pub struct HullLayout {
     pub profile: &'static str,
     /// Outline in hull-local robot units, closed by connecting last to first.
     pub outline: Vec<[f64; 2]>,
-    /// The outline of a version 4 hull as pairs of points, from the middle
-    /// of its top down to the middle of its underside, in hull-local robot
-    /// units: a point on its left edge and the point on its right edge that
-    /// is its mirror image, or was before the hull was made lopsided. The
-    /// first and the last pair are one point each. Empty before version 4.
-    pub levels: Vec<[[f64; 2]; 2]>,
     /// Hull base in the rest upper-body frame, before rise is applied. Its x
     /// is 0 but for a head over a lopsided chassis, which sits over the
     /// middle of the chassis's top.
@@ -69,7 +63,6 @@ impl HullLayout {
             kind,
             profile: hull.kind,
             outline: poly_sample(&hull.pts, HULL_CORNER_STEPS),
-            levels: hull.levels.clone(),
             origin,
             half_width: hull.w,
             height: hull.h,

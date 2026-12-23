@@ -22,7 +22,9 @@ const SIDES: [&str; 2] = ["L", "R"];
 const FINGER_INK: f64 = 0.8;
 
 /// Where an arm's drawing lies: every point leans toward the viewer the
-/// further below the shoulder it is, by the arm-tilt trait.
+/// further below the shoulder it is, by the arm-tilt trait or, where the
+/// drawing has the arm in front of a wheel or a track, by as much more as
+/// brings it there.
 struct Place {
     /// Takes the arm's drawing (x, y down, z) to robot space, leaning.
     leaning: Affine,
@@ -30,9 +32,10 @@ struct Place {
 }
 
 impl Place {
-    fn new(b: &Builder, arm: &ArmLayout) -> Self {
-        let z0 = b.depth.shoulder_z * 2.0 * b.body_half_depth();
+    fn new(b: &Builder, g: &GrownLayout, arm: &ArmLayout) -> Self {
+        let own = b.depth.shoulder_z * 2.0 * b.body_half_depth();
         let lean = tan_deg(b.depth.arm_tilt);
+        let (z0, lean) = in_front(b, g, arm, own, lean).unwrap_or((own, lean));
         let oy = b.oy(Frame::UpperBody);
         Self {
             leaning: Affine {
@@ -56,13 +59,70 @@ impl Place {
     }
 }
 
+/// The steepest an arm leans forward to pass in front of the gear, about 42
+/// degrees, and how far forward its shoulder may move for it, as a share of
+/// the body's half depth: there the body is still under the shoulder.
+const MOST_LEAN: f64 = 0.9;
+const MOST_FORWARD: f64 = 0.5;
+
+/// The shoulder's depth and the lean, from the arm's own `z0` and `lean`
+/// on, at which it passes in front of the gear it is drawn over. `None` when
+/// it is drawn over none, or would have to reach too far.
+fn in_front(
+    b: &Builder,
+    g: &GrownLayout,
+    arm: &ArmLayout,
+    z0: f64,
+    lean: f64,
+) -> Option<(f64, f64)> {
+    let r = arm.rest;
+    let tip = 19.0 * arm.hand_scale;
+    let end = [0, 1].map(|k| r.wrist[k] + tip * r.hand_dir[k]);
+    let limb = 0.5 * arm.width + ARM_INK;
+    let hand = limb.max(7.0 * arm.hand_scale);
+    let lines = [
+        (r.shoulder, r.elbow, limb),
+        (r.elbow, r.wrist, limb),
+        (r.wrist, end, hand),
+    ];
+    // Where the arm is over the gear: how far below the shoulder, and how
+    // far in front it must be there.
+    let over: Vec<(f64, f64)> = lines
+        .iter()
+        .flat_map(|&(a, c, thick)| {
+            (0..=6).map(move |i| {
+                let t = f64::from(i) / 6.0;
+                ([0, 1].map(|k| a[k] + (c[k] - a[k]) * t), thick)
+            })
+        })
+        .filter_map(|(p, thick)| {
+            let z = super::gear::front_of(b, g, p, thick)?;
+            Some((p[1] - r.shoulder[1], z))
+        })
+        .collect();
+    let front = (MOST_FORWARD * b.body_half_depth()).max(z0);
+    // The nearest to its own place that needs no steeper lean than allowed.
+    (0..=8).find_map(|i| {
+        let z = z0 + (front - z0) * f64::from(i) / 8.0;
+        let least = over
+            .iter()
+            .map(|&(drop, need)| match need - z {
+                short if short <= 0.0 => 0.0,
+                short if drop > 1.0 => short / drop,
+                _ => f64::INFINITY,
+            })
+            .fold(0.0, f64::max);
+        (least <= MOST_LEAN).then(|| (z, lean.max(least)))
+    })
+}
+
 /// Both arms.
 pub fn arms(b: &mut Builder, g: &GrownLayout) {
     for (side, x) in SIDES.into_iter().enumerate() {
         let (Some(arm), Some(grown)) = (b.layout.arms[side], g.arms[side].as_ref()) else {
             continue;
         };
-        let place = Place::new(b, &arm);
+        let place = Place::new(b, g, &arm);
         let r = arm.rest;
         let body = b.find("body");
         let upper = b.bone(format!("upperarm.{x}"), Some(body), place.at(r.shoulder));
@@ -89,8 +149,31 @@ pub fn arms(b: &mut Builder, g: &GrownLayout) {
     }
 }
 
-/// The bands round one part of an arm.
-fn bands(list: &[Stem], place: &Place) -> Vec<Mesh> {
+/// How thick a limb is to each side at the point of its line nearest `p`.
+fn width_at(limb: &Stem, p: [f64; 2]) -> f64 {
+    let mut best = (f64::INFINITY, 0.0);
+    for (i, w) in limb.points.windows(2).enumerate() {
+        let (d, q) = (
+            [0, 1].map(|k| w[1][k] - w[0][k]),
+            [0, 1].map(|k| p[k] - w[0][k]),
+        );
+        let l = (d[0] * d[0] + d[1] * d[1]).max(1e-9);
+        let t = ((q[0] * d[0] + q[1] * d[1]) / l).clamp(0.0, 1.0);
+        let e = [0, 1].map(|k| q[k] - t * d[k]);
+        let away = e[0] * e[0] + e[1] * e[1];
+        if away < best.0 {
+            let (a, b) = (limb.half_widths[i], limb.half_widths[i + 1]);
+            best = (away, a + (b - a) * t);
+        }
+    }
+    best.1
+}
+
+/// How far a band stands out of the limb it is round, at least.
+const BAND: f64 = 0.9;
+
+/// The bands `list` round the part `limb` of an arm.
+fn bands(list: &[Stem], limb: &Stem, place: &Place) -> Vec<Mesh> {
     list.iter()
         .map(|s| {
             let (a, c) = (place.at(s.points[0]), place.at(s.points[1]));
@@ -98,7 +181,10 @@ fn bands(list: &[Stem], place: &Place) -> Vec<Mesh> {
             // The drawing's short rod has round ends; a band is a ring as
             // wide as a little of them.
             let half = 0.5 * dot(d, d).sqrt() + 0.35 * s.half_widths[0];
-            let radius = s.half_widths[0] + ARM_INK;
+            // The drawing's bands are as wide as the middle of their limb,
+            // which may be thicker where the band is.
+            let limb = width_at(limb, s.points[0]).max(width_at(limb, s.points[1]));
+            let radius = s.half_widths[0].max(limb + BAND) + ARM_INK;
             boss(mid(a, c), d, radius, half, 0.9, 16)
         })
         .collect()
@@ -122,17 +208,22 @@ fn arm_parts(
         transform(bolt(s, 0.5 * ARM_INK, half), &place.upright(s.centre))
     };
     let mut top = vec![joint(&g.shoulder, thickest(&g.upper) + 0.8)];
-    top.extend(bands(&g.bands[0], place));
-    let mut low = bands(&g.bands[1], place);
+    top.extend(bands(&g.bands[0], &g.upper, place));
+    let mut low = g
+        .lower
+        .as_ref()
+        .map_or(Vec::new(), |lower| bands(&g.bands[1], lower, place));
     if let Some(elbow) = &g.elbow {
         let lower = g.lower.as_ref().map_or(0.0, thickest);
         if g.sliding {
             // The collar a telescope slides out of turns about the arm.
+            // It is as wide as the sleeve it closes, whatever its bolt is.
             let d = sub(at(r.wrist), at(r.shoulder));
+            let sleeve = width_at(&g.upper, elbow.centre);
             top.push(boss(
                 at(elbow.centre),
                 d,
-                elbow.radius + ARM_INK,
+                elbow.radius.max(sleeve + BAND) + ARM_INK,
                 2.4,
                 1.0,
                 16,

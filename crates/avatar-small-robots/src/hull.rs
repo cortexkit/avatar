@@ -171,12 +171,6 @@ pub(crate) struct Hull {
     tops_l: Vec<f64>,
     bots_l: Vec<f64>,
     nx: f64,
-    /// A grown hull's outline from the middle of its top down to the middle
-    /// of its underside, a point on the left edge paired with the point on
-    /// the right edge that was its mirror image before the hull was made
-    /// lopsided. The first and the last pair are one point each. Empty on a
-    /// hull that is not grown.
-    pub(crate) levels: Vec<[P2; 2]>,
     /// The half-width and height of a tee's narrower lower part.
     pub(crate) jaw_w: f64,
     pub(crate) jaw_h: f64,
@@ -194,21 +188,18 @@ pub(crate) fn tee_jaw(kind: &str, w0: f64, h0: f64, a: f64, b: f64) -> (f64, f64
 pub(crate) fn make_hull(kind: &'static str, w0: f64, h0: f64, a: f64, b: f64) -> Hull {
     let pts = hull_pts(kind, w0, h0, a, b);
     let poly = poly_sample(&pts, 8);
-    let jaw = tee_jaw(kind, w0, h0, a, b);
-    Hull::measured(kind, a, pts, poly, Vec::new(), jaw, false)
+    Hull::measured(kind, a, pts, poly, tee_jaw(kind, w0, h0, a, b), false)
 }
 
 impl Hull {
-    /// Measures an outline: its corners `pts`, the dense polyline `poly`
-    /// they draw and, on a grown hull, its `levels`. `lopsided` says whether
-    /// it may differ from its own mirror image; a symmetric outline is
-    /// measured on its right half alone.
+    /// Measures an outline: its corners `pts` and the dense polyline `poly`
+    /// they draw. `lopsided` says whether it may differ from its own mirror
+    /// image; a symmetric outline is measured on its right half alone.
     pub(crate) fn measured(
         kind: &'static str,
         a: f64,
         mut pts: Vec<Cp>,
         mut poly: Vec<P2>,
-        mut levels: Vec<[P2; 2]>,
         jaw: (f64, f64),
         lopsided: bool,
     ) -> Hull {
@@ -218,9 +209,6 @@ impl Hull {
         if bx[3] < -0.05 {
             pts = shift_pts(&pts, 0.0, -bx[3]);
             poly = poly.iter().map(|p| [p[0], p[1] - bx[3]]).collect();
-            for p in levels.iter_mut().flatten() {
-                p[1] -= bx[3];
-            }
         }
         let h = bx[3] - bx[1];
         let w = if lopsided { max(bx[2], -bx[0]) } else { bx[2] };
@@ -270,7 +258,6 @@ impl Hull {
             tops_l,
             bots_l,
             nx,
-            levels,
             jaw_w: jaw.0,
             jaw_h: jaw.1,
         }

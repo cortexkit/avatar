@@ -2,23 +2,29 @@
 //! and the cable or pipe behind.
 
 use avatar_small_robots::layout::{
-    BackLayout, Disc, Frame, GrownBack, GrownEnd, GrownLayout, GrownSide, MastLayout, Stem, Turned,
+    BackLayout, Disc, Frame, GrownBack, GrownEnd, GrownLayout, GrownSide, MastLayout, Status, Stem,
+    Turned,
 };
+use avatar_small_robots::Mood;
 
 use super::shapes::{
     self, boss, brick, coil, lathed, plate, profile, simplified, stem, Mouth, STRAY, TURNS,
 };
-use crate::mesh::Mesh;
+use crate::mesh::{LimbEnd, Mesh};
 use crate::robot::build::{Builder, NewPart, SkinSpec};
 use crate::robot::fittings::{blend, tan_deg};
+use crate::robot::hulls;
 use crate::robot::materials::LightKind;
 use crate::robot::solids::{add, ball, dot, merge, mid, scale, sub, transform, unit, Affine, V3};
+use crate::robot::UNIT;
 
 /// How much thicker a mast is to each side than its line, in robot units: a
 /// little, because a 3D rod has no ink round it.
 const MAST_INK: f64 = 0.35;
 /// How much wider turned metal is than its profile, for the same reason.
 const TURNED_INK: f64 = 0.4;
+/// How thick a fin is.
+const FIN: f64 = 8.0;
 /// How deep and how wide to each side the grooves turned into a neck are.
 const GROOVE: [f64; 2] = [0.9, 0.7];
 
@@ -324,7 +330,9 @@ pub fn sides(b: &mut Builder, g: &GrownLayout) {
             }
             GrownSide::Fin(outline) => (
                 b.mats.paint(),
-                transform(plate(outline, 3.4, 1.0), &b.drawing(Frame::Head)),
+                // As thick as a toy's ear, so that it is one from the side
+                // too, where a sheet would be a line.
+                transform(plate(outline, FIN, 0.42 * FIN), &b.drawing(Frame::Head)),
             ),
             _ => continue,
         };
@@ -354,6 +362,143 @@ pub fn sides(b: &mut Builder, g: &GrownLayout) {
                 head,
                 mesh,
             );
+        }
+    }
+}
+
+/// The chest fitting. What is cut into the hull or painted on it (a vent, a
+/// grille, a stencil) is drawn straight onto it, and so is every flat
+/// fitting on a round hull, where a plate would stand off at its edges. A
+/// door, a panel or a warning sign on a flat hull is a plate, as before
+/// version 4. A lamp sits square to the hull where it is, and each light of
+/// a row lies on the hull's surface.
+pub fn chest(b: &mut Builder) {
+    let ch = b.layout.chest.clone();
+    let (field, hull, part, bone) = match &b.layout.chassis {
+        Some(h) => ("chassis", h, "chassis", b.find("body")),
+        None => ("head", &b.layout.head, "head", b.find("head")),
+    };
+    let round = hulls::lathed(field, hull.kind);
+    let plate = matches!(ch.kind, "panel" | "hatch" | "hazard");
+    if matches!(ch.kind, "vent" | "grille" | "stencil") || (plate && round) {
+        b.chest_painted = true;
+        return;
+    }
+    if !matches!(ch.kind, "light" | "gauge" | "leds") {
+        crate::robot::fittings::chest(b);
+        return;
+    }
+    let host = b.parts.iter().position(|p| p.name == part);
+    let deepest = b.body_half_depth();
+    // The hull's front over a point of the drawing, in robot units.
+    let front = |b: &Builder, p: [f64; 2]| {
+        host.and_then(|i| hulls::front_z(&b.parts[i].mesh, p))
+            .map(|z| z / UNIT)
+    };
+    let c = ch.centre;
+    let z = front(b, c).unwrap_or(deepest);
+    let [w, h] = ch.radii;
+    let raise = b.depth.panel_raise;
+    let frame = ch.frame;
+    let entry = ("chest", ch.kind);
+    let put = |b: &mut Builder, name: String, role, material, bone, mesh| {
+        b.rigid(
+            name, entry, role, "rb-chest", frame, c, material, bone, mesh,
+        );
+    };
+    // The way the hull faces at a point.
+    let normal = |b: &Builder, p: [f64; 2]| {
+        let step = 2.0;
+        let slope = |k: usize| {
+            let mut q = [p, p];
+            q[0][k] -= step;
+            q[1][k] += step;
+            match (front(b, q[0]), front(b, q[1])) {
+                (Some(a), Some(c)) => (a - c) / (2.0 * step),
+                _ => 0.0,
+            }
+        };
+        unit([slope(0), -slope(1), 1.0])
+    };
+    // A low dome `r` wide and `high`, standing on `at` along `n`.
+    let dome = |at: V3, n: V3, r: f64, high: f64| {
+        use avatar_svg::wild::math::{cos, sin};
+        let mut points = vec![[0.0, -1.0], [r, -1.0]];
+        for i in 0..=4 {
+            let a = 0.5 * std::f64::consts::PI * f64::from(i) / 4.0;
+            points.push([if i == 4 { 0.0 } else { r * cos(a) }, high * sin(a)]);
+        }
+        lathed(&points, at, n, TURNS)
+    };
+    match ch.kind {
+        "light" => {
+            let r = w.min(h).min(9.0);
+            let (at, n) = (b.at(frame, c, z), normal(b, c));
+            let (rim, top) = (r + 2.4, raise + 0.6);
+            let ring = [
+                [0.0, -5.0],
+                [rim, -5.0],
+                [rim, top - 0.8],
+                [rim - 0.8, top],
+                [r + 0.5, top],
+                [r, top - 0.7],
+                [0.0, top - 0.7],
+            ];
+            let metal = b.mats.metal();
+            let mesh = lathed(&ring, at, n, 24);
+            put(b, "chest.rim".into(), "chest-rim", metal, bone, mesh);
+            let lamp = b.mats.light("lamp", LightKind::Lamp);
+            let mesh = dome(add(at, scale(n, top - 0.7)), n, r - 0.2, 0.62 * r);
+            put(b, "chest.lamp".into(), "lamp", lamp, bone, mesh);
+        }
+        "gauge" => {
+            // The dial faces the front, so that its needle turns in its
+            // plane, and stands clear of the hull all round.
+            let r = w.min(h + 2.0).min(10.0);
+            let rim = [[-r, 0.0], [r, 0.0], [0.0, -r], [0.0, r]]
+                .into_iter()
+                .filter_map(|d| front(b, [c[0] + d[0], c[1] + d[1]]))
+                .fold(z, f64::max);
+            let face = rim + raise.max(0.8);
+            let deep = 0.5 * (face - z) + 4.0;
+            let forward = [0.0, 0.0, 1.0];
+            let metal = b.mats.metal();
+            let bezel = boss(b.at(frame, c, face - deep), forward, r + 1.6, deep, 0.8, 24);
+            put(b, "chest.rim".into(), "chest-rim", metal, bone, bezel);
+            let white = b.mats.white();
+            let dial = boss(b.at(frame, c, face - 0.4), forward, r, 0.8, 0.3, 24);
+            put(b, "chest.dial".into(), "dial", white, bone, dial);
+            let centre = b.at(frame, c, face + 0.9);
+            let needle_bone = b.bone("needle", Some(bone), centre);
+            use avatar_svg::wild::math::{cos, sin};
+            let turn = b.layout.mood(Mood::Neutral).needle * 62.0 * std::f64::consts::PI / 180.0;
+            let tip = add(centre, [0.8 * r * sin(turn), 0.8 * r * cos(turn), 0.0]);
+            let red = b.layout.palette.status(Status::Err).status;
+            let material = b.mats.named("needle", red);
+            let mesh = shapes::limb(&[centre, tip], &[0.9, 0.6], [LimbEnd::Round; 2]);
+            put(
+                b,
+                "chest.needle".into(),
+                "needle",
+                material,
+                needle_bone,
+                mesh,
+            );
+        }
+        _ => {
+            let n = f64::from(ch.count);
+            let r = 3.4_f64.min((w - 2.0) / n);
+            for i in 0..ch.count {
+                let x = (f64::from(i) - (n - 1.0) / 2.0) * (2.0 * w - 2.0 * r - 2.0)
+                    / (n - 1.0).max(1.0);
+                let slot = (i % 4) as usize;
+                let name = ["led.0", "led.1", "led.2", "led.3"][slot];
+                let led = b.mats.light(name, LightKind::Led { slot });
+                let p = [c[0] + x, c[1]];
+                let at = b.at(frame, p, front(b, p).unwrap_or(z));
+                let mesh = dome(at, normal(b, p), r, 0.7 * r);
+                put(b, format!("chest.led.{i}"), "led", led, bone, mesh);
+            }
         }
     }
 }
@@ -467,7 +612,7 @@ fn cable(
     let out = unit(out);
     let side = [-out[2], 0.0, out[0]];
     let accent = b.mats.accent();
-    let body_mesh = lathed(&profile(plug, 0.4, Mouth::Flat), tip, out, 14);
+    let body_mesh = lathed(&profile(plug, 0.4, Mouth::Flat), tip, out, 16);
     let placement = line.points[last];
     b.rigid(
         "cable.plug",

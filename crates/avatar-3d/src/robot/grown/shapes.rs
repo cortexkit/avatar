@@ -5,13 +5,16 @@
 use avatar_small_robots::layout::{Bolt, Spring, Stem, Turned};
 
 use crate::mesh::{self, Extrusion, LimbEnd, Mesh, Outline};
-use crate::robot::solids::{self, add, dot, merge, or_ball, scale, sub, unit, Affine, V3};
+use crate::robot::solids::{self, add, dot, merge, or_ball, scale, sub, Affine, V3};
 
 /// Steps round a limb, and round one no thicker than [`THIN`].
 const SIDES: u32 = 12;
 const THIN_SIDES: u32 = 8;
 /// The half-width up to which a limb is thin, in robot units.
 const THIN: f64 = 2.6;
+/// How thick a hose is in the groove between two ribs, as a share of its
+/// thickness.
+const GROOVE: f64 = 0.8;
 /// Steps round a turned part.
 pub const TURNS: u32 = 20;
 /// How far a line or an outline may stray, in robot units, when points it
@@ -83,35 +86,75 @@ pub fn simplified_outline(points: &[[f64; 2]], tol: f64) -> Vec<[f64; 2]> {
 }
 
 /// A round limb along `points`, `radii` thick to each side, its corners bent
-/// rather than mitred, closed as `ends` says. A limb the mesh module
-/// refuses, because it bends too sharply for its thickness, is one limb a
-/// segment, their round ends meeting in balls at the corners.
+/// rather than mitred, closed as `ends` says. At a corner it cannot bend
+/// round, because it is too thick for the way there, one limb ends and the
+/// next begins, their round ends meeting in a ball.
 pub fn limb(points: &[V3], radii: &[f64], ends: [LimbEnd; 2]) -> Mesh {
-    let radii: Vec<f64> = radii.iter().map(|r| r.max(0.3)).collect();
-    let thick = radii.iter().copied().fold(0.0, f64::max);
-    let sides = if thick <= THIN { THIN_SIDES } else { SIDES };
-    let (path, wide) = bent(points, &radii);
-    if let Ok(mesh) = mesh::limb(&path, &wide, sides, 2, ends) {
-        return mesh;
+    let mut line: Vec<V3> = Vec::with_capacity(points.len());
+    let mut wide: Vec<f64> = Vec::with_capacity(points.len());
+    for (p, r) in points.iter().zip(radii) {
+        let near = |q: &V3| dot(sub(*p, *q), sub(*p, *q)) < 1e-9;
+        if !line.last().is_some_and(near) {
+            line.push(*p);
+            wide.push(r.max(0.3));
+        }
     }
-    let pieces = points
-        .windows(2)
-        .zip(radii.windows(2))
-        .enumerate()
-        .filter(|(_, (p, _))| dot(sub(p[1], p[0]), sub(p[1], p[0])) > 1e-12)
-        .map(|(i, (p, r))| {
-            let end = |at: usize, k: usize| {
-                if i == at {
-                    ends[k]
-                } else {
-                    LimbEnd::Round
-                }
-            };
-            let mesh = mesh::limb(p, r, sides, 2, [end(0, 0), end(points.len() - 2, 1)]);
-            or_ball(mesh, solids::mid(p[0], p[1]), r[0])
-        })
-        .collect();
-    merge(pieces)
+    let last = line.len() - 1;
+    if last == 0 {
+        return solids::ball(line[0], wide[0]);
+    }
+    let thick = wide.iter().copied().fold(0.0, f64::max);
+    let sides = if thick <= THIN { THIN_SIDES } else { SIDES };
+    let mut runs = Vec::new();
+    let mut from = 0;
+    while from < last {
+        // The longest run from here that bends round all its corners.
+        let to = (from + 1..=last)
+            .take_while(|&to| {
+                let (path, wide) = bent(&line[from..=to], &wide[from..=to]);
+                roomy(&path, &wide)
+            })
+            .last()
+            .unwrap_or(from + 1);
+        let (path, mut wide) = bent(&line[from..=to], &wide[from..=to]);
+        if from > 0 {
+            // The two balls that meet here would share edges, which belong
+            // to one surface each: the second is a hair smaller.
+            wide[0] *= 0.998;
+        }
+        let end = |outer: bool, k: usize| if outer { ends[k] } else { LimbEnd::Round };
+        let mesh = mesh::limb(
+            &path,
+            &wide,
+            sides,
+            2,
+            [end(from == 0, 0), end(to == last, 1)],
+        );
+        runs.push(or_ball(mesh, line[from], wide[0]));
+        from = to;
+    }
+    merge(runs)
+}
+
+/// Whether every bend of a limb leaves its surface a good way to run on the
+/// inside, where its rings come nearest to each other: at least a third of
+/// each segment. Closer, the surface there is a crumple.
+fn roomy(path: &[V3], radii: &[f64]) -> bool {
+    let along: Vec<V3> = path.windows(2).map(|w| sub(w[1], w[0])).collect();
+    let len: Vec<f64> = along.iter().map(|d| dot(*d, *d).sqrt()).collect();
+    // At each point, the tangent of half the turn there: how much of its
+    // radius a ring takes off the segments beside it.
+    let bend = |i: usize| {
+        if i == 0 || i == along.len() {
+            return 0.0;
+        }
+        let c = dot(along[i - 1], along[i]) / (len[i - 1] * len[i]).max(1e-12);
+        ((1.0 - c).max(0.0) / (1.0 + c).max(1e-9)).sqrt()
+    };
+    (0..along.len()).all(|i| {
+        let taken = radii[i] * bend(i) + radii[i + 1] * bend(i + 1);
+        3.0 * taken <= 2.0 * len[i]
+    })
 }
 
 /// A line whose sharp corners are cut and bent: each corner turning by more
@@ -163,26 +206,36 @@ pub fn stem_ending(s: &Stem, ink: f64, ends: [LimbEnd; 2], at: impl Fn([f64; 2])
     limb(&points, &radii, ends)
 }
 
-/// A hose: a limb along a stem whose ribs, `ribs` of them spread evenly over
-/// its points, stand out between grooves.
+/// A hose: a limb along a stem, cut into `ribs` ribs by narrow grooves
+/// spread evenly over its points, of which it has two a rib.
 pub fn ribbed(s: &Stem, ink: f64, ribs: u32, at: impl Fn([f64; 2]) -> V3) -> Mesh {
-    let points: Vec<V3> = s.points.iter().map(|p| at(*p)).collect();
-    let n = points.len() as u32 - 1;
-    // The points come in pairs a rib: grooves lie on the even ones.
-    let radii: Vec<f64> = s
-        .half_widths
-        .iter()
-        .enumerate()
-        .map(|(i, w)| {
-            let groove = i as u32 % 2 == 0 && i as u32 != 0 && i as u32 != n;
-            (w + ink) * if groove && n == 2 * ribs { 0.82 } else { 1.0 }
-        })
-        .collect();
     let round = [LimbEnd::Round; 2];
-    match mesh::limb(&points, &radii, SIDES, 2, round) {
-        Ok(mesh) => mesh,
-        Err(_) => limb(&points, &radii, round),
+    let line: Vec<V3> = s.points.iter().map(|p| at(*p)).collect();
+    let wide: Vec<f64> = s.half_widths.iter().map(|w| w + ink).collect();
+    if line.len() as u32 != 2 * ribs + 1 {
+        return limb(&line, &wide, round);
     }
+    let (mut points, mut radii) = (Vec::new(), Vec::new());
+    for rib in 0..ribs as usize {
+        // Each rib starts at its groove, is full a little way on, and stays
+        // so until a little before the next one.
+        for (share, depth) in [(0.0, GROOVE), (0.2, 1.0), (0.8, 1.0)] {
+            let along: f64 = 2.0 * share;
+            let i = 2 * rib + usize::from(along >= 1.0);
+            let t = along - along.floor();
+            points.push(add(scale(line[i], 1.0 - t), scale(line[i + 1], t)));
+            let deep = if rib == 0 { 1.0 } else { depth };
+            radii.push(deep * (wide[i] * (1.0 - t) + wide[i + 1] * t));
+        }
+    }
+    points.push(line[line.len() - 1]);
+    radii.push(wide[wide.len() - 1]);
+    if roomy(&points, &radii) {
+        if let Ok(mesh) = mesh::limb(&points, &radii, SIDES, 2, round) {
+            return mesh;
+        }
+    }
+    limb(&line, &wide, round)
 }
 
 /// How the open end of a turned part looks.
@@ -230,12 +283,12 @@ pub fn lathed(points: &[[f64; 2]], base: V3, axis: V3, segments: u32) -> Mesh {
 }
 
 /// A short drum with rounded edges, `half` its half-length along `axis`
-/// about `centre`.
+/// about `centre`. `segments` is a multiple of 4, as for every lathed part.
 pub fn boss(centre: V3, axis: V3, radius: f64, half: f64, round: f64, segments: u32) -> Mesh {
     let c = round.min(0.9 * half).min(0.6 * radius);
     // A quarter of a circle in three steps.
     let (s, k) = (0.292_893 * c, c);
-    let points = [
+    let mut points = vec![
         [0.0, -half],
         [radius - k, -half],
         [radius - s, -half + s],
@@ -245,6 +298,8 @@ pub fn boss(centre: V3, axis: V3, radius: f64, half: f64, round: f64, segments: 
         [radius - k, half],
         [0.0, half],
     ];
+    // Without rounding the three points of an edge are one.
+    points.dedup();
     lathed(&points, centre, axis, segments)
 }
 
@@ -316,10 +371,12 @@ pub fn coil(s: &Spring, ink: f64, at: impl Fn([f64; 2]) -> V3) -> Mesh {
         .collect();
     let radii = vec![wire; points.len()];
     let round = [LimbEnd::Round; 2];
-    match mesh::limb(&points, &radii, THIN_SIDES, 2, round) {
-        Ok(mesh) => mesh,
-        Err(_) => limb(&points, &radii, round),
+    if roomy(&points, &radii) {
+        if let Ok(mesh) = mesh::limb(&points, &radii, THIN_SIDES, 2, round) {
+            return mesh;
+        }
     }
+    limb(&points, &radii, round)
 }
 
 /// A plain box of half extents `half`, centred on the origin of `frame`.
@@ -339,9 +396,4 @@ pub fn standing(mut mesh: Mesh) -> Mesh {
         p[1] = (p[1] - low) + 0.0;
     }
     mesh
-}
-
-/// The unit direction of a 2D drawing direction with a share of depth.
-pub fn toward(d: [f64; 2], z: f64) -> V3 {
-    unit([d[0], -d[1], z])
 }

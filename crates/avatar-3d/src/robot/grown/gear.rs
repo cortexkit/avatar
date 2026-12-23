@@ -31,6 +31,10 @@ const HUB: f64 = 1.2;
 const CAP: f64 = 1.3;
 const SPOKE: f64 = 1.1;
 
+/// The most a wheel turned to face the front may be wide to each side, as a
+/// share of its radius: wider, it is a barrel.
+const WIDEST: f64 = 0.62;
+
 const X: V3 = [1.0, 0.0, 0.0];
 const Y: V3 = [0.0, 1.0, 0.0];
 const Z: V3 = [0.0, 0.0, 1.0];
@@ -111,6 +115,45 @@ fn grounded_together(meshes: &mut [(usize, &'static str, Mesh)]) {
         for p in &mut m.positions {
             p[1] = (p[1] - low) + 0.0;
         }
+    }
+}
+
+/// Half the width of a wheel turned to face the front, by the wheel-width
+/// trait and the wheel's own.
+fn disc_half(b: &Builder, tyre_width: f64) -> f64 {
+    b.depth.wheel_width * b.body_half_depth() * tyre_width
+}
+
+/// How far in front of the robot's middle an arm must be at a point of the
+/// upper body's drawing to pass in front of the gear instead of through it,
+/// or `None` where there is nothing to pass. `thick` is the arm's half
+/// thickness there.
+pub fn front_of(b: &Builder, g: &GrownLayout, [x, y]: [f64; 2], thick: f64) -> Option<f64> {
+    // The height over the floor.
+    let height = -(y + b.oy(Frame::UpperBody));
+    match &g.gear {
+        GrownGear::Discs {
+            tyres, tyre_width, ..
+        } => tyres.iter().find_map(|t| {
+            let d = [x - t.centre[0], height + t.centre[1]];
+            let reach = t.radius + thick;
+            let half = disc_half(b, *tyre_width).min(WIDEST * t.radius);
+            (d[0] * d[0] + d[1] * d[1] < reach * reach).then_some(half + HUB + CAP + thick)
+        }),
+        GrownGear::Wheels { tyres, .. } => tyres.iter().find_map(|t| {
+            let r = t.profile.iter().map(|p| p[1]).fold(0.0, f64::max);
+            let half = t.profile.iter().map(|p| p[0].abs()).fold(0.0, f64::max);
+            let up = height + t.base[1];
+            let beside = (x - t.base[0]).abs() >= half + thick;
+            let out = (r + thick) * (r + thick) - up * up;
+            (!beside && out > 0.0).then(|| out.sqrt())
+        }),
+        GrownGear::Track { belt, .. } => {
+            let [x0, y0, x1, _] = bounds(belt);
+            let over = x > x0 - thick && x < x1 + thick && height < thick - y0;
+            over.then(|| 0.5 * track_width(b) + 1.4 + CAP + thick)
+        }
+        _ => None,
     }
 }
 
@@ -207,7 +250,7 @@ pub fn build(b: &mut Builder, g: &GrownLayout) -> Vec<usize> {
             ..
         } => {
             carriage_part(b, &supports[0], carriage, None);
-            let half = 0.5 * b.depth.wheel_width * 2.0 * b.body_half_depth() * tyre_width;
+            let half = disc_half(b, *tyre_width).min(WIDEST * tyres[0].radius);
             let mut out = Vec::new();
             for ((s, tyre), holes) in supports.iter().zip(tyres).zip(holes) {
                 let spec = Wheel {
@@ -238,7 +281,7 @@ pub fn build(b: &mut Builder, g: &GrownLayout) -> Vec<usize> {
             ..
         } => {
             let s = &supports[0];
-            let half = 0.35 * b.depth.wheel_width * 2.0 * b.body_half_depth() * tyre_width;
+            let half = (0.7 * disc_half(b, *tyre_width)).min(WIDEST * tyre.radius);
             let c = b.at(Frame::Ground, tyre.centre, 0.0);
             let spec = Wheel {
                 centre: c,
@@ -694,7 +737,7 @@ fn wheel(b: &mut Builder, s: &SupportLayout, w: &Wheel) -> usize {
         }
         Face::Holes(holes) => {
             for (at, r) in holes {
-                dark.push(boss(*at, a, *r, face + 0.12, 0.0, 10));
+                dark.push(boss(*at, a, *r, face + 0.12, 0.0, 12));
             }
         }
     }
@@ -874,7 +917,7 @@ fn treads(
         for i in 0..count {
             let z = reach * (2.0 * f64::from(i) / f64::from(count - 1) - 1.0);
             let hub = add(c, [0.0, 0.0, z]);
-            metal.push(boss(hub, X, 0.42 * r, 0.5 * wide + 1.3, 0.8, 14));
+            metal.push(boss(hub, X, 0.42 * r, 0.5 * wide + 1.3, 0.8, 16));
         }
     }
     let (material, root) = (b.mats.rubber(), b.find("root"));

@@ -625,30 +625,20 @@ pub(crate) fn grow(
         for p in poly.iter_mut() {
             p[1] -= bx[3];
         }
-    }
-    // The outline's two edges, still each other's mirror image, take the
-    // same forms the whole outline takes, point by point.
-    let mut right = right_half(&poly).unwrap_or_default();
-    let mut left: Vec<P2> = right.iter().map(|p| [-p[0], p[1]]).collect();
-    if lopsided {
-        let bx = box_of(&poly);
         let (hh, ww) = (bx[3] - bx[1], max(bx[2], -bx[0]));
-        for points in [&mut poly, &mut right, &mut left] {
-            match posture {
-                Posture::Head(l) => l.apply(points, hh, ww, 1.0),
-                Posture::Chassis(l) => l.apply(points, hh, ww, 0.5),
-                Posture::Upright => {}
-            }
+        match posture {
+            Posture::Head(l) => l.apply(&mut poly, hh, ww, 1.0),
+            Posture::Chassis(l) => l.apply(&mut poly, hh, ww, 0.5),
+            Posture::Upright => {}
         }
     }
-    let levels = levels(&left, &right, 0.05);
     let poly = if lopsided {
         simplified(&poly, 0.05)
     } else {
         mirrored(&poly, 0.05)
     };
     let pts = poly.iter().map(|q| cp(q[0], q[1], 0.0)).collect();
-    Hull::measured(kind, a, pts, poly, levels, jaw, lopsided)
+    Hull::measured(kind, a, pts, poly, jaw, lopsided)
 }
 
 /// A symmetric outline rebuilt from its right half, so that it is exactly
@@ -656,60 +646,12 @@ pub(crate) fn grow(
 /// x = 0 to where it crosses it again) is simplified as
 /// [`simplified`] does, and the left half is its reflection.
 fn mirrored(poly: &[P2], tol: f64) -> Vec<P2> {
-    let Some(half) = right_half(poly) else {
-        return simplified(poly, tol);
-    };
-    let mut right = vec![half[0]];
-    keep(&half, 0, half.len() - 1, tol, &mut right);
-    let mut out = right.clone();
-    for p in right
-        .iter()
-        .rev()
-        .skip(1)
-        .take(right.len().saturating_sub(2))
-    {
-        out.push([-p[0], p[1]]);
-    }
-    out
-}
-
-/// The pairs of points of a hull's `left` and `right` edge, which match
-/// point by point, without those that both edges can do without and stay
-/// within `tol`.
-fn levels(left: &[P2], right: &[P2], tol: f64) -> Vec<[P2; 2]> {
-    if right.len() < 3 {
-        return Vec::new();
-    }
-    let last = right.len() - 1;
-    let mut kept = vec![false; right.len()];
-    (kept[0], kept[last]) = (true, true);
-    // Split where either edge strays furthest from its straight line, until
-    // neither strays further than `tol`.
-    let mut spans = vec![(0, last)];
-    while let Some((from, to)) = spans.pop() {
-        let far = (from + 1..to)
-            .map(|i| {
-                let stray = |edge: &[P2]| off_line(edge[i], edge[from], edge[to]);
-                (i, max(stray(left), stray(right)))
-            })
-            .max_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((i, _)) = far.filter(|(_, d)| *d > tol) {
-            kept[i] = true;
-            spans.extend([(from, i), (i, to)]);
-        }
-    }
-    (0..=last)
-        .filter(|&i| kept[i])
-        .map(|i| [left[i], right[i]])
-        .collect()
-}
-
-/// The right half of a symmetric outline, from where it crosses x = 0 into
-/// it to where it crosses x = 0 again; `None` when it never does.
-fn right_half(poly: &[P2]) -> Option<Vec<P2>> {
     let n = poly.len();
     // Where the outline crosses into the right half, and where it leaves.
-    let start = (0..n).find(|&i| poly[i][0] < 0.0 && poly[(i + 1) % n][0] >= 0.0)?;
+    let starts = (0..n).find(|&i| poly[i][0] < 0.0 && poly[(i + 1) % n][0] >= 0.0);
+    let Some(start) = starts else {
+        return simplified(poly, tol);
+    };
     let cross = |p: P2, q: P2| {
         let f = -p[0] / (q[0] - p[0]);
         [0.0, p[1] + (q[1] - p[1]) * f]
@@ -727,5 +669,16 @@ fn right_half(poly: &[P2]) -> Option<Vec<P2>> {
         }
         i = j;
     }
-    Some(half)
+    let mut right = vec![half[0]];
+    keep(&half, 0, half.len() - 1, tol, &mut right);
+    let mut out = right.clone();
+    for p in right
+        .iter()
+        .rev()
+        .skip(1)
+        .take(right.len().saturating_sub(2))
+    {
+        out.push([-p[0], p[1]]);
+    }
+    out
 }

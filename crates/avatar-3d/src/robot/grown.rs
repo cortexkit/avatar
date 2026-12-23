@@ -15,4 +15,4 @@
 pub(super) mod fittings;
 pub(super) mod gear;
 pub(super) mod limbs;
-mod shapes;
+pub(super) mod shapes;

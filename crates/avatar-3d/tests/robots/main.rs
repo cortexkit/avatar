@@ -16,6 +16,7 @@ mod cameras;
 mod containment;
 mod faces;
 mod ground;
+mod grown;
 mod mapping;
 mod motion;
 mod motion_faces;

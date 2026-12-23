@@ -45,6 +45,9 @@ pub(super) struct Builder<'a> {
     pub bones: Vec<(String, Option<usize>, V3)>,
     /// Half the depth of each hull's solid, for placing fittings on it.
     pub head_half_depth: f64,
+    /// Whether the chest fitting is drawn straight onto its hull, among the
+    /// hull's marks, and is no part of its own. Only from version 4 on.
+    pub chest_painted: bool,
     pub chassis_half_depth: Option<f64>,
 }
 
@@ -171,6 +174,7 @@ pub(super) fn robot(
         robot_parts: Vec::new(),
         bones: Vec::new(),
         head_half_depth: 0.0,
+        chest_painted: false,
         chassis_half_depth: None,
     };
     skeleton::trunk(&mut b);
@@ -182,7 +186,7 @@ pub(super) fn robot(
         grown::fittings::masts(&mut b, g);
         grown::fittings::sides(&mut b, g);
         grown::limbs::arms(&mut b, g);
-        fittings::chest(&mut b);
+        grown::fittings::chest(&mut b);
         grown::fittings::back(&mut b, g);
         grown::gear::build(&mut b, g)
     } else {

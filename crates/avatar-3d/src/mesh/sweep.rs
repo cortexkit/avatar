@@ -172,23 +172,27 @@ pub fn limb(
         }
     }
     let (tangents, normals) = frames(&segments, &directions);
-    // How fast the radius grows along each segment, and the mean of its
-    // neighbours' at each point: the normals lean back by it.
-    let slopes: Vec<f64> = segments
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (radii[i + 1] - radii[i]) / dot3(*s, *s).sqrt())
-        .collect();
-    let slope = |i: usize| match i {
-        0 => slopes[0],
-        i if i == n - 1 => slopes[n - 2],
-        i => 0.5 * (slopes[i - 1] + slopes[i]),
-    };
     let circle = unit_circle(sides);
     let quarter = unit_circle(4 * rings);
     let mut mesh = Builder::new();
-    // One ring: its centre, its frame's index, its radius, and its normals'
-    // share along the path.
+    // Where the vertex at an angle of a path point's ring lies, and the way
+    // straight out from the path there.
+    let place = |at: usize, [s, c]: [f64; 2]| {
+        let binormal = cross3(tangents[at], normals[at]);
+        let out = add3(scale3(normals[at], c), scale3(binormal, s));
+        (add3(path[at], scale3(out, radii[at])), out)
+    };
+    // The surface's normal between the rings of points i and i + 1 at an
+    // angle: square to the way round and to the way from ring to ring,
+    // which on the inside of a bend is much steeper than along the path.
+    let band_normal = |i: usize, angle: [f64; 2]| {
+        let ((p, a), (q, b)) = (place(i, angle), place(i + 1, angle));
+        let out = add3(a, b);
+        let up = unit3(sub3(q, p));
+        unit3(sub3(out, scale3(up, dot3(out, up))))
+    };
+    // One ring of a rounded end: its path point, how far ahead of it, its
+    // radius, and its normals' share along the path.
     let ring = |mesh: &mut Builder, at: usize, ahead: f64, radius: f64, along: f64| {
         let centre = add3(path[at], scale3(tangents[at], ahead));
         let binormal = cross3(tangents[at], normals[at]);
@@ -205,7 +209,20 @@ pub fn limb(
     };
     let mut bands: Vec<(Vec<u32>, Vec<u32>)> = Vec::new();
     let body: Vec<Vec<u32>> = (0..n)
-        .map(|i| ring(&mut mesh, i, 0.0, radii[i], -slope(i)))
+        .map(|i| {
+            circle
+                .iter()
+                .map(|&angle| {
+                    let (p, _) = place(i, angle);
+                    let normal = match i {
+                        0 => band_normal(0, angle),
+                        i if i == n - 1 => band_normal(n - 2, angle),
+                        i => add3(band_normal(i - 1, angle), band_normal(i, angle)),
+                    };
+                    mesh.vertex(p, normal)
+                })
+                .collect()
+        })
         .collect();
     for w in body.windows(2) {
         bands.push((w[0].clone(), w[1].clone()));

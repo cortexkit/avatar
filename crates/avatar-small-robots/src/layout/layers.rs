@@ -252,38 +252,54 @@ impl Creature {
     /// A version 4 head's panels are among its marks; they and their seams
     /// run on past its outline, for the edge of a solid to end.
     pub fn head_marks(&self) -> Option<Layer> {
+        self.head_layer(false)
+    }
+
+    /// [`Self::head_marks`] with a pod's chest fitting ([`Self::chest_layer`])
+    /// drawn over them, for a fitting that is painted straight onto the hull.
+    pub fn head_marks_and_chest(&self) -> Option<Layer> {
+        self.head_layer(self.robot.body.is_none())
+    }
+
+    fn head_layer(&self, chest: bool) -> Option<Layer> {
         let c = &self.robot;
         let mut out = Out::new();
         out.group("rb-head-shell", &[], |out| {
             draw_head_marks(out, &detail(), c, Skin::Front)
         });
+        if chest {
+            chest_draw(&mut out, &detail(), c, c.mood(Mood::Neutral));
+        }
         skin_layer(out, &c.head, 0.0, !c.head_panels.cuts.is_empty())
     }
 
     /// The panels and seams of a version 4 head alone, over the same region
     /// as [`Self::head_marks`]: the cuts go straight through the hull, so
     /// this is what its sides and back show. `None` when the head has no
-    /// panels.
-    pub fn head_panels(&self) -> Option<Layer> {
+    /// panels. `round` says that the solid is round about its upright axis:
+    /// a seam is then drawn thinner where the solid's surface runs along
+    /// its cut, so that it looks as wide there as elsewhere.
+    pub fn head_panels(&self, round: bool) -> Option<Layer> {
         let c = &self.robot;
         if c.head_panels.cuts.is_empty() {
             return None;
         }
         let mut out = Out::new();
         out.group("rb-head-shell", &[], |out| {
-            head_skin(out, &detail(), c, Skin::Through)
+            head_skin(out, &detail(), c, Skin::Through { round })
         });
         skin_layer(out, &c.head, 0.0, true)
     }
 
     /// The panels and seams of a version 4 chassis alone, over the same
     /// region as [`Self::chassis_marks`]; `None` when it has no panels.
-    pub fn chassis_panels(&self) -> Option<Layer> {
+    /// `round` is as for [`Self::head_panels`].
+    pub fn chassis_panels(&self, round: bool) -> Option<Layer> {
         let c = &self.robot;
         let body = c.body.as_ref().filter(|_| !c.body_panels.cuts.is_empty())?;
         let mut out = Out::new();
         out.group("rb-chassis-shell", &[], |out| {
-            chassis_skin(out, &detail(), c, Skin::Through)
+            chassis_skin(out, &detail(), c, Skin::Through { round })
         });
         skin_layer(out, body, c.body_y, true)
     }
@@ -292,11 +308,25 @@ impl Creature {
     /// the chassis vertical offset), and a version 4 chassis's panels, which
     /// run on past its outline. Returns `None` with neither.
     pub fn chassis_marks(&self) -> Option<Layer> {
+        self.chassis_layer(false)
+    }
+
+    /// [`Self::chassis_marks`] with the chest fitting
+    /// ([`Self::chest_layer`]) drawn over them, for a fitting that is
+    /// painted straight onto the hull.
+    pub fn chassis_marks_and_chest(&self) -> Option<Layer> {
+        self.chassis_layer(self.robot.body.is_some())
+    }
+
+    fn chassis_layer(&self, chest: bool) -> Option<Layer> {
         let c = &self.robot;
         let mut out = Out::new();
         out.group("rb-chassis-shell", &[], |out| {
             chassis_rivets(out, &detail(), c, Skin::Front)
         });
+        if chest {
+            chest_draw(&mut out, &detail(), c, c.mood(Mood::Neutral));
+        }
         match &c.body {
             Some(b) => skin_layer(out, b, c.body_y, !c.body_panels.cuts.is_empty()),
             None => marks_layer(out),

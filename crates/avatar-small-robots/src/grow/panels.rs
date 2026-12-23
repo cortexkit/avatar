@@ -12,7 +12,7 @@ use crate::draw::{clip_of, rivets, Ctx, El, Out};
 use crate::geom::{line_path, place, poly_path, unit_of};
 use crate::grow::genes::Genes;
 use crate::hull::Hull;
-use crate::kit::{hyp, lerp, max, min, Material, P2};
+use crate::kit::{hyp, lerp, max, min, mix, Material, P2};
 
 /// One seam in a hull's skin, and the panel on its far side.
 #[derive(Clone, Debug)]
@@ -193,8 +193,14 @@ pub(crate) enum Skin {
     /// drawing to lay on the front of a solid, whose own edge ends it.
     Front,
     /// Only the panels and seams, running on past the outline: a drawing cut
-    /// straight through a solid, which shows on its sides and back.
-    Through,
+    /// straight through a solid, which shows on its sides and back. With
+    /// `round`, the solid is round about its axis, each height an ellipse,
+    /// and a seam is drawn thinner where that solid's surface runs along
+    /// the cut and would show the seam many times as wide.
+    Through {
+        /// Whether the solid is round.
+        round: bool,
+    },
 }
 
 /// How far a seam runs on past the outline.
@@ -208,6 +214,41 @@ fn overrun(seam: &[P2]) -> Vec<P2> {
     out[0] = beyond(seam[0], seam[1]);
     out[n - 1] = beyond(seam[n - 1], seam[n - 2]);
     out
+}
+
+/// How wide a seam is.
+const SEAM: f64 = 1.2;
+
+/// How much of its width a seam running along the unit vector `along` keeps
+/// at `p` on a round solid whose outline is `outline`: as much as makes it
+/// as wide on the surface there as on a flat front, but never less than a
+/// line can be drawn.
+fn slimmed(outline: &[P2], p: P2, along: P2) -> f64 {
+    // The middle and half-width of the outline at a height, if it is there.
+    let span = |y: f64| {
+        let n = outline.len();
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for i in 0..n {
+            let (a, b) = (outline[i], outline[(i + 1) % n]);
+            if (a[1] > y) != (b[1] > y) {
+                let x = a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+                (lo, hi) = (min(lo, x), max(hi, x));
+            }
+        }
+        (lo < hi).then_some(((lo + hi) / 2.0, (hi - lo) / 2.0))
+    };
+    let (Some((mid, r)), Some((_, above)), Some((_, below))) =
+        (span(p[1]), span(p[1] - 1.0), span(p[1] + 1.0))
+    else {
+        return 1.0;
+    };
+    // The surface's normal there: outward by where the point lies on its
+    // ellipse, and up or down by how the width changes with the height.
+    let s = crate::kit::clamp((p[0] - mid) / r, -1.0, 1.0);
+    let slope = -(below - above) / 2.0;
+    let len = (1.0 + slope * slope).sqrt();
+    let across = (-along[1] * s + along[0] * slope) / len;
+    max(0.28, max(0.0, 1.0 - across * across).sqrt())
 }
 
 /// Draws the panels of a hull whose outline is `outline`, moved down by
@@ -253,6 +294,25 @@ pub(crate) fn draw(
         return;
     }
     for c in &panels.cuts {
+        if skin == (Skin::Through { round: true }) {
+            // Short pieces, each with its own width. They meet without
+            // overlapping, as the seam is a little see-through.
+            for w in overrun(&c.seam).windows(2) {
+                let u = unit_of(w[0], w[1]);
+                let n = (hyp(w[1][0] - w[0][0], w[1][1] - w[0][1]) / 4.0).ceil() as u32;
+                for i in 0..n {
+                    let at = |k: u32| mix(w[0], w[1], f64::from(k) / f64::from(n));
+                    let (a, b) = (at(i), at(i + 1));
+                    let width = SEAM * slimmed(outline, mix(a, b, 0.5), u);
+                    out.put(
+                        El::path(&line_path(&shift(&[a, b]), false))
+                            .stroke(line, width)
+                            .opacity(0.8),
+                    );
+                }
+            }
+            continue;
+        }
         let seam = if skin == Skin::Drawn {
             shift(&c.seam)
         } else {
@@ -260,12 +320,12 @@ pub(crate) fn draw(
         };
         out.put(
             El::path(&line_path(&seam, false))
-                .stroke(line, 1.2)
+                .stroke(line, SEAM)
                 .round()
                 .opacity(0.8)
                 .clip(clip.clone()),
         );
-        if skin != Skin::Through {
+        if !matches!(skin, Skin::Through { .. }) {
             rivets(out, ctx, &shift(&c.rivets), metal);
         }
     }
