@@ -279,8 +279,9 @@ pub fn render_tree_v3(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u
 /// its own, read from bytes 2,048 to 3,071: the outlines of the hulls, the
 /// necks, arms, hands and running gear, the fittings on top, at the sides
 /// and behind, the housings round the eyes, and the panels of the hull.
-/// About one robot in twelve is lopsided on purpose. The arguments mean what
-/// they mean for [`render_tree`].
+/// Many robots differ a little between left and right, and a few are plainly
+/// lopsided ([`avatar_svg::wild::lopsided`]). The arguments mean what they
+/// mean for [`render_tree`].
 pub fn render_tree_v4(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
     decode_v4(genome).render_tree(mood, detail_px)
 }

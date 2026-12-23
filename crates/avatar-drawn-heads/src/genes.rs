@@ -33,9 +33,9 @@ pub mod dna {
 /// 6175 and 12288 to 12479 (kept for depth) and 16000 to 16002 (colours) are
 /// never read here.
 pub mod grown {
-    /// Whether the head is lopsided (byte 2048, below 21 of 256), and the
-    /// kind, side, size and height of its main form and of a weaker second
-    /// one (2049 to 2057).
+    /// How lopsided the head is (byte 2048 and the top five bits of 2051),
+    /// and the kind, side and height of its main form and of a weaker
+    /// second one, with the second one's size (2049 to 2057).
     pub const LOPSIDED: usize = 2048;
     /// The skull: six broad genes (cranium, cheek and jaw width, jaw height,
     /// where the chin's corner lies, height over width) at 2064 to 2069, the

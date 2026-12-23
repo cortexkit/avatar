@@ -16,8 +16,9 @@
 //!   only in proportion becomes a set of numbers that genes move away from
 //!   the kind's own.
 //!
-//! About one head in twelve is also lopsided ([`lopsided`]): its body leans,
-//! swells on one side or rises on one side, and everything on it follows.
+//! A head may also be lopsided ([`lopsided`]), most a little or not at all:
+//! it leans, swells on one side or rises on one side, and everything on it
+//! follows.
 
 pub mod beard;
 pub mod ears;

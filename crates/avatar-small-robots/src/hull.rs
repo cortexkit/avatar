@@ -312,8 +312,10 @@ impl Hull {
         if self.mids.is_empty() {
             -self.h
         } else {
-            let m = self.top_mid();
-            max(self.top_at(m - self.w * 0.5), self.top_at(m + self.w * 0.5))
+            // Measured from the middle half way up: near the top the middle
+            // may lie far over the higher side.
+            let (m, reach) = (self.mid_at(-self.h * 0.5), self.hw_at(-self.h * 0.5) * 0.5);
+            max(self.top_at(m - reach), self.top_at(m + reach))
         }
     }
 

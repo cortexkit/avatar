@@ -33,9 +33,9 @@
 //! ([`render_tree_v3`]) draws what version 2 draws in every mood but
 //! Blocked, which reads as worried waiting rather than anger. Version 4
 //! ([`render_tree_v4`]) draws the head version 3 draws, with its parts grown
-//! from far more of the genome (bytes 2048 to 3071), and about one head in
-//! twelve lopsided. [`decode`]
-//! describes the version 1 head. A stored row names its version, and each
+//! from far more of the genome (bytes 2048 to 3071), and may draw it
+//! lopsided, most often only a little. [`decode`] describes the version 1
+//! head. A stored row names its version, and each
 //! version keeps drawing what it drew when it shipped.
 
 mod beard;
@@ -129,9 +129,10 @@ pub fn render_tree_v3(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u
 /// a knot at each of twelve places down its side; the hair a volume profile,
 /// a hairline and locks of its own; the ears, the neck, the beard, the nose
 /// and the lines of age their own shapes; and the amounts version 3 reads in
-/// steps move smoothly. About one head in twelve (byte 2048 below 21) is
-/// lopsided: it leans, swells or rises on one side, its hair, ears and
-/// beard follow, and its face stays level in the middle of it. Bytes 6144
+/// steps move smoothly. Many heads differ a little between left and right,
+/// and a few are plainly lopsided ([`avatar_svg::wild::lopsided`]): the head
+/// leans, swells or rises on one side, its hair, ears and beard follow, and
+/// its face stays level in the middle of it. Bytes 6144
 /// to 6175, 12288 to 12479, 16000 and 16001 do not change the tree. The
 /// arguments mean what they mean for [`render_tree`].
 pub fn render_tree_v4(genome: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {

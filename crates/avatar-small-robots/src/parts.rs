@@ -11,9 +11,10 @@ use crate::geom::{apply_m, cp, cpp, disc_pts, line_path, place, rrect, unit_of, 
 use crate::grow::fittings::{BackShape, SideShape, TopShape};
 use crate::grow::genes;
 use crate::grow::limbs::taper;
-use crate::kit::{blend, clamp, hex, max, min, Reader, P2};
+use crate::kit::{blend, clamp, hex, hyp, max, min, Reader, DEG, P2};
 use crate::mood::MoodSpec;
 use crate::robot::{Frame, Layer, Part, PartKind, Pose, Robot, Trim};
+use avatar_svg::wild::math::atan2;
 
 const TOP: usize = 1064;
 const SIDE: usize = 1070;
@@ -582,8 +583,9 @@ pub(crate) fn plug_top(r: &Reader, c: &mut Robot) {
 /// The mast a stalk is, on one side.
 fn stalk_mast(c: &Robot, side: f64) -> Mast {
     let st = c.f.stalk.as_ref().expect("a stalk part has a stalk");
-    let x = c.head.top_mid() + side * st.bx;
-    Mast {
+    let mid = c.head.top_mid();
+    let x = mid + side * st.bx;
+    let mut m = Mast {
         x,
         y: c.head.top_at(x) + 2.5,
         lean: side * c.stalk_lean,
@@ -593,7 +595,22 @@ fn stalk_mast(c: &Robot, side: f64) -> Mast {
         kink: 0.0,
         bend: [0.0; 2],
         w: [5.6; 2],
+    };
+    if c.head.lopsided() {
+        // The eyes stay level although the top is not: each stands where it
+        // would over the higher of the two feet. A foot that would stand far
+        // down the head's side moves in, onto its top.
+        let top = min(m.y, c.head.top_at(mid - side * st.bx) + 2.5);
+        let u = up_dir(m.lean);
+        let eye = [x + u[0] * m.len, top + u[1] * m.len];
+        while m.y - top > 0.1 * c.head.h && (m.x - mid).abs() > 3.0 {
+            m.x -= side;
+            m.y = c.head.top_at(m.x) + 2.5;
+        }
+        m.len = hyp(eye[0] - m.x, eye[1] - m.y);
+        m.lean = atan2(eye[0] - m.x, m.y - eye[1]) / DEG;
     }
+    m
 }
 
 pub(crate) fn stalk_at(c: &Robot, side: f64, md: &MoodSpec) -> (MastGeom, P2) {

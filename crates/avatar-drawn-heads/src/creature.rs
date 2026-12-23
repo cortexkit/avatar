@@ -10,13 +10,11 @@ use crate::face::{
     make_brows, make_eyes, make_mouth, make_nose, nose_marks, Brows, Eyes, Mouth, Nose,
 };
 use crate::genes::Genes;
-use crate::geom::{
-    box_of, clamp, join_box, lerp, matrix_of, min, pad_box, sample, through, BoxF, Pt,
-};
+use crate::geom::{box_of, clamp, join_box, lerp, matrix_of, min, pad_box, through, BoxF, Pt};
 use crate::grow::ears::{grow_ears, grow_shapes};
 use crate::grow::face::NoseGrow;
 use crate::grow::gaps::close_gaps;
-use crate::grow::lopsided::{floor, stray, Lopsided};
+use crate::grow::lopsided::Lopsided;
 use crate::grow::marks::grow_marks;
 use crate::grow::Grow;
 use crate::hair::{make_hair, Hair, HairInputs};
@@ -228,30 +226,9 @@ fn reach_of(c: &Creature) -> Vec<Pt> {
 /// the face moves sideways to the middle of the head at its height. The
 /// neck stays where it is.
 fn bend(c: &mut Creature, gr: &Grow) {
-    let Some(mut lop) = Lopsided::read(gr, c.hair.style, c.head.h, c.head.w) else {
+    let Some(lop) = Lopsided::read(gr, c.hair.style, c.head.h, c.head.w) else {
         return;
     };
-    // How lopsided the finished outline is, as a person sees it.
-    let seen = |lop: &Lopsided| {
-        let bent: Vec<Pt> = c.head.pts.iter().map(|&p| lop.warp(p)).collect();
-        stray(&sample(&bent, true, 8))
-    };
-    let floor = floor(c.hair.style);
-    // Two forms can cancel each other out. The second then turns to the
-    // other side.
-    if seen(&lop) < floor {
-        let turned = lop.turned();
-        if seen(&turned) > seen(&lop) {
-            lop = turned;
-        }
-    }
-    // A form too timid to see is drawn stronger, up to two and a half times.
-    for _ in 0..8 {
-        if seen(&lop) >= floor {
-            break;
-        }
-        lop = lop.stronger(1.12);
-    }
     let warp = |p: Pt| lop.warp(p);
     c.hair.front.map_pts(warp);
     c.hair.back.map_pts(warp);

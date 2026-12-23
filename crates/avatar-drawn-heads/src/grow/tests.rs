@@ -90,13 +90,9 @@ fn version_4_keeps_version_3s_kinds_counts_and_colours() {
 }
 
 #[test]
-fn a_head_with_the_gate_shut_is_its_own_mirror_image() {
-    let mut seen = 0;
-    for genome in genomes(120, 12) {
-        if genome[crate::genes::grown::LOPSIDED] < crate::grow::lopsided::GATE {
-            continue;
-        }
-        seen += 1;
+fn a_head_at_strength_0_is_its_own_mirror_image() {
+    for mut genome in genomes(120, 12) {
+        genome[crate::genes::grown::LOPSIDED] = 0;
         let pts = &v4(&genome).head.pts;
         let n = pts.len();
         assert_eq!(pts[0].x, 0.0);
@@ -105,13 +101,13 @@ fn a_head_with_the_gate_shut_is_its_own_mirror_image() {
             assert_eq!((a.x, a.y), (-b.x, b.y), "point {i} of {n}");
         }
     }
-    assert!(seen > 100);
 }
 
 #[test]
-fn a_lopsided_head_keeps_its_eyes_level_and_inside_it() {
+fn the_most_lopsided_heads_keep_their_eyes_level_and_inside_them() {
     for mut genome in genomes(150, 13) {
-        genome[crate::genes::grown::LOPSIDED] = 0;
+        genome[crate::genes::grown::LOPSIDED] = 255;
+        genome[crate::genes::grown::LOPSIDED + 3] = 255;
         let c = v4(&genome);
         assert!(c.head.lopsided.is_some());
         let pose = c.pose(Mood::Neutral);
@@ -215,18 +211,5 @@ fn a_gap_that_shapes_enclose_is_patched_and_an_open_one_is_not() {
     close_gaps(&mut open);
     for y in [-1.0, -10.0, -18.0] {
         assert!(!patched(&open, y), "{y}");
-    }
-}
-
-#[test]
-fn a_lopsided_outline_strays_clearly_from_its_mirror_image() {
-    use crate::grow::lopsided::stray;
-    for mut genome in genomes(200, 17) {
-        genome[crate::genes::grown::LOPSIDED] = 0;
-        let hd = v4(&genome).head;
-        let seen = stray(&hd.poly);
-        assert!(seen > 0.045, "{} {seen}", hd.kind);
-        genome[crate::genes::grown::LOPSIDED] = 255;
-        assert!(stray(&v4(&genome).head.poly) < 1e-6);
     }
 }

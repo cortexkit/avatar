@@ -17,7 +17,9 @@
 //! The middle of every gene's range draws the kind's version 3 outline; the
 //! extremes are the new shapes.
 
-use crate::geom::{box_of, cp, edges_at, poly_sample, Cp};
+use avatar_svg::wild::lopsided::strength;
+
+use crate::geom::{box_of, cp, poly_sample, Cp};
 use crate::grow::genes::Genes;
 use crate::hull::{hull_pts, tee_jaw, Hull};
 use crate::kit::{clamp, hyp, max, min, P2};
@@ -373,8 +375,10 @@ pub(crate) struct Lop {
 
 /// A lopsided robot: one main form, and sometimes a second, weaker one.
 ///
-/// About one robot in twelve is lopsided. Its head takes the forms, and in
-/// half of the robots with a chassis the chassis takes them too at half the
+/// How strongly, from not at all to plainly, one number in the genome says
+/// ([`strength`]), so that small differences between left and right are
+/// common and a crooked robot is rare. The head takes the forms, and in half
+/// of the robots with a chassis the chassis takes them too at half the
 /// strength, so that the whole robot has a posture. Every other hull is
 /// exactly its own mirror image. The forms are smooth, never a single knot,
 /// and leave the base of each hull where it was, so the robot still stands
@@ -386,26 +390,19 @@ pub(crate) struct Lopsided {
     pub(crate) chassis: bool,
 }
 
-/// The greatest lean, swelling or rise a lopsided head is given: about what
-/// a cartoonist would dare, as a share of its half-width. Its gene gives 60%
-/// to 100% of it.
-const LOP_MOST: f64 = 0.24;
-/// How far a lopsided head's finished outline must leave its own mirror
-/// image, as a share of its half-width ([`lop_measure`]): a weaker result is
-/// made stronger until it passes, so that a lopsided head is always
-/// plainly lopsided whatever its kind and its other genes.
-const LOP_FLOOR: f64 = 0.17;
-/// The gate: a gate byte under this makes a lopsided robot, 21 in 256.
-const LOP_GATE: u8 = 21;
+/// The greatest lean, swelling or rise a lopsided head is given, as a share
+/// of its half-width.
+const LOP_MOST: f64 = 0.36;
 
 impl Lopsided {
-    /// Reads the lopsided region: byte 0 is the gate, 1 the main form, 2
-    /// its side (bit 0), the second form's side (bit 1) and whether the
-    /// chassis takes the forms (bit 2), 3 the main amount, 4 the height of a
-    /// swelling, 5 whether there is a second form (128 and over) and which
+    /// Reads the lopsided region, or `None` for a robot that is even: byte 0
+    /// and the top five bits of byte 3 say how strongly, 1 is the main form,
+    /// 2 its side (bit 0), the second form's side (bit 1) and whether the
+    /// chassis takes the forms (bit 2), 4 the height of a swelling, 5 whether there is a second form (128 and over) and which
     /// (bit 0), 6 its amount and 7 its height.
     pub(crate) fn read(g: Genes) -> Option<Self> {
-        if g.byte(0) >= LOP_GATE {
+        let most = strength(g.byte(0), g.byte(3)) * LOP_MOST;
+        if most == 0.0 {
             return None;
         }
         let forms = [Form::Lean, Form::Bulge, Form::Shoulders];
@@ -414,7 +411,7 @@ impl Lopsided {
         let mut list = vec![Lop {
             form: forms[main],
             side,
-            amount: LOP_MOST * g.lin(3, 0.6, 1.0),
+            amount: most,
             at: g.lin(4, 0.34, 0.62),
         }];
         if g.byte(5) >= 128 {
@@ -422,7 +419,7 @@ impl Lopsided {
             list.push(Lop {
                 form: forms[second],
                 side: if g.flag(2, 1) { side } else { -side },
-                amount: LOP_MOST * g.lin(6, 0.3, 0.5),
+                amount: most * g.lin(6, 0.2, 0.6),
                 at: g.lin(7, 0.34, 0.62),
             });
         }
@@ -432,32 +429,17 @@ impl Lopsided {
         })
     }
 
-    /// The same forms, the main one `k` times as strong.
-    pub(crate) fn scaled(&self, k: f64) -> Self {
-        Self {
-            forms: self
-                .forms
-                .iter()
-                .enumerate()
-                .map(|(i, f)| Lop {
-                    amount: if i == 0 { f.amount * k } else { f.amount },
-                    ..*f
-                })
-                .collect(),
-            chassis: self.chassis,
-        }
-    }
-
     /// Moves the points of an outline `h` tall and `w` wide to each side,
-    /// standing on y = 0.
-    fn apply(&self, poly: &mut [P2], h: f64, w: f64) {
+    /// standing on y = 0, by `share` of the forms' strength.
+    fn apply(&self, poly: &mut [P2], h: f64, w: f64, share: f64) {
         for f in &self.forms {
             let s = f.side;
+            let amount = f.amount * share;
             for p in poly.iter_mut() {
                 let t = clamp(-p[1] / h, 0.0, 1.0);
                 let out = s * p[0] / w;
                 match f.form {
-                    Form::Lean => p[0] += s * f.amount * w * t,
+                    Form::Lean => p[0] += s * amount * w * t,
                     Form::Bulge => {
                         if out > 0.0 {
                             let d = (t - f.at) / 0.44;
@@ -472,35 +454,21 @@ impl Lopsided {
                             // It moves that side out by the same amount
                             // wherever it is at one height, so the knots
                             // keep their shape rather than swell into lumps.
-                            p[0] += s * f.amount * 1.15 * w * bell * fade * min(out * 2.0, 1.0);
+                            p[0] += s * amount * 1.15 * w * bell * fade * min(out * 2.0, 1.0);
                         }
                     }
                     Form::Shoulders => {
                         if out > 0.0 {
-                            p[1] -= f.amount * w * min(out, 1.0) * ease((t - 0.45) / 0.5);
+                            // Level well before the edge, or the corner of
+                            // a flat top would stick up in a point.
+                            let across = ease(min(out / 0.62, 1.0));
+                            p[1] -= amount * w * across * ease((t - 0.45) / 0.5);
                         }
                     }
                 }
             }
         }
     }
-}
-
-/// How far an outline `h` tall and `w` wide to each side, standing on
-/// y = 0, leaves its own mirror image, as a share of `w`: the furthest the
-/// middle between its edges strays from x = 0 at any height up to near its
-/// top (where a narrow cap would make a small move look large), or the
-/// difference in height between its top on the left and on the right,
-/// whichever is greater.
-fn lop_measure(poly: &[P2], h: f64, w: f64) -> f64 {
-    let mut most: f64 = 0.0;
-    for i in 2..18 {
-        let (lo, hi) = edges_at(poly, -h * f64::from(i) / 20.0);
-        most = max(most, ((lo + hi) / 2.0).abs());
-    }
-    let top = |x: f64| crate::geom::top_at(poly, x);
-    most = max(most, (top(-0.6 * w) - top(0.6 * w)).abs());
-    most / w
 }
 
 /// The overhang a hull's upper part may have: its top fifth may be at most
@@ -516,8 +484,8 @@ pub(crate) struct Guard {
     pub(crate) band: [f64; 2],
 }
 
-/// How a lopsided hull takes its forms: in full, measured against the
-/// floor (a head), or as they come (a chassis given half of them).
+/// How a lopsided hull takes its forms: in full (a head) or at half their
+/// strength (a chassis).
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Posture<'a> {
     Upright,
@@ -658,26 +626,11 @@ pub(crate) fn grow(
             p[1] -= bx[3];
         }
         let (hh, ww) = (bx[3] - bx[1], max(bx[2], -bx[0]));
-        poly = match posture {
-            Posture::Head(l) => {
-                // Made stronger, a tenth at a time, until it plainly shows,
-                // but never so strong that the head looks broken.
-                let mut k = 1.0;
-                loop {
-                    let mut moved = poly.clone();
-                    l.scaled(k).apply(&mut moved, hh, ww);
-                    if k > 1.5 || lop_measure(&moved, hh, ww) >= LOP_FLOOR {
-                        break moved;
-                    }
-                    k *= 1.1;
-                }
-            }
-            Posture::Chassis(l) => {
-                l.scaled(0.5).apply(&mut poly, hh, ww);
-                poly
-            }
-            Posture::Upright => poly,
-        };
+        match posture {
+            Posture::Head(l) => l.apply(&mut poly, hh, ww, 1.0),
+            Posture::Chassis(l) => l.apply(&mut poly, hh, ww, 0.5),
+            Posture::Upright => {}
+        }
     }
     let poly = if lopsided {
         simplified(&poly, 0.05)

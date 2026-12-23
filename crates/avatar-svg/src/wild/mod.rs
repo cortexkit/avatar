@@ -5,6 +5,7 @@ mod bounds;
 pub mod face;
 pub mod genome;
 pub mod layout;
+pub mod lopsided;
 pub mod math;
 pub mod merge;
 pub mod mood;

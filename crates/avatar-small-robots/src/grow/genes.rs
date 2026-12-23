@@ -18,8 +18,8 @@ pub(crate) const FINE: usize = 2048;
 /// The block of version 3's genes that fine genes are kept for.
 const OLD_GENES: std::ops::Range<usize> = 1024..1152;
 
-/// Whether the robot is lopsided, and how: the gate, the forms, the side,
-/// the amounts and the height of a swelling. 8 bytes.
+/// How lopsided the robot is, and in what way: the strength, the forms, the
+/// side and the height of a swelling. 8 bytes.
 pub(crate) const LOPSIDED: usize = 2560;
 /// The head's outline: broad genes, the knots down its side, its top and
 /// its underside ([`crate::grow::outline`]). 32 bytes.

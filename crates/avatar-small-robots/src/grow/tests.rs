@@ -52,10 +52,10 @@ fn mirror_of_itself(poly: &[P2]) -> bool {
 }
 
 #[test]
-fn with_the_gate_shut_every_hull_is_its_own_mirror_image() {
+fn at_strength_0_every_hull_is_its_own_mirror_image() {
     for seed in 0..120 {
         let mut bytes = genome(seed);
-        bytes[genes::LOPSIDED] = 200;
+        bytes[genes::LOPSIDED] = 0;
         let c = robot(&bytes);
         assert!(!c.head.lopsided(), "seed {seed}: head");
         assert!(mirror_of_itself(&c.head.poly), "seed {seed}: head outline");
@@ -66,13 +66,13 @@ fn with_the_gate_shut_every_hull_is_its_own_mirror_image() {
 }
 
 #[test]
-fn with_the_gate_open_the_eyes_are_level_and_inside_the_outline() {
+fn a_lopsided_robots_eyes_are_level_and_inside_the_outline() {
     let mut lopsided = 0;
     for seed in 0..120 {
         let mut bytes = genome(seed);
-        bytes[genes::LOPSIDED] = 0;
+        bytes[genes::LOPSIDED] = 230;
         let c = robot(&bytes);
-        assert!(c.head.lopsided(), "seed {seed}: the gate makes it lopsided");
+        assert!(c.head.lopsided(), "seed {seed}");
         lopsided += 1;
         let f = &c.f;
         // Two eyes side by side, or on a screen, are level.
@@ -221,4 +221,52 @@ fn time_render_image_at_288_px() {
     let v3 = median(&|g| crate::render_tree_v3(g, Mood::Neutral, Some(288)));
     let v4 = median(&|g| render_tree_v4(g, Mood::Neutral, Some(288)));
     println!("render_image at 288 px, median of 100: version 3 {v3:.3} ms, version 4 {v4:.3} ms");
+}
+
+/// The strongest strength, whatever a robot's other bytes say.
+fn crooked(seed: u64) -> Box<[u8; GENOME_LEN]> {
+    let mut bytes = genome(seed);
+    bytes[genes::LOPSIDED] = 255;
+    bytes[genes::LOPSIDED + 3] = 255;
+    bytes
+}
+
+#[test]
+fn eyes_on_stalks_stay_level_on_the_most_lopsided_heads() {
+    let mut seen = 0;
+    for seed in 0..600 {
+        let c = robot(&crooked(seed));
+        if c.f.stalk.is_none() {
+            continue;
+        }
+        seen += 1;
+        let md = c.mood(Mood::Neutral);
+        let [l, r] = [-1.0, 1.0].map(|side| crate::parts::stalk_at(&c, side, md).0);
+        assert!(
+            (l.t[1] - r.t[1]).abs() < 0.01,
+            "seed {seed}: {:?} {:?}",
+            l.t,
+            r.t
+        );
+    }
+    assert!(seen > 20);
+}
+
+#[test]
+fn the_most_lopsided_heads_still_hold_a_large_face() {
+    for seed in 0..600 {
+        let bytes = crooked(seed);
+        let c = robot(&bytes);
+        let mut even = bytes.clone();
+        even[genes::LOPSIDED] = 0;
+        let e = robot(&even);
+        for k in 0..2 {
+            assert!(
+                c.f.fit[k] >= 0.55 * e.f.fit[k],
+                "seed {seed}: {:?} against {:?}",
+                c.f.fit,
+                e.f.fit
+            );
+        }
+    }
 }
