@@ -351,8 +351,11 @@ pub fn build_grown(three: Traits, t: &Traits) -> Toy {
         t.main.aspect /= taller;
         t.main.a /= taller;
         if covered {
+            // Half by smaller feet, half by more room above them.
+            t.main.aspect /= 1.05;
+            t.main.a /= 1.05;
             let grown = t.grown.as_mut().expect("version 4's traits have forms");
-            grown.limbs.feet.size *= 0.86;
+            grown.limbs.feet.size = max(grown.limbs.feet.size * 0.9, 0.72);
         }
         g = build_shapes(t.clone(), Some(kept.clone()));
     }

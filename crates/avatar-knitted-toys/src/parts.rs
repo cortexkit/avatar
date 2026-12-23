@@ -315,10 +315,26 @@ pub fn build_ears(g: &mut Toy) {
                 it += 1;
             }
         }
+        // A grown head may be narrow on top. A ram's curls keep apart on it:
+        // side by side they read as a bow.
+        if form.is_some() && x.kind == "ram" {
+            while th < 0.34 * PI && p.at(th).0[0] < base * 0.45 {
+                th += 0.008 * PI;
+            }
+        }
         let (q, n) = p.at(th);
         pt = q;
         ang = ang_at(n);
-        for _ in 0..12 {
+        // A grown pair of ears stands up from the head, the straighter the
+        // nearer the crown it is sewn on. Two short ears that lie down side
+        // by side on the crown read as a hair bow.
+        let widest = if form.is_some() && !hangs && x.kind != "ram" && x.kind != "gills" {
+            atan2(n[1], n[0]) + 0.12
+        } else {
+            f64::INFINITY
+        };
+        ang = min(ang, widest);
+        for turned in 0..if form.is_some() { 17 } else { 12 } {
             tbs = tubes_at(&specs, pt, ang);
             let inward = min_of(
                 tbs[0]
@@ -329,11 +345,25 @@ pub fn build_ears(g: &mut Toy) {
             );
             // Nor may a grown pair of ears bend together over the head: two
             // that meet at their tips read as the handle of a basket.
+            // They are straightened first, and turned outwards if that is
+            // not enough. A ram's curls, side by side, read as a bow.
             let closing = form.is_some()
                 && !hangs
-                && x.kind != "ram"
-                && min_of(tbs[0].spine[8..].iter().map(|q| q[0])) < pt[0] * 0.9;
+                && if x.kind == "ram" {
+                    inward < specs[0].w * 1.1
+                } else {
+                    closes(&tbs[0])
+                };
             if inward > specs[0].w * 0.3 && !closing && clearance(&tbs) > 1.3 {
+                break;
+            }
+            if closing && x.kind != "ram" && turned < 5 {
+                for sp in &mut specs {
+                    sp.form = sp.form.map(|f| f.straighter(0.7));
+                }
+                continue;
+            }
+            if ang + 0.06 > widest + 0.3 {
                 break;
             }
             ang += if hangs { -0.06 } else { 0.06 };
@@ -489,6 +519,17 @@ pub fn build_ears(g: &mut Toy) {
         th,
         rot_k: ear_rot(x.kind),
     });
+}
+
+/// Whether the right one of a pair of ears bends back towards the middle, so
+/// that the gap between the two is under half as wide towards their tips as
+/// it is lower down.
+fn closes(tb: &Tube) -> bool {
+    let gap = |i: usize| tb.spine[i][0] - tb.ws[i];
+    let n = tb.spine.len();
+    let low = max_of((0..n / 2).map(gap));
+    let high = min_of((n / 2..n).map(gap));
+    high < max(1.2, 0.5 * low)
 }
 
 /// The right one of a pair of tubes on the crown, made by `make` for a
@@ -1457,7 +1498,7 @@ pub fn build_tail(g: &mut Toy) {
     let side = tl.side;
     let sz = tl.size;
     let form = limbs(g).map(|l| l.tail);
-    let turn = form.map_or(0.0, |f| f.turn);
+    let mut turn = form.map_or(0.0, |f| f.turn);
     let own = form.map(|f| f.tube);
     let tail = own.as_ref();
     let y = b.y_bot - b.h * (0.24 + form.map_or(0.0, |f| f.high));
@@ -1500,7 +1541,7 @@ pub fn build_tail(g: &mut Toy) {
     }
     let tipped = tl.tip == Some("tipped") && (tl.kind == "long" || tl.kind == "bushy");
     let curl = tl.curl.unwrap_or(0.0);
-    let make = |k: f64, up: f64| -> Tube {
+    let make = |k: f64, up: f64, turn: f64| -> Tube {
         match tl.kind {
             "curly" => {
                 let w = rf * 0.075 * sz;
@@ -1569,19 +1610,45 @@ pub fn build_tail(g: &mut Toy) {
         }
     };
     let mut k = 1.0;
-    let mut tb = make(k, 0.0);
+    let mut tb = make(k, 0.0, turn);
     for _ in 0..5 {
         let over = tube_max_x(&tb) - (b.w + rf * 0.6);
         if over <= 0.0 {
             break;
         }
         k *= max(0.5, 1.0 - over / (rf * 1.2));
-        tb = make(k, 0.0);
+        tb = make(k, 0.0, turn);
+    }
+    // A grown tail shows beside the body, and doesn't tower over its toy: a
+    // thin one ends below the top of the head and a bushy one, whose bulk
+    // would weigh more than the face, below the shoulders. One that stands
+    // too high or hides behind the body is turned outwards.
+    if own.is_some() {
+        let most = if tl.kind == "bushy" {
+            b.y_top + b.h * 0.22
+        } else {
+            g.face_piece().y_top
+        };
+        for _ in 0..12 {
+            let out = tube_max_x(&tb) - b.w;
+            if min_of(tb.outline.iter().map(|q| q[1])) < most {
+                turn += 0.14;
+                k *= 0.95;
+            } else if out < rf * 0.22 {
+                turn += 0.1;
+                k *= 1.05;
+            } else if out > rf * 0.66 {
+                k *= 0.93;
+            } else {
+                break;
+            }
+            tb = make(k, 0.0, turn);
+        }
     }
     // A tail that would dip below the ground is sewn on that much higher.
     let under = tube_max_y(&tb) - (g.ground_y - 1.0);
     if under > 0.0 {
-        tb = make(k, under);
+        tb = make(k, under, turn);
     }
     if side < 0.0 {
         tb = mirror_tube(&tb);
