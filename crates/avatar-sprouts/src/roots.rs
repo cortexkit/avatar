@@ -22,6 +22,9 @@ pub(crate) enum Toe {
 pub(crate) struct Leg {
     pub(crate) skirt: bool,
     pub(crate) hip: V,
+    /// Where the left leg of a pair leaves a lopsided body; `None` for the
+    /// mirror image of `hip`.
+    pub(crate) hip_l: Option<V>,
     pub(crate) foot: f64,
     pub(crate) w0: f64,
     pub(crate) w1: f64,
@@ -41,6 +44,7 @@ impl Leg {
         Self {
             skirt: false,
             hip,
+            hip_l: None,
             foot,
             w0,
             w1: 0.0,
@@ -223,7 +227,10 @@ pub(crate) fn leg_parts(
     tf: &dyn Fn(V) -> V,
     frame: Option<&Frame>,
 ) -> (Vec<(PathD, Bx)>, Option<LRoot>) {
-    let hip = tf([m * leg.hip[0], leg.hip[1]]);
+    let hip = tf(match leg.hip_l {
+        Some(left) if m < 0.0 => left,
+        _ => [m * leg.hip[0], leg.hip[1]],
+    });
     let side = if leg.pair { m } else { leg.side };
     let fx = m * leg.foot;
     // The leg from hip to ankle, its knee, its ankle and floor disc, and the

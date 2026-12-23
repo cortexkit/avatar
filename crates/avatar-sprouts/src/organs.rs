@@ -13,7 +13,7 @@ use crate::layout::shapes::{
     Line, Lobes as LLobes, Needles as LNeedles, OrganShape, Rose, Thorn as LThorn,
 };
 use crate::maths::{
-    clamp, cos, grounded, js_round, lerp, max, min, rot, sign, toward, unit, DOWN, TAU, UP, V,
+    clamp, cos, grounded, js_round, lerp, max, min, rot, sign, toward, unit, DOWN, PI, TAU, UP, V,
 };
 use crate::mood::Mood;
 use crate::palette::WHITE;
@@ -31,6 +31,11 @@ pub(crate) struct BladeForm {
     pub(crate) heart: f64,
     pub(crate) lobed: bool,
     pub(crate) toothed: bool,
+    /// How far the midrib bends one way in its lower half and back in its
+    /// upper, in radians.
+    pub(crate) twist: f64,
+    /// How much wider the right half is than the left, as a share.
+    pub(crate) lop: f64,
 }
 
 /// A leaf form. A compound form is several blades on one stalk; `side` is
@@ -77,6 +82,8 @@ const fn compound(name: &'static str, side: f64, wide: f64, long: f64, spray: bo
             heart: 0.0,
             lobed: false,
             toothed: false,
+            twist: 0.0,
+            lop: 0.0,
         },
         compound: true,
         side,
@@ -96,6 +103,8 @@ const fn bf(n: usize, peak: f64, round: f64, tip: f64, base: f64) -> BladeForm {
         heart: 0.0,
         lobed: false,
         toothed: false,
+        twist: 0.0,
+        lop: 0.0,
     }
 }
 
@@ -193,6 +202,47 @@ pub(crate) struct Thorn {
 pub(crate) struct Tendril {
     pub(crate) coil: f64,
     pub(crate) size: f64,
+}
+
+/// How one leaf differs from the leaf its plant's genes describe. Every
+/// amount but the last four multiplies one of the plant's.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LeafOwn {
+    pub(crate) len: f64,
+    pub(crate) wide: f64,
+    /// Where the blade is widest: over 1 nearer its tip.
+    pub(crate) peak: f64,
+    /// How deep its lobes or teeth are cut.
+    pub(crate) depth: f64,
+    /// How much further it bends, in radians from base to tip.
+    pub(crate) bend: f64,
+    /// How far it bends one way in its lower half and back in its upper.
+    pub(crate) twist: f64,
+    /// How far it is turned on its stem.
+    pub(crate) turn: f64,
+    /// How much wider its right half is than its left, as a share.
+    pub(crate) lop: f64,
+}
+
+impl LeafOwn {
+    /// A leaf exactly as its plant's genes describe it.
+    const PLAIN: Self = Self {
+        len: 1.0,
+        wide: 1.0,
+        peak: 1.0,
+        depth: 1.0,
+        bend: 0.0,
+        twist: 0.0,
+        turn: 0.0,
+        lop: 0.0,
+    };
+
+    fn of(c: &Creature, o: &Organ) -> Self {
+        match (&c.plant, o.slot) {
+            (Some(plant), Some(slot)) => plant.leaves[slot % plant.leaves.len()],
+            _ => Self::PLAIN,
+        }
+    }
 }
 
 /// What the plant's organs look like; each is read only if the plant grew it.
@@ -324,8 +374,14 @@ pub(crate) fn blade(
     let mut hs = vec![dir];
     let mut h = dir;
     let mut p = at;
-    for _ in 1..=n {
-        h = rot(h, bend / nf);
+    for i in 1..=n {
+        // A blade bends evenly, or one way and then back.
+        let sway = if form.twist != 0.0 {
+            form.twist * cos(PI * (i as f64 - 0.5) / nf) * PI / (2.0 * nf)
+        } else {
+            0.0
+        };
+        h = rot(h, bend / nf + sway);
         p = [p[0] + h[0] * len / nf, p[1] + h[1] * len / nf];
         mid.push(p);
         hs.push(h);
@@ -354,8 +410,9 @@ pub(crate) fn blade(
         };
         let cx = mid[i][0] - hh[0] * back;
         let cy = mid[i][1] - hh[1] * back;
-        let rp = [cx - hh[1] * w, cy + hh[0] * w];
-        let lp = [cx + hh[1] * w, cy - hh[0] * w];
+        let (wr, wl) = (w * (1.0 + form.lop), w * (1.0 - form.lop));
+        let rp = [cx - hh[1] * wr, cy + hh[0] * wr];
+        let lp = [cx + hh[1] * wl, cy - hh[0] * wl];
         right.push(rp);
         left.push(lp);
         let tension = form.toothed.then_some(0.15);
@@ -460,6 +517,15 @@ fn petal_ring(
     path_item(d, bx.expect("a ring has petals"), style)
 }
 
+/// [`rot`], leaving a vector that is not turned exactly as it is.
+fn turned(v: V, a: f64) -> V {
+    if a == 0.0 {
+        v
+    } else {
+        rot(v, a)
+    }
+}
+
 fn with_style(mut node: Node, style: Style) -> Node {
     *node.style_mut() = style;
     node
@@ -476,6 +542,7 @@ fn leaf_parts(
     let l = c.o.leaf.expect("a leaf organ has a leaf form");
     let p = &c.p;
     let form = l.form;
+    let own = LeafOwn::of(c, o);
     let mut items = Vec::new();
     // The leaf wilts towards the ground or lifts to the light, then folds
     // along its stem for the night.
@@ -497,15 +564,18 @@ fn leaf_parts(
             o.sign,
         );
     }
+    if own.turn != 0.0 {
+        dir = rot(dir, own.turn * o.sign);
+    }
     let perk = if m.droop < 0.0 {
         1.0 - m.droop * 0.08
     } else {
         1.0
     };
-    let len = l.len * form.long * o.size * perk;
+    let len = l.len * form.long * o.size * perk * own.len;
     // A folded or wilted blade shows less of its face.
     let shut = 1.0 - 0.55 * m.fold - if m.droop > 0.0 { 0.18 * m.droop } else { 0.0 };
-    let wid = len * form.wide * l.wide_k * shut;
+    let wid = len * form.wide * l.wide_k * shut * own.wide;
     // A leaf that would hang into the ground lies along it instead.
     let floor = m.floor - 3.0 - (if form.compound { form.side * len } else { wid }) * 0.8;
     let far = len * (1.15 + l.stalk);
@@ -521,7 +591,7 @@ fn leaf_parts(
     if low {
         dir = grounded(o.p, dir, far, floor);
     }
-    let mut bend = l.curl
+    let mut bend = (l.curl + own.bend)
         * o.sign
         * (if m.droop < 0.0 { 0.6 } else { 1.0 })
         * (if m.bristle > 1.5 { 0.3 } else { 1.0 });
@@ -548,7 +618,8 @@ fn leaf_parts(
     let mut kept_leaflets: Vec<(Lens, f64)> = Vec::new();
     let mut kept_ribs: Vec<[V; 2]> = Vec::new();
     let mut leaflet = |at: V, d: V, ll: f64, w: f64, round: f64, angle: f64| {
-        let (zd, tip, zb) = lens_parts(at, d, ll, w * l.wide_k * shut, round);
+        let w = w * l.wide_k * shut * own.wide;
+        let (zd, tip, zb) = lens_parts(at, d, ll, w, round);
         lobes.append(zd);
         lobes_box = join_box(lobes_box, Some(zb));
         if l.veins != 0 {
@@ -559,14 +630,16 @@ fn leaf_parts(
             }
         }
         if let Some(f) = frame {
-            kept_leaflets.push((f.lens(at, d, ll, w * l.wide_k * shut, round), angle));
+            kept_leaflets.push((f.lens(at, d, ll, w, round), angle));
         }
     };
     let mut geometry = None;
     let mut kept_stalk: Vec<V> = Vec::new();
     if !form.compound {
         let mut f = form.blade;
-        f.peak = form.blade.peak * l.peak_k;
+        f.peak = form.blade.peak * l.peak_k * own.peak;
+        f.twist = own.twist * o.sign * if low { 0.0 } else { 1.0 };
+        f.lop = own.lop;
         // Two points to a lobe, one at its crest and one in the notch.
         if f.lobed {
             f.n = 2 * (2 + l.parts as usize);
@@ -584,7 +657,7 @@ fn leaf_parts(
             &f,
             bend,
             2.0 + f64::from(l.parts),
-            l.depth,
+            min(l.depth * own.depth, 0.6),
         );
         items.push(shape(&b.out, green()));
         if l.pale != 0 {
@@ -643,17 +716,21 @@ fn leaf_parts(
             })
         });
     } else if form.name == "trefoil" {
-        let cc = along(0.42);
+        let cc = along(0.42 * own.depth);
         let open = 1.15 * (1.0 - 0.8 * m.fold);
         let ll = len * 0.56;
         items.push(stalk(&[o.p, cc]));
-        for a in [-open, open, 0.0] {
-            leaflet(cc, rot(dir, a), ll, ll * 0.5, 1.0, a);
+        for (a, k) in [
+            (-open + 0.6 * own.twist, 1.0 - own.lop),
+            (open + 0.6 * own.twist, 1.0 + own.lop),
+            (0.6 * own.bend, 0.5 + 0.5 * own.peak),
+        ] {
+            leaflet(cc, rot(dir, a), ll * k, ll * k * 0.5, 1.0, a);
         }
         kept_stalk = vec![o.p, cc];
     } else if form.name == "palmate" {
-        let cc = along(0.22);
-        let open = 1.0 - 0.6 * m.fold;
+        let cc = along(0.22 * own.depth);
+        let open = (1.0 - 0.6 * m.fold) * (0.5 + 0.5 * own.peak);
         items.push(stalk(&[o.p, cc]));
         for [a, k] in [
             [-1.2, 0.5],
@@ -662,14 +739,19 @@ fn leaf_parts(
             [0.62, 0.7],
             [0.0, 0.82],
         ] {
-            leaflet(
-                cc,
-                rot(dir, a * open),
-                len * k,
-                len * k * 0.2,
-                0.15,
-                a * open,
-            );
+            // The outer leaflets of one leaf may be longer or shorter than
+            // the plant's others, and those on one side longer than those
+            // on the other.
+            let side = if a > 0.0 {
+                1.0 + own.lop
+            } else if a < 0.0 {
+                1.0 - own.lop
+            } else {
+                1.0
+            };
+            let k = k * side * (1.0 + own.twist * 0.4 * (a.abs() - 0.7));
+            let a = a * open + own.bend * 0.4 * (1.0 - a.abs() / 1.2);
+            leaflet(cc, rot(dir, a), len * k, len * k * 0.2, 0.15, a);
         }
         kept_stalk = vec![o.p, cc];
     } else if form.name == "pinnate" {
@@ -680,13 +762,16 @@ fn leaf_parts(
             dir,
             len,
             1.0,
-            &bf(n, 1.0, 0.0, 0.0, 0.0),
+            &BladeForm {
+                twist: own.twist * o.sign,
+                ..bf(n, 1.0, 0.0, 0.0, 0.0)
+            },
             bend,
             0.0,
             0.0,
         );
-        let open = 1.0 - 0.75 * m.fold;
-        let ll = len * 0.36;
+        let open = (1.0 - 0.75 * m.fold) * (0.6 + 0.4 * own.depth);
+        let ll = len * 0.36 * (0.7 + 0.3 * own.depth);
         let rachis = [spine.mid[0], spine.mid[2], spine.mid[4], spine.mid[6]];
         items.push(stalk(&rachis));
         for j in 1..=pairs {
@@ -695,7 +780,11 @@ fn leaf_parts(
                 leaflet(
                     spine.mid[i],
                     rot(spine.hs[i], s * open),
-                    ll * (1.0 - 0.1 * f64::from(j)),
+                    // Leaflets shrink towards the tip, or towards the
+                    // stem on a leaf that is widest near its tip.
+                    ll * (1.0 - 0.1 * f64::from(j))
+                        * (1.0 + s * own.lop)
+                        * (1.0 + 0.5 * (own.peak - 1.0) * (f64::from(j) - 0.5 * f64::from(pairs))),
                     ll * 0.36,
                     0.15,
                     s * open,
@@ -706,7 +795,7 @@ fn leaf_parts(
         kept_stalk = rachis.to_vec();
     } else if form.name == "needles" {
         let cnt = 4 + l.parts;
-        let spread = 0.55 * (1.0 - 0.7 * m.fold) * min(1.3, m.spread);
+        let spread = 0.55 * (1.0 - 0.7 * m.fold) * min(1.3, m.spread) * own.wide;
         let mut ends = vec![o.p];
         let mut d = PathD::default();
         let mut needles = Vec::new();
@@ -715,7 +804,13 @@ fn leaf_parts(
                 dir,
                 lerp(-spread, spread, f64::from(j) / f64::from(cnt - 1)) + bend * 0.3,
             );
-            let ll = len * (0.72 + 0.14 * f64::from((j * 7) % 3));
+            // From one side of the tuft to the other, -1 to 1: the tuft may
+            // be longer in its middle, at its rim or on one side.
+            let u = 2.0 * f64::from(j) / f64::from(cnt - 1) - 1.0;
+            let ll = len
+                * (0.72 + 0.14 * f64::from((j * 7) % 3))
+                * (1.0 + 1.2 * own.lop * u)
+                * (1.0 + 0.5 * (own.peak - 1.0) * (0.5 - u.abs()));
             let e = [o.p[0] + v[0] * ll, o.p[1] + v[1] * ll];
             d.push_line(o.p, e);
             ends.push(e);
@@ -743,15 +838,19 @@ fn leaf_parts(
             })
         });
     } else if form.name == "fan" {
-        let open = 0.78 * (1.0 - 0.6 * m.fold);
+        let open = 0.78 * (1.0 - 0.6 * m.fold) * (0.4 + 0.6 * own.wide);
         let rr0 = len * 0.9;
         let mut pts = vec![ptt(o.p[0], o.p[1], 0.0)];
         let mut ribs2 = Vec::new();
         for j in 0..=8 {
+            let u = f64::from(j) / 4.0 - 1.0;
             let v = rot(dir, lerp(-open, open, f64::from(j) / 8.0));
             let rr = rr0
+                * (1.0 + own.lop * u)
+                * (1.0 + 0.3 * (own.peak - 1.0) * (0.5 - u.abs()))
                 * if j == 4 {
-                    0.74
+                    // How deep the notch in the middle is cut.
+                    1.0 - (1.0 - 0.74) * own.depth
                 } else if j % 2 == 1 {
                     1.0
                 } else {
@@ -805,7 +904,8 @@ fn leaf_parts(
                 + (if m.bristle > 1.5 { 0.25 } else { 0.0 }),
             0.4,
             1.6,
-        );
+        ) * (0.35 + 0.65 * own.wide)
+            + 0.3 * own.bend;
         let mut pts = vec![o.p];
         // Close to the ground it coils upwards.
         let turn = if o.p[1] > m.floor - len {
@@ -821,7 +921,10 @@ fn leaf_parts(
         let mut q = o.p;
         for i in 1..=n {
             let t = f64::from(i) / f64::from(n);
-            h = rot(h, turn * coil * 0.94 * t * t);
+            h = rot(
+                h,
+                turn * coil * 0.94 * t * t + turn * own.twist * 0.12 * (1.0 - t),
+            );
             if m.droop > 0.0 && turn == o.sign {
                 h = toward(h, DOWN, 0.1 * m.droop, o.sign);
             }
@@ -831,7 +934,10 @@ fn leaf_parts(
             ];
             pts.push(q);
         }
-        let parts = [(&pts[0..10], 6.0 * o.size), (&pts[8..], 3.4 * o.size)];
+        let parts = [
+            (&pts[0..10], 6.0 * o.size * own.depth.sqrt()),
+            (&pts[8..], 3.4 * o.size * own.peak.sqrt()),
+        ];
         for (run, w) in parts {
             let mut style = Style::line(p.leaf_dark, 2.6, "sp-blade-edge");
             style.wm = w;
@@ -1345,34 +1451,80 @@ pub(crate) struct Lobes {
     pub(crate) len: f64,
     pub(crate) wide: f64,
     pub(crate) round: f64,
+    /// Where each lobe joins the body.
+    pub(crate) at: Vec<V>,
+    /// How each lobe differs from the others.
+    pub(crate) own: Vec<LobeOwn>,
     /// Each lobe at rest as four points, for telling whether a point is in
     /// the head.
     pub(crate) quads: Vec<[V; 4]>,
 }
 
-pub(crate) fn build_lobes(r: &Reader<'_>) -> Lobes {
+/// How one lobe differs from the rosette's own: its length and width, each a
+/// factor, and how far it is turned, in radians.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LobeOwn {
+    pub(crate) len: f64,
+    pub(crate) wide: f64,
+    pub(crate) turn: f64,
+}
+
+impl Lobes {
+    /// The direction lobe `j` grows in: half a step round from the top, so
+    /// that no lobe stands on the crown.
+    fn dir(&self, j: usize) -> V {
+        rot(UP, TAU * (j as f64 + 0.5) / f64::from(self.n))
+    }
+
+    /// The longest lobe against the rosette's own length.
+    pub(crate) fn longest(&self) -> f64 {
+        self.own.iter().fold(1.0, |m, l| max(m, l.len))
+    }
+}
+
+pub(crate) fn build_lobes(r: &Reader<'_>, body_w: f64, body_top: f64, body_h: f64) -> Lobes {
     let o = dna::EXTRA;
-    Lobes {
-        n: 7 + r.one(o, 6),
+    let n = 7 + r.one(o, 6);
+    let mut lobes = Lobes {
+        n,
         len: r.lin(o + 1, 0.42, 0.7),
         wide: r.lin(o + 2, 0.34, 0.5),
         round: [0.85, 0.2, 0.5][r.pick(o + 4, &[3, 2, 2])],
+        at: Vec::new(),
+        own: vec![
+            LobeOwn {
+                len: 1.0,
+                wide: 1.0,
+                turn: 0.0,
+            };
+            n as usize
+        ],
         quads: Vec::new(),
-    }
+    };
+    lobes.at = (0..n as usize)
+        .map(|j| {
+            let v = lobes.dir(j);
+            [
+                v[0] * body_w * 0.82,
+                body_top + body_h / 2.0 + v[1] * body_h * 0.41,
+            ]
+        })
+        .collect();
+    lobes.quads = lobe_quads(&lobes, body_w);
+    lobes
 }
 
 /// The lobes at rest as four points each: where a lobe joins the body, its
 /// tip, and its two sides where it is widest.
-pub(crate) fn lobe_quads(x: &Lobes, body_w: f64, body_top: f64, body_h: f64) -> Vec<[V; 4]> {
-    let len = body_w * x.len;
-    let wid = min(len * x.wide, 3.4 * (body_w + len * 0.4) / f64::from(x.n));
-    (0..x.n)
+pub(crate) fn lobe_quads(x: &Lobes, body_w: f64) -> Vec<[V; 4]> {
+    (0..x.n as usize)
         .map(|j| {
-            let v = rot(UP, TAU * (f64::from(j) + 0.5) / f64::from(x.n));
-            let at = [
-                v[0] * body_w * 0.82,
-                body_top + body_h / 2.0 + v[1] * body_h * 0.41,
-            ];
+            let own = x.own[j];
+            let v = turned(x.dir(j), own.turn);
+            let at = x.at[j];
+            let len = body_w * x.len;
+            let wid = min(len * x.wide, 3.4 * (body_w + len * 0.4) / f64::from(x.n)) * own.wide;
+            let len = len * own.len;
             let mid = [at[0] + v[0] * len * 0.6, at[1] + v[1] * len * 0.6];
             [
                 at,
@@ -1400,7 +1552,6 @@ pub(crate) fn lobe_parts(
 ) -> (Vec<(PathD, Bx)>, Node, Option<LLobes>) {
     let b = &c.b;
     let x = c.lobes.as_ref().expect("only a rosette has lobes");
-    let cc = [0.0, b.top + b.h / 2.0];
     let spiky = m.bristle > 1.5;
     let open = if m.fold > 0.5 {
         0.6
@@ -1429,9 +1580,10 @@ pub(crate) fn lobe_parts(
         creases: Vec::new(),
         crease_width: 1.4,
     });
-    for j in 0..x.n {
-        // Half a step round from the top, so no lobe stands on the crown.
-        let v0 = rot(UP, TAU * (f64::from(j) + 0.5) / f64::from(x.n));
+    for j in 0..x.n as usize {
+        let own = x.own[j];
+        let (len, wid) = (len * own.len, wid * own.wide);
+        let v0 = turned(x.dir(j), own.turn);
         let mut v = v0;
         if m.droop > 0.0 {
             v = toward(
@@ -1441,7 +1593,7 @@ pub(crate) fn lobe_parts(
                 if v0[0] >= 0.0 { 1.0 } else { -1.0 },
             );
         }
-        let at = [cc[0] + v0[0] * b.w * 0.82, cc[1] + v0[1] * b.h * 0.41];
+        let at = x.at[j];
         let (zd, _, zb) = lens_parts(at, v, len, wid, round);
         shapes.push((zd, zb));
         let crease = [

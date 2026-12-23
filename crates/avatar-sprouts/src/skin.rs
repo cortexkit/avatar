@@ -15,16 +15,63 @@ use crate::organs::lens;
 use crate::palette::{Palette, WHITE};
 use crate::reader::{dna, Reader};
 
+/// Where one thorn, spine cluster, hair or bract grows: its place on the
+/// body's edge, the outward direction there and its length as a factor.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct CoatSite {
-    p: V,
-    n: V,
-    k: f64,
+    pub(crate) p: V,
+    pub(crate) n: V,
+    pub(crate) k: f64,
+}
+
+impl CoatSite {
+    fn mirrored(self) -> Self {
+        Self {
+            p: [-self.p[0], self.p[1]],
+            n: [-self.n[0], self.n[1]],
+            k: self.k,
+        }
+    }
 }
 
 pub(crate) struct Coat {
     pub(crate) kind: &'static str,
-    len: f64,
-    sites: Vec<CoatSite>,
+    pub(crate) len: f64,
+    /// The right side's.
+    pub(crate) sites: Vec<CoatSite>,
+    /// The left side's, when it is not the right side's mirror image.
+    pub(crate) left: Option<Vec<CoatSite>>,
+}
+
+impl Coat {
+    /// Moves every place on an even body's edge by `map`, which keeps the
+    /// body even, and turns the outward directions to fit.
+    pub(crate) fn stretch(&mut self, map: impl Fn(V) -> V) {
+        for s in self.sites.iter_mut() {
+            let (e, p) = ([-s.n[1], s.n[0]], s.p);
+            let a = map([p[0] - 2.0 * e[0], p[1] - 2.0 * e[1]]);
+            let b = map([p[0] + 2.0 * e[0], p[1] + 2.0 * e[1]]);
+            let edge = unit(b[0] - a[0], b[1] - a[1]);
+            s.n = [edge[1], -edge[0]];
+            s.p = map(p);
+        }
+    }
+
+    /// Moves every place on the edge by `map` and every direction there by
+    /// `turn`.
+    pub(crate) fn bend(&mut self, map: impl Fn(V) -> V, turn: impl Fn(V, V) -> V) {
+        let mut left = self
+            .left
+            .take()
+            .unwrap_or_else(|| self.sites.iter().map(|s| s.mirrored()).collect());
+        for s in self.sites.iter_mut().chain(left.iter_mut()) {
+            // The edge turns, and its outward direction with it.
+            let edge = turn(s.p, [-s.n[1], s.n[0]]);
+            s.n = [edge[1], -edge[0]];
+            s.p = map(s.p);
+        }
+        self.left = Some(left);
+    }
 }
 
 pub(crate) fn build_coat(r: &Reader<'_>, b: &Body) -> Coat {
@@ -36,6 +83,7 @@ pub(crate) fn build_coat(r: &Reader<'_>, b: &Body) -> Coat {
         kind,
         len: 0.0,
         sites: Vec::new(),
+        left: None,
     };
     if kind == "none" {
         return coat;
@@ -113,9 +161,13 @@ pub(crate) fn coat_parts(
     let mut pts = Vec::new();
     let mut d = PathD::default();
     for side in [1.0, -1.0] {
-        for s in &coat.sites {
-            let q = [side * s.p[0], s.p[1]];
-            let n = [side * s.n[0], s.n[1]];
+        for (i, s) in coat.sites.iter().enumerate() {
+            let s = match &coat.left {
+                Some(left) if side < 0.0 => left[i],
+                _ if side < 0.0 => s.mirrored(),
+                _ => *s,
+            };
+            let (q, n) = (s.p, s.n);
             let l = len * s.k;
             // Each element as its root, direction, tip and half-width.
             let mut elements: Vec<(V, V, V, f64)> = Vec::new();

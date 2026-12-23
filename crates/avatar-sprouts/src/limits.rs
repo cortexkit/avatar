@@ -337,6 +337,28 @@ pub(crate) fn blooms_beside_face(c: &Creature) -> bool {
     false
 }
 
+/// Holds what a grown pair bears clear of the head. Version 3 took the
+/// flowers and fruit off a pair that held them too close; a grown one keeps
+/// what version 3 left it, so its arms are made longer and what they bear
+/// smaller until it is clear, as far as that goes.
+pub(crate) fn keep_clear(c: &mut Creature) {
+    for _ in 0..6 {
+        if !(blooms_too_close(c) || blooms_beside_face(c) || bunches_too_close(c)) {
+            return;
+        }
+        for index in 0..c.s.len() {
+            if !c.s[index].pair {
+                continue;
+            }
+            let more = 0.1 * c.b.w;
+            let site = &mut c.s[index];
+            site.lead = min(0.9 * c.b.w, site.lead + more);
+            site.organ_k *= 0.94;
+            limit_reach(c, Some(index));
+        }
+    }
+}
+
 /// Whether a point is inside the head: the body's outline, whatever is
 /// welded to it, and the lobes of a rosette as they lie at rest.
 fn head_has(c: &Creature, x: f64, y: f64) -> bool {

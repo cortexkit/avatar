@@ -9,17 +9,19 @@ use crate::face::{build_face, face_items, Face};
 use crate::geometry::{
     circle_d, inside, join_box, limb_path, pad_box, smooth_axis, Bx, Node, PathD,
 };
+use crate::grow::body::{grow_body, Grown};
+use crate::grow::lopsided::{self, Lopsided};
+use crate::grow::plant::{self, Plant};
+use crate::grow::Grow;
 use crate::growth::{build_habit, build_rules, build_sites, interpret, Axis, Habit, Organ, Site};
 use crate::layout::shapes::{DrawOrder, Frame, OrganShape};
 use crate::limits::{
-    blooms_beside_face, blooms_too_close, bunches_too_close, hold_out, limit_bunches, limit_ears,
-    limit_held, limit_reach,
+    blooms_beside_face, blooms_too_close, bunches_too_close, hold_out, keep_clear, limit_bunches,
+    limit_ears, limit_held, limit_reach,
 };
 use crate::maths::{clamp, max, min, r3, rot, DEG, V};
 use crate::mood::{build_temper, mood_of, Mood, Temper, Version, BLOCKED, MOODS, NEUTRAL};
-use crate::organs::{
-    build_lobes, build_organs, lobe_quads, lobe_shapes, organ_parts, Has, Lobes, Organs,
-};
+use crate::organs::{build_lobes, build_organs, lobe_shapes, organ_parts, Has, Lobes, Organs};
 use crate::palette::{build_accents, build_palette, Palette};
 use crate::reader::{dna, Reader, GENOME_LEN};
 use crate::roots::{build_roots, leg_shapes, Roots};
@@ -66,6 +68,10 @@ pub(crate) struct Fit {
 /// A built creature.
 pub(crate) struct Creature {
     pub(crate) lone: bool,
+    /// The shape of each of the plant's organs, when they are not all alike.
+    pub(crate) plant: Option<Plant>,
+    /// How it is lopsided, or `None` when it is even.
+    pub(crate) lopsided: Option<Lopsided>,
     pub(crate) p: Palette,
     pub(crate) b: Body,
     pub(crate) hb: Habit,
@@ -117,26 +123,41 @@ struct Plain {
     bare: bool,
 }
 
+/// Builds a creature without its poses. Given `old`, the finished build of
+/// the same genome at version 3, it grows that creature from version 4's
+/// genes and never stops.
 fn build(
     bytes: &[u8; GENOME_LEN],
     plain: Plain,
     tog: Option<TogColour>,
     version: Version,
+    old: Option<&Creature>,
 ) -> Result<Creature, Again> {
     let Plain { shy, lone, bare } = plain;
     let r = Reader::new(bytes);
+    let gr = Grow::new(bytes);
     let mut p = build_palette(&r, tog);
-    let b = build_body(&r);
     let g = build_rules(&r);
     let hb = build_habit(&r);
     let t = build_temper(&r);
-    let lobes = (b.kind == crate::body::Kind::Rosette).then(|| {
-        let mut lobes = build_lobes(&r);
-        lobes.quads = lobe_quads(&lobes, b.w, b.top, b.h);
-        lobes
-    });
-    let f = build_face(&r, &b, lobes.as_ref().map_or(&[], |x| x.quads.as_slice()));
-    let s = build_sites(&r, &b, &f, &g, shy, lone, bare);
+    let (b, f, lobes, warp) = match old {
+        None => {
+            let b = build_body(&r);
+            let lobes =
+                (b.kind == crate::body::Kind::Rosette).then(|| build_lobes(&r, b.w, b.top, b.h));
+            let quads = lobes.as_ref().map_or(&[][..], |x| x.quads.as_slice());
+            let f = build_face(&r, &b, quads, None);
+            (b, f, lobes, None)
+        }
+        Some(old) => {
+            let Grown { b, f, lobes, warp } = grow_body(&r, &gr, old);
+            (b, f, lobes, Some(warp))
+        }
+    };
+    let mut s = build_sites(&r, &b, &f, &g, shy, lone, bare);
+    if old.is_some() {
+        plant::place(&mut s);
+    }
     // Which organs the plant bears decides which genes for their forms and
     // colours are read at all.
     let grown: String = s.iter().map(|site| site.string.as_str()).collect();
@@ -150,13 +171,26 @@ fn build(
     let o = build_organs(&r, has);
     // A rosette stands high enough for the lobes under it to clear the
     // ground.
-    let least = lobes.as_ref().map_or(0.0, |x| b.w * x.len * 1.15 + 5.0);
+    let least = lobes
+        .as_ref()
+        .map_or(0.0, |x| b.w * x.len * x.longest() * 1.15 + 5.0);
     let rt = build_roots(&r, &b, least);
-    let k = build_coat(&r, &b);
+    // The coat and the skin's marks are version 3's, carried along when the
+    // body is grown from it.
+    let first = old.map_or(&b, |old| &old.b);
+    let mut k = build_coat(&r, first);
     build_accents(&r, &mut p, has.u, has.k, has.t || k.kind == "thorns");
-    let skin = build_skin(&r, &b, &p);
+    let mut skin = build_skin(&r, first, &p);
+    if let Some(warp) = &warp {
+        k.stretch(|q| warp.map(q));
+        for item in skin.items.iter_mut() {
+            item.map(&|q| warp.map(q));
+        }
+    }
     let mut c = Creature {
         lone,
+        plant: old.map(|_| Plant::read(&gr)),
+        lopsided: None,
         p,
         b,
         hb,
@@ -185,6 +219,18 @@ fn build(
     }
     limit_bunches(&mut c);
     limit_held(&mut c);
+    if old.is_some() {
+        if !lone && hold_out(&mut c) {
+            limit_bunches(&mut c);
+            limit_held(&mut c);
+        }
+        keep_clear(&mut c);
+        c.lopsided = Lopsided::read(&gr, &c.b, c.f.ey);
+        if let Some(l) = c.lopsided.clone() {
+            lopsided::bend(&mut c, &l);
+        }
+        return Ok(c);
+    }
     if !shy && blooms_too_close(&c) {
         return Err(Again::Shy);
     }
@@ -204,9 +250,14 @@ fn build(
     if !bare && blooms_beside_face(&c) {
         return Err(Again::Bare);
     }
+    Ok(c)
+}
+
+/// Poses a built creature in every mood and fits it into the frame.
+fn pose(c: &mut Creature, r: &Reader<'_>) {
     let mut all: Option<Bx> = None;
     for index in 0..MOODS.len() {
-        let pose = pose_of(&c, index);
+        let pose = pose_of(c, index);
         all = join_box(all, Some(pose.bx));
         c.poses.push(pose);
     }
@@ -244,7 +295,6 @@ fn build(
         x: r3(120.0 + dx),
         y: 222.0,
     };
-    Ok(c)
 }
 
 /// Builds a creature, building it again with plainer pairs when a flower, a
@@ -258,19 +308,32 @@ fn build(
 /// built with version 2's moods and only its Blocked pose is then made
 /// again with version 3's. Every other mood is then drawn exactly as
 /// version 2 draws it.
+///
+/// Version 4 first builds version 3's creature, without posing it, and then
+/// grows it: with the same plainer pairs, so that it bears what version 3's
+/// bears, and with version 3's moods from the start.
 pub(crate) fn creature(
     bytes: &[u8; GENOME_LEN],
     tog: Option<TogColour>,
     version: Version,
 ) -> Creature {
     let built_at = match version {
-        Version::V3 => Version::V2,
+        Version::V3 | Version::V4 => Version::V2,
         Version::V1 | Version::V2 => version,
     };
     let mut plain = Plain::default();
     loop {
-        match build(bytes, plain, tog, built_at) {
+        match build(bytes, plain, tog, built_at, None) {
+            Ok(old) if version == Version::V4 => {
+                let grown = build(bytes, plain, tog, version, Some(&old));
+                let Ok(mut c) = grown else {
+                    unreachable!("a grown creature is never built again")
+                };
+                pose(&mut c, &Reader::new(bytes));
+                return c;
+            }
             Ok(mut c) => {
+                pose(&mut c, &Reader::new(bytes));
                 if version != built_at {
                     c.version = version;
                     c.poses[BLOCKED] = pose_of(&c, BLOCKED);

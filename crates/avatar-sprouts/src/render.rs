@@ -245,7 +245,7 @@ fn paint_skin(painter: &mut Painter, c: &Creature, posed: &[TransformOp], faded:
         );
         let fade = primitive(
             Shape::Ellipse {
-                cx: 0,
+                cx: tenths(f.dx),
                 cy: tenths(cy),
                 rx: tenths(rx),
                 ry: tenths(ry),

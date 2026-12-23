@@ -145,8 +145,8 @@ pub(crate) const SLEEPY: usize = 6;
 
 /// The version of `creature.sprouts` a creature is drawn at, for what the
 /// versions draw differently besides their colours.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Version {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Version {
     /// Version 1: a waiting sprout opens its mouth in a small oval o.
     V1,
     /// Version 2: a waiting sprout keeps its own resting mouth, the one the
@@ -156,6 +156,9 @@ pub enum Version {
     /// on something rather than anger (`BLOCKED_V3`): no gritted teeth, knit
     /// brows or bristling.
     V3,
+    /// Version 4: version 3's moods on a sprout grown from far more of its
+    /// genome ([`crate::grow`]).
+    V4,
 }
 
 /// The mood `index` for a creature with this temper, body and roots, drawn
@@ -169,7 +172,7 @@ pub(crate) fn mood_of(
     lift: f64,
     version: Version,
 ) -> Mood {
-    let b = if index == BLOCKED && version == Version::V3 {
+    let b = if index == BLOCKED && matches!(version, Version::V3 | Version::V4) {
         BLOCKED_V3
     } else {
         base(index)

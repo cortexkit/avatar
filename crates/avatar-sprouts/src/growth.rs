@@ -415,6 +415,10 @@ pub(crate) struct Site {
     pub(crate) late: usize,
     pub(crate) bunch_k: Vec<Option<f64>>,
     pub(crate) held_k: Option<f64>,
+    /// Where the shapes of the organs on its right and its left side start
+    /// in the plant's list of them ([`crate::grow::plant`]); `None` for a
+    /// plant whose organs are all alike.
+    pub(crate) slots: Option<[usize; 2]>,
 }
 
 impl Site {
@@ -454,6 +458,7 @@ impl Site {
             late: 0,
             bunch_k: Vec::new(),
             held_k: None,
+            slots: None,
         }
     }
 
@@ -827,6 +832,8 @@ pub(crate) struct Organ {
     pub(crate) at: usize,
     pub(crate) size: f64,
     pub(crate) late: bool,
+    /// The organ's place in the plant's list of its organs' own shapes.
+    pub(crate) slot: Option<usize>,
 }
 
 /// What one shoot draws in one mood.
@@ -1041,6 +1048,7 @@ pub(crate) fn interpret(hb: &Habit, site: &Site, m: f64, mood: &Mood) -> Grown {
                     },
                     size,
                     late: false,
+                    slot: site.slots.map(|s| s[usize::from(m < 0.0)] + organs.len()),
                 });
             }
             _ => {}
