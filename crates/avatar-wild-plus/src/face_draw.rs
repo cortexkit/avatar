@@ -186,6 +186,11 @@ pub fn face_prims(c: &Built, mood: Mood) -> FaceOut {
     face_prims_with(c, mood, FaceDraw::resting(c))
 }
 
+/// Whether the creature's own brows show on its resting face.
+pub fn rests_with_brows(c: &Built) -> bool {
+    !face_prims(c, Mood::Neutral).brows.is_empty()
+}
+
 /// The face in `mood`, drawn as `how` asks. A blink shuts every open eye
 /// as a closed eye is drawn and changes nothing else: the brows stay the
 /// mood's. A talking opening changes only the mouth.
@@ -712,8 +717,8 @@ pub fn face_prims_with(c: &Built, mood: Mood, how: FaceDraw) -> FaceOut {
             } else {
                 None
             };
-            let hidden = b.resting
-                && (!brow_room || across.is_some_and(|a| 2.0 * b.w > 0.8 * (a[1] - a[0])));
+            let cramped = !brow_room || across.is_some_and(|a| 2.0 * b.w > 0.8 * (a[1] - a[0]));
+            let hidden = b.resting && f.rest_brows.map_or(cramped, |drawn| !drawn);
             if !hidden {
                 let mut d = PathB::new();
                 for (i, q) in b.pts.iter().enumerate() {

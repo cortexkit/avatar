@@ -154,6 +154,10 @@ pub struct Face {
     /// The extra eyes found no room in their own place and took the second
     /// one, nearer the pair.
     pub extras_moved: bool,
+    /// Whether the resting brows are drawn, where that is settled already:
+    /// version 4 draws them if version 3 does. `None` leaves it to the room
+    /// above the eyes.
+    pub rest_brows: Option<bool>,
 }
 
 impl Face {
@@ -541,6 +545,9 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
     // nearer the pair. Version 4 keeps the place version 3 found for them.
     let skip_first = c.grow.is_some_and(|g| g.picks.extras_moved);
     let lower = Cell::new(false);
+    // How often an extra eye without room is tried smaller, and its least
+    // size. Version 4 has every eye version 3 has, so it tries longer.
+    let (tries, least) = if c.grow.is_some() { (8, 0.2) } else { (4, 0.3) };
     // ---- the eyes of a face placed at `p` ----
     let eyes_at = |p: &Place, eye_plan: usize| -> Vec<FaceEye> {
         let fx = p.fx;
@@ -562,8 +569,8 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
             derp: None,
         };
         let add_pair = |eyes: &mut Vec<FaceEye>, dx: f64, dy: f64, mut rr: f64| -> bool {
-            for _ in 0..4 {
-                if rr >= rr0 * 0.3
+            for _ in 0..tries {
+                if rr >= rr0 * least
                     && dx >= rr * outk * 1.04
                     && fits(eyes, fx + dx, p.eye_y + dy, rr)
                     && fits(eyes, fx - dx, p.eye_y + dy, rr)
@@ -577,8 +584,8 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
             false
         };
         let add_mid = |eyes: &mut Vec<FaceEye>, dy: f64, mut rr: f64| -> bool {
-            for _ in 0..4 {
-                if rr >= rr0 * 0.3 && fits(eyes, fx, p.eye_y + dy, rr) {
+            for _ in 0..tries {
+                if rr >= rr0 * least && fits(eyes, fx, p.eye_y + dy, rr) {
                     eyes.push(eye(fx, p.eye_y + dy, rr, 0.0, false));
                     return true;
                 }
@@ -646,6 +653,11 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
                     add_mid(&mut eyes, -r * 2.4, r * 0.5);
                 }
             }
+        }
+        if let Some(g) = c.grow {
+            // A grown head may have room for an extra eye that version 3's
+            // had none for; the creature still has the eyes it had.
+            eyes.truncate(g.picks.eyes);
         }
         eyes
     };
@@ -855,5 +867,6 @@ pub fn build_face(r: &Reader, w: &Wild, c: &FaceInput) -> Face {
         mole,
         mouth_over: 0.0,
         extras_moved: lower.get(),
+        rest_brows: c.grow.map(|g| g.picks.rest_brows),
     }
 }

@@ -8,6 +8,7 @@
 //! 3 creature instead.
 
 use crate::creature::Built;
+use crate::face_draw::rests_with_brows;
 use crate::genes::Ext;
 use crate::geom::{bbox_of, P};
 
@@ -36,6 +37,7 @@ pub struct Picks {
     /// How many eyes the face has.
     pub eyes: usize,
     pub extras_moved: bool,
+    pub rest_brows: bool,
     pub marking: usize,
     /// The eyes' radius, or a single eye's, in frame units.
     pub eye_size: f64,
@@ -76,6 +78,7 @@ impl Picks {
             mouth_fits: f.p.mouth_fits,
             eyes: f.eyes.len(),
             extras_moved: f.extras_moved,
+            rest_brows: rests_with_brows(c),
             marking: f.marking,
             eye_size: if f.eye_plan == 1 { f.p.big } else { f.p.r },
             eye_line: (f.p.eye_y - hb[1]) / (hb[3] - hb[1]),
