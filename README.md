@@ -361,9 +361,10 @@ keep everything the type's previous version picks (the kinds and numbers of
 its parts, its colours, its eyes, what each mood does) and give each part a
 shape of its own, from genome bytes that no earlier version of the type
 reads: 3,072 to 4,095 for Wild++, and 2,048 to 3,071 for the other types.
-They can also make a creature lopsided, as living things are. Of 100
-creatures about 37 are even and about 37 so slightly uneven that it takes
-looking for; the rest are more uneven, up to a few that are plainly crooked
+They can also make a creature a little lopsided, as living things are. Of
+100 creatures about 37 are even and about 54 so slightly uneven that it
+takes looking for; the last 10 lean, swell to one side or rise on one side
+more clearly, the most by about a fifth of the body's half-width
 (`avatar_svg::wild::lopsided::strength`).
 
 Two calls give an avatar's colours without drawing it, and check the type,

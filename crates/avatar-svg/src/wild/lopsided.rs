@@ -3,22 +3,22 @@
 //! Nothing alive is exactly the same left and right, but a body that is
 //! plainly crooked is rare. So the genome gives each creature a number from
 //! 1 to 8,192, and the curve below turns it into a strength: about 37
-//! creatures in 100 are even, about 37 differ so little that a person sees
-//! it only when looking for it, and the rest go up to the greatest
+//! creatures in 100 are even, about 54 differ so little that a person sees
+//! it only when looking for it, and the last 10 go up to the greatest
 //! strength, which few come near. What the strength does to a body is each
 //! type's own affair.
 
 /// How lopsided a creature is, from 0 (even) to 1 (the most its type
 /// allows). `high` and the top five bits of `low` make the number, less 1.
 ///
-/// Up to 3,000 the strength is 0. From there to 6,000 it rises to
+/// Up to 3,000 the strength is 0. From there to 7,400 it rises to
 /// [`BARELY`], and from there to 1 at 8,192, faster and faster. The two
 /// rising parts are parabolas that meet with the same slope.
 pub fn strength(high: u8, low: u8) -> f64 {
     /// The last number that is even, the last that is barely lopsided, and
     /// the greatest.
     const EVEN: f64 = 3000.0;
-    const SLIGHT: f64 = 6000.0;
+    const SLIGHT: f64 = 7400.0;
     const MOST: f64 = 8192.0;
     let number = f64::from((u32::from(high) << 5 | u32::from(low) >> 3) + 1);
     if number <= EVEN {
@@ -50,7 +50,7 @@ mod tests {
         assert_eq!(at(1), 0.0);
         assert_eq!(at(3000), 0.0);
         assert!(at(3001) > 0.0);
-        assert!((at(6000) - BARELY).abs() < 1e-12);
+        assert!((at(7400) - BARELY).abs() < 1e-12);
         assert!((at(8192) - 1.0).abs() < 1e-12);
         assert_eq!(strength(255, 255), at(8192));
         // It never falls, and no step is larger than the last one.

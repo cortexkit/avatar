@@ -40,7 +40,7 @@ const FORMS: [Form; 3] = [Form::Lean, Form::Bulge, Form::Rise];
 
 /// The greatest amount of a form, as a share of the body's half-width,
 /// before [`share`].
-const MOST: f64 = 0.36;
+const MOST: f64 = 0.18;
 
 /// How much of [`MOST`] the form `form` gets on the body `b`, so that each
 /// form is about as plain to see on every body as the others. `half` is the
