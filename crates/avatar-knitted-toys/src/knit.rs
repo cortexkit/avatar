@@ -15,6 +15,7 @@ use crate::geom::{
     add, atan2, clamp, closed_normals, cos, dist, hyp, js_round, lerp, max, max_of, min, mixp,
     resample, scl, sin, sq, sub, unit, Pt, PI, TAU,
 };
+use crate::grow::lopsided::Bend;
 use crate::palette::Yarn;
 use crate::parts::HAND;
 use crate::piece::{Piece, Tube};
@@ -48,13 +49,18 @@ pub struct Row {
     pub y: f64,
     pub rho: f64,
     pub w: f64,
+    /// The bend of a lopsided toy, which its pieces' rows follow.
+    pub bend: Option<Bend>,
 }
 
 impl Row {
     pub fn at(&self, phi: f64) -> Pt {
         match self.at {
             RowAt::Point(p) => p,
-            RowAt::Piece { ax, rho, y, sag } => [ax + rho * sin(phi), y + sag * cos(phi)],
+            RowAt::Piece { ax, rho, y, sag } => {
+                let p = [ax + rho * sin(phi), y + sag * cos(phi)];
+                self.bend.map_or(p, |b| b.warp(p))
+            }
             RowAt::Tube { p, nn, t, w, bulge } => {
                 add(p, add(scl(nn, w * sin(phi)), scl(t, w * bulge * cos(phi))))
             }
@@ -72,6 +78,7 @@ impl Row {
             y: 0.0,
             rho: 0.0,
             w: 0.0,
+            bend: None,
         }
     }
 }
@@ -99,30 +106,72 @@ fn col_level(f: f64) -> f64 {
     }
 }
 
-fn piece_rows(p: &Piece, rh: f64, sw: f64, curve: f64) -> Vec<Row> {
+/// The height and half-width of each round of a grown piece, from its crown
+/// down, evenly spaced along its outline as crocheted rounds are. Rounds
+/// spaced by height alone leave a flat crown with a dark gap between its
+/// first two; along the level parts of the outline a step counts for less,
+/// because the crown is seen from the side.
+fn rounds(p: &Piece, rh: f64) -> Vec<(f64, f64)> {
+    let side = &p.outline[..p.outline.len() / 2 + 1];
+    let cx = p.c[0];
+    let mut run = vec![0.0];
+    for (i, q) in side.windows(2).enumerate() {
+        let (dx, dy) = (q[1][0] - q[0][0], q[1][1] - q[0][1]);
+        let level = if dx > 0.0 { 0.7 } else { 0.4 };
+        run.push(run[i] + hyp(dx * level, dy));
+    }
+    let total = run[side.len() - 1];
+    let n = max(4.0, js_round(total / rh)) as usize;
+    let mut out = vec![(p.y_top, 0.0)];
+    let mut i = 0;
+    for r in 1..=n {
+        let s = total * r as f64 / n as f64;
+        while i + 2 < side.len() && run[i + 1] < s {
+            i += 1;
+        }
+        let u = clamp((s - run[i]) / max(run[i + 1] - run[i], 1e-9), 0.0, 1.0);
+        let q = mixp(side[i], side[i + 1], u);
+        let above = out[r - 1].0;
+        out.push((max(q[1], above + 1e-6), max(0.0, q[0] - cx)));
+    }
+    out
+}
+
+fn piece_rows(p: &Piece, bend: Option<Bend>, rh: f64, sw: f64, curve: f64) -> Vec<Row> {
     let y0 = p.y_top;
     let y1 = p.y_bot;
     let h = y1 - y0;
-    let n = max(4.0, js_round(h / rh)) as usize;
-    let mut rows = Vec::with_capacity(n + 1);
+    let places: Vec<(f64, f64)> = if p.grown.is_some() {
+        rounds(p, rh)
+    } else {
+        let n = max(4.0, js_round(h / rh)) as usize;
+        (0..=n)
+            .map(|r| {
+                let v = r as f64 / n as f64;
+                let y = y0 + h * lerp(v, (1.0 - cos(PI * v)) / 2.0, 0.42);
+                let rho = if r == 0 {
+                    0.0
+                } else {
+                    p.half_w(min(y, y1 - 0.05))
+                };
+                (y, rho)
+            })
+            .collect()
+    };
+    // The least a row's middle lies below the middle of the row before.
+    let least = rh * if p.grown.is_some() { 0.45 } else { 0.62 };
+    let mut rows = Vec::with_capacity(places.len());
     let mut prev_mid = f64::NEG_INFINITY;
-    for r in 0..=n {
-        let v = r as f64 / n as f64;
-        let y = y0 + h * lerp(v, (1.0 - cos(PI * v)) / 2.0, 0.42);
-        let rho = if r == 0 {
-            0.0
-        } else {
-            p.half_w(min(y, y1 - 0.05))
-        };
+    for (y, rho) in places {
         let mut sag = rho * curve;
-        // A row's middle stays below the middle of the row before.
-        if y + sag < prev_mid + rh * 0.62 {
-            sag = prev_mid + rh * 0.62 - y;
+        if y + sag < prev_mid + least {
+            sag = prev_mid + least - y;
         }
         prev_mid = y + sag;
         rows.push(Row {
             y,
             rho,
+            bend,
             ..Row::blank(RowAt::Piece {
                 ax: p.c[0],
                 rho,
@@ -338,6 +387,7 @@ fn row_yarns(g: &Toy, part: &Part, n_rows: usize) -> Vec<Yarn> {
 
 pub fn knit_all(g: &mut Toy) {
     let s = g.fit.s;
+    let bend = g.bend;
     let rh = 6.6 * g.t.gauge / s;
     let sw = rh * 1.15;
     g.rh = rh;
@@ -348,6 +398,7 @@ pub fn knit_all(g: &mut Toy) {
         let rows = match part.kind {
             "piece" => piece_rows(
                 part.piece.as_ref().expect("a piece part has its piece"),
+                g.bend,
                 rh,
                 sw,
                 g.t.curve,
@@ -373,7 +424,7 @@ pub fn knit_all(g: &mut Toy) {
         part.rows_y = rows_y;
         part.yarns = yarns;
         part.stitches = stitches;
-        part.edge = scallop_edge(part, rh, sw);
+        part.edge = scallop_edge(part, bend, rh, sw);
     }
 }
 
@@ -388,8 +439,16 @@ fn frac(v: f64) -> f64 {
 /// The edge of a knitted part as fabric has it: a row of small bumps, one
 /// where each round turns away at the side of a piece or a tube, and one for
 /// each stitch along a crown, a base or the rim of a flat round.
-fn scallop_edge(part: &Part, rh: f64, sw: f64) -> Vec<Pt> {
-    let r = resample(&part.outline, rh / 4.5, true);
+///
+/// A lopsided toy's piece gets its edge while it is still even, where its
+/// rows are level, and the edge is then bent as the piece is.
+fn scallop_edge(part: &Part, bend: Option<Bend>, rh: f64, sw: f64) -> Vec<Pt> {
+    let even = match &part.piece {
+        Some(piece) => &piece.outline,
+        None => &part.outline,
+    };
+    let bend = bend.filter(|_| part.kind == "piece");
+    let r = resample(even, rh / 4.5, true);
     let n = closed_normals(&r);
     let lift: Box<dyn Fn(Pt, Pt) -> f64 + '_> = match part.kind {
         "piece" => {
@@ -453,7 +512,10 @@ fn scallop_edge(part: &Part, rh: f64, sw: f64) -> Vec<Pt> {
     };
     r.iter()
         .zip(&n)
-        .map(|(&p, &nrm)| add(p, scl(nrm, lift(p, nrm))))
+        .map(|(&p, &nrm)| {
+            let q = add(p, scl(nrm, lift(p, nrm)));
+            bend.map_or(q, |b| b.warp(q))
+        })
         .collect()
 }
 

@@ -268,7 +268,12 @@ pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
         r = max(e.r, c.pxu * if c.px >= 40.0 { 2.1 } else { 1.7 });
         if e.side != 0.0 && e.rig.is_none() {
             ctr = [
-                e.side * max(e.x.abs(), r * if f.eyes.len() == 3 { 2.7 } else { 1.2 }),
+                f.eyes_x
+                    + e.side
+                        * max(
+                            (e.x - f.eyes_x).abs(),
+                            r * if f.eyes.len() == 3 { 2.7 } else { 1.2 },
+                        ),
                 e.y,
             ];
         }
@@ -593,7 +598,7 @@ fn draw_brows(c: &mut Ctx) {
         };
         let [dy, ang, arch] = p;
         let hl = f.brow_len * 0.5 * if one { ONE_EYE_BROW } else { 1.0 };
-        let cx = if one { side * hl * 0.95 } else { side * f.ex };
+        let cx = f.eyes_x + if one { side * hl * 0.95 } else { side * f.ex };
         let cy = f.brow_y + dy * f.r;
         let inner = [cx - side * hl * cos(ang), cy + hl * sin(ang)];
         let outer = [cx + side * hl * cos(ang), cy - hl * sin(ang)];
@@ -721,10 +726,17 @@ fn draw_nose(c: &mut Ctx) {
     }
 }
 
+/// The left half `l` of a mouth, drawn about x = 0, with its mirror image.
 fn mirrored(l: &[Pt]) -> Vec<Pt> {
     let mut out = l.to_vec();
     out.extend(l[..l.len() - 1].iter().rev().map(|&p| flip_x(p)));
     out
+}
+
+/// Points moved `dx` to the right: a mouth drawn about x = 0 moved to where
+/// the face has it.
+fn moved(pts: &[Pt], dx: f64) -> Vec<Pt> {
+    pts.iter().map(|p| [p[0] + dx, p[1]]).collect()
 }
 
 fn draw_mouth(c: &mut Ctx) {
@@ -748,7 +760,7 @@ fn draw_mouth(c: &mut Ctx) {
         {
             thread(
                 c,
-                &[[0.0, nose.c[1] + nose.s * 0.6], [0.0, y]],
+                &[[mo.x, nose.c[1] + nose.s * 0.6], [mo.x, y]],
                 tw * 0.85,
                 col,
                 "philtrum",
@@ -771,6 +783,7 @@ fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
     let mood = c.face_mood();
     let (y, w) = (mo.y, mo.w);
     let side = t.mood_side;
+    let at = |pts: &[Pt]| moved(pts, mo.x);
     let white = pal.felt.white;
     let white_edge = pal.felt.white_edge;
     match mood {
@@ -784,20 +797,26 @@ fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
                         [0.0, y],
                         8,
                     );
-                    thread(c, &mirrored(&l), tw, col, "mouth-line");
+                    thread(c, &at(&mirrored(&l)), tw, col, "mouth-line");
                 }
                 "v" => thread(
                     c,
-                    &[
+                    &at(&[
                         [-w * 0.55, y - w * 0.12],
                         [0.0, y + w * 0.28],
                         [w * 0.55, y - w * 0.12],
-                    ],
+                    ]),
                     tw,
                     col,
                     "mouth-line",
                 ),
-                "line" => thread(c, &[[-w * 0.62, y], [w * 0.62, y]], tw, col, "mouth-line"),
+                "line" => thread(
+                    c,
+                    &at(&[[-w * 0.62, y], [w * 0.62, y]]),
+                    tw,
+                    col,
+                    "mouth-line",
+                ),
                 _ => {
                     let k = match mo.kind {
                         "smile" => k0,
@@ -810,7 +829,7 @@ fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
                         [w, y - w * 0.08],
                         12,
                     );
-                    thread(c, &arc, tw, col, "mouth-line");
+                    thread(c, &at(&arc), tw, col, "mouth-line");
                     if mo.kind == "fangs" {
                         for sx in [-1.0_f64, 1.0] {
                             let x = sx * w * 0.42;
@@ -818,7 +837,7 @@ fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
                                 + w * 0.8 * k * 2.0 * 0.5 * (1.0 - sq(sx * 0.42)) * 0.5;
                             felt_shape(
                                 c,
-                                &[[x - w * 0.14, yy], [x + w * 0.14, yy], [x, yy + w * 0.34]],
+                                &at(&[[x - w * 0.14, yy], [x + w * 0.14, yy], [x, yy + w * 0.34]]),
                                 white,
                                 white_edge,
                                 "fang",
@@ -832,13 +851,13 @@ fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
                             let yy = y + w * 0.8 * k * 0.5 - w * 0.04;
                             felt_shape(
                                 c,
-                                &[
+                                &at(&[
                                     [x0, yy],
                                     [x0 + w * 0.28, yy],
                                     [x0 + w * 0.28, yy + w * 0.3],
                                     [x0 + w * 0.14, yy + w * 0.36],
                                     [x0, yy + w * 0.3],
-                                ],
+                                ]),
                                 white,
                                 white_edge,
                                 "tooth",
@@ -863,10 +882,17 @@ fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
                     true,
                     4,
                 );
-                felt_shape(c, &tongue, pal.felt.tongue, pal.blush_edge, "tongue", false);
+                felt_shape(
+                    c,
+                    &at(&tongue),
+                    pal.felt.tongue,
+                    pal.blush_edge,
+                    "tongue",
+                    false,
+                );
                 thread(
                     c,
-                    &[[o - w * 0.42, y + w * 0.02], [o + w * 0.42, y - w * 0.02]],
+                    &at(&[[o - w * 0.42, y + w * 0.02], [o + w * 0.42, y - w * 0.02]]),
                     tw,
                     col,
                     "mouth-line",
@@ -876,12 +902,12 @@ fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
                 // down.
                 thread(
                     c,
-                    &[
+                    &at(&[
                         [-w * 0.5, y + w * 0.16],
                         [-w * 0.34, y],
                         [w * 0.34, y],
                         [w * 0.5, y + w * 0.16],
-                    ],
+                    ]),
                     tw,
                     col,
                     "mouth-line",
@@ -903,6 +929,7 @@ fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
             );
             let mut shape = top;
             shape.extend_from_slice(&bot[1..bot.len() - 1]);
+            let shape = at(&shape);
             c.out.push(
                 poly(&shape, true),
                 Style::fill(pal.felt.mouth),
@@ -910,7 +937,7 @@ fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
                 "mouth-open felt",
             );
             c.out.push(
-                ellipse([0.0, y + w * 0.4], w * 0.42, w * 0.17),
+                ellipse([mo.x, y + w * 0.4], w * 0.42, w * 0.17),
                 Style::fill(pal.felt.tongue),
                 None,
                 "tongue felt",
@@ -921,10 +948,10 @@ fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
         }
         "waiting" => thread(
             c,
-            &[
+            &at(&[
                 [side * w * 0.2 - w * 0.4, y + w * 0.03],
                 [side * w * 0.2 + w * 0.4, y - w * 0.05],
-            ],
+            ]),
             tw,
             col,
             "mouth-line",
@@ -943,13 +970,14 @@ fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
                     true,
                     4,
                 );
+                let bx = at(&bx);
                 felt_shape(c, &bx, white, white_edge, "teeth", false);
                 let mut ds = vec![[[-hw * 0.98, y], [hw * 0.98, y]]];
                 for k in [-0.5, 0.0, 0.5] {
                     ds.push([[k * hw, y - hh * 0.92], [k * hw, y + hh * 0.92]]);
                 }
                 for d in ds {
-                    thread(c, &d, tw * 0.55, col, "teeth-line");
+                    thread(c, &at(&d), tw * 0.55, col, "teeth-line");
                 }
                 let mut ring = bx.clone();
                 ring.push(bx[0]);
@@ -964,11 +992,17 @@ fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
                         ]
                     })
                     .collect();
-                thread(c, &pts, tw * 1.05, col, "mouth-line");
+                thread(c, &at(&pts), tw * 1.05, col, "mouth-line");
             }
         }
         // A small mouth pressed flat while the toy waits.
-        "stuck" => thread(c, &[[-w * 0.36, y], [w * 0.36, y]], tw, col, "mouth-line"),
+        "stuck" => thread(
+            c,
+            &at(&[[-w * 0.36, y], [w * 0.36, y]]),
+            tw,
+            col,
+            "mouth-line",
+        ),
         "sad" => {
             if t.temper.sad == "frown" {
                 let arc = quad(
@@ -977,7 +1011,7 @@ fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
                     [w * 0.75, y + w * 0.26],
                     12,
                 );
-                thread(c, &arc, tw, col, "mouth-line");
+                thread(c, &at(&arc), tw, col, "mouth-line");
             } else {
                 // A trembling lip: a frown that dips again in the middle.
                 let l = quad(
@@ -986,18 +1020,18 @@ fn resting_mouth(c: &mut Ctx, col: Rgb, tw: f64) {
                     [0.0, y + w * 0.02],
                     7,
                 );
-                thread(c, &mirrored(&l), tw, col, "mouth-line");
+                thread(c, &at(&mirrored(&l)), tw, col, "mouth-line");
             }
         }
         _ => {
             c.out.push(
-                ellipse([0.0, y + w * 0.08], w * 0.21, w * 0.27),
+                ellipse([mo.x, y + w * 0.08], w * 0.21, w * 0.27),
                 Style::fill(pal.felt.mouth),
                 None,
                 "mouth-open felt",
             );
-            let mut ring = ellipse_pts([0.0, y + w * 0.08], w * 0.21, w * 0.27, 16, 0.0);
-            ring.push([w * 0.21, y + w * 0.08]);
+            let mut ring = ellipse_pts([mo.x, y + w * 0.08], w * 0.21, w * 0.27, 16, 0.0);
+            ring.push([mo.x + w * 0.21, y + w * 0.08]);
             thread(c, &ring, tw * 0.7, col, "mouth-line");
         }
     }
@@ -1114,7 +1148,7 @@ fn draw_cheeks(c: &mut Ctx) {
         (pal.blush, pal.blush_edge)
     };
     for sx in [-1.0, 1.0] {
-        let ctr = [sx * ck.x, ck.y];
+        let ctr = [ck.middle + sx * ck.x, ck.y];
         if kind == "stitched" && mood != "blocked" && c.detail >= 1 {
             for j in [-1.0, 0.0, 1.0] {
                 let d = [
@@ -1259,6 +1293,8 @@ pub fn draw_marks(c: &mut Ctx) {
     let [bx0, by0, bx1, by1] = bbox_of([p.outline.as_slice()]);
     let w = bx1 - bx0;
     let h = by1 - by0;
+    // The middle of the piece; only a lopsided toy's is not 0.
+    let cx = (bx0 + bx1) / 2.0;
     let sz = mark_size(c);
     let fit = g.fit;
     let mg = 4.0;
@@ -1273,7 +1309,7 @@ pub fn draw_marks(c: &mut Ctx) {
         "working" => {
             let rr = sz * 0.36;
             let ctr = keep(
-                [side * (w * 0.5 + rr * 0.2), by0 + h * 0.2],
+                [cx + side * (w * 0.5 + rr * 0.2), by0 + h * 0.2],
                 rr * 1.2,
                 rr * 2.0,
             );
@@ -1296,7 +1332,7 @@ pub fn draw_marks(c: &mut Ctx) {
             for sx in [-1.0, 1.0] {
                 let ctr = keep(
                     [
-                        sx * (w * 0.5 + sz * 0.15),
+                        cx + sx * (w * 0.5 + sz * 0.15),
                         by0 + h * 0.05 + if sx == side { 0.0 } else { sz * 0.6 },
                     ],
                     sz * 0.5,
@@ -1325,7 +1361,7 @@ pub fn draw_marks(c: &mut Ctx) {
                 let fi = f64::from(i);
                 let ctr = keep(
                     [
-                        side * (w * 0.32 + fi * sz * 0.55),
+                        cx + side * (w * 0.32 + fi * sz * 0.55),
                         by0 - sz * 0.15 - fi * sz * 0.22,
                     ],
                     sz * 0.3,
@@ -1340,7 +1376,7 @@ pub fn draw_marks(c: &mut Ctx) {
             }
         }
         "blocked" => {
-            let ctr = keep([side * w * 0.36, by0 + h * 0.16], sz * 0.7, sz * 0.7);
+            let ctr = keep([cx + side * w * 0.36, by0 + h * 0.16], sz * 0.7, sz * 0.7);
             let rr = sz * 0.5;
             for k in 0..4 {
                 let u = dir_of(PI / 4.0 + f64::from(k) * PI / 2.0);
@@ -1368,7 +1404,7 @@ pub fn draw_marks(c: &mut Ctx) {
                     [ctr[0] + hh, ctr[1] + hh],
                 ]
             };
-            let c1 = keep([side * (w * 0.42), by0 - sz * 0.1], sz * 0.5, sz * 0.5);
+            let c1 = keep([cx + side * (w * 0.42), by0 - sz * 0.1], sz * 0.5, sz * 0.5);
             let c2 = keep(
                 [c1[0] + side * sz * 0.75, c1[1] - sz * 0.7],
                 sz * 0.35,

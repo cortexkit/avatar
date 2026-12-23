@@ -471,7 +471,16 @@ pub fn build_top(g: &mut Toy) {
         let a = atan2(n[1], n[0]);
         a + ang_delta(a, -PI / 2.0) * k
     };
-    let pair_pts = |th: f64| p.at(max(0.03, th));
+    let grown = g.t.grown.is_some();
+    let pair_pts = |th: f64| {
+        let mut th = max(0.03, th);
+        // A grown crown may be narrower than its plan's. A pair on it moves
+        // down until the two don't grow into each other.
+        while grown && th < 0.3 * PI && p.at(th).0[0] < sz * 0.16 {
+            th += 0.005 * PI;
+        }
+        p.at(th)
+    };
     let mut parts: Vec<Part> = Vec::new();
     let horn_part = |id: String, tb: Tube, layer: i32, cls: &'static str, seam: Seam| Part {
         id,

@@ -18,7 +18,6 @@ use crate::geom::{
 use crate::knit::band_poly;
 use crate::palette::{hsl, rgb, Yarn};
 use crate::parts::HAND;
-use crate::piece::piece_r;
 use crate::pose::FRAME;
 
 /// What one drawing needs besides the toy: the mood, the size it is shown
@@ -618,8 +617,10 @@ fn neck_shadow(c: &mut Ctx, body_clip: &Shape) {
     let h = g.head.as_ref().expect("a two-piece toy has a head");
     let b = &g.body;
     let hw = h.half_w(h.y_bot - h.h * 0.12);
+    let y = h.y_bot - h.h * 0.02;
+    let x = g.bend.map_or(0.0, |bend| bend.warp([0.0, y])[0]);
     c.out.push(
-        ellipse([0.0, h.y_bot - h.h * 0.02], min(hw * 1.05, b.w), h.h * 0.09),
+        ellipse([x, y], min(hw * 1.05, b.w), h.h * 0.09),
         Style::paint(soft_shadow(rgb(0x1a1010), 0.32)),
         Some(body_clip),
         "contact-shadow",
@@ -637,8 +638,8 @@ fn neck_seam(c: &mut Ctx) {
     let mut pts = Vec::new();
     for i in 0..=60 {
         let t = lerp(0.62, 1.38, i as f64 / 60.0) * PI;
-        let r = piece_r(&h.p, t);
-        let p = [h.c[0] + r * sin(t), h.c[1] - r * cos(t)];
+        let p = h.curve(t);
+        let p = g.bend.map_or(p, |bend| bend.warp(p));
         if sdist(p, &b.outline) < -1.5 {
             pts.push(p);
         }

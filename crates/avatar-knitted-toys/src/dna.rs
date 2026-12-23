@@ -2,7 +2,8 @@
 //! irregularities.
 
 /// The genome bytes this type reads its own traits from: 1024 to 1279, plus
-/// creature.wild's colour bytes 160 to 163.
+/// creature.wild's colour bytes 160 to 163. Version 4 reads more
+/// ([`crate::grow::genes`]).
 pub const OWN_FIRST: usize = 1024;
 pub const OWN_END: usize = 1280;
 
@@ -10,11 +11,19 @@ pub const OWN_END: usize = 1280;
 /// byte, so low bits a trait could not show stay unread.
 pub struct Reader<'a> {
     bytes: &'a [u8],
+    /// Whether each amount is moved by its fine gene, as version 4's are.
+    fine: bool,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes }
+        Self { bytes, fine: false }
+    }
+
+    /// A reader for version 4: every choice is read as before, and every
+    /// amount is moved by its fine gene (see [`Reader::f`]).
+    pub fn grown(bytes: &'a [u8]) -> Self {
+        Self { bytes, fine: true }
     }
 
     fn byte(&self, addr: usize) -> u32 {
@@ -35,8 +44,19 @@ impl<'a> Reader<'a> {
         self.byte(addr) & ((1 << n) - 1)
     }
 
+    /// An amount from 0 to 1, read from the top n bits of a byte and so in
+    /// steps of `1 / (2^n - 1)`. For version 4 the amount's fine gene, the
+    /// byte as far into [`crate::grow::genes::FINE`] as this one is into
+    /// this type's own, moves it by up to half a step either way, so it may
+    /// pass 0 or 1 by half a step.
     pub fn f(&self, addr: usize, n: u32) -> f64 {
-        f64::from(self.u(addr, n)) / f64::from((1_u32 << n) - 1)
+        let steps = f64::from((1_u32 << n) - 1);
+        let v = f64::from(self.u(addr, n)) / steps;
+        if !self.fine {
+            return v;
+        }
+        let gene = self.bytes[crate::grow::genes::FINE + addr - OWN_FIRST];
+        v + (f64::from(gene) / 255.0 - 0.5) / steps
     }
 
     pub fn lin(&self, addr: usize, n: u32, lo: f64, hi: f64) -> f64 {
