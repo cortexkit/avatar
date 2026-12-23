@@ -562,10 +562,10 @@ fn rows_are_refused_in_dispatch_order_with_the_tree_call_errors() {
     // whatever the genome's length.
     for genome in [&wild[..], &classic[..], &[][..]] {
         assert_eq!(
-            identity_colour(genome, WILD, 6),
+            identity_colour(genome, WILD, 7),
             Err(DispatchError::UnsupportedVersion {
                 avatar_type: WILD.to_owned(),
-                requested: 6
+                requested: 7
             })
         );
         assert_eq!(

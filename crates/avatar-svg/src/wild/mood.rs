@@ -170,13 +170,14 @@ pub fn spec(m: Mood) -> MoodSpec {
 /// a milder shape than [`Brows::Worry`]'s, a little less steep and raised a
 /// little: fretting while stuck rather than grief. The returned spec names
 /// them [`Brows::Worry`], the nearest public kind, and the generator draws
-/// the milder shape itself, so adding it changes no public type.
+/// the milder shape itself, so adding it changes no public type. Version 6
+/// has version 5's moods.
 pub fn spec_at(m: Mood, generation: Generation) -> MoodSpec {
     let spec = spec(m);
     let (waits_with_resting_mouth, blocked_frets) = match generation {
         Generation::V1 | Generation::V2 | Generation::V3 => (false, false),
         Generation::V4 => (true, false),
-        Generation::V5 => (true, true),
+        Generation::V5 | Generation::V6 => (true, true),
     };
     if m == Mood::Waiting && waits_with_resting_mouth {
         MoodSpec {
@@ -199,12 +200,12 @@ pub fn spec_at(m: Mood, generation: Generation) -> MoodSpec {
 }
 
 /// How far `generation` moves the pupils aside in mood `m`, as fractions of
-/// the eye's radius: right, then down. Only version 5's Blocked moves them,
-/// glancing aside and a little down at whatever the creature waits on; every
-/// other mood and version looks straight ahead.
+/// the eye's radius: right, then down. Only the Blocked of versions 5 and 6
+/// moves them, glancing aside and a little down at whatever the creature
+/// waits on; every other mood and version looks straight ahead.
 pub fn gaze_at(m: Mood, generation: Generation) -> (f64, f64) {
     match generation {
-        Generation::V5 if m == Mood::Blocked => (0.22, 0.06),
+        Generation::V5 | Generation::V6 if m == Mood::Blocked => (0.22, 0.06),
         _ => (0.0, 0.0),
     }
 }
@@ -300,28 +301,42 @@ pub fn squint_overlay(
 
 /// Brow strokes; `side` is -1 left, +1 right.
 pub fn brow(kind: Brows, x: f64, y: f64, r: f64, side: f64, ink: &str) -> Vec<Primitive> {
-    let offsets = match kind {
-        Brows::None => return Vec::new(),
-        Brows::Focus => (0.1 * r, 0.0, 0.0),
-        Brows::Raised => (-0.15 * r, -0.05 * r, -r * 0.5),
-        Brows::Knit => (0.55 * r, -0.15 * r, 0.1 * r),
-        Brows::Worry => (-0.55 * r, 0.15 * r, 0.0),
-    };
-    brow_stroke(offsets, x, y, r, side, ink)
+    match brow_offsets(kind, r) {
+        Some(offsets) => brow_stroke(offsets, x, y, r, side, ink),
+        None => Vec::new(),
+    }
+}
+
+/// How far below the brow line the inner and the outer end of a brow of
+/// `kind` lie over an eye of radius `r`, and how far both are lifted, or
+/// `None` for no brow.
+pub(crate) fn brow_offsets(kind: Brows, r: f64) -> Option<(f64, f64, f64)> {
+    match kind {
+        Brows::None => None,
+        Brows::Focus => Some((0.1 * r, 0.0, 0.0)),
+        Brows::Raised => Some((-0.15 * r, -0.05 * r, -r * 0.5)),
+        Brows::Knit => Some((0.55 * r, -0.15 * r, 0.1 * r)),
+        Brows::Worry => Some((-0.55 * r, 0.15 * r, 0.0)),
+    }
 }
 
 /// Whether `generation` draws mood `m`'s brows as the fretting shape
-/// ([`fret_brow`]) rather than as the kind its spec names. Only version 5's
-/// Blocked does.
+/// ([`fret_brow`]) rather than as the kind its spec names. Only the Blocked
+/// of versions 5 and 6 does.
 pub(crate) fn frets(m: Mood, generation: Generation) -> bool {
-    matches!(generation, Generation::V5) && m == Mood::Blocked
+    matches!(generation, Generation::V5 | Generation::V6) && m == Mood::Blocked
 }
 
 /// Version 5's Blocked brows: angled inward-up like [`Brows::Worry`], a
 /// little less steep and raised a little, so the creature reads as fretting
 /// while it waits rather than grieving. `side` is -1 left, +1 right.
 pub(crate) fn fret_brow(x: f64, y: f64, r: f64, side: f64, ink: &str) -> Vec<Primitive> {
-    brow_stroke((-0.48 * r, 0.12 * r, -0.12 * r), x, y, r, side, ink)
+    brow_stroke(fret_offsets(r), x, y, r, side, ink)
+}
+
+/// [`fret_brow`]'s offsets, as [`brow_offsets`] gives them.
+pub(crate) fn fret_offsets(r: f64) -> (f64, f64, f64) {
+    (-0.48 * r, 0.12 * r, -0.12 * r)
 }
 
 /// One brow stroke from its inner and outer ends' offsets and the lift of

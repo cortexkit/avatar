@@ -71,7 +71,7 @@ static TYPES: [TypeInfo; 7] = [
     TypeInfo {
         wire: WILD,
         current_version: 5,
-        versions: &[1, 2, 3, 4, 5],
+        versions: &[1, 2, 3, 4, 5, 6],
         label: "Wild",
     },
     TypeInfo {
@@ -582,6 +582,7 @@ fn route<'a>(
             3 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V3)),
             4 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V4)),
             5 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V5)),
+            6 => Ok(Route::Wild(genome_layout(genome_bytes)?, Generation::V6)),
             requested => Err(DispatchError::UnsupportedVersion {
                 avatar_type: avatar_type.to_owned(),
                 requested,
@@ -970,6 +971,7 @@ mod tests {
                 (3, Generation::V3),
                 (4, Generation::V4),
                 (5, Generation::V5),
+                (6, Generation::V6),
             ] {
                 for mood in wild::mood::ALL {
                     let tree = render_tree_for_bytes(&bytes, WILD, version, mood).unwrap();
@@ -996,6 +998,7 @@ mod tests {
                 (3, Generation::V3),
                 (4, Generation::V4),
                 (5, Generation::V5),
+                (6, Generation::V6),
             ] {
                 assert!(
                     matches!(
@@ -1030,7 +1033,7 @@ mod tests {
                     requested: "creature.unknown".into()
                 })
             );
-            for version in [0, 6, u32::MAX] {
+            for version in [0, 7, u32::MAX] {
                 assert_eq!(
                     render_tree_for_bytes(&bytes, WILD, version, Mood::Neutral),
                     Err(DispatchError::UnsupportedVersion {
@@ -1040,7 +1043,7 @@ mod tests {
                 );
             }
             if length != wild::GENOME_LEN {
-                for version in [1, 2, 3, 4, 5] {
+                for version in [1, 2, 3, 4, 5, 6] {
                     assert_eq!(
                         render_tree_for_bytes(&bytes, WILD, version, Mood::Neutral),
                         Err(DispatchError::GenomeLength {
@@ -1759,6 +1762,7 @@ mod tests {
                 (WILD, 3),
                 (WILD, 4),
                 (WILD, 5),
+                (WILD, 6),
                 (WILD, u32::MAX),
             ]
             .into_iter()
@@ -1919,7 +1923,7 @@ mod tests {
         assert_eq!(
             listed,
             [
-                (WILD, "Wild", 5, &[1, 2, 3, 4, 5][..]),
+                (WILD, "Wild", 5, &[1, 2, 3, 4, 5, 6][..]),
                 (WILD_PLUS, "Wild++", 3, &[1, 2, 3, 4][..]),
                 (SPROUTS, "Sprouts", 3, &[1, 2, 3, 4][..]),
                 (PIXEL_CRITTERS, "Pixel critters", 3, &[1, 2, 3, 4][..]),

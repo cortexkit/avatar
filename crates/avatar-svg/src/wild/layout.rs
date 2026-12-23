@@ -330,6 +330,7 @@ impl Layout {
                 super::decode_genome_in(bytes, super::Scheme::of_genome(bytes))
             }
             Generation::V1 | Generation::V2 | Generation::V3 => super::decode_genome(bytes),
+            Generation::V6 => return Err(LayoutError::UnsupportedGeneration(generation)),
         };
         Self::new(&creature, generation)
     }
@@ -354,7 +355,7 @@ impl Layout {
 
     fn build(c: &Creature, generation: Generation, with_face: bool) -> Result<Self, LayoutError> {
         match generation {
-            Generation::V1 | Generation::V2 => {
+            Generation::V1 | Generation::V2 | Generation::V6 => {
                 return Err(LayoutError::UnsupportedGeneration(generation))
             }
             Generation::V3 | Generation::V4 | Generation::V5 => {}
@@ -629,6 +630,7 @@ impl Layout {
             placement,
             generation: self.generation,
             body_mask: &self.body_mask,
+            grown: None,
         };
         face_features(&inputs, mood, opening, blinking)
     }

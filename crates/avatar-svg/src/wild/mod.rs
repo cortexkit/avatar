@@ -4,6 +4,7 @@ pub mod body;
 mod bounds;
 pub mod face;
 pub mod genome;
+pub mod grow;
 pub mod layout;
 pub mod lopsided;
 pub mod math;
@@ -96,6 +97,12 @@ pub enum Generation {
     /// the outside, mildly worried brows, the same small pressed mouth, and
     /// pupils glancing aside ([`mood::spec_at`], [`mood::gaze_at`]).
     V5,
+    /// `creature.wild` version 6. The creature version 5 draws, with the
+    /// same parts, colours and moods, whose shapes are grown from more of
+    /// its genome: a second level of detail on the body's outline, limbs
+    /// with a form of their own, and a belly, blush, hide pattern and face
+    /// that no two creatures share ([`grow`]). Some creatures are lopsided.
+    V6,
 }
 
 impl Generation {
@@ -121,6 +128,7 @@ pub fn render_tree(
     let creature = match generation {
         Generation::V1 | Generation::V2 | Generation::V3 => decode_genome(bytes),
         Generation::V4 | Generation::V5 => decode_genome_in(bytes, Scheme::of_genome(bytes)),
+        Generation::V6 => grow::decode(bytes),
     };
     RenderTree {
         canvas: 240,
@@ -155,6 +163,9 @@ pub struct Creature {
     /// body's nearest recipe and hue, and [`draw_full`] takes its colours
     /// from [`palette::resolve_tog`]. `None` in today's colours.
     pub tog: Option<tog::TogColour>,
+    /// The shapes version 6 grows, when the genome was decoded for it
+    /// ([`grow::decode`]). `None` for the earlier versions.
+    pub grown: Option<grow::Grown>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -268,6 +279,7 @@ pub fn decode_genome_in(bytes: &[u8; genome::GENOME_LEN], scheme: Scheme) -> Cre
         belly_variant,
         face_style,
         tog,
+        grown: None,
     }
 }
 
@@ -391,7 +403,8 @@ pub fn belly_top_for(eye_y: f64, r: f64) -> f64 {
 /// axis is the vertical line `x = axis_x`.
 ///
 /// Versions 1 and 2 keep the original search, [`place_face`], which does not
-/// look at the axis. Versions 3 and 4 use [`place_face_on_axis`].
+/// look at the axis. Versions 3 to 5 use [`place_face_on_axis`]; version 6
+/// starts from the face it finds ([`grow`]).
 pub fn face_placement(
     outline: &[(f64, f64)],
     mouth_w: f64,
@@ -401,7 +414,7 @@ pub fn face_placement(
 ) -> Option<FacePlacement> {
     match generation {
         Generation::V1 | Generation::V2 => place_face(outline, mouth_w, mouth_d),
-        Generation::V3 | Generation::V4 | Generation::V5 => {
+        Generation::V3 | Generation::V4 | Generation::V5 | Generation::V6 => {
             place_face_on_axis(outline, mouth_w, mouth_d, axis_x)
         }
     }
@@ -586,7 +599,7 @@ impl Scene {
         let dom = c.dom;
         let raw = match generation {
             Generation::V1 | Generation::V2 => wild::build_raw(&c.wb, dom),
-            Generation::V3 | Generation::V4 | Generation::V5 => {
+            Generation::V3 | Generation::V4 | Generation::V5 | Generation::V6 => {
                 wild::build_raw_symmetric(&c.wb, dom)
             }
         };
@@ -685,6 +698,10 @@ pub(crate) fn limb_fill(c: &Creature, colors: &palette::Colors, ei: usize) -> St
     }
 }
 
+/// Draws `c` in mood `m` at `generation`, the middle of its canvas at (`cx`,
+/// `cy`). Version 6 draws the shapes [`grow::decode`] worked out; a creature
+/// decoded without them has none to draw, and version 6 then draws version
+/// 5's creature.
 pub fn draw_full(
     c: &Creature,
     m: crate::Mood,
@@ -692,6 +709,9 @@ pub fn draw_full(
     cy: f64,
     generation: Generation,
 ) -> Vec<Primitive> {
+    if let (Generation::V6, Some(grown)) = (generation, &c.grown) {
+        return grow::draw::draw(c, grown, m, cx, cy);
+    }
     let colors = creature_colors(c);
     let spec = mood::spec_at(m, generation);
     let scene = Scene::new(c, cx, cy, generation);
@@ -772,6 +792,7 @@ pub fn draw_full(
             placement: p,
             generation,
             body_mask: &body_mask,
+            grown: None,
         };
         primitives.extend(face_features(&face, m, 0, false));
 
@@ -951,15 +972,26 @@ fn belly_and_blush(
     cx: f64,
     body_mask: &[Primitive],
 ) -> Vec<Primitive> {
+    belly_and_blush_of(belly(c, p, outline, cx), Some(p), colors, body_mask)
+}
+
+/// The same for a belly patch that is worked out already, with its fill, and
+/// the blush beside `face`, if any is wanted.
+fn belly_and_blush_of(
+    belly: Option<(Vec<(f64, f64)>, String)>,
+    face: Option<FacePlacement>,
+    colors: &palette::Colors,
+    body_mask: &[Primitive],
+) -> Vec<Primitive> {
     let mut primitives = Vec::new();
-    if let Some((belly, fill)) = belly(c, p, outline, cx) {
+    if let Some((belly, fill)) = belly {
         let mut primitive = render::filled(render::polygon(&belly), &fill, 1.0, None, "wild-belly");
         primitive.effects.push(Effect::Masked {
             mask: body_mask.to_vec(),
         });
         primitives.push(primitive);
     }
-    for (x, y, rx, ry) in blush_ellipses(p) {
+    for (x, y, rx, ry) in face.map(blush_ellipses).into_iter().flatten() {
         let mut primitive = render::filled(
             render::ellipse(x, y, rx, ry),
             &colors.blush,
@@ -987,6 +1019,8 @@ pub(crate) struct FaceInputs<'a> {
     pub(crate) placement: FacePlacement,
     pub(crate) generation: Generation,
     pub(crate) body_mask: &'a [Primitive],
+    /// The face version 6 grew; `None` for the earlier versions.
+    pub(crate) grown: Option<&'a grow::Face>,
 }
 
 /// The face's features in mood `m`, each clipped to the body: the eyes, the
@@ -1013,6 +1047,7 @@ pub(crate) fn face_features(
         placement: p,
         generation,
         body_mask,
+        grown,
     } = *face_inputs;
     let spec = mood::spec_at(m, generation);
     let mut primitives = Vec::new();
@@ -1033,20 +1068,16 @@ pub(crate) fn face_features(
     let mut eyes = if blinking && face::has_open_eyes(eye_kind) {
         face::shut_eyes(eye_kind, &shim, p.fx, face_cy, &colors.ink, st.eye_wonk)
     } else {
-        face::eyes_inked(
-            eye_kind,
-            &shim,
-            p.fx,
-            face_cy,
-            0.0,
-            face::EyeInk {
-                accent: &colors.outline,
-                ink: &colors.ink,
-                pupil: &colors.pupil,
-                sclera: colors.sclera.as_deref(),
-            },
-            st.eye_wonk,
-        )
+        let ink = face::EyeInk {
+            accent: &colors.outline,
+            ink: &colors.ink,
+            pupil: &colors.pupil,
+            sclera: colors.sclera.as_deref(),
+        };
+        match grown {
+            Some(g) => grow::face::eyes(&g.form.eyes, eye_kind, &f, ink, st.eye_wonk),
+            None => face::eyes_inked(eye_kind, &shim, p.fx, face_cy, 0.0, ink, st.eye_wonk),
+        }
     };
     let (gaze_x, gaze_y) = mood::gaze_at(m, generation);
     if gaze_x != 0.0 || gaze_y != 0.0 {
@@ -1096,13 +1127,20 @@ pub(crate) fn face_features(
     // Version 1 shipped without it and must keep drawing that way.
     let overlay_transform = match generation {
         Generation::V1 => None,
-        Generation::V2 | Generation::V3 | Generation::V4 | Generation::V5 => eye_transform.as_ref(),
+        Generation::V2 | Generation::V3 | Generation::V4 | Generation::V5 | Generation::V6 => {
+            eye_transform.as_ref()
+        }
     };
     for (x, side) in [(f.lx, -1.0), (f.rx, 1.0)] {
         // Overlays land on the radius the archetype actually DREW,
         // including the wonk shrink; an overlay sized for the full
         // radius floats free of a shrunk eye.
         let (er, ey) = match eye_kind {
+            _ if grown.is_some() => {
+                let form = &grown.expect("checked by the guard").form.eyes;
+                let (size, down) = grow::face::disc(form, eye_kind, st.eye_wonk, side);
+                (f.r * size, f.y + f.r * down)
+            }
             face::EyeKind::Uneven if side < 0.0 => (f.r * 1.25, f.y),
             face::EyeKind::Uneven => (f.r * 0.62, f.y + f.r * 0.15),
             _ => (
@@ -1149,7 +1187,27 @@ pub(crate) fn face_features(
         } else {
             spec.brows
         };
-        let mut brows = if mood::frets(m, generation) {
+        let frets = mood::frets(m, generation);
+        let mut brows = if let Some(g) = grown {
+            let offsets = if frets {
+                Some(mood::fret_offsets(f.r))
+            } else {
+                mood::brow_offsets(brows, f.r)
+            };
+            offsets
+                .zip(g.brow_fit(brows))
+                .map_or_else(Vec::new, |(offsets, fit)| {
+                    grow::face::brow(
+                        &g.form.brows,
+                        &fit,
+                        offsets,
+                        (x + g.brows_dx, f.y),
+                        f.r,
+                        side,
+                        &colors.ink,
+                    )
+                })
+        } else if frets {
             mood::fret_brow(x, f.y, f.r, side, &colors.ink)
         } else {
             mood::brow(brows, x, f.y, f.r, side, &colors.ink)
@@ -1158,6 +1216,8 @@ pub(crate) fn face_features(
         primitives.extend(brows);
     }
 
+    // A lopsided creature's mouth sits to one side of its eyes' middle.
+    let mouth_x = p.fx + grown.map_or(0.0, |g| g.mouth_dx);
     // Mouth: mood override or the pack's own.
     let mouth_kind = match spec.mouth {
         mood::MouthMood::Keep => own_mouth,
@@ -1172,16 +1232,30 @@ pub(crate) fn face_features(
     let mut mouth = if !p.mouth_fits {
         Vec::new()
     } else if opening == 0 {
-        face::mouth_inked(
+        match grown {
+            Some(g) => {
+                let (r, y) = face::mouth_frame(&shim, face_cy);
+                let at = (mouth_x, y);
+                grow::face::mouth(&g.form.mouth, mouth_kind, at, r, &colors.outline)
+            }
+            None => face::mouth_inked(
+                mouth_kind,
+                &shim,
+                mouth_x,
+                face_cy,
+                &colors.outline,
+                &colors.ink,
+            ),
+        }
+    } else {
+        face::talking_mouth(
             mouth_kind,
             &shim,
-            p.fx,
+            mouth_x,
             face_cy,
+            opening,
             &colors.outline,
-            &colors.ink,
         )
-    } else {
-        face::talking_mouth(mouth_kind, &shim, p.fx, face_cy, opening, &colors.outline)
     };
     // Per-creature mouth proportion. The placement search already tested
     // fit at exactly these factors, so a wide mouth was accounted for
@@ -1191,9 +1265,9 @@ pub(crate) fn face_features(
         render::prepend_transform(
             &mut mouth,
             &[
-                render::translate(p.fx, mouth_y),
+                render::translate(mouth_x, mouth_y),
                 render::scale(st.mouth_w, st.mouth_d),
-                render::translate(-p.fx, -mouth_y),
+                render::translate(-mouth_x, -mouth_y),
             ],
         );
     }
@@ -1211,7 +1285,7 @@ fn append_mask(primitives: &mut [Primitive], mask: &[Primitive]) {
 }
 
 /// The welded silhouette of a body and its limbs in ring coordinates, as
-/// `generation` traces it. Versions 3 and 4 trace one half and mirror it; if no
+/// `generation` traces it. Versions 3 to 5 trace one half and mirror it; if no
 /// traced contour crosses the axis there is no half to mirror, and this
 /// returns `None`: the body ring is then drawn alone, which is symmetric
 /// too.
@@ -1223,7 +1297,7 @@ fn merged_silhouette(
 ) -> Option<Vec<(f64, f64)>> {
     match generation {
         Generation::V1 | Generation::V2 => Some(merge::merged_outline(shapes, bbox, weld, 130)),
-        Generation::V3 | Generation::V4 | Generation::V5 => {
+        Generation::V3 | Generation::V4 | Generation::V5 | Generation::V6 => {
             merge::merged_outline_mirrored(shapes, bbox, weld, 130)
         }
     }
@@ -1240,5 +1314,8 @@ pub fn outline_for(c: &Creature, cx: f64, cy: f64) -> Vec<(f64, f64)> {
 /// by the same scene geometry draw_full builds, so the two cannot drift
 /// apart.
 pub fn outline_at(c: &Creature, cx: f64, cy: f64, generation: Generation) -> Vec<(f64, f64)> {
+    if let (Generation::V6, Some(grown)) = (generation, &c.grown) {
+        return grown.outline.iter().map(|p| (p.0 + cx, p.1 + cy)).collect();
+    }
     Scene::new(c, cx, cy, generation).outline
 }
