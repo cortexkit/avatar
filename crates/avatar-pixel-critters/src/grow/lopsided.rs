@@ -128,34 +128,26 @@ impl Lopsided {
             pointed: point.is_some(),
             ..Place::of(l, face, glance.1, self.brows)
         };
-        let mut lean = (1, vec![0; CH as usize]);
-        let mut bulge = (1, vec![0; CH as usize]);
-        let mut rise = (1, vec![0; CW as usize]);
-        for f in &self.forms {
-            let amount = f.amount - f64::from(less);
-            if amount < 0.5 {
-                continue;
+        // Where two forms step in the same row their steps add up to a break.
+        // The second, weaker one gives way until none do.
+        let mut weaker = 0.0;
+        let Moves {
+            lean,
+            bulge,
+            rise,
+            base,
+        } = loop {
+            let moves = self.moves(&place, l, point, f64::from(less), weaker);
+            weaker += 0.5;
+            if moves.are_smooth() || weaker > MOST * 12.0 {
+                break moves;
             }
-            match f.kind {
-                FormKind::Lean => lean = (f.side, place.lean(amount)),
-                FormKind::Bulge => bulge = (f.side, place.bulge(amount, f.at)),
-                FormKind::Rise => rise = (f.side, place.rise(amount)),
-            }
-        }
+        };
         let moved = |m: &(i32, Vec<i32>)| m.1.iter().any(|&k| k != 0);
         if ![&lean, &bulge, &rise].into_iter().any(moved) {
             return None;
         }
-        // The face's share of a swelling: half of it, so that the face stays
-        // in the middle of the body.
-        let face_at = |y: i32| {
-            let y = y as usize;
-            lean.0 * lean.1[y] + bulge.0 * (bulge.1[y] / 2)
-        };
-        let base = place.stand(l, point, &face_at, |y| {
-            let y = y as usize;
-            f64::from(lean.0 * lean.1[y]) + 0.5 * f64::from(bulge.0 * bulge.1[y])
-        });
+        let face_at = |y: i32| face_at(&lean, &bulge, y);
         let reach = place.reach;
         let axis = AX + tilt;
         let mut src = vec![-1; (CW * CH) as usize];
@@ -202,8 +194,87 @@ impl Lopsided {
             src,
             eyes: face_at(place.eyes.0),
             mouth: face_at(place.mouth.0),
+            #[cfg(test)]
+            smooth: (1..base.len()).all(|y| smooth_at(&lean, &bulge, &base, y)),
         })
     }
+
+    /// What the forms ask of each row, every one weaker by `less` cells and
+    /// all but the first by `weaker` more.
+    fn moves(
+        &self,
+        place: &Place,
+        l: &Layout,
+        point: Option<i32>,
+        less: f64,
+        weaker: f64,
+    ) -> Moves {
+        let mut lean = (1, vec![0; CH as usize]);
+        let mut bulge = (1, vec![0; CH as usize]);
+        let mut rise = (1, vec![0; CW as usize]);
+        for (k, f) in self.forms.iter().enumerate() {
+            let amount = f.amount - less - if k > 0 { weaker } else { 0.0 };
+            if amount < 0.5 {
+                continue;
+            }
+            match f.kind {
+                FormKind::Lean => lean = (f.side, place.lean(amount)),
+                FormKind::Bulge => bulge = (f.side, place.bulge(amount, f.at)),
+                FormKind::Rise => rise = (f.side, place.rise(amount)),
+            }
+        }
+        let under = place.stand(l, point, &|y| face_at(&lean, &bulge, y), |y| {
+            let y = y as usize;
+            f64::from(lean.0 * lean.1[y]) + 0.5 * f64::from(bulge.0 * bulge.1[y])
+        });
+        // The step back under the body waits a row or more where a form steps
+        // the same way in the same row.
+        let mut base = vec![0; CH as usize];
+        for y in 1..CH as usize {
+            let was = base[y - 1];
+            base[y] = was + (under[y] - was).signum();
+            if !smooth_at(&lean, &bulge, &base, y) {
+                base[y] = was;
+            }
+        }
+        Moves {
+            lean,
+            bulge,
+            rise,
+            base,
+        }
+    }
+}
+
+/// How far each row, or each column where one side rises, moves: a side and
+/// cells towards it.
+struct Moves {
+    lean: (i32, Vec<i32>),
+    bulge: (i32, Vec<i32>),
+    rise: (i32, Vec<i32>),
+    /// What the rows under the body move on top of that, so that it stands.
+    base: Vec<i32>,
+}
+
+impl Moves {
+    fn are_smooth(&self) -> bool {
+        (1..self.base.len()).all(|y| smooth_at(&self.lean, &self.bulge, &self.base, y))
+    }
+}
+
+/// How far the face moves in row `y`: with the lean, and with half of a
+/// swelling, so that it stays in the middle of the body.
+fn face_at(lean: &(i32, Vec<i32>), bulge: &(i32, Vec<i32>), y: i32) -> i32 {
+    let y = y as usize;
+    lean.0 * lean.1[y] + bulge.0 * (bulge.1[y] / 2)
+}
+
+/// Whether neither the middle of the body nor its swollen side moves more
+/// than a cell from the row over `y` to row `y`.
+fn smooth_at(lean: &(i32, Vec<i32>), bulge: &(i32, Vec<i32>), base: &[i32], y: usize) -> bool {
+    let middle = |y: usize| face_at(lean, bulge, y as i32) + base[y];
+    let side = |y: usize| lean.0 * lean.1[y] + bulge.0 * bulge.1[y] + base[y];
+    (middle(y) - middle(y - 1)).abs() <= 1 && (side(y) - side(y - 1)).abs() <= 1
 }
 
 /// How many columns `x` lies out from the axis towards `side`: 0 for the
@@ -329,7 +400,7 @@ impl Place {
             sum += wide * middle(y);
         }
         let by = rndi((sum / cells - middle(self.base)) * 0.8);
-        // The step hides where a head covers its torso, or lies a third of
+        // The step hides where a head covers its torso, or lies a fifth of
         // the way up a body of one lobe.
         let neck = match &l.torso {
             Some(_) if l.split => l.head.bottom,
@@ -417,6 +488,9 @@ pub(crate) struct Bend {
     pub(crate) eyes: i32,
     /// How many columns the nose and the mouth move.
     pub(crate) mouth: i32,
+    /// Whether no row moves more than a cell against the next.
+    #[cfg(test)]
+    smooth: bool,
 }
 
 impl Bend {
@@ -499,5 +573,28 @@ impl Bend {
                 .map(|(c, _)| c as i32)
                 .collect();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+
+    use crate::grow::tests::{built, crooked};
+    use crate::sprite::MOODS;
+
+    #[test]
+    fn no_row_moves_more_than_a_cell_against_the_next() {
+        let mut broken = Vec::new();
+        for seed in 0..600 {
+            let c = crate::decode_v4(&crooked(seed));
+            for mood in MOODS {
+                built(&c, mood, |b| {
+                    if b.ctx.bend.as_ref().is_some_and(|bend| !bend.smooth) {
+                        broken.push((seed, mood));
+                    }
+                });
+            }
+        }
+        assert!(broken.is_empty(), "{}: {broken:?}", broken.len());
     }
 }

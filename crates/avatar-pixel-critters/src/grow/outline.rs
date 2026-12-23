@@ -1,8 +1,9 @@
 //! The body's outline, row by row. Version 3 builds a lobe from its size and
 //! the shape of its corners, so its bodies are all the same few ovals. Here
-//! every row of a lobe may be a cell wider or narrower than its kind gives,
-//! and three broad genes move the crown, the middle and the base together:
-//! shoulders, hips, cheeks and waists appear.
+//! every row of a lobe may stand a cell further in or out than the row before
+//! it does, up to two cells from its kind's place, and three broad genes move
+//! the crown, the middle and the base together: shoulders, hips, cheeks and
+//! waists appear.
 //!
 //! The moves are worked out once, on the creature at rest, and a mood that
 //! stretches or squashes the body carries them along.
@@ -62,6 +63,9 @@ impl Rows {
     }
 }
 
+/// The byte of the region with the genes for the body's height.
+const TALL: usize = 23;
+
 /// How far a row may walk from its kind's place.
 const MOST: i32 = 2;
 
@@ -84,7 +88,7 @@ pub(crate) struct Outline {
 
 impl Outline {
     /// The outline of the creature whose version 3 critter settled `picks`
-    /// and whose brows are `brows`.
+    /// and whose genes are `kind`.
     pub(crate) fn read(genes: &Region, picks: &Picks, kind: &Genes) -> Outline {
         let (l, face) = (&picks.layout, &picks.face);
         let need = room_for(&l.head, face, kind.face.brows);
@@ -102,8 +106,10 @@ impl Outline {
                 lo = lo.max(wide - 1);
             }
             // A crown much wider than its kind's own makes one flat brim
-            // with ears that leave the sides of the head right under it.
-            if ears.is_some_and(|r| y <= r + 1) {
+            // with ears that leave the sides of the head right under it, and
+            // with arms that do so beside the eyes.
+            let beside = arms.filter(|&r| face.bumps.is_none() && r <= face.eye_bottom);
+            if ears.max(beside).is_some_and(|r| y <= r + 1) {
                 (lo, hi) = (lo.max(wide - 1), hi.min(wide + 1));
             }
             // A pair on top of a head crowds together on a crown that falls
@@ -166,8 +172,8 @@ impl Outline {
             )
         });
         let fold = crown.saturating_sub(2);
-        let high = Region::step(genes, 184);
-        let low = Region::step(genes, 186);
+        let high = genes.step(8 * TALL);
+        let low = genes.step(8 * TALL + 2);
         // What there is over the topmost eye with its brow, and how much of
         // the body shows under the mouth or the head.
         let over = face.eyes.iter().map(|e| e.y - h.top).min().unwrap_or(0);

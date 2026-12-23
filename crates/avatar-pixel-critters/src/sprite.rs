@@ -619,6 +619,9 @@ pub(crate) struct Ctx<'a> {
     /// How many columns a lopsided body moves the eyes, and the nose and
     /// the mouth.
     pub(crate) face_dx: (i32, i32),
+    /// How the body was bent.
+    #[cfg(test)]
+    pub(crate) bend: Option<crate::grow::lopsided::Bend>,
 }
 
 impl Ctx<'_> {
@@ -821,6 +824,8 @@ pub(crate) fn build_sprite<'a>(
         grown: memo.grown,
         calm: memo.calm,
         face_dx: (0, 0),
+        #[cfg(test)]
+        bend: None,
     };
     build_body(&mut ctx);
     if mood == Mood::Neutral {
@@ -885,6 +890,10 @@ pub(crate) fn build_sprite<'a>(
     if let Some(bend) = bend {
         bend.parts(&mut ctx.parts, &body);
         ctx.face_dx = (bend.eyes, bend.mouth);
+        #[cfg(test)]
+        {
+            ctx.bend = Some(bend);
+        }
     }
     // While a grown creature is only fitted, no one looks at its shading or
     // its face, which was settled before it was drawn.

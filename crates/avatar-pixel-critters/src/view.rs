@@ -812,6 +812,8 @@ impl Neutral {
             grown: self.grown.as_deref(),
             calm: self.calm,
             face_dx: self.face_dx,
+            #[cfg(test)]
+            bend: None,
         }
     }
 

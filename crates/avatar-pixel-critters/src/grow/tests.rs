@@ -27,7 +27,7 @@ fn genome(seed: u64) -> Box<[u8; GENOME_LEN]> {
 }
 
 /// The same genome with the strongest lopsided strength.
-fn crooked(seed: u64) -> Box<[u8; GENOME_LEN]> {
+pub(super) fn crooked(seed: u64) -> Box<[u8; GENOME_LEN]> {
     let mut bytes = genome(seed);
     bytes[genes::LOPSIDED] = 255;
     bytes[genes::LOPSIDED + 3] = 255;
@@ -35,7 +35,7 @@ fn crooked(seed: u64) -> Box<[u8; GENOME_LEN]> {
 }
 
 /// Passes the finished creature of one mood to `check`.
-fn built<T>(c: &Creature, mood: Mood, check: impl FnOnce(&Built) -> T) -> T {
+pub(super) fn built<T>(c: &Creature, mood: Mood, check: impl FnOnce(&Built) -> T) -> T {
     let mut memo = c.memo();
     let fit = fit(&mut memo, Some(mood));
     let sprite = finish(&mut memo, &fit, mood);

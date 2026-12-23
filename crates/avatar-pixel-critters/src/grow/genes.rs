@@ -15,7 +15,7 @@
 pub(crate) const LOPSIDED: usize = 2048;
 /// The outline of the body's lobes, row by row ([`crate::grow::outline`]):
 /// the head's genes from byte 0 of the region, the second lobe's from byte
-/// 12. 24 bytes.
+/// 12, and those for the body's height in byte 23. 24 bytes.
 pub(crate) const BODY: usize = 2064;
 /// What grows on top of the head: the walk of an ear, a horn or an antenna.
 /// 16 bytes.
