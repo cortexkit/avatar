@@ -981,7 +981,7 @@ pub fn build_top(g: &mut Toy) {
             if let Some(f) = &mut crest_forms {
                 f[0] = f[0].straighter(0.0);
                 for j in 1..3 {
-                    let most = 0.7 * tall[j - 1] * f[j - 1].len / tall[j];
+                    let most = 0.52 * tall[j - 1] * f[j - 1].len / tall[j];
                     f[j].len = min(f[j].len, most);
                 }
             }
@@ -1697,7 +1697,9 @@ pub fn build_tail(g: &mut Toy) {
                 turn += 0.14;
                 k *= 0.95;
             } else if out < rf * 0.22 {
-                turn += 0.1;
+                // Towards level, whichever way it points.
+                let [dx, dy] = sub(tb.spine[tb.spine.len() - 1], tb.spine[0]);
+                turn += if dy > 0.1 * dx.abs() { -0.1 } else { 0.1 };
                 k *= 1.05;
             } else if out > rf * 0.66 {
                 k *= 0.93;
