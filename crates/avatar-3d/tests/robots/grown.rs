@@ -66,9 +66,12 @@ pub fn assert_none(reports: &[String]) {
     );
 }
 
+/// The most triangles a robot may have.
+const MOST_TRIANGLES: usize = 12_000;
+
 /// Every part of 1,000 random robots and of 300 that are as lopsided as a
-/// robot gets is watertight and faces outward, and no simpler shape stands
-/// in for one the mesh module refused.
+/// robot gets is watertight and faces outward, no simpler shape stands in
+/// for one the mesh module refused, and no robot is over the triangle limit.
 #[test]
 fn every_grown_part_is_sound() {
     let reports = each(1_300, |i| {
@@ -76,6 +79,18 @@ fn every_grown_part_is_sound() {
         let mut out = Vec::new();
         for what in &extension(&model).stand_ins {
             out.push(format!("robot {i}: {what}"));
+        }
+        let triangles = model.triangle_count();
+        if triangles > MOST_TRIANGLES {
+            let mut parts: Vec<(usize, &str)> = model
+                .parts
+                .iter()
+                .map(|p| (p.mesh.triangles.len(), p.name.as_str()))
+                .collect();
+            parts.sort_unstable();
+            parts.reverse();
+            let most = &parts[..parts.len().min(12)];
+            out.push(format!("robot {i} has {triangles} triangles: {most:?}"));
         }
         if out.is_empty() {
             sound(&format!("robot {i}"), &model);
@@ -231,8 +246,8 @@ pub fn winding(mesh: &Mesh, p: [f64; 3]) -> i32 {
     round
 }
 
-/// Whether two meshes overlap: a vertex or the middle of an edge of one is
-/// inside the other.
+/// Whether two meshes overlap: a vertex, or the middle of an edge or a
+/// triangle, of one is inside the other.
 fn touch(a: &Mesh, b: &Mesh) -> bool {
     let bounds = |m: &Mesh| {
         m.positions
@@ -248,9 +263,16 @@ fn touch(a: &Mesh, b: &Mesh) -> bool {
     let holds =
         |lo: [f64; 3], hi: [f64; 3], p: [f64; 3]| (0..3).all(|k| p[k] >= lo[k] && p[k] <= hi[k]);
     let into = |m: &Mesh, other: &Mesh, lo: [f64; 3], hi: [f64; 3]| {
-        let edges = m.triangles.iter().map(|t| {
-            let [p, q] = [t[0], t[1]].map(|v| m.positions[v as usize]);
-            [0, 1, 2].map(|k| 0.5 * (p[k] + q[k]))
+        let edges = m.triangles.iter().flat_map(|t| {
+            let c = t.map(|v| m.positions[v as usize]);
+            let mean =
+                |w: [f64; 3]| [0, 1, 2].map(|k| w[0] * c[0][k] + w[1] * c[1][k] + w[2] * c[2][k]);
+            [
+                mean([0.5, 0.5, 0.0]),
+                mean([0.0, 0.5, 0.5]),
+                mean([0.5, 0.0, 0.5]),
+                mean([1.0 / 3.0; 3]),
+            ]
         });
         m.positions
             .iter()

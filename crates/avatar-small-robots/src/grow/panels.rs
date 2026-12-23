@@ -299,7 +299,7 @@ pub(crate) fn draw(
             // overlapping, as the seam is a little see-through.
             for w in overrun(&c.seam).windows(2) {
                 let u = unit_of(w[0], w[1]);
-                let n = (hyp(w[1][0] - w[0][0], w[1][1] - w[0][1]) / 4.0).ceil() as u32;
+                let n = (hyp(w[1][0] - w[0][0], w[1][1] - w[0][1]) / 7.0).ceil() as u32;
                 for i in 0..n {
                     let at = |k: u32| mix(w[0], w[1], f64::from(k) / f64::from(n));
                     let (a, b) = (at(i), at(i + 1));

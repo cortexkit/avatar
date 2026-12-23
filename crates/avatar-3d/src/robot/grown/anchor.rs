@@ -7,7 +7,6 @@
 
 use crate::mesh::{LimbEnd, Mesh};
 use crate::robot::build::Builder;
-use crate::robot::hulls::{back_z, front_z};
 use crate::robot::solids::{add, dot, scale, sub, V3};
 use crate::robot::UNIT;
 
@@ -15,17 +14,43 @@ use super::shapes::limb;
 
 /// How far a strut goes on inside the hull, in robot units.
 const INSIDE: f64 = 3.0;
+/// How far from a joint a hull is looked for, and how finely.
+const MOST: f64 = 30.0;
+const STEP: f64 = 1.0;
 /// The parts that are hulls, from the head down.
 const HULLS: [&str; 3] = ["head", "chassis", "pelvis"];
 
-/// Whether a point of robot space is inside a hull.
-fn within(mesh: &Mesh, shift: [f64; 2], p: V3) -> bool {
-    // Back to the hull's own drawing, y down.
-    let q = [p[0] - shift[0], -p[1] - shift[1]];
-    match (back_z(mesh, q), front_z(mesh, q)) {
-        (Some(back), Some(front)) => p[2] * UNIT > back && p[2] * UNIT < front,
-        _ => false,
+/// How far back and how far forward a mesh reaches at a place seen from the
+/// front, all in model space; `None` beside the mesh.
+pub fn span(mesh: &Mesh, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
+    let mut found: Option<[f64; 2]> = None;
+    for t in &mesh.triangles {
+        let [a, b, c] = t.map(|v| mesh.positions[v as usize]);
+        // Most triangles lie beside the place, and most of those above or
+        // below it.
+        if (a[1] < y && b[1] < y && c[1] < y)
+            || (a[1] > y && b[1] > y && c[1] > y)
+            || (a[0] < x && b[0] < x && c[0] < x)
+            || (a[0] > x && b[0] > x && c[0] > x)
+        {
+            continue;
+        }
+        let side = |p: V3, q: V3| (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0]);
+        let w = [side(b, c), side(c, a), side(a, b)];
+        let area = w[0] + w[1] + w[2];
+        if area == 0.0 || w.iter().any(|w| w * area < 0.0) {
+            continue;
+        }
+        let z = (w[0] * a[2] + w[1] * b[2] + w[2] * c[2]) / area;
+        found = Some(found.map_or([z; 2], |[lo, hi]| [lo.min(z), hi.max(z)]));
     }
+    found
+}
+
+/// Whether a point of robot space is inside a hull.
+fn within(mesh: &Mesh, p: V3) -> bool {
+    let p = scale(p, UNIT);
+    span(mesh, [p[0], p[1]]).is_some_and(|[back, front]| p[2] > back && p[2] < front)
 }
 
 /// A strut `radius` thick to each side from `joint` into the nearest hull,
@@ -40,9 +65,10 @@ pub fn strut(b: &Builder, joint: V3, radius: f64) -> Option<Mesh> {
                 hi[k] = hi[k].max(p[k] / UNIT);
             }
         }
-        // The drawing's place in robot space, from any vertex.
-        let (p, q) = (mesh.positions[0], mesh.projection[0]);
-        let shift = [p[0] / UNIT - q[0], -p[1] / UNIT - q[1]];
+        let far = |k: usize| joint[k] < lo[k] - MOST || joint[k] > hi[k] + MOST;
+        if far(0) || far(1) {
+            continue;
+        }
         // Straight inward, at a height where the hull is not at its end.
         let quarter = 0.25 * (hi[1] - lo[1]);
         let middle = [
@@ -56,10 +82,10 @@ pub fn strut(b: &Builder, joint: V3, radius: f64) -> Option<Mesh> {
             return None;
         }
         let at = |d: f64| add(joint, scale(way, d / long));
-        let steps = (long / 0.5).ceil() as u32;
-        let reached = (0..=steps)
-            .map(|i| 0.5 * f64::from(i))
-            .find(|d| within(mesh, shift, at(*d)));
+        let most = nearest.map_or(MOST, |(d, _)| d).min(long);
+        let reached = (0..=(most / STEP) as u32)
+            .map(|i| STEP * f64::from(i))
+            .find(|d| within(mesh, at(*d)));
         if let Some(d) = reached {
             if nearest.is_none_or(|(least, _)| d < least) {
                 nearest = Some((d, at(d + INSIDE)));

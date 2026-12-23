@@ -2,7 +2,7 @@
 //! deeper at some heights than at others without changing how it looks from
 //! the front.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::{unit3, Mesh, MeshError};
 
@@ -34,6 +34,7 @@ pub fn deepen(mut mesh: Mesh, profile: &[[f64; 2]]) -> Result<Mesh, MeshError> {
     if mesh.pixel_finish.is_some() || mesh.knit.is_some() {
         return Err(MeshError::OutOfRange { parameter: "mesh" });
     }
+    level(&mut mesh);
     for [height, _] in profile {
         cut(&mut mesh, *height);
     }
@@ -65,6 +66,70 @@ pub fn deepen(mut mesh: Mesh, profile: &[[f64; 2]]) -> Result<Mesh, MeshError> {
         p[2] *= q;
     }
     Ok(mesh)
+}
+
+/// Turns the edges inside the mesh's flat fronts and backs so that they run
+/// as level as they can: the fewer heights an edge spans, the fewer cuts
+/// cross it. The surface stays what it was, as each pair of triangles whose
+/// common edge is turned is flat.
+fn level(mesh: &mut Mesh) {
+    let flat: Vec<usize> = (0..mesh.triangles.len())
+        .filter(|&t| {
+            let ahead = |v: &u32| {
+                let n = mesh.normals[*v as usize];
+                n[0] == 0.0 && n[1] == 0.0
+            };
+            mesh.triangles[t].iter().all(ahead)
+        })
+        .collect();
+    let at = |v: u32| mesh.positions[v as usize];
+    // How far left of the way from a to b the point c lies.
+    let left = |a: u32, b: u32, c: u32| {
+        let (a, b, c) = (at(a), at(b), at(c));
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
+    let spans = |a: u32, b: u32| (at(a)[1] - at(b)[1]).abs();
+    let mut triangles = mesh.triangles.clone();
+    for _ in 0..12 {
+        // Every edge with the triangle on its left, in a fixed order.
+        let mut edges: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+        for &t in &flat {
+            let [a, b, c] = triangles[t];
+            edges.extend([((a, b), t), ((b, c), t), ((c, a), t)]);
+        }
+        let mut done = BTreeSet::new();
+        let mut turned = false;
+        for (&(a, b), &t) in &edges {
+            let Some(&u) = edges.get(&(b, a)) else {
+                continue;
+            };
+            if done.contains(&t) || done.contains(&u) {
+                continue;
+            }
+            let other = |t: usize| {
+                let corners = triangles[t];
+                corners.into_iter().find(|v| *v != a && *v != b)
+            };
+            let (Some(c), Some(d)) = (other(t), other(u)) else {
+                continue;
+            };
+            // Both new triangles must wind as the old ones do, with some
+            // area each.
+            let sign = left(a, b, c).signum();
+            let room = 1e-3 * left(a, b, c).abs().min(left(b, a, d).abs());
+            let (one, two) = (sign * left(a, d, c), sign * left(d, b, c));
+            if spans(c, d) + 1e-9 < spans(a, b) && one > room && two > room {
+                triangles[t] = [a, d, c];
+                triangles[u] = [d, b, c];
+                done.extend([t, u]);
+                turned = true;
+            }
+        }
+        if !turned {
+            break;
+        }
+    }
+    mesh.triangles = triangles;
 }
 
 /// Cuts every triangle that crosses the height `y` along it. The two

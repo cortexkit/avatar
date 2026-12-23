@@ -9,14 +9,13 @@
 
 use avatar_small_robots::layout::{ArmLayout, Frame, GrownArm, GrownHand, GrownLayout, Stem};
 
-use super::anchor::strut;
-use super::shapes::{self, bolt, boss, lathed, plate, profile, stem, Mouth};
+use super::anchor::{span, strut};
+use super::shapes::{self, ball, bolt, boss, lathed, plate, profile, stem, Mouth};
 use crate::mesh::{LimbEnd, Mesh};
 use crate::robot::build::{Builder, NewPart, SkinSpec};
 use crate::robot::fittings::tan_deg;
-use crate::robot::hulls::front_z;
 use crate::robot::limbs::ARM_INK;
-use crate::robot::solids::{ball, dot, merge, mid, sub, transform, Affine, V3};
+use crate::robot::solids::{dot, merge, mid, sub, transform, Affine, V3};
 use crate::robot::UNIT;
 
 const SIDES: [&str; 2] = ["L", "R"];
@@ -149,8 +148,9 @@ fn hand_over_hull(b: &Builder, wrist: [f64; 2], end: [f64; 2], thick: f64) -> Ve
         .filter_map(|i| {
             let t = f64::from(i) / 4.0;
             let p = [0, 1].map(|k| wrist[k] + (end[k] - wrist[k]) * t);
-            let z = front_z(&hull?.mesh, p)?;
-            Some((p[1], z / UNIT + thick))
+            let at = b.at(Frame::UpperBody, p, 0.0);
+            let [_, front] = span(&hull?.mesh, [at[0] * UNIT, at[1] * UNIT])?;
+            Some((p[1], front / UNIT + thick))
         })
         .collect()
 }

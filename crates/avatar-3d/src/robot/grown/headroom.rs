@@ -49,25 +49,34 @@ impl Headroom {
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
                 (lo.min(p[1]), hi.max(p[1]))
             });
-        let slices = (0..SLICES)
-            .map(|i| {
-                let y = lo + (hi - lo) * (i as f64 + 0.5) / SLICES as f64;
-                let mut reach = [[f64::INFINITY, f64::NEG_INFINITY]; 2];
-                for t in &head.triangles {
-                    let c = t.map(|v| head.positions[v as usize]);
-                    for k in 0..3 {
-                        let (a, b) = (c[k], c[(k + 1) % 3]);
-                        if (a[1] > y) != (b[1] > y) {
-                            let p = lerp3(a, b, (y - a[1]) / (b[1] - a[1]));
-                            for (r, v) in reach.iter_mut().zip([p[0], p[2]]) {
-                                *r = [r[0].min(v), r[1].max(v)];
-                            }
-                        }
+        let step = (hi - lo) / SLICES as f64;
+        let height = |i: usize| lo + step * (i as f64 + 0.5);
+        let mut reach = [[[f64::INFINITY, f64::NEG_INFINITY]; 2]; SLICES];
+        for t in &head.triangles {
+            for k in 0..3 {
+                let [a, b] = [t[k], t[(k + 1) % 3]].map(|v| head.positions[v as usize]);
+                // Each edge is in two triangles, once each way.
+                if a[1] >= b[1] {
+                    continue;
+                }
+                let first = ((a[1] - lo) / step - 0.5).ceil().max(0.0) as usize;
+                for (i, slice) in reach.iter_mut().enumerate().skip(first) {
+                    let y = height(i);
+                    if y > b[1] {
+                        break;
+                    }
+                    let p = lerp3(a, b, (y - a[1]) / (b[1] - a[1]));
+                    for (r, v) in slice.iter_mut().zip([p[0], p[2]]) {
+                        *r = [r[0].min(v), r[1].max(v)];
                     }
                 }
-                (y, reach[0], reach[1])
-            })
-            .collect::<Vec<_>>();
+            }
+        }
+        let slices: Vec<_> = reach
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (height(i), r[0], r[1]))
+            .collect();
         let wide = slices
             .iter()
             .map(|(_, x, _)| 0.5 * (x[1] - x[0]))

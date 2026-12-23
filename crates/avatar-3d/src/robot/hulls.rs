@@ -176,7 +176,11 @@ pub(super) fn hull(
     if lathed(field, h.kind) {
         let ratio = Depth::lathe_ratio(ratio, low);
         let made = if grown {
-            stacked(&pts, ratio)
+            stacked(
+                &pts,
+                ratio,
+                if field == "head" { LATHE_SEGMENTS } else { 24 },
+            )
         } else {
             lathe(&pts, width, ratio)
         };
@@ -186,7 +190,7 @@ pub(super) fn hull(
     }
     let mut depth = width * ratio;
     if !grown {
-        return extrusion(&pts, width, h.height, depth, round, elements, 1.0);
+        return extrusion(&pts, width, h.height, depth, round, elements);
     }
     // Much deeper than it is wide or high, it would be a bar.
     depth = depth.min(MOST_DEEP[0] * width).min(MOST_DEEP[1] * h.height);
@@ -194,30 +198,29 @@ pub(super) fn hull(
     // inward, and a grown outline has many: the first outline without its
     // tiniest steps that has room for nearly all of the bevel is taken, or
     // the one with the most room.
-    let mut best: Option<(f64, Vec<[f64; 2]>)> = None;
+    let wanted = wanted_bevel(width, h.height, round).min(0.45 * depth);
+    let mut best: Option<(f64, Outline)> = None;
     for stray in FLAT_STRAYS {
         let fewer = simplified_outline(&pts, stray);
         let Ok(outline) = Outline::new(&fewer) else {
             continue;
         };
-        let bevel = clamp_bevel(
-            &outline,
-            width,
-            h.height,
-            depth,
-            round,
-            elements,
-            FACE_ON_EDGE,
-        );
+        let bevel = grown_bevel(&outline, wanted, width.min(h.height), elements);
         if best.as_ref().is_none_or(|(most, _)| bevel > *most) {
-            best = Some((bevel, fewer));
+            best = Some((bevel, outline));
         }
-        if bevel >= 0.9 * wanted_bevel(width, h.height, round) {
+        if bevel >= 0.9 * wanted {
             break;
         }
     }
-    let pts = best.map_or(pts, |(_, fewer)| fewer);
-    let made = extrusion(&pts, width, h.height, depth, round, elements, FACE_ON_EDGE);
+    let made = match &best {
+        Some((bevel, outline)) => {
+            // The head is what is looked at; the other hulls are smaller.
+            let steps = if field == "head" { BEVEL_STEPS } else { 2 };
+            extruded(outline, depth, &[*bevel, 0.7 * bevel, 0.0], steps)
+        }
+        None => boxed(&pts, depth),
+    };
     // The face takes the heights from the top of the eyes to the bottom of
     // the mouth, its screen included.
     let face = elements
@@ -227,7 +230,8 @@ pub(super) fn hull(
             let [lo, hi] = span.unwrap_or([p[1]; 2]);
             Some([lo.min(p[1]), hi.max(p[1])])
         });
-    let profile = taper::profile(&pts, made.half_depth, face);
+    let shape = best.as_ref().map_or(&pts[..], |(_, o)| o.points());
+    let profile = taper::profile(shape, made.half_depth, face);
     match mesh::deepen(made.mesh.clone(), &profile) {
         Ok(mesh) => Made { mesh, ..made },
         Err(_) => made,
@@ -240,7 +244,7 @@ const MOST_DEEP: [f64; 2] = [1.1, 1.15];
 
 /// How far the outline of a grown flat hull may stray, in robot units, when
 /// points it does not need are left out: each is tried in turn.
-const FLAT_STRAYS: [f64; 4] = [0.06, 0.15, 0.3, 0.5];
+const FLAT_STRAYS: [f64; 3] = [0.2, 0.35, 0.5];
 
 /// How much of a grown hull's rounded edge its face must keep off, as a
 /// share of the edge's width. The inner half of the edge turns away by no
@@ -259,11 +263,8 @@ fn wanted_bevel(width: f64, height: f64, round: f64) -> f64 {
 
 /// The largest bevel, up to the rounding trait's share of the hull's
 /// smaller side, that the outline allows and that keeps every face element
-/// on the front cap, or off the outer `clear` of the bevel's width. Zero
-/// always qualifies, because the 2D type fits every face element inside the
-/// outline with a margin. With `clear` below 1 the face is drawn on the
-/// bevel too, and a hull whose face reaches its very edge still gets a
-/// narrow one, which the face bends round.
+/// on the front cap. Zero always qualifies, because the 2D type fits every
+/// face element inside the outline with a margin.
 pub(super) fn clamp_bevel(
     outline: &Outline,
     width: f64,
@@ -271,13 +272,13 @@ pub(super) fn clamp_bevel(
     depth: f64,
     round: f64,
     elements: &[(Vec<[f64; 2]>, bool)],
-    clear: f64,
 ) -> f64 {
-    let wanted = wanted_bevel(width, height, round);
+    let m = width.min(height);
+    let wanted = (m * 0.1 * round).max(m * 0.03);
     let limit = (outline.max_bevel(BEVEL_STEPS) * 0.999).min(depth * 0.49);
     let fits = |bevel: f64| {
         bevel == 0.0
-            || outline.inset(bevel * clear).is_ok_and(|cap| {
+            || outline.inset(bevel).is_ok_and(|cap| {
                 elements
                     .iter()
                     .all(|(e, closed)| inside(cap.points(), e, *closed))
@@ -288,11 +289,6 @@ pub(super) fn clamp_bevel(
         return bevel;
     }
     let mut low = 0.0;
-    let least = if clear < 1.0 {
-        bevel.min(NARROW * width.min(height))
-    } else {
-        0.0
-    };
     for _ in 0..40 {
         let middle = 0.5 * (low + bevel);
         if fits(middle) {
@@ -301,7 +297,51 @@ pub(super) fn clamp_bevel(
             bevel = middle;
         }
     }
-    low.max(least)
+    low
+}
+
+/// The bevel of a grown flat hull: as much of `wanted` as its outline has
+/// room for and as keeps every face element off the outer [`FACE_ON_EDGE`]
+/// of it. A hull whose face reaches its very edge still gets a narrow bevel,
+/// which the face bends round. `side` is the hull's smaller side.
+fn grown_bevel(
+    outline: &Outline,
+    wanted: f64,
+    side: f64,
+    elements: &[(Vec<[f64; 2]>, bool)],
+) -> f64 {
+    let room = |bevel: f64| outline.inset(bevel).is_ok();
+    let fits = |bevel: f64| {
+        room(bevel)
+            && outline.inset(bevel * FACE_ON_EDGE).is_ok_and(|cap| {
+                elements
+                    .iter()
+                    .all(|(e, closed)| inside(cap.points(), e, *closed))
+            })
+    };
+    let most = |fits: &dyn Fn(f64) -> bool, bevel: f64| {
+        if fits(bevel) {
+            return bevel;
+        }
+        // It need not be found to the last bit.
+        let (mut low, mut high) = (0.0, bevel);
+        for _ in 0..8 {
+            let middle = 0.5 * (low + high);
+            if fits(middle) {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        low
+    };
+    let bevel = most(&fits, wanted);
+    let least = wanted.min(NARROW * side);
+    if bevel < least {
+        most(&room, least)
+    } else {
+        bevel
+    }
 }
 
 fn extrusion(
@@ -311,30 +351,34 @@ fn extrusion(
     depth: f64,
     round: f64,
     elements: &[(Vec<[f64; 2]>, bool)],
-    clear: f64,
 ) -> Made {
     let Ok(outline) = Outline::new(pts) else {
         return boxed(pts, depth);
     };
-    let bevel = clamp_bevel(&outline, width, height, depth, round, elements, clear);
-    let spec = |bevel| Extrusion {
-        depth,
-        bevel,
-        bevel_steps: BEVEL_STEPS,
-    };
-    match mesh::extrude(&outline, &spec(bevel)) {
-        Ok(mesh) => Made {
-            mesh,
-            half_depth: 0.5 * depth,
-        },
-        Err(_) => match mesh::extrude(&outline, &spec(0.0)) {
-            Ok(mesh) => Made {
+    let bevel = clamp_bevel(&outline, width, height, depth, round, elements);
+    extruded(&outline, depth, &[bevel, 0.0], BEVEL_STEPS)
+}
+
+/// An outline extruded to `depth` with the first of these bevels that the
+/// mesh module takes, each in `steps` straight steps.
+fn extruded(outline: &Outline, depth: f64, bevels: &[f64], steps: u32) -> Made {
+    bevels
+        .iter()
+        .find_map(|&bevel| {
+            let spec = Extrusion {
+                depth,
+                bevel,
+                bevel_steps: steps,
+            };
+            mesh::extrude(outline, &spec).ok()
+        })
+        .map_or_else(
+            || boxed(outline.points(), depth),
+            |mesh| Made {
                 mesh,
                 half_depth: 0.5 * depth,
             },
-            Err(_) => boxed(pts, depth),
-        },
-    }
+        )
 }
 
 /// The outline's bounding box extruded: the stand-in for an outline the
@@ -385,11 +429,11 @@ fn lathe(pts: &[[f64; 2]], width: f64, ratio: f64) -> Option<Made> {
 
 /// A grown round hull: a stack of level ellipses, one for each height, from
 /// the outline's left edge there to its right one and `ratio` times as deep
-/// as it is wide. An even hull's is its lathe; a lopsided one leans or
+/// as it is wide, each of `segments` steps round. An even hull's is its lathe; a lopsided one leans or
 /// swells as a solid, whichever side it is seen from, and covers exactly
 /// its outline from the front. `None` where a height crosses the outline
 /// more than twice, as between two shoulders: no ellipse fits there.
-fn stacked(pts: &[[f64; 2]], ratio: f64) -> Option<Made> {
+fn stacked(pts: &[[f64; 2]], ratio: f64, segments: u32) -> Option<Made> {
     let levels = slices(pts)?;
     let depth = |[a, b]: [f64; 2]| 0.5 * (b - a) * ratio;
     let half_depth = levels.iter().map(|(_, x)| depth(*x)).fold(0.0, f64::max);
@@ -400,7 +444,7 @@ fn stacked(pts: &[[f64; 2]], ratio: f64) -> Option<Made> {
             depth: depth(x),
         })
         .collect();
-    let mesh = mesh::stack(&levels, LATHE_SEGMENTS).ok()?;
+    let mesh = mesh::stack(&levels, segments).ok()?;
     Some(Made { mesh, half_depth })
 }
 
@@ -411,7 +455,12 @@ const DIP: f64 = 2.5;
 const HOLLOW: f64 = 5.0;
 /// How far the edges of a round hull may stray, in robot units, when points
 /// they do not need are left out.
-const LEVEL_STRAY: f64 = 0.1;
+const LEVEL_STRAY: f64 = 0.3;
+/// The heights a round hull may be cut at are this far apart, in robot
+/// units. A ledge that slopes by a hair on one side of a lopsided hull,
+/// beside a straight wall on the other, would be a band too thin to turn
+/// from the one to the other; so it is level all the way round.
+const HEIGHT_STEP: f64 = 0.25;
 
 /// An outline cut across at every height that matters, from its highest
 /// point to its lowest: each height with its left and right end, equal at
@@ -420,6 +469,10 @@ const LEVEL_STRAY: f64 = 0.1;
 /// height crosses the outline more than twice, beyond a dip of [`DIP`] or a
 /// hollow of [`HOLLOW`].
 fn slices(pts: &[[f64; 2]]) -> Option<Vec<(f64, [f64; 2])>> {
+    let pts: Vec<[f64; 2]> = pts
+        .iter()
+        .map(|p| [p[0], (p[1] / HEIGHT_STEP).round() * HEIGHT_STEP])
+        .collect();
     let n = pts.len();
     let extreme = |sign: f64| {
         // The middle of the run of points at the greatest height.
@@ -661,31 +714,6 @@ pub(super) fn front_z(mesh: &Mesh, point: [f64; 2]) -> Option<f64> {
         let [za, zb, zc] = t.map(|i| mesh.positions[i as usize][2]);
         let z = wa * za + wb * zb + wc * zc;
         best = Some(best.map_or(z, |v: f64| v.max(z)));
-    }
-    best
-}
-
-/// How far back a mesh reaches over a projection point, in model space: the
-/// least z of the triangles that face the back and hold the point, or
-/// `None` beside the mesh.
-pub(super) fn back_z(mesh: &Mesh, point: [f64; 2]) -> Option<f64> {
-    let mut best: Option<f64> = None;
-    for t in &mesh.triangles {
-        let [a, b, c] = t.map(|i| mesh.projection[i as usize]);
-        let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-        if area == 0.0 {
-            continue;
-        }
-        let w = |p: [f64; 2], q: [f64; 2]| {
-            ((q[0] - p[0]) * (point[1] - p[1]) - (q[1] - p[1]) * (point[0] - p[0])) / area
-        };
-        let (wa, wb, wc) = (w(b, c), w(c, a), w(a, b));
-        if wa < 0.0 || wb < 0.0 || wc < 0.0 {
-            continue;
-        }
-        let [za, zb, zc] = t.map(|i| mesh.positions[i as usize][2]);
-        let z = wa * za + wb * zb + wc * zc;
-        best = Some(best.map_or(z, |v: f64| v.min(z)));
     }
     best
 }

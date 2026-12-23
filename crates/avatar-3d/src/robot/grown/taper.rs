@@ -15,15 +15,18 @@ const SHARE: f64 = 0.5;
 const LEAST: f64 = 0.75;
 /// How much the depth may change over the face, which would fold otherwise:
 /// with the most the straight runs stray added to each side, 0.05.
-const CALM: f64 = 0.03;
+const CALM: f64 = 0.02;
 /// The steepest the front may lean away from upright, as depth lost for a
 /// unit of height.
 const STEEPEST: f64 = 0.7;
 /// How far the depth may stray from following the outline, as a share of
 /// the depth: straight runs instead of waves.
-const STRAY: f64 = 0.01;
+const STRAY: f64 = 0.015;
 /// How far to each side of a knee its rounding reaches, in robot units.
 const KNEE: f64 = 5.0;
+/// The least height between two cuts, in robot units: every cut through a
+/// hull costs triangles all the way round it.
+const APART: f64 = 1.0;
 /// How many heights are looked at.
 const HEIGHTS: usize = 64;
 
@@ -120,7 +123,8 @@ fn flatten(heights: &[f64], share: &mut [f64], from: f64, to: f64) {
     }
 }
 
-/// A line of straight runs with its knees rounded, two short pieces each.
+/// A line of straight runs with its knees cut by a short piece each, which
+/// the normals smooth into a curve.
 fn rounded(runs: &[[f64; 2]]) -> Vec<[f64; 2]> {
     let mix = |a: [f64; 2], b: [f64; 2], t: f64| [0, 1].map(|k| a[k] + (b[k] - a[k]) * t);
     let mut out = vec![runs[0]];
@@ -130,12 +134,14 @@ fn rounded(runs: &[[f64; 2]]) -> Vec<[f64; 2]> {
             let run = (end[0] - k[0]).abs();
             (KNEE.min(0.4 * run) / run).min(1.0)
         };
-        let (before, after) = (mix(k, a, reach(a)), mix(k, b, reach(b)));
-        let middle = mix(mix(before, k, 0.5), mix(k, after, 0.5), 0.5);
-        out.extend([before, middle, after]);
+        out.extend([mix(k, a, reach(a)), mix(k, b, reach(b))]);
     }
-    out.push(runs[runs.len() - 1]);
-    out.dedup_by(|b, a| b[0] - a[0] <= 0.05);
+    let end = runs[runs.len() - 1];
+    out.dedup_by(|b, a| b[0] - a[0] <= APART);
+    while out.len() > 1 && end[0] - out[out.len() - 1][0] <= APART {
+        out.pop();
+    }
+    out.push(end);
     out
 }
 

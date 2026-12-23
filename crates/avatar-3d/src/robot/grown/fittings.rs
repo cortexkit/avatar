@@ -7,16 +7,16 @@ use avatar_small_robots::layout::{
 };
 use avatar_small_robots::Mood;
 
-use super::anchor::strut;
+use super::anchor::{span, strut};
 use super::shapes::{
-    self, boss, brick, coil, lathed, plate, profile, simplified, stem, Mouth, STRAY, TURNS,
+    self, ball, boss, brick, coil, lathed, plate, profile, simplified, stem, Mouth, STRAY, TURNS,
 };
 use crate::mesh::{LimbEnd, Mesh};
 use crate::robot::build::{Builder, NewPart, SkinSpec};
 use crate::robot::fittings::{blend, tan_deg};
 use crate::robot::hulls;
 use crate::robot::materials::LightKind;
-use crate::robot::solids::{add, ball, dot, merge, mid, scale, sub, transform, unit, Affine, V3};
+use crate::robot::solids::{add, dot, merge, mid, scale, sub, transform, unit, Affine, V3};
 use crate::robot::UNIT;
 
 /// How much thicker a mast is to each side than its line, in robot units: a
@@ -133,13 +133,13 @@ pub fn neck(b: &mut Builder, g: &GrownLayout) {
 /// drawing starts it on the outline.
 const ROOT: f64 = 4.0;
 
-/// A line that starts [`ROOT`] before its first point, straight on.
-fn rooted(line: &Stem) -> Stem {
+/// A line that starts `by` before its first point, straight on.
+fn rooted(line: &Stem, by: f64) -> Stem {
     let mut out = line.clone();
     let (a, b) = (line.points[0], line.points[1]);
     let d = [b[0] - a[0], b[1] - a[1]];
     let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-9);
-    out.points[0] = [0, 1].map(|k| a[k] - ROOT * d[k] / l);
+    out.points[0] = [0, 1].map(|k| a[k] - by * d[k] / l);
     out
 }
 
@@ -199,7 +199,7 @@ pub fn masts(b: &mut Builder, g: &GrownLayout) {
         }
         parts.extend(strut(b, root, 2.2));
         if let Some(line) = &grown.line {
-            parts.push(stem(&rooted(line), MAST_INK, |p| at(b, p)));
+            parts.push(stem(&rooted(line, ROOT), MAST_INK, |p| at(b, p)));
         }
         if let Some(s) = &grown.coil {
             parts.push(coil(s, MAST_INK, |p| at(b, p)));
@@ -216,7 +216,7 @@ pub fn masts(b: &mut Builder, g: &GrownLayout) {
                 let mesh = merge(
                     prongs
                         .iter()
-                        .map(|p| stem(p, MAST_INK, |q| at(b, q)))
+                        .map(|p| stem(&rooted(p, 1.5), MAST_INK, |q| at(b, q)))
                         .collect(),
                 );
                 put(b, tip, "tip", metal, end, mesh);
@@ -557,30 +557,33 @@ pub fn chest(b: &mut Builder) {
 }
 
 /// How far behind the robot's middle something mounted on the back of hull
-/// `part` at `mount`, a point of the hull's own drawing on or near its
-/// outline, starts: `share` of the way to the hull's back a little inside
-/// the outline there, in robot units.
-fn behind(b: &Builder, part: &str, mount: [f64; 2], share: f64) -> f64 {
+/// `part` at `mount`, a point of robot space on or near its outline, starts:
+/// `share` of the way to the hull's back a little inside the outline there,
+/// in robot units.
+fn behind(b: &Builder, part: &str, mount: V3, share: f64) -> f64 {
     let Some(hull) = b.parts.iter().find(|p| p.name == part) else {
         return 0.0;
     };
-    let points = &hull.mesh.projection;
-    let (lo, hi) = points
-        .iter()
-        .fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| {
-            (
-                [lo[0].min(p[0]), lo[1].min(p[1])],
-                [hi[0].max(p[0]), hi[1].max(p[1])],
-            )
-        });
+    let (lo, hi) =
+        hull.mesh
+            .positions
+            .iter()
+            .fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| {
+                (
+                    [lo[0].min(p[0]), lo[1].min(p[1])],
+                    [hi[0].max(p[0]), hi[1].max(p[1])],
+                )
+            });
     // Step by step toward the hull's middle until the hull is there and has
     // some depth.
-    let middle = [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])];
     (1..=10)
         .find_map(|i| {
             let t = 0.06 * f64::from(i);
-            let p = [0, 1].map(|k| mount[k] + (middle[k] - mount[k]) * t);
-            hulls::back_z(&hull.mesh, p).filter(|z| *z < -0.03)
+            let p = [0, 1].map(|k| {
+                let (from, to) = (mount[k] * UNIT, 0.5 * (lo[k] + hi[k]));
+                from + (to - from) * t
+            });
+            span(&hull.mesh, p).map(|z| z[0]).filter(|z| *z < -0.03)
         })
         .map_or(0.0, |z| share * z / UNIT)
 }
@@ -596,7 +599,7 @@ pub fn back(b: &mut Builder, g: &GrownLayout) {
         ) => cable(b, class, rest.base, line, plug, prongs),
         (Some(BackLayout::Pipe { class, base, .. }), Some(GrownBack::Pipe { line, cap, .. })) => {
             let head = b.find("head");
-            let z = behind(b, "head", base, 0.5);
+            let z = behind(b, "head", b.at(Frame::Head, base, 0.0), 0.5);
             let at = |b: &Builder, p: [f64; 2]| b.at(Frame::Head, p, z);
             let bone = b.bone("pipe", Some(head), at(b, base));
             let n = line.points.len();
@@ -656,8 +659,7 @@ fn cable(
         .into_iter()
         .find(|name| b.parts.iter().any(|p| p.name == *name))
         .unwrap_or("head");
-    let lift = b.oy(Frame::Ground) - b.oy(Frame::UpperBody);
-    let start = behind(b, part, [mount[0], mount[1] + lift], 0.55);
+    let start = behind(b, part, b.at(Frame::Ground, mount, 0.0), 0.55);
     let end = (-1.1 * b.body_half_depth()).min(1.3 * start);
     let (body, root) = (b.find("body"), b.find("root"));
     let last = line.points.len() - 1;

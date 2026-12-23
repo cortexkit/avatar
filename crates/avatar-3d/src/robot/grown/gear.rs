@@ -9,14 +9,14 @@ use avatar_svg::wild::math::{cos, sin};
 
 use super::anchor::strut;
 use super::shapes::{
-    self, bolt, boss, brick, coil, lathed, plate, profile, ribbed, simplified, standing,
-    stem_ending, Mouth, STRAY, TURNS,
+    self, ball, bolt, boss, brick, coil, lathed, plate, profile, ribbed, simplified, standing,
+    stem_ending, Mouth, SIDES, STRAY, THIN_SIDES, TURNS,
 };
 use crate::mesh::{self, Axis, LimbEnd, Mesh};
 use crate::robot::build::Builder;
 use crate::robot::gear::label;
 use crate::robot::solids::{
-    add, ball, dot, from_drawing, merge, or_ball, scale, sub, transform, unit, Affine, V3,
+    add, dot, from_drawing, merge, or_ball, scale, sub, transform, unit, Affine, V3,
 };
 
 /// How much thicker legs, axles and posts are to each side than their
@@ -381,15 +381,18 @@ fn leg(b: &mut Builder, i: usize, count: usize, s: &SupportLayout, g: &GrownLeg)
     };
     let bone = b.bone(name, Some(root), place(b, hip));
     let metal = b.mats.metal();
+    // Legs in fours and sixes stand close together, and what one costs is
+    // paid for each.
+    let sides = if count >= 4 { THIN_SIDES } else { SIDES };
     let mut bare = Vec::new();
     let mut painted = Vec::new();
     for (line, paint) in &g.parts {
         let last = line.points.len() - 1;
         let stands = near(line.points[last], end);
         let mesh = if stands {
-            on_foot(b, line, foot_height(&g.foot), &place)
+            on_foot(b, line, foot_height(&g.foot), sides, &place)
         } else {
-            shapes::stem(line, LEG_INK, |p| place(b, p))
+            stem_ending(line, LEG_INK, [LimbEnd::Round; 2], sides, |p| place(b, p))
         };
         let list = if *paint { &mut painted } else { &mut bare };
         list.push(mesh);
@@ -532,6 +535,7 @@ fn on_foot(
     b: &Builder,
     line: &Stem,
     height: f64,
+    sides: u32,
     place: &impl Fn(&Builder, [f64; 2]) -> V3,
 ) -> Mesh {
     let last = line.points.len() - 1;
@@ -552,7 +556,7 @@ fn on_foot(
     };
     let whole = dot(sub(a, c), sub(a, c)).sqrt();
     let tip = add(c, scale(d, up.min(0.9 * whole)));
-    stem_ending(line, LEG_INK, [LimbEnd::Round, end], |p| {
+    stem_ending(line, LEG_INK, [LimbEnd::Round, end], sides, |p| {
         if near(p, line.points[last]) {
             tip
         } else {
