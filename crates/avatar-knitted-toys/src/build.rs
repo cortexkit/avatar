@@ -323,12 +323,15 @@ pub fn build_grown(three: Traits, t: &Traits) -> Toy {
     let mut t = t.clone();
     let mut g = build_shapes(t.clone(), Some(kept.clone()));
     let mut least = 1.0;
-    for _ in 0..5 {
+    for _ in 0..6 {
         let p = g.face_piece();
         let f = g.face();
         let small = f.r < 0.95 * kept.r * measure(&g);
         let flat = 2.0 * p.w / p.h / FLATTEST;
-        if !small && flat <= 1.0 {
+        // Feet sewn on over the front may not cover the mouth: large ones
+        // are made smaller.
+        let covered = !t.stacked && face_floor(f) > feet_top(&g);
+        if !small && flat <= 1.0 && !covered {
             break;
         }
         // How much taller for its width the piece becomes.
@@ -347,6 +350,10 @@ pub fn build_grown(three: Traits, t: &Traits) -> Toy {
         }
         t.main.aspect /= taller;
         t.main.a /= taller;
+        if covered {
+            let grown = t.grown.as_mut().expect("version 4's traits have forms");
+            grown.limbs.feet.size *= 0.86;
+        }
         g = build_shapes(t.clone(), Some(kept.clone()));
     }
     crate::grow::settle::settle(&mut g);
@@ -472,6 +479,24 @@ fn build_pieces(t: Traits, pal: Palette) -> Toy {
     g
 }
 
+/// The highest point of a toy's feet, or infinity without any.
+fn feet_top(g: &Toy) -> f64 {
+    min_of(
+        g.parts
+            .iter()
+            .filter(|q| q.cls == "foot limb")
+            .flat_map(|q| q.outline.iter().map(|v| v[1])),
+    )
+}
+
+/// The lowest point of the snout and the mouth.
+fn face_floor(face: &Face) -> f64 {
+    max(
+        face.mouth.y + face.mouth.w * 0.5,
+        face.snout.map_or(f64::NEG_INFINITY, |s| s.c[1] + s.ry),
+    )
+}
+
 /// The face sits on the head (or the upper part of a one-piece toy): eyes on
 /// a line a little below the middle, the snout or nose between and below
 /// them, cheeks under the outer corners of the eyes, brows above. Each part
@@ -484,18 +509,9 @@ fn build_pieces(t: Traits, pal: Palette) -> Toy {
 /// reads as part of them.
 fn layout_face(g: &mut Toy) {
     let mut face = face_at(g, 0.0);
-    let feet_top = min_of(
-        g.parts
-            .iter()
-            .filter(|q| q.cls == "foot limb")
-            .flat_map(|q| q.outline.iter().map(|v| v[1])),
-    );
+    let feet_top = feet_top(g);
     if !g.t.stacked && feet_top.is_finite() {
-        let lowest = max(
-            face.mouth.y + face.mouth.w * 0.5,
-            face.snout.map_or(f64::NEG_INFINITY, |s| s.c[1] + s.ry),
-        );
-        let over = lowest - (feet_top - 2.0);
+        let over = face_floor(&face) - (feet_top - 2.0);
         if over > 0.0 {
             face = face_at(g, min(over, g.body.h * 0.1));
         }
@@ -874,10 +890,18 @@ fn build_eye_mounts(g: &mut Toy) {
     } else {
         0.17
     }) * PI;
+    let base = min(p.w, p.h * 0.55);
+    // The bases of two grown stalks don't run into each other.
+    let mut th = th;
+    if let (Some(form), true) = (form, stalks) {
+        let w = max(hold * 0.4, base * 0.07) * form.widest();
+        while th < 0.3 * PI && p.at(th).0[0] < w * 1.2 {
+            th += 0.005 * PI;
+        }
+    }
     let (pt, n) = p.at(th);
     let n_ang = atan2(n[1], n[0]);
     let ang = n_ang + ang_delta(n_ang, -PI / 2.0) * if stalks { 0.72 } else { 0.35 };
-    let base = min(p.w, p.h * 0.55);
     let mut tb = None;
     let mut eye_c;
     if stalks {
@@ -910,8 +934,12 @@ fn build_eye_mounts(g: &mut Toy) {
     }
     let ball_r = hold;
     // The two mounts must not meet in the middle.
-    if eye_c[0] < hold * 1.08 {
-        eye_c = [hold * 1.08, eye_c[1]];
+    let clear = hold * if form.is_some() { 1.2 } else { 1.08 };
+    if eye_c[0] < clear {
+        if let (Some(_), Some(t)) = (form, &mut tb) {
+            t.stretch([clear - eye_c[0], 0.0]);
+        }
+        eye_c = [clear, eye_c[1]];
     }
     let parent = g.head_rig();
     for side in [1.0, -1.0] {

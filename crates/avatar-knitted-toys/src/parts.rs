@@ -327,7 +327,13 @@ pub fn build_ears(g: &mut Toy) {
                     .filter(|q| dist(**q, pt) > specs[0].w * 1.3)
                     .map(|q| q[0]),
             );
-            if inward > specs[0].w * 0.3 && clearance(&tbs) > 1.3 {
+            // Nor may a grown pair of ears bend together over the head: two
+            // that meet at their tips read as the handle of a basket.
+            let closing = form.is_some()
+                && !hangs
+                && x.kind != "ram"
+                && min_of(tbs[0].spine[8..].iter().map(|q| q[0])) < pt[0] * 0.9;
+            if inward > specs[0].w * 0.3 && !closing && clearance(&tbs) > 1.3 {
                 break;
             }
             ang += if hangs { -0.06 } else { 0.06 };
@@ -488,12 +494,14 @@ pub fn build_ears(g: &mut Toy) {
 /// The right one of a pair of tubes on the crown, made by `make` for a
 /// starting angle, `a` at first. A grown pair may bend together, so it is
 /// turned outwards until neither the tubes nor what they carry at their
-/// tips, `room` to each side, meet in the middle.
+/// tips, `room` to each side, come near the middle: two tips that meet close
+/// a ring, which reads as a handle.
 fn apart(grown: bool, a: f64, room: f64, make: &dyn Fn(f64) -> Tube) -> Tube {
     let mut tb = make(a);
     for k in 1..=9 {
         let tip = tb.spine[tb.spine.len() - 1][0];
-        if !grown || (tip > room && min_of(tb.outline.iter().map(|q| q[0])) > 0.8) {
+        let open = tip > room && tip > tb.spine[0][0] * 0.8;
+        if !grown || (open && min_of(tb.outline.iter().map(|q| q[0])) > 0.8) {
             break;
         }
         tb = make(a + 0.12 * f64::from(k));
@@ -651,7 +659,7 @@ pub fn build_top(g: &mut Toy) {
                 let a = up_ang(n, 0.7);
                 let w = max(1.3, sz * 0.03);
                 let ball = sz * 0.11 * small(0).map_or(1.0, |v| 1.0 + 0.32 * v[0]);
-                let mut tb = apart(grown, a, ball * 1.08, &|a| {
+                let mut tb = apart(grown, a, ball * 1.5, &|a| {
                     tube(
                         form.as_ref().map(|f| &f.tubes[0]),
                         Course {
@@ -1863,6 +1871,7 @@ pub fn build_patches(g: &mut Toy) {
                     let depth = dist(q, c) - rr * 1.2 + f.depth * rr;
                     settled(&at, f.along, max(0.0, depth), rr, &|c, rr| {
                         fits(c, rr)
+                            && c[0] > rr * 1.15
                             && placed
                                 .iter()
                                 .all(|&(p, pr): &(Pt, f64)| dist(p, c) > pr + rr + 1.5)

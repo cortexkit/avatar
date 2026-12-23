@@ -32,12 +32,12 @@ fn ear_reach(kind: &str) -> Reach {
 
 fn top_reach(kind: &str) -> Reach {
     match kind {
-        "nubs" => reach([0.7, 1.9], 0.35, 0.35, [-0.4, 0.7]),
-        "horns" => reach([0.6, 1.5], 0.35, 0.8, [0.0, 0.22]),
+        "nubs" => reach([0.7, 1.7], 0.35, 0.35, [-0.4, 0.35]),
+        "horns" => reach([0.65, 1.5], 0.35, 0.6, [0.0, 0.22]),
         // One horn stands on the axis and stays nearly straight.
-        "unicorn" => reach([0.65, 1.35], 0.32, 0.22, [0.0, 0.3]),
+        "unicorn" => reach([0.8, 1.35], 0.25, 0.14, [0.0, 0.12]),
         "antlers" => reach([0.7, 1.35], 0.3, 0.5, [0.0, 0.3]),
-        "antennae" => reach([0.6, 1.5], 0.3, 0.8, [0.0, 0.0]),
+        "antennae" => reach([0.6, 1.5], 0.3, 0.7, [0.0, 0.0]),
         "sprout" => reach([0.6, 1.6], 0.3, 0.5, [0.0, 0.0]),
         _ => reach([0.72, 1.35], 0.3, 0.3, [0.0, 0.3]),
     }
@@ -63,7 +63,9 @@ fn tail_reach(kind: &str) -> Reach {
     match kind {
         "curly" => reach([0.75, 1.35], 0.32, 0.6, [-0.4, 0.9]),
         "long" => reach([0.6, 1.35], 0.36, 0.8, [-0.5, 1.0]),
-        "bushy" => reach([0.65, 1.4], 0.32, 0.6, [-0.6, 0.3]),
+        // A bushy tail lies back and ends in a soft point. One that stands
+        // up long and blunt reads as a finger or worse.
+        "bushy" => reach([0.7, 1.12], 0.24, 0.35, [-0.7, 0.0]),
         _ => reach([0.6, 1.5], 0.35, 0.6, [0.0, 0.3]),
     }
 }
@@ -222,7 +224,10 @@ pub fn read(bytes: &[u8; avatar_svg::wild::GENOME_LEN], t: &Traits) -> Limbs {
         tail: TailForm {
             tube: TubeForm::read(tail, 0, tail_reach(t.tail.kind)),
             high: 0.1 * tail.signed(8),
-            turn: 0.45 * tail.signed(9),
+            turn: match t.tail.kind {
+                "bushy" => tail.lin(9, -0.12, 0.45),
+                _ => 0.45 * tail.signed(9),
+            },
             ball: about_1(tail.signed(10), 0.3),
             // Bytes 0 to 7 are a tail tube's form; a pompom is no tube.
             clumps: Blob::read(tail, 0, 0.17),
