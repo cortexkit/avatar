@@ -31,8 +31,8 @@ pub mod trunk;
 mod weld;
 
 use super::{
-    belly, belly_patch, belly_top_for, face_placement, merge::Poly, ring_r_at, shape as wild,
-    Creature, FacePlacement, Generation, Scene, Scheme, GENOME_LEN,
+    belly, belly_patch, belly_top_for, face_placement, merge::Poly, mood::Brows, ring_r_at,
+    shape as wild, Creature, FacePlacement, Generation, Scene, Scheme, GENOME_LEN,
 };
 use face::FaceForm;
 use hide::Patch;
@@ -71,9 +71,10 @@ pub struct Face {
     pub mouth_dx: f64,
     /// The same for the brows.
     pub brows_dx: f64,
-    /// Whether the brows are drawn: a body too narrow above the eyes would
-    /// show no more than slivers of them.
-    pub brows_show: bool,
+    /// Whether the brows are drawn, first at their usual height and then
+    /// raised: a body too narrow above the eyes would show no more than
+    /// specks of them.
+    pub brows_show: [bool; 2],
     pub form: FaceForm,
 }
 
@@ -122,47 +123,45 @@ struct Even {
     belly: Option<Vec<Pt>>,
 }
 
-fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
-    // The version 5 creature, about the middle of the canvas.
-    let old = Scene::new(c, 0.0, 0.0, Generation::V5);
-    let style = &c.face_style;
-    let old_face = face_placement(
-        &old.outline,
-        style.mouth_w,
-        style.mouth_d,
-        0.0,
-        Generation::V5,
-    );
-    let ring = trunk::right_half(&old.raw.pts);
-    let busy = busyness(&ring, &old);
-    let genes = TrunkGenes::read(bytes);
-    let face_form = FaceForm::read(bytes);
-    let forms: Vec<LimbForm> = c
-        .exts
-        .iter()
-        .enumerate()
-        .map(|(pair, e)| LimbForm::read(bytes, pair, e))
-        .collect();
+/// What every try at growing a body starts from: the version 5 creature,
+/// about the middle of the canvas, and version 6's genes.
+struct Start<'a> {
+    c: &'a Creature,
+    old: Scene,
+    old_face: Option<FacePlacement>,
+    old_belly: Option<Vec<Pt>>,
+    /// The right half of version 5's spoke ring.
+    ring: Vec<Pt>,
+    /// The right half of its welded silhouette with the limbs grown, on the
+    /// ring's scale, for a creature whose limbs are part of its body.
+    silhouette: Option<Vec<Pt>>,
+    /// The limb pairs version 5 shows.
+    pairs: Vec<usize>,
+    genes: TrunkGenes,
+    forms: Vec<LimbForm>,
+    face_form: FaceForm,
+    busy: f64,
+}
 
+fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
+    let start = Start::of(bytes, c);
     // Grow it freely first. If the face then comes out smaller than version
     // 5's, grow it again with the face's stretch of the body kept from
     // narrowing, and then without the knots as well.
-    let at = |y: f64| (y - old.cy) / old.scale + old.my;
-    let guard = old_face.map(|f| Guard {
-        top: at(f.eye_y - 2.4 * f.r),
-        bottom: at(f.eye_y + 3.6 * f.r),
+    let guard = start.old_face.map(|f| Guard {
+        top: start.on_ring(f.eye_y - 2.4 * f.r),
+        bottom: start.on_ring(f.eye_y + 3.6 * f.r),
     });
-    let brows = old_face.map(|f| at(f.eye_y - 1.9 * f.r));
+    let brows = start.old_face.map(|f| start.on_ring(f.eye_y - 1.9 * f.r));
     let mut best: Option<(f64, Even)> = None;
     for (guard, knots) in [(None, true), (guard, true), (guard, false)] {
-        let terms = Terms {
-            calm: 1.0 - 0.5 * busy,
+        let next = start.build(Terms {
+            calm: 1.0 - 0.5 * start.busy,
             knots,
             guard,
             brows,
-        };
-        let next = build(c, &old, old_face, &ring, &genes, &forms, &face_form, terms);
-        let fit = old_face.map_or(1.0, |f| face_fit(&next, &old.outline, f));
+        });
+        let fit = start.face_fit(&next);
         if best.as_ref().is_none_or(|(b, _)| fit > *b) {
             best = Some((fit, next));
         }
@@ -171,10 +170,12 @@ fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
         }
     }
     let (_, even) = best.expect("a body is grown at least once");
+    let welded = start.old.merged_mode;
+    let (forms, face_form) = (&start.forms, start.face_form);
 
     let (left, top, right, bottom) = wild::bbox(&even.outline);
     let lopsided = Lopsided::read(bytes, &even.trunk).map(|l| {
-        let loose = even.limbs.iter().filter(|_| !old.merged_mode);
+        let loose = even.limbs.iter().filter(|_| !welded);
         let points = loose.flat_map(|(_, limb)| limb.iter());
         l.within_canvas(points.chain(&even.outline))
     });
@@ -182,23 +183,18 @@ fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
     let bend_all = |pts: &[Pt]| -> Vec<Pt> { pts.iter().map(bend).collect() };
 
     let outline = bend_all(&even.outline);
-    let face = even.face.map(|placement| match &lopsided {
-        None => Face {
+    let face = even.face.map(|placement| {
+        let (placement, [brows_dx, mouth_dx]) = match &lopsided {
+            None => (placement, [0.0, 0.0]),
+            Some(l) => place::on_bent_body(&outline, placement, l),
+        };
+        let show = |kind| place::brows_show(&outline, placement, brows_dx, &face_form.brows, kind);
+        Face {
             placement,
-            mouth_dx: 0.0,
-            brows_dx: 0.0,
-            brows_show: place::brows_show(&outline, placement, 0.0),
+            mouth_dx,
+            brows_dx,
+            brows_show: [show(Brows::Focus), show(Brows::Raised)],
             form: face_form,
-        },
-        Some(l) => {
-            let (placement, [brows_dx, mouth_dx]) = place::on_bent_body(&outline, placement, l);
-            Face {
-                placement,
-                mouth_dx,
-                brows_dx,
-                brows_show: place::brows_show(&outline, placement, brows_dx),
-                form: face_form,
-            }
         }
     });
     let belly = even
@@ -234,32 +230,14 @@ fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
         trunk: bend_all(&even.trunk),
         outline,
         limbs,
-        welded: old.merged_mode,
+        welded,
         lopsided,
         face,
         belly,
         blush,
         hide,
-        busy,
+        busy: start.busy,
     }
-}
-
-/// How well the grown body holds the face: 1 where the eyes are as large as
-/// version 5's and the body is as wide at the brows as the brows need, or as
-/// wide as version 5's was if that was less.
-fn face_fit(even: &Even, old: &[Pt], old_face: FacePlacement) -> f64 {
-    let half = |outline: &[Pt], f: FacePlacement| {
-        wild::extents_at(outline, f.eye_y - 1.9 * f.r)
-            .into_iter()
-            .find(|&(l, r)| l <= 0.0 && 0.0 <= r)
-            .map_or(0.0, |(_, r)| r)
-    };
-    even.face.map_or(0.0, |f| {
-        let brows = (f.ipd + f.r).min(half(old, old_face)).max(1e-6);
-        (f.r / old_face.r)
-            .min(half(&even.outline, f) / brows)
-            .min(1.0)
-    })
 }
 
 /// How busy a version 5 outline is, from 0 for a plain round body to 1 for
@@ -294,125 +272,188 @@ fn shown(c: &Creature, old: &Scene, pair: usize) -> bool {
     outside.is_empty() || 5 * covered >= 2 * outside.len()
 }
 
-fn build(
-    c: &Creature,
-    old: &Scene,
-    old_face: Option<FacePlacement>,
-    ring: &[Pt],
-    genes: &TrunkGenes,
-    forms: &[LimbForm],
-    face_form: &FaceForm,
-    terms: Terms,
-) -> Even {
-    let right = trunk::grow(ring, genes, terms);
-    let trunk = close(&right);
-    let (_, ring_top, _, ring_bottom) = wild::bbox(ring);
-    let old_trunk = close(ring);
-    let limbs: Vec<(usize, Vec<Pt>)> = if old.merge_failed {
-        Vec::new()
-    } else {
-        c.exts
+impl<'a> Start<'a> {
+    fn of(bytes: &[u8; GENOME_LEN], c: &'a Creature) -> Self {
+        let old = Scene::new(c, 0.0, 0.0, Generation::V5);
+        let style = &c.face_style;
+        let old_face = face_placement(
+            &old.outline,
+            style.mouth_w,
+            style.mouth_d,
+            0.0,
+            Generation::V5,
+        );
+        let ring = trunk::right_half(&old.raw.pts);
+        let forms: Vec<LimbForm> = c
+            .exts
             .iter()
             .enumerate()
-            .filter(|&(i, _)| !old.merged_mode || shown(c, old, i))
-            .map(|(i, e)| {
+            .map(|(pair, e)| LimbForm::read(bytes, pair, e))
+            .collect();
+        let welded = old.merged_mode && !old.merge_failed;
+        let pairs = (0..c.exts.len())
+            .filter(|&i| !old.merge_failed && (!welded || shown(c, &old, i)))
+            .collect();
+        let mut start = Start {
+            c,
+            old_face,
+            old_belly: old_face
+                .and_then(|f| belly(c, f, &old.outline, 0.0))
+                .map(|(patch, _)| patch),
+            silhouette: None,
+            pairs,
+            genes: TrunkGenes::read(bytes),
+            forms,
+            face_form: FaceForm::read(bytes),
+            busy: busyness(&ring, &old),
+            ring,
+            old,
+        };
+        if welded {
+            start.silhouette = Some(start.weld());
+        }
+        start
+    }
+
+    /// The height on the ring of height `y` on version 5's canvas.
+    fn on_ring(&self, y: f64) -> f64 {
+        y / self.old.scale + self.old.my
+    }
+
+    /// How far from the ring's middle version 5 starts limb pair `pair`.
+    fn root(&self, pair: usize) -> f64 {
+        ring_r_at(&self.old.raw, self.old.mean_r, &self.c.exts[pair])
+    }
+
+    /// The right half of version 5's welded silhouette with its limbs grown.
+    fn weld(&self) -> Vec<Pt> {
+        let outline = &self.old.outline;
+        let half: Vec<Pt> = outline[..=outline.len() / 2]
+            .iter()
+            .map(|p| (p.0 / self.old.scale, self.on_ring(p.1)))
+            .collect();
+        let bones: Vec<weld::Bone> = self
+            .pairs
+            .iter()
+            .map(|&i| weld::Bone {
+                limb: &self.c.exts[i],
+                form: &self.forms[i],
+                root: self.root(i),
+            })
+            .collect();
+        weld::grow_limbs(&half, &self.ring, &bones, self.old.mean_r)
+    }
+
+    /// How well the grown body holds the face: 1 where the eyes are as large
+    /// as version 5's and the body is as wide at the brows as the brows need,
+    /// or as wide as version 5's was if that was less.
+    fn face_fit(&self, even: &Even) -> f64 {
+        let Some(old_face) = self.old_face else {
+            return 1.0;
+        };
+        let half = |outline: &[Pt], f: FacePlacement| {
+            trunk::half_width_at(outline, f.eye_y - 1.9 * f.r).unwrap_or(0.0)
+        };
+        even.face.map_or(0.0, |f| {
+            let brows = (f.ipd + f.r)
+                .min(half(&self.old.outline, old_face))
+                .max(1e-6);
+            (f.r / old_face.r)
+                .min(half(&even.outline, f) / brows)
+                .min(1.0)
+        })
+    }
+
+    /// The limb pairs on the trunk whose right half is `right`, each as its
+    /// right copy.
+    fn limbs(&self, right: &[Pt]) -> Vec<(usize, Vec<Pt>)> {
+        let (new, old) = (close(right), close(&self.ring));
+        self.pairs
+            .iter()
+            .map(|&i| {
+                let e = &self.c.exts[i];
                 // The limb starts where version 5's does, moved in or out as
                 // the skin there moved.
-                let root = ring_r_at(&old.raw, old.mean_r, e);
                 let skin = |body: &[Pt]| trunk::radius_at(body, e.theta);
-                let moved = match (skin(&trunk), skin(&old_trunk)) {
+                let moved = match (skin(&new), skin(&old)) {
                     (Some(new), Some(old)) => (new / old).clamp(0.8, 1.25),
                     _ => 1.0,
                 };
+                let root = self.root(i) * moved;
                 (
                     i,
-                    limbs::outline(e, &forms[i], root * moved, old.mean_r, &trunk),
+                    limbs::outline(e, &self.forms[i], root, self.old.mean_r, &new),
                 )
             })
             .collect()
-    };
-    let body = if old.merged_mode && !old.merge_failed {
-        // The right half of version 5's silhouette, back on the ring.
-        let half = &old.outline[..=old.outline.len() / 2];
-        let silhouette: Vec<Pt> = half
-            .iter()
-            .map(|p| {
-                let y = (p.1 - old.cy) / old.scale + old.my;
-                ((p.0 - old.cx) / old.scale, y)
-            })
-            .collect();
-        let bones: Vec<weld::Bone> = limbs
-            .iter()
-            .map(|&(i, _)| weld::Bone {
-                limb: &c.exts[i],
-                form: &forms[i],
-                root: ring_r_at(&old.raw, old.mean_r, &c.exts[i]),
-            })
-            .collect();
-        let silhouette = weld::grow_limbs(&silhouette, ring, &bones, old.mean_r);
-        trunk::grow(&silhouette, genes, terms)
-    } else {
-        right.clone()
-    };
-
-    // Fit the whole creature into its box, the axis in the middle.
-    let mut wide = 0.0_f64;
-    let (mut top, mut bottom) = (f64::MAX, f64::MIN);
-    let loose = limbs.iter().filter(|_| !old.merged_mode);
-    for p in loose.flat_map(|(_, l)| l.iter()).chain(&body) {
-        wide = wide.max(p.0.abs());
-        top = top.min(p.1);
-        bottom = bottom.max(p.1);
     }
-    let scale = (FIT.0 / (2.0 * wide).max(1e-6)).min(FIT.1 / (bottom - top).max(1e-6));
-    let my = (top + bottom) / 2.0;
-    let place = |pts: &[Pt]| -> Vec<Pt> {
-        pts.iter()
-            .map(|p| (p.0 * scale, (p.1 - my) * scale))
-            .collect()
-    };
-    let outline = close(&place(&body));
-    let face = old_face.and_then(|f| {
-        let resize = scale / old.scale;
-        let y = (f.eye_y - old.cy) / old.scale + old.my;
-        let wanted = place::Wanted {
-            face: FacePlacement {
-                eye_y: (genes.height(y, ring_top, ring_bottom) - my
-                    + face_form.lower * (bottom - top))
-                    * scale,
-                half_w: f.half_w * resize,
-                ipd: f.ipd * resize * face_form.apart,
-                r: f.r * resize.clamp(0.97, 1.03),
-                ..f
-            },
-            height: (bottom - top) * scale,
-            mouth: (c.face_style.mouth_w, c.face_style.mouth_d),
+
+    /// Grows the body on the `terms` given.
+    fn build(&self, terms: Terms) -> Even {
+        let right = trunk::grow(&self.ring, &self.genes, terms);
+        let limbs = self.limbs(&right);
+        // The outline version 5 draws, and the same grown.
+        let source = self.silhouette.as_ref().unwrap_or(&self.ring);
+        let body = match &self.silhouette {
+            Some(silhouette) => trunk::grow(silhouette, &self.genes, terms),
+            None => right.clone(),
         };
-        place::on_even_body(&outline, &wanted)
-    });
-    // A belly where version 5 has one: the grown body's own patch below the
-    // face, or, where that comes out too small to draw, version 5's.
-    let old_belly = old_face.and_then(|f| belly(c, f, &old.outline, 0.0));
-    let belly = face.zip(old_belly).map(|(f, (old_patch, _))| {
-        let patch = belly_patch(&outline, 0.0, belly_top_for(f.eye_y, f.r), 0.72);
-        if patch.len() >= 3 {
-            return patch;
+
+        // Fit the whole creature into its box, the axis in the middle.
+        let mut wide = 0.0_f64;
+        let (mut top, mut bottom) = (f64::MAX, f64::MIN);
+        let loose = limbs.iter().filter(|_| !self.old.merged_mode);
+        for p in loose.flat_map(|(_, l)| l.iter()).chain(&body) {
+            wide = wide.max(p.0.abs());
+            top = top.min(p.1);
+            bottom = bottom.max(p.1);
         }
-        let resize = scale / old.scale;
-        old_patch
-            .iter()
-            .map(|&(x, y)| {
-                let y = (y - old.cy) / old.scale + old.my;
-                let y = (genes.height(y, ring_top, ring_bottom) - my) * scale;
-                (x * resize, y)
-            })
-            .collect()
-    });
-    Even {
-        trunk: close(&place(&right)),
-        limbs: limbs.iter().map(|(i, l)| (*i, place(l))).collect(),
-        outline,
-        face,
-        belly,
+        let scale = (FIT.0 / (2.0 * wide).max(1e-6)).min(FIT.1 / (bottom - top).max(1e-6));
+        let my = (top + bottom) / 2.0;
+        let place = |pts: &[Pt]| -> Vec<Pt> {
+            pts.iter()
+                .map(|p| (p.0 * scale, (p.1 - my) * scale))
+                .collect()
+        };
+        // Where height `y` on version 5's canvas comes to lie.
+        let (_, source_top, _, source_bottom) = wild::bbox(source);
+        let height = |y: f64| {
+            let y = self.on_ring(y);
+            (self.genes.height(y, source_top, source_bottom) - my) * scale
+        };
+        let resize = scale / self.old.scale;
+
+        let outline = close(&place(&body));
+        let tall = (bottom - top) * scale;
+        let face = self.old_face.and_then(|f| {
+            let wanted = place::Wanted {
+                face: FacePlacement {
+                    eye_y: height(f.eye_y) + self.face_form.lower * tall,
+                    half_w: f.half_w * resize,
+                    ipd: f.ipd * resize * self.face_form.apart,
+                    r: f.r * resize.clamp(0.97, 1.03),
+                    ..f
+                },
+                height: tall,
+                mouth: (self.c.face_style.mouth_w, self.c.face_style.mouth_d),
+            };
+            place::on_even_body(&outline, &wanted)
+        });
+        // A belly where version 5 has one: the grown body's own patch below
+        // the face, or, where that comes out too small to draw, version 5's.
+        let belly = face.zip(self.old_belly.as_ref()).map(|(f, old)| {
+            let patch = belly_patch(&outline, 0.0, belly_top_for(f.eye_y, f.r), 0.72);
+            if patch.len() >= 3 {
+                return patch;
+            }
+            old.iter().map(|&(x, y)| (x * resize, height(y))).collect()
+        });
+        Even {
+            trunk: close(&place(&right)),
+            limbs: limbs.iter().map(|(i, l)| (*i, place(l))).collect(),
+            outline,
+            face,
+            belly,
+        }
     }
 }

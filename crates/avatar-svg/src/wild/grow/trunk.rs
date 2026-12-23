@@ -2,8 +2,9 @@
 //!
 //! The spokes give the big shape, and it stays: every horn, hook and notch
 //! that version 5's outline has is still there. Broad genes make the crown,
-//! the middle and the base a little wider or narrower and the whole body a
-//! little taller or shorter, which is what tells two creatures apart at icon
+//! the middle and the base a little wider or narrower, set the shoulders off
+//! against the hips, make the whole body a little taller or shorter and move
+//! its middle up or down, which is what tells two creatures apart at icon
 //! size. Twenty knots down one side add soft shoulders, humps and waists to
 //! the big shape. Each has a place, a size and a softness. A knot's size
 //! grows with the fourth power of its gene, so most knots are silent, the
@@ -224,7 +225,7 @@ fn crossing(a: Pt, b: Pt, c: Pt, d: Pt) -> Option<Pt> {
     let (qx, qy) = (c.0 - a.0, c.1 - a.1);
     let t = (qx * sy - qy * sx) / den;
     let u = (qx * ry - qy * rx) / den;
-    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then(|| (a.0 + rx * t, a.1 + ry * t))
+    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some((a.0 + rx * t, a.1 + ry * t))
 }
 
 /// Cuts the small loops out of the open line `pts`. A spline drawn tightly
@@ -327,11 +328,12 @@ pub(super) fn smooth(t: f64) -> f64 {
 
 /// How far the outline may move at each point of the half outline `right`
 /// before it meets another part of itself: the distance to the nearest such
-/// part, which is the other side of a thin horn or of a narrow notch. A stretch of outline counts as another part when the way
-/// to it along the outline is much longer than the way across. Towards a
-/// sharp tip the two sides close in on each other, so the room runs out and
-/// the tip stays as it is. The room is measured at every third point and
-/// holds until the next.
+/// part, which is the other side of a thin horn or of a narrow notch. A
+/// stretch of outline counts as another part when the way to it along the
+/// outline is much longer than the way across. Towards a sharp tip the two
+/// sides close in on each other, so the room runs out and the tip stays as
+/// it is. The room is measured at every third point and holds until the
+/// next.
 fn room(right: &[Pt]) -> Vec<f64> {
     /// The way along the outline over the way across it, above which two
     /// points are on different parts. Round a circle it is at most 1.57.
@@ -417,9 +419,9 @@ pub(super) struct Terms {
     pub(super) brows: Option<f64>,
 }
 
-/// How much of a knot's push the top above height `brows` takes, from 0 to
-/// 1. A steep top, a spire or a stalk, takes hardly any: swollen half way
-/// up it reads as an onion or a lamp. A low, broad one takes all of it.
+/// What share of a knot's push the top above height `brows` takes. A steep
+/// top, a spire or a stalk, takes hardly any: swollen half way up it reads
+/// as an onion or a lamp. A low, broad one takes all of it.
 fn top_share(right: &[Pt], brows: f64) -> f64 {
     let top = right[0].1;
     let wide = right
@@ -579,8 +581,8 @@ pub(super) fn grow(right: &[Pt], genes: &TrunkGenes, terms: Terms) -> Vec<Pt> {
         };
         // Both sides of a horn may move at once, so each takes only a small
         // share of the room between them, and less of it inwards: a pinched
-        // horn ends in a whisker.
-        // A thin one takes next to nothing: a bump on it reads as a bead.
+        // horn ends in a whisker. A thin one takes next to nothing, because
+        // a bump on it reads as a bead.
         let share = smooth((room[i] / size - 0.15) / 0.4);
         moves.push(push.clamp(-0.12 * share * room[i], 0.2 * share * room[i]));
     }

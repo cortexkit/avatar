@@ -1195,7 +1195,7 @@ pub(crate) fn face_features(
                 mood::brow_offsets(brows, f.r)
             };
             offsets
-                .filter(|_| g.brows_show)
+                .filter(|_| g.brows_show[usize::from(brows == mood::Brows::Raised)])
                 .map_or_else(Vec::new, |offsets| {
                     grow::face::brow(
                         &g.form.brows,

@@ -124,7 +124,8 @@ impl LimbForm {
         let (b, c) = (w[i], w[i + 1]);
         let a = if i == 0 { 2.0 * b - c } else { w[i - 1] };
         let d = if i == 2 { 2.0 * c - b } else { w[i + 2] };
-        // A Catmull-Rom spline, kept from overshooting its two knots.
+        // A smooth curve through all four widths, kept from going past the
+        // two it runs between.
         let v = b + 0.5
             * u
             * (c - a + u * (2.0 * a - 5.0 * b + 4.0 * c - d + u * (3.0 * (b - c) + d - a)));

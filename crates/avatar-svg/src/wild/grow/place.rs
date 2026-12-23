@@ -7,9 +7,11 @@
 //! halfway between the two edges of the body at their height, so they stay
 //! level, and the mouth moves to halfway between the edges at its own.
 
+use super::face::{brow_curve, on_curve, BrowForm};
 use super::lopsided::Lopsided;
 use super::Pt;
 use crate::wild::merge::Poly;
+use crate::wild::mood::{brow_offsets, Brows};
 use crate::wild::{shape as wild, FacePlacement};
 
 /// The eyes must clear the outline by this many of their radii, as in the
@@ -141,19 +143,37 @@ pub(super) fn on_bent_body(
     (face, [shift(-1.8, 0.7), shift(1.9, 0.55)])
 }
 
-/// Whether the brows are drawn: at least a third of each must lie well on the
-/// body `outline`, the pair being `dx` to the right of the eyes' middle. One brow
-/// without the other would look lost.
-pub(super) fn brows_show(outline: &[Pt], face: FacePlacement, dx: f64) -> bool {
+/// Whether brows of `kind` are drawn: each must show on the body `outline`
+/// as one piece at least half its length, the pair being `dx` to the right
+/// of the eyes' middle. The body hides what of a brow lies beyond its edge,
+/// and what is left of one that spans a gap or sticks far out are specks of
+/// ink. One brow without the other would look lost.
+pub(super) fn brows_show(
+    outline: &[Pt],
+    face: FacePlacement,
+    dx: f64,
+    form: &BrowForm,
+    kind: Brows,
+) -> bool {
+    const POINTS: usize = 13;
     let poly = Poly::new(outline, 1);
+    let offsets = brow_offsets(kind, face.r).unwrap_or_default();
     [-1.0, 1.0].iter().all(|side| {
-        let x = face.fx + dx + side * face.ipd;
-        let on_body = (-4..=4)
-            .filter(|&k| {
-                let along = f64::from(k) / 4.0 * 0.95 * face.r;
-                poly.sdf(x + along, face.eye_y - 1.7 * face.r) < -2.0
+        let eye = (face.fx + dx + side * face.ipd, face.eye_y);
+        let [from, top, to] = brow_curve(form, offsets, eye, face.r, *side);
+        let depths: Vec<f64> = (0..POINTS)
+            .map(|k| {
+                let t = k as f64 / (POINTS - 1) as f64;
+                let p = on_curve(from, top, to, t);
+                -poly.sdf(p.0, p.1)
             })
-            .count();
-        on_body >= 3
+            .collect();
+        let well_on = depths.iter().filter(|&&d| d > 1.5).count();
+        let pieces = usize::from(depths[0] > 0.0)
+            + depths
+                .windows(2)
+                .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
+                .count();
+        pieces == 1 && 2 * well_on >= POINTS
     })
 }

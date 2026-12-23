@@ -343,22 +343,35 @@ fn lidded(form: &EyeForm, x: f64, y: f64, r: f64, side: f64, ink: &EyeInk<'_>) -
     out
 }
 
-/// One brow over the eye at (`x`, `y`) of radius `r`, on the left (`side`
-/// -1) or right (1), from the mood's offsets of its inner and outer end and
-/// their lift ([`crate::wild::mood`]).
-pub(crate) fn brow(
+/// The curve of the brow over the eye at (`x`, `y`) of radius `r`, on the
+/// left (`side` -1) or right (1), from the mood's offsets of its inner and
+/// outer end and their lift ([`crate::wild::mood`]): its inner end, the
+/// point it bows towards and its outer end.
+pub(super) fn brow_curve(
     form: &BrowForm,
     (inner, outer, lift): (f64, f64, f64),
     (x, y): (f64, f64),
     r: f64,
     side: f64,
-    ink: &str,
-) -> Vec<Primitive> {
+) -> [(f64, f64); 3] {
     let line = y - r * (1.7 + form.lift) + lift;
     let half = r * 0.95 * form.long;
     let from = (x - side * half, line + inner + r * form.slope);
     let to = (x + side * half, line + outer - r * form.slope);
     let top = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0 - r * form.bow);
+    [from, top, to]
+}
+
+/// The brow [`brow_curve`] describes, drawn in `ink`.
+pub(crate) fn brow(
+    form: &BrowForm,
+    offsets: (f64, f64, f64),
+    eye: (f64, f64),
+    r: f64,
+    side: f64,
+    ink: &str,
+) -> Vec<Primitive> {
+    let [from, top, to] = brow_curve(form, offsets, eye, r, side);
     vec![render::stroked(
         render::path(
             vec![
@@ -373,7 +386,7 @@ pub(crate) fn brow(
 }
 
 /// The point at `t` of the quadratic curve from `a` over `b` to `c`.
-fn on_curve(a: (f64, f64), b: (f64, f64), c: (f64, f64), t: f64) -> (f64, f64) {
+pub(super) fn on_curve(a: (f64, f64), b: (f64, f64), c: (f64, f64), t: f64) -> (f64, f64) {
     let u = 1.0 - t;
     (
         u * u * a.0 + 2.0 * u * t * b.0 + t * t * c.0,

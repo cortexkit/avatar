@@ -190,6 +190,36 @@ fn a_grown_face_is_nearly_as_large_as_version_5s() {
 }
 
 #[test]
+fn at_least_half_of_a_drawn_brow_is_on_the_body() {
+    for seed in 5000..5300 {
+        let g = grown(&probe_genome(seed));
+        let Some(face) = &g.face else { continue };
+        let p = face.placement;
+        let body = Poly::new(&g.outline, 1);
+        for (show, offsets) in face.brows_show.into_iter().zip([
+            mood::brow_offsets(Brows::Focus, p.r),
+            mood::brow_offsets(Brows::Raised, p.r),
+        ]) {
+            for side in [-1.0, 1.0] {
+                let eye = (p.fx + face.brows_dx + side * p.ipd, p.eye_y);
+                let offsets = offsets.expect("these brows have offsets");
+                let [a, b, c] = face::brow_curve(&face.form.brows, offsets, eye, p.r, side);
+                let on = |t: f64| {
+                    let q = face::on_curve(a, b, c, t);
+                    body.sdf(q.0, q.1) < 0.0
+                };
+                let on: Vec<bool> = (0..=60).map(|k| on(f64::from(k) / 60.0)).collect();
+                let count = on.iter().filter(|&&o| o).count();
+                assert!(
+                    !show || count >= 28,
+                    "seed {seed}: {count} of 61 points show"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_layout_refuses_version_6() {
     let bytes = probe_genome(1);
     assert_eq!(
