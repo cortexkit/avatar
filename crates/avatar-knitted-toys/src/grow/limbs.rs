@@ -128,8 +128,8 @@ pub struct TailForm {
     /// the body's height, and how far it is turned, in radians.
     pub high: f64,
     pub turn: f64,
-    /// A pompom tail's size, as a multiple of version 3's, and where its cut
-    /// yarn stands out farther or less far.
+    /// A pompom tail's size, as a multiple of the size its traits give it,
+    /// and where its cut yarn stands out farther or less far.
     pub ball: f64,
     pub clumps: Blob,
 }
