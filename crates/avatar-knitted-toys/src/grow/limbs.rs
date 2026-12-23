@@ -186,9 +186,14 @@ pub fn read(bytes: &[u8; avatar_svg::wild::GENOME_LEN], t: &Traits) -> Limbs {
             f.bends = [f.bends[0], 0.3 * f.bends[1] - 0.85 * f.bends[0]];
         }
     }
+    let mut ear_tubes = three(genes::EARS, ear_reach(t.ears.kind));
+    for f in &mut ear_tubes {
+        // An ear much wider at its base than above it reads as a party hat.
+        f.widths[0] = 1.0 + 0.3 * (f.widths[0] - 1.0);
+    }
     Limbs {
         ears: EarForm {
-            tubes: three(genes::EARS, ear_reach(t.ears.kind)),
+            tubes: ear_tubes,
             lean: 0.32 * ears.signed(24),
             place: 0.4 * ears.signed(28),
             inner: [

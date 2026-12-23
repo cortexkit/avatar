@@ -300,17 +300,24 @@ pub fn build_ears(g: &mut Toy) {
         let pos = x.pos + form.as_ref().map_or(0.0, |f| f.place);
         th = lerp(range[0], range[1], pos) * PI;
         if !ear_frames(x.kind) && g.mount_spec.is_none() {
+            // The bases of a grown pair of ears stand clearly apart. Two
+            // short ears that meet on the crown read as a hair bow.
+            let (up_to, at_least) = if form.is_some() {
+                (1.65, 1.6)
+            } else {
+                (1.15, 1.1)
+            };
             let mut it = 0;
             while it < 40
                 && th > 0.05 * PI
                 && p.at(th).0[1] + wb * 0.6 > lift_to
-                && p.at(th - step).0[0] > max(wb * 1.15, apart_x)
+                && p.at(th - step).0[0] > max(wb * up_to, apart_x)
             {
                 th -= step;
                 it += 1;
             }
             let mut it = 0;
-            while it < 40 && p.at(th).0[0] < max(wb * 1.1, apart_x) {
+            while it < 40 && p.at(th).0[0] < max(wb * at_least, apart_x) {
                 th += step;
                 it += 1;
             }
@@ -326,8 +333,7 @@ pub fn build_ears(g: &mut Toy) {
         pt = q;
         ang = ang_at(n);
         // A grown pair of ears stands up from the head, the straighter the
-        // nearer the crown it is sewn on. Two short ears that lie down side
-        // by side on the crown read as a hair bow.
+        // nearer the crown it is sewn on, and doesn't lie down on it.
         let widest = if form.is_some() && !hangs && x.kind != "ram" && x.kind != "gills" {
             atan2(n[1], n[0]) + 0.12
         } else {
@@ -1164,8 +1170,8 @@ pub fn build_arms(g: &mut Toy) {
             }
         };
         let mut form = forms.map(|f| f[idx].tube);
-        let turn = forms.map_or(0.0, |f| f[idx].turn);
-        let make = |sp: &ArmSpecT, form: Option<&TubeForm>| -> Tube {
+        let mut turn = forms.map_or(0.0, |f| f[idx].turn);
+        let make = |sp: &ArmSpecT, form: Option<&TubeForm>, turn: f64| -> Tube {
             let ang = sp.ang + turn;
             tube(
                 form,
@@ -1182,24 +1188,41 @@ pub fn build_arms(g: &mut Toy) {
             )
         };
         let mut sp = make_spec(k);
-        let mut tb = make(&sp, None);
+        let mut tb = make(&sp, None, turn);
         // A grown arm that bends across the face or the middle of the body
         // is straightened until it doesn't.
         if let Some(form) = &mut form {
-            tb = make(&sp, Some(form));
+            tb = make(&sp, Some(form), turn);
             for _ in 0..6 {
                 if !in_the_way(g.face(), &tb) {
                     break;
                 }
                 *form = form.straighter(0.6);
                 form.len *= 0.93;
-                tb = make(&sp, Some(form));
+                tb = make(&sp, Some(form), turn);
+            }
+            // Beside the face of a one-piece toy, raised round arms read as
+            // earmuffs: they hang below the eyes, and fat ones all of them.
+            let f = g.face();
+            let eye_y = f.eyes[0].y;
+            for _ in 0..8 {
+                let ys = tb.outline.iter().map(|q| q[1]);
+                let middle = ys.clone().sum::<f64>() / tb.outline.len() as f64;
+                let fat = max_of(tb.ws.iter().copied()) > 0.17 * b.w;
+                if g.head.is_some()
+                    || f.off_face
+                    || (middle > eye_y + f.line_r() * 1.4 && (!fat || min_of(ys) > eye_y))
+                {
+                    break;
+                }
+                turn += 0.17;
+                tb = make(&sp, Some(form), turn);
             }
         }
         for it in 0..6 {
             if it > 0 {
                 sp = make_spec(k);
-                tb = make(&sp, form.as_ref());
+                tb = make(&sp, form.as_ref(), turn);
             }
             let over = tube_max_x(&tb) - (b.w + reach);
             // An arm that hangs must end above the ground.
@@ -1499,8 +1522,7 @@ pub fn build_tail(g: &mut Toy) {
     let sz = tl.size;
     let form = limbs(g).map(|l| l.tail);
     let mut turn = form.map_or(0.0, |f| f.turn);
-    let own = form.map(|f| f.tube);
-    let tail = own.as_ref();
+    let mut own = form.map(|f| f.tube);
     let y = b.y_bot - b.h * (0.24 + form.map_or(0.0, |f| f.high));
     let x = b.half_w(y);
     let pivot = if tl.kind == "pompom" {
@@ -1541,7 +1563,7 @@ pub fn build_tail(g: &mut Toy) {
     }
     let tipped = tl.tip == Some("tipped") && (tl.kind == "long" || tl.kind == "bushy");
     let curl = tl.curl.unwrap_or(0.0);
-    let make = |k: f64, up: f64, turn: f64| -> Tube {
+    let make = |tail: Option<&TubeForm>, k: f64, up: f64, turn: f64| -> Tube {
         match tl.kind {
             "curly" => {
                 let w = rf * 0.075 * sz;
@@ -1610,28 +1632,44 @@ pub fn build_tail(g: &mut Toy) {
         }
     };
     let mut k = 1.0;
-    let mut tb = make(k, 0.0, turn);
+    let mut tb = make(own.as_ref(), k, 0.0, turn);
     for _ in 0..5 {
         let over = tube_max_x(&tb) - (b.w + rf * 0.6);
         if over <= 0.0 {
             break;
         }
         k *= max(0.5, 1.0 - over / (rf * 1.2));
-        tb = make(k, 0.0, turn);
+        tb = make(own.as_ref(), k, 0.0, turn);
     }
     // A grown tail shows beside the body, and doesn't tower over its toy: a
     // thin one ends below the top of the head and a bushy one, whose bulk
     // would weigh more than the face, below the shoulders. One that stands
     // too high or hides behind the body is turned outwards.
-    if own.is_some() {
+    //
+    // Nor does its tip come back to the body: closed, a tail reads as the
+    // handle of a teapot. A long one curls less until it is open; a curly
+    // one, which is a pig's tail, curls in on itself instead.
+    if let Some(mut form) = own {
+        if tl.kind == "curly" {
+            form.bends = form.bends.map(|b| b * 0.6 - 0.75);
+            own = Some(form);
+            tb = make(own.as_ref(), k, 0.0, turn);
+        }
         let most = if tl.kind == "bushy" {
             b.y_top + b.h * 0.22
         } else {
             g.face_piece().y_top
         };
-        for _ in 0..12 {
+        for _ in 0..16 {
             let out = tube_max_x(&tb) - b.w;
-            if min_of(tb.outline.iter().map(|q| q[1])) < most {
+            let closed = tl.kind == "long"
+                && tb.spine[tb.spine.len() * 2 / 3..]
+                    .iter()
+                    .any(|&q| sdist(q, &b.outline) < tb.ws[0] * 2.0 + 0.1 * b.w);
+            if closed {
+                form.bends = form.bends.map(|b| b + 0.2);
+                own = Some(form);
+            } else if min_of(tb.outline.iter().map(|q| q[1])) < most {
                 turn += 0.14;
                 k *= 0.95;
             } else if out < rf * 0.22 {
@@ -1642,13 +1680,13 @@ pub fn build_tail(g: &mut Toy) {
             } else {
                 break;
             }
-            tb = make(k, 0.0, turn);
+            tb = make(own.as_ref(), k, 0.0, turn);
         }
     }
     // A tail that would dip below the ground is sewn on that much higher.
     let under = tube_max_y(&tb) - (g.ground_y - 1.0);
     if under > 0.0 {
-        tb = make(k, under, turn);
+        tb = make(own.as_ref(), k, under, turn);
     }
     if side < 0.0 {
         tb = mirror_tube(&tb);
