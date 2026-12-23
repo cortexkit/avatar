@@ -11,10 +11,13 @@ use crate::coat::{close_mirrored, coat_genes, coat_half, wobble_half, Seg};
 use crate::face::{build_face, out_k, Face, FaceInput};
 use crate::genes::{decode_wild, Reader, Wild};
 use crate::geom::{
-    bbox_of, chain_length, clamp, dist, field, grow_box, js_round, max, min, mirror_half,
+    bbox_of, chain_length, clamp, dist, field, grow_box, js_round, lerp, max, min, mirror_half,
     resample_open, smooth_half, trace_half, P,
 };
-use crate::mood::{mood_turn, spec, spec_at, way_of, Temper, Version, MOODS};
+use crate::grow::lopsided::{Frame, Lopsided};
+use crate::grow::skin::grow_skin;
+use crate::grow::Grow;
+use crate::mood::{mood_turn, spec, spec_at, way_for, way_of, Temper, Version, MOODS};
 use crate::palette::{build_palette, Palette};
 use crate::parts::{map_part, part_points, Part, Shape};
 use crate::surface::{build_surface, Surface};
@@ -45,6 +48,11 @@ pub struct Built {
     pub surface: Surface,
     /// The version the creature is drawn at, for its moods' faces.
     pub version: Version,
+    /// The limbs on top were turned outward to make room for a low face.
+    pub spread: bool,
+    /// How the creature is lopsided, or `None` for one that is its own
+    /// mirror image.
+    pub lopsided: Option<Lopsided>,
 }
 
 /// A face that sits low on its body is raised where the head has room.
@@ -54,11 +62,11 @@ pub struct Built {
 /// colours `tog` when it is set, and in today's colours when it is `None`,
 /// with the moods of `version`.
 pub fn creature(bytes: &[u8], tog: Option<TogColour>, version: Version) -> Built {
-    let c = build(bytes, false, tog, version);
+    let c = build(bytes, false, tog, version, None);
     if !(c.face.low && c.b.limbs_on_top) {
         return c;
     }
-    let spread = build(bytes, true, tog, version);
+    let spread = build(bytes, true, tog, version, None);
     if spread.s >= 0.95 * c.s {
         spread
     } else {
@@ -98,13 +106,21 @@ fn reach_of(part: &Part) -> Vec<[f64; 3]> {
     pts
 }
 
-fn build(bytes: &[u8], spread: bool, tog: Option<TogColour>, version: Version) -> Built {
+/// Builds a creature once. `spread` turns the limbs on top outward, and `grow`
+/// holds the genes version 4 grows the shapes with.
+pub fn build(
+    bytes: &[u8],
+    spread: bool,
+    tog: Option<TogColour>,
+    version: Version,
+    grow: Option<&Grow>,
+) -> Built {
     let r = Reader::new(bytes);
     let w = decode_wild(&r, tog);
     // two eyes, one, three, four, a cluster, eyes on stalks, eyes set wide
     let eye_plan = r.pick(2464, &[10.0, 2.0, 2.0, 2.0, 1.0, 2.0, 2.0]);
-    let mut b = compose_body(&r, &w, eye_plan);
-    compose_anatomy(&r, &w, &mut b, eye_plan, spread);
+    let mut b = compose_body(&r, &w, eye_plan, grow);
+    compose_anatomy(&r, &w, &mut b, eye_plan, spread, grow);
     let g = coat_genes(&r);
     let mut p = build_palette(&r, &w);
     let ow = r.lin(1830, 1.4, 2.5);
@@ -140,8 +156,33 @@ fn build(bytes: &[u8], spread: bool, tog: Option<TogColour>, version: Version) -
     let half = smooth_half(resample_open(&half, count), 2);
     let outline_m = mirror_half(&half);
 
+    // How the creature is lopsided, measured on its masses. Everything is
+    // built symmetric and bent at the end; the parts are bent here already,
+    // because the fit has to know how far they reach.
+    let frame_m = Frame {
+        axis: 0.0,
+        ground: b.ground,
+        h: b.ground - b.mass[1],
+        w: b.mass[2],
+        head: b.cw,
+    };
+    let lopsided = grow.and_then(|g| {
+        let eyes = lerp(b.ct, b.ct + b.ch, g.picks.eye_line);
+        Lopsided::read(g, (b.ground - eyes) / frame_m.h)
+    });
+    if let Some(l) = &lopsided {
+        for part in b.parts.iter_mut() {
+            let way = if part.side == 0.0 { 0.4 } else { part.side };
+            *part = l.part(&frame_m, part, way);
+        }
+    }
+    let bent_m: Vec<P> = match &lopsided {
+        Some(l) => outline_m.iter().map(|&q| l.warp(&frame_m, q)).collect(),
+        None => outline_m.clone(),
+    };
+
     // Fit everything into the frame, leaving room for the coat.
-    let mut bx = bbox_of(&outline_m);
+    let mut bx = bbox_of(&bent_m);
     for part in &b.parts {
         grow_box(&mut bx, &part_points(part));
         if let Some(e) = part.eye {
@@ -189,7 +230,8 @@ fn build(bytes: &[u8], spread: bool, tog: Option<TogColour>, version: Version) -
             for (pi, part) in b.parts.iter().enumerate() {
                 let rx = 120.0 + part.root[0] * k;
                 let ry = 120.0 + (part.root[1] - my) * k;
-                let turn = mood_turn(part, sp.droop, &temper, way_of(rx));
+                let way = part.way.unwrap_or_else(|| way_of(rx));
+                let turn = mood_turn(part, sp.droop, &temper, way);
                 let (c, sn) = (cos(turn), sin(turn));
                 for q in &reaches[pi] {
                     // The limb's turn, then the stretch about the ground,
@@ -219,7 +261,13 @@ fn build(bytes: &[u8], spread: bool, tog: Option<TogColour>, version: Version) -
     let dx = -mid * s;
     let mass_width = 2.0 * b.mass[2] * s;
     let framed: Vec<P> = half.iter().map(|&q| t(q)).collect();
-    let half_f = wobble_half(&r, &framed, t([0.0, bbox_of(&outline_m)[3]])[1]);
+    let depth =
+        |x: f64, y: f64| -field(&b.shapes, ((x - 120.0) / s).abs(), (y - 120.0) / s + my) * s;
+    let bottom_f = t([0.0, bbox_of(&outline_m)[3]])[1];
+    let half_f = match grow {
+        Some(g) => grow_skin(g, &framed, bottom_f, coat_kind != 0, &depth),
+        None => wobble_half(&r, &framed, bottom_f),
+    };
     let mut outline = half_f.clone();
     for q in half_f[1..half_f.len() - 1].iter().rev() {
         outline.push([240.0 - q[0], q[1]]);
@@ -243,8 +291,6 @@ fn build(bytes: &[u8], spread: bool, tog: Option<TogColour>, version: Version) -
             role: z.role,
         })
         .collect();
-    let depth =
-        |x: f64, y: f64| -field(&b.shapes, ((x - 120.0) / s).abs(), (y - 120.0) / s + my) * s;
     let coat_segs = coat_half(&r, &g, &half_f, &depth, bbox[3]);
     let body_segs = close_mirrored(half_f[0], &coat_segs, 120.0);
     let face = build_face(
@@ -258,9 +304,12 @@ fn build(bytes: &[u8], spread: bool, tog: Option<TogColour>, version: Version) -
             parts: &parts,
             eye_plan,
             recipe: p.recipe,
+            grow,
         },
     );
-    settle_front(&mut parts, &face, &temper, p.recipe);
+    if lopsided.is_none() {
+        settle_front(&mut parts, &face, &temper, p.recipe);
+    }
     let surface = build_surface(
         &r,
         &w,
@@ -274,9 +323,10 @@ fn build(bytes: &[u8], spread: bool, tog: Option<TogColour>, version: Version) -
             head: &head,
             limbs_in_skin: b.limbs_in_skin,
             depth: &depth,
+            grow,
         },
     );
-    Built {
+    let mut built = Built {
         w,
         p,
         ow,
@@ -295,7 +345,26 @@ fn build(bytes: &[u8], spread: bool, tog: Option<TogColour>, version: Version) -
         surface,
         b,
         version,
+        spread,
+        lopsided: None,
+    };
+    if let Some(l) = lopsided {
+        let frame = Frame {
+            axis: 120.0,
+            ground: ground_y,
+            h: frame_m.h * s,
+            w: frame_m.w * s,
+            head: frame_m.head * s,
+        };
+        l.apply(&frame, &mut built);
+        let recipe = built.p.recipe;
+        settle_front(&mut built.parts, &built.face, &temper, recipe);
+        built.lopsided = Some(l);
     }
+    if let Some(g) = grow {
+        g.keep_fills(&mut built.parts);
+    }
+    built
 }
 
 /// What the surface needs to know of the creature.
@@ -307,12 +376,14 @@ pub struct SurfaceInput<'a> {
     pub head: &'a [P],
     pub limbs_in_skin: bool,
     pub depth: &'a dyn Fn(f64, f64) -> f64,
+    pub grow: Option<&'a Grow<'a>>,
 }
 
 /// Whether a point lies on the face: on an eye on the head, or on the box
 /// under the eyes that the nose and mouth take.
 pub fn on_face(f: &Face, q: P) -> bool {
     let p = &f.p;
+    let mx = p.fx + f.mouth_over;
     let r = p.r;
     let reach = out_k(f.style) * 1.1;
     let mouth_bottom = p.mouth_y + r * max(f.room[0] - 1.765 + f.room[2], 1.5);
@@ -321,7 +392,7 @@ pub fn on_face(f: &Face, q: P) -> bool {
         .iter()
         .filter(|e| e.part.is_none())
         .any(|e| dist(q[0], q[1], e.x, e.y) < e.r * reach)
-        || ((q[0] - 120.0).abs() < mouth_half && q[1] > p.mouth_y - r * 0.5 && q[1] < mouth_bottom)
+        || ((q[0] - mx).abs() < mouth_half && q[1] > p.mouth_y - r * 0.5 && q[1] < mouth_bottom)
 }
 
 /// Settles the parts drawn in front of the body once the face is placed:
@@ -340,7 +411,7 @@ fn settle_front(parts: &mut [Part], f: &Face, temper: &Temper, recipe: u32) {
         // A mood turns a limb about its root, so the limb is tried at rest
         // and at both ends of that turn.
         let pts = part_points(part);
-        let way = way_of(part.root[0]);
+        let way = way_for(part);
         let covers = droops.iter().any(|&droop| {
             let turn = mood_turn(part, droop, temper, way);
             let (c, s) = (cos(turn), sin(turn));

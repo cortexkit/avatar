@@ -9,6 +9,9 @@ use crate::geom::{
     flattened, lerp, max, min, or, poly_area, poly_sdf, poly_shape, ray_hit, ray_hit_far, rot,
     span_through, spline_open, thin, traced_loop, wild_body, WShape, P,
 };
+use crate::grow::masses::{grow_head, neck_poly, Masses};
+use crate::grow::picks::SlotPick;
+use crate::grow::Grow;
 use crate::layout::MassKind;
 use crate::parts::{curl_cap, limb_shape, mirror_part, Layer, LimbOpts, Part};
 
@@ -66,6 +69,8 @@ pub struct Body {
     pub mass: [f64; 4],
     pub limbs_in_skin: bool,
     pub limbs_on_top: bool,
+    /// How each limb slot was posed, in slot order.
+    pub slots: Vec<SlotPick>,
 }
 
 /// A wild body can be notched so deeply on its axis that no face fits
@@ -111,7 +116,10 @@ fn with_face_room(head: Vec<P>, floor_y: Option<f64>, high: bool) -> Vec<P> {
     .unwrap_or(head)
 }
 
-pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
+/// Composes the body's masses. `grow` holds the genes version 4 grows their
+/// sizes and the head's outline with.
+pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) -> Body {
+    let own = Masses::of(grow);
     let plan = r.pick(1024, &PLAN_WEIGHTS);
     let stalked = eye_plan == 5;
     // How far the lumps of the wild body are smoothed away.
@@ -141,10 +149,13 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
         },
         if stalked { 1.0 } else { 0.0 },
     );
-    let ratio = clamp(wanted, narrowest, if plan == 5 { 1.05 } else { 1.5 });
+    let ratio = own.head_ratio * clamp(wanted, narrowest, if plan == 5 { 1.05 } else { 1.5 });
     let sx = (ratio / natural).sqrt();
     let sy = 1.0 / sx;
-    let raw_head = wild_body(&w.spokes, dom, sx, sy, grounded);
+    let mut raw_head = wild_body(&w.spokes, dom, sx, sy, grounded);
+    if let Some(g) = grow {
+        grow_head(g, &mut raw_head);
+    }
     let traced =
         traced_loop(&[poly_shape(thin(&raw_head, 2), 0.0, false)], 96.0, 110).unwrap_or(raw_head);
     let mut head = with_face_room(traced, None, stalked);
@@ -179,11 +190,11 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
     }];
 
     if plan == 1 {
-        let th = ch * r.lin(1056, 0.55, 1.05);
-        let tw = cw * r.lin(1057, 0.7, 1.4);
+        let th = ch * r.lin(1056, 0.55, 1.05) * own.under_h;
+        let tw = cw * r.lin(1057, 0.7, 1.4) * own.under_w;
         let overlap = r.lin(1058, 0.16, 0.42);
         let neck = if r.chance(1059, 0.4) {
-            ch * r.lin(1060, 0.1, 0.4)
+            ch * r.lin(1060, 0.1, 0.4) * own.neck_len
         } else {
             0.0
         };
@@ -191,11 +202,11 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
         // between the legs.
         let factors = [
             1.0,
-            r.lin(1061, 0.55, 1.05),
-            r.lin(1062, 0.8, 1.2),
-            r.lin(1063, 0.75, 1.25),
-            r.lin(1064, 0.85, 1.2),
-            r.lin(1068, 0.68, 0.92),
+            r.lin(1061, 0.55, 1.05) * own.shoulders,
+            r.lin(1062, 0.8, 1.2) * own.chest,
+            r.lin(1063, 0.75, 1.25) * own.belly,
+            r.lin(1064, 0.85, 1.2) * own.hips,
+            r.lin(1068, 0.68, 0.92) * own.base,
         ];
         let weld = cw * r.lin(1065, 0.04, 0.3);
         let top = cb - overlap * ch + neck;
@@ -210,16 +221,13 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
         kinds.push(MassKind::Torso);
         if neck > 0.0 {
             let nw = cw * r.lin(1066, 0.16, 0.42);
-            shapes.push(capsule_shape(
-                0.0,
-                cb - 0.3 * ch,
-                0.0,
-                top + 0.25 * th,
-                nw,
-                nw * r.lin(1067, 0.9, 1.5),
-                weld,
-                false,
-            ));
+            let (from, to) = (cb - 0.3 * ch, top + 0.25 * th);
+            let foot = nw * r.lin(1067, 0.9, 1.5);
+            shapes.push(if grow.is_some() {
+                poly_shape(neck_poly(&own, from, to, nw, foot), weld, false)
+            } else {
+                capsule_shape(0.0, from, 0.0, to, nw, foot, weld, false)
+            });
             kinds.push(MassKind::Neck);
         }
         let tb = bbox_of(&torso);
@@ -248,11 +256,11 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
         // The stack under the head, every segment `f` times its gene size.
         let stack = |f: f64| {
             let mut segs: Vec<(Vec<P>, f64, f64, f64)> = Vec::new();
-            let mut rr = cw * r.lin(1090, 0.7, 1.05) * f;
+            let mut rr = cw * r.lin(1090, 0.7, 1.05) * f * own.under_w;
             let mut bottom = cb;
             for i in 0..count {
-                let rx = rr * r.lin(1096 + i, 0.88, 1.14);
-                let ry = rx * squash;
+                let rx = rr * r.lin(1096 + i, 0.88, 1.14) * own.size[i];
+                let ry = rx * squash * own.flat[i];
                 let cy = bottom + ry * (1.0 - 2.0 * overlap * (if i == 0 { 1.1 } else { 1.0 }));
                 let mut poly = blob_poly(
                     cy,
@@ -325,8 +333,8 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
             let ang = r.lin(at, -0.6, 1.25);
             let d = [cos(ang), sin(ang)];
             let hit = or(ray_hit(&head, 0.0, 0.0, d[0], d[1]).unwrap_or(0.0), cw);
-            let rr = cw * r.lin(at + 1, 0.3, 0.62);
-            let off = hit * r.lin(at + 2, 0.7, 1.05);
+            let rr = cw * r.lin(at + 1, 0.3, 0.62) * own.size[i];
+            let off = hit * r.lin(at + 2, 0.7, 1.05) * own.out[i];
             // A lobe may reach a little below the base, as a haunch does.
             let cy = min(d[1] * off, cb + 0.1 * ch - rr);
             shapes.push(circle_shape(d[0] * off, cy, rr, weld, true));
@@ -352,11 +360,11 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
         ));
         limbs_in_skin = true;
     } else if plan == 4 {
-        let l = ch * r.lin(1152, 0.22, if stalked { 0.38 } else { 0.6 });
+        let l = ch * r.lin(1152, 0.22, if stalked { 0.38 } else { 0.6 }) * own.neck_len;
         let wt = cw * r.lin(1153, 0.26, 0.42);
         let wb = wt * r.lin(1154, 1.05, 1.5);
-        let rx = cw * r.lin(1155, 0.8, 1.15);
-        let ry = ch * r.lin(1156, 0.24, 0.38);
+        let rx = cw * r.lin(1155, 0.8, 1.15) * own.under_w;
+        let ry = ch * r.lin(1156, 0.24, 0.38) * own.under_h;
         let weld = cw * r.lin(1157, 0.1, 0.3);
         let y1 = cb + l;
         let trunk = flattened(
@@ -366,10 +374,10 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
                 ry,
                 &[
                     1.0,
-                    r.lin(1158, 0.8, 1.1),
-                    r.lin(1159, 0.9, 1.2),
-                    r.lin(1160, 0.9, 1.2),
-                    r.lin(1161, 0.7, 0.95),
+                    r.lin(1158, 0.8, 1.1) * own.shoulders,
+                    r.lin(1159, 0.9, 1.2) * own.belly,
+                    r.lin(1160, 0.9, 1.2) * own.hips,
+                    r.lin(1161, 0.7, 0.95) * own.base,
                 ],
                 6,
             ),
@@ -378,16 +386,12 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
         );
         shapes.push(head_shape(&head));
         kinds.push(MassKind::Head);
-        shapes.push(capsule_shape(
-            0.0,
-            cb - 0.35 * ch,
-            0.0,
-            y1 + ry * 0.55,
-            wt,
-            wb,
-            weld,
-            false,
-        ));
+        let (from, to) = (cb - 0.35 * ch, y1 + ry * 0.55);
+        shapes.push(if grow.is_some() {
+            poly_shape(neck_poly(&own, from, to, wt, wb), weld, false)
+        } else {
+            capsule_shape(0.0, from, 0.0, to, wt, wb, weld, false)
+        });
         kinds.push(MassKind::Neck);
         shapes.push(poly_shape(trunk.clone(), weld, false));
         kinds.push(MassKind::Torso);
@@ -417,7 +421,7 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
         shapes.push(head_shape(&head));
         kinds.push(MassKind::Head);
         let pairs = 2 + r.one(1186, 2) as usize;
-        let base_len = ch * r.lin(1187, 0.3, 0.55);
+        let base_len = ch * r.lin(1187, 0.3, 0.55) * own.under_h;
         let thick = hem_half / pairs as f64 * r.lin(1188, 0.42, 0.6);
         let curl = r.lin(1189, 0.9, 2.2);
         let flare = r.lin(1190, 0.15, 0.6);
@@ -425,7 +429,7 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
         ground = cut_y;
         for i in 0..pairs {
             let uu = (i as f64 + 0.5) / pairs as f64;
-            let len = base_len * r.lin(1192 + i, 0.75, 1.15) * (0.8 + 0.3 * uu);
+            let len = base_len * r.lin(1192 + i, 0.75, 1.15) * (0.8 + 0.3 * uu) * own.size[i];
             let root = [uu * hem_half * 0.92, cut_y - ch * 0.08];
             let turn = curl * (0.5 + uu);
             let curl_at = |t: f64| 0.25 + 1.5 * t;
@@ -484,7 +488,7 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
     } else if plan == 6 {
         let style = r.pick(1248, &[3.0, 2.0, 3.0, 3.0]);
         // Legs are always shorter than the body is tall.
-        let lift = ch * r.lin(1249, 0.16, 0.36);
+        let lift = ch * r.lin(1249, 0.16, 0.36) * own.under_h;
         ground = cb + lift;
         shapes.push(head_shape(&head));
         kinds.push(MassKind::Head);
@@ -804,5 +808,6 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize) -> Body {
         mass,
         limbs_in_skin,
         limbs_on_top: false,
+        slots: Vec::new(),
     }
 }

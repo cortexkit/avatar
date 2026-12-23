@@ -77,7 +77,8 @@ pub fn coat_genes(r: &Reader) -> CoatGenes {
     }
 }
 
-fn cumulative(pts: &[P]) -> Vec<f64> {
+/// The length of a chain up to each of its points.
+pub fn cumulative(pts: &[P]) -> Vec<f64> {
     let mut cum = vec![0.0];
     for i in 1..pts.len() {
         cum.push(cum[i - 1] + dist(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));

@@ -39,6 +39,9 @@
 //! describes, with the body taken from the classic creature's palette
 //! table. Version 3 ([`render_tree_v3`]) draws what version 2 draws in
 //! every mood but Blocked, which reads as worried waiting rather than anger.
+//! Version 4 ([`render_tree_v4`]) keeps version 3's choices, colours and
+//! moods, and grows the shapes of the body and its parts from more of the
+//! genome (the `grow` module).
 //! A stored row names its version, and each version keeps drawing what it
 //! drew when it shipped.
 
@@ -51,6 +54,7 @@ mod face;
 mod face_draw;
 mod genes;
 mod geom;
+mod grow;
 mod ink;
 pub mod layout;
 mod mood;
@@ -176,16 +180,31 @@ pub fn render_tree_v3(bytes: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u3
     render::render(&built(bytes, Version::V3), mood)
 }
 
+/// Draws one genome in one mood as version 4 draws it: version 3's creature,
+/// grown from more of its genome.
+///
+/// Every choice version 3 makes stays: the plan, the kinds and number of
+/// limbs, eyes and marks, the colours, and what each mood does. The shapes
+/// are its own, from genes in bytes 3,072 to 4,095, and some creatures are
+/// lopsided. The arguments mean what they mean for [`render_tree`].
+pub fn render_tree_v4(bytes: &[u8; GENOME_LEN], mood: Mood, detail_px: Option<u32>) -> RenderTree {
+    let _ = detail_px;
+    render::render(&built(bytes, Version::V4), mood)
+}
+
 /// The creature `version` builds from `bytes`: version 1 in today's
 /// colours, later versions in the colours bit 0 of byte 16,002 picks.
 fn built(bytes: &[u8; GENOME_LEN], version: Version) -> creature::Built {
     let tog = match (version, Scheme::of_genome(bytes)) {
-        (Version::V1, _) | (Version::V2 | Version::V3, Scheme::Today) => None,
-        (Version::V2 | Version::V3, Scheme::Tog) => {
+        (Version::V1, _) | (_, Scheme::Today) => None,
+        (Version::V2 | Version::V3 | Version::V4, Scheme::Tog) => {
             Some(TogColour::from_hue_bytes(bytes[161], bytes[162]))
         }
     };
-    creature::creature(bytes, tog, version)
+    match version {
+        Version::V4 => grow::grown(bytes, tog),
+        _ => creature::creature(bytes, tog, version),
+    }
 }
 
 #[cfg(test)]

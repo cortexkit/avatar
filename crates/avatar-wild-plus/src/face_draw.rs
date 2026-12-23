@@ -250,7 +250,7 @@ pub fn face_prims_with(c: &Built, mood: Mood, how: FaceDraw) -> FaceOut {
                 y0,
                 x0 - s * r * 0.1,
                 (y0 + p.mouth_y) / 2.0,
-                fx + s * r * 0.95,
+                fx + f.mouth_over + s * r * 0.95,
                 p.mouth_y + r * 0.35,
             );
             out.skin.push(stroked(
@@ -428,10 +428,10 @@ pub fn face_prims_with(c: &Built, mood: Mood, how: FaceDraw) -> FaceOut {
             let cmds = match drawn {
                 Mood::Happy => vec![Cmd::M(-1.05, 0.3), Cmd::Q(0.0, -1.25, 1.05, 0.3)],
                 Mood::Working => vec![Cmd::M(-1.0, 0.05), Cmd::Q(0.0, -0.45, 1.0, 0.05)],
-                // Version 3 waits: a nearly flat line whose outer end sits
+                // Versions 3 and 4 wait: a nearly flat line whose outer end sits
                 // a little lower, a milder Sad. The others glare, the inner
                 // end lower.
-                Mood::Blocked if how.version == Version::V3 => vec![
+                Mood::Blocked if matches!(how.version, Version::V3 | Version::V4) => vec![
                     Cmd::M(-1.0, 0.05 + 0.12 * inner),
                     Cmd::L(1.0, 0.05 - 0.12 * inner),
                 ],
@@ -794,7 +794,7 @@ pub fn face_prims_with(c: &Built, mood: Mood, how: FaceDraw) -> FaceOut {
         for s in [-1.0, 1.0] {
             for i in 0..f.whiskers {
                 let v = f64::from(i) - (f64::from(f.whiskers) - 1.0) / 2.0;
-                let x0 = fx + s * max(p.ipd * 0.85, r * 0.95);
+                let x0 = fx + f.mouth_over + s * max(p.ipd * 0.85, r * 0.95);
                 let y0 = p.mouth_y - r * 0.35 + v * r * 0.3;
                 let mut d = PathB::new();
                 d.m2(x0, y0);
@@ -857,7 +857,7 @@ fn mouth(c: &Built, sp: &MoodSpec, talk: u8, out: &mut FaceOut) {
     let pal = &c.p;
     let w = &c.w;
     let r = p.r;
-    let fx = p.fx;
+    let fx = p.fx + f.mouth_over;
     let (mw, md, plan) = (f.mw, f.md, f.mouth_plan);
     let mx = |v: f64| fx + v * r * mw;
     let my = |v: f64| p.mouth_y + r * (0.94 + (v - 0.94) * md);

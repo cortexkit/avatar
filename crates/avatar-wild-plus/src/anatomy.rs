@@ -8,6 +8,8 @@ use crate::geom::{
     bbox_of, circle_shape, clamp, dist, ellipse_poly, field, fluff_poly, js_round, lerp, max, min,
     or, poly_sdf, poly_shape, ray_hit, rot, span_through, spline_open, thin, unit, WShape, P,
 };
+use crate::grow::picks::SlotPick;
+use crate::grow::Grow;
 use crate::parts::{
     build_limb, curl_cap, limb_shape, mirror_part, part_points, reach_scale, scale_part, Eye,
     Layer, LimbOpts, Part, Reach, Shape, Weld, LIMB_KINDS, LIMB_WEIGHTS,
@@ -235,6 +237,8 @@ fn ball_over(balls: &[[f64; 4]], part: &Part, side: f64) -> bool {
 
 /// A limb slot settled on its pose, before it joins the drawing.
 struct Slot {
+    /// The slot's index.
+    i: usize,
     right: Part,
     left: Part,
     weld_it: bool,
@@ -243,7 +247,17 @@ struct Slot {
     skin: &'static str,
 }
 
-pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spread: bool) {
+/// Adds the anatomy to the body. `spread` turns the limbs on top outward,
+/// and `grow` holds the genes version 4 grows the parts with and the limbs
+/// version 3 drew.
+pub fn compose_anatomy(
+    r: &Reader,
+    w: &Wild,
+    b: &mut Body,
+    eye_plan: usize,
+    spread: bool,
+    grow: Option<&Grow>,
+) {
     let head = b.head.clone();
     let (u, cw, ch, plan) = (b.u, b.cw, b.ch, b.plan);
     let welded = w.topology == 0;
@@ -767,7 +781,25 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             }
             poses[pi].settled = true;
         }
+        if let Some(g) = grow {
+            // The same limbs as version 3's: one that finds no room on the
+            // grown head keeps the pose it had there.
+            for (pose, pick) in poses.iter_mut().zip(&g.picks.slots) {
+                if pick.drawn && !pose.drawn {
+                    cx.aim(pose, pick.d, pick.e);
+                    pose.near = pick.near;
+                }
+                pose.drawn = pick.drawn;
+            }
+        }
         for pose in &poses {
+            b.slots.push(SlotPick {
+                drawn: pose.drawn,
+                d: pose.d,
+                e: pose.e,
+                near: pose.near,
+                odd: false,
+            });
             if !pose.drawn {
                 continue;
             }
@@ -776,12 +808,14 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             let mut right = pose.right.clone();
             let weld_it = welded && right.weld.is_some();
             let mut left = mirror_part(&right);
-            if !weld_it && quirky(kind) && r.chance(at + 7, 0.24) {
+            let quirk = grow.map_or(true, |g| g.picks.slots[i].odd);
+            if !weld_it && quirky(kind) && r.chance(at + 7, 0.24) && quirk {
                 let mut odd = build_limb(r, at, kind, &pose.e, root, d, u, fill, true);
                 // An antenna that bends its own way still has to hold its
                 // ball above the head; one that would not is drawn like its
                 // twin.
-                if !cx.ball_beside(&odd) {
+                if !cx.ball_beside(&odd) || grow.is_some() {
+                    b.slots[i].odd = true;
                     if r.u8(at + 7) & 1 == 1 {
                         left = mirror_part(&odd);
                     } else {
@@ -824,6 +858,7 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
                 }
             }
             slots.push(Slot {
+                i,
                 right,
                 left,
                 weld_it,
@@ -857,6 +892,10 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             .iter()
             .enumerate()
             .map(|(i, s)| {
+                // Version 4 has already left out what version 3 leaves out.
+                if grow.is_some() {
+                    return false;
+                }
                 (s.kind == 4 && Some(i) != top_ear)
                     || (bladed(s.kind)
                         && slots
@@ -866,6 +905,7 @@ pub fn compose_anatomy(r: &Reader, w: &Wild, b: &mut Body, eye_plan: usize, spre
             .collect();
         for (s, skipped) in slots.into_iter().zip(skip) {
             if skipped {
+                b.slots[s.i].drawn = false;
                 continue;
             }
             // A fan is several blades whatever its length, never one patch.

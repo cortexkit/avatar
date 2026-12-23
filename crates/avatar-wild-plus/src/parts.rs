@@ -156,6 +156,10 @@ pub struct Part {
     pub odd: bool,
     pub cock: f64,
     pub perk_max: Option<f64>,
+    /// The way a mood turns the part on a lopsided creature, whose parts
+    /// need not stand on their own side of the axis (see
+    /// `mood::way_for`).
+    pub way: Option<f64>,
 }
 
 impl Part {
@@ -182,6 +186,7 @@ impl Part {
             odd: false,
             cock: 0.0,
             perk_max: None,
+            way: None,
         }
     }
 }

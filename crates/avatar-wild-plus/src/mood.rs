@@ -123,7 +123,8 @@ pub fn spec(mood: Mood) -> MoodSpec {
 /// The version of `creature.wild-plus` a creature is drawn at. Version 2
 /// draws in the colours bit 0 of byte 16,002 picks, and differs from
 /// version 1 in one mood's face as well. Version 3 differs from version 2
-/// in the Blocked face alone.
+/// in the Blocked face alone. Version 4 has version 3's moods and differs
+/// in the creature's shapes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Version {
@@ -136,11 +137,15 @@ pub enum Version {
     /// versions 1 and 2 draw it angry, with knit brows, a grimace and a
     /// fume over its head.
     V3,
+    /// Version 4: version 3's moods, on a creature grown from more of its
+    /// genome.
+    V4,
 }
 
-/// What `mood` does at `version`: [`spec`]'s table, except that versions 2
-/// and 3 wait with the creature's own mouth, and version 3 draws Blocked as
-/// worried waiting. Waiting's eyes, brows and posture are version 1's.
+/// What `mood` does at `version`: [`spec`]'s table, except that version 2
+/// and later wait with the creature's own mouth, and version 3 and later
+/// draw Blocked as worried waiting. Waiting's eyes, brows and posture are
+/// version 1's.
 ///
 /// Version 3's Blocked lowers the lids about a third, tilted down toward
 /// the outside where version 2's tilt toward the nose, raises the brows'
@@ -151,11 +156,11 @@ pub enum Version {
 pub fn spec_at(mood: Mood, version: Version) -> MoodSpec {
     let spec = spec(mood);
     match (mood, version) {
-        (Mood::Waiting, Version::V2 | Version::V3) => MoodSpec {
+        (Mood::Waiting, Version::V2 | Version::V3 | Version::V4) => MoodSpec {
             mouth: None,
             ..spec
         },
-        (Mood::Blocked, Version::V3) => MoodSpec {
+        (Mood::Blocked, Version::V3 | Version::V4) => MoodSpec {
             lid: 0.32,
             ang: -5.0,
             brows: 5,
@@ -189,6 +194,13 @@ pub fn mood_turn(part: &Part, droop: f64, temper: &Temper, way: f64) -> f64 {
         }
     }
     lean * way + part.cock
+}
+
+/// The way a mood turns `part`, a part in frame units: the side of the axis
+/// it is rooted on. On a lopsided creature the bend may have carried the
+/// part over the axis, so there it is the side the part was built on.
+pub fn way_for(part: &Part) -> f64 {
+    part.way.unwrap_or_else(|| way_of(part.root[0]))
 }
 
 /// The side of the axis a part in frame units is rooted on.

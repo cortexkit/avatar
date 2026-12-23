@@ -806,7 +806,8 @@ pub fn build_surface(
     } else {
         r.pick(2400, &[5.0, 2.0, 2.0, 2.0, 2.0])
     };
-    if belly_kind != 1 {
+    let kept = c.grow.map(|g| &g.picks);
+    if belly_kind != 1 && kept.is_none_or(|k| k.belly) {
         // The wild belly patch: below the face, as wide as a share of the
         // body at each height, tapering to a point at the top. On legs the
         // head is the whole body and carries it. Under a long neck's head
@@ -838,8 +839,8 @@ pub fn build_surface(
                 bottom = y;
             }
         }
-        let mut left = Vec::new();
-        let mut right = Vec::new();
+        let mut left: Vec<P> = Vec::new();
+        let mut right: Vec<P> = Vec::new();
         // Six genes swell or pinch the patch down its length.
         let swell: Vec<f64> = (0..6).map(|i| r.sgn(2402 + i)).collect();
         if bottom > top_y {
@@ -862,6 +863,16 @@ pub fn build_surface(
                 right.push([120.0 + hw, y]);
             }
         }
+        if kept.is_some() && !left.is_empty() {
+            // Version 4 draws the patch wherever version 3 does; one that
+            // would come out as a flat band is drawn narrower instead.
+            let widest = right.iter().fold(0.0, |w, q| max(w, q[0] - 120.0));
+            let tall = left[left.len() - 1][1] - left[0][1];
+            let k = min(1.0, tall / (0.8 * max(widest, 1e-9)));
+            for q in left.iter_mut().chain(&mut right) {
+                q[0] = 120.0 + (q[0] - 120.0) * k;
+            }
+        }
         let patch: Vec<P> = if left.len() >= 3 {
             let mut v = left.clone();
             v.extend(right.iter().rev());
@@ -876,14 +887,16 @@ pub fn build_surface(
         };
         // A patch less than a third as tall as it is wide is a band across
         // the body, which reads as a belt or a waistband.
-        if !patch.is_empty()
-            && pb[2] - pb[0] >= (rb[2] - rb[0]) * 0.1
+        let reads = pb[2] - pb[0] >= (rb[2] - rb[0]) * 0.1
             && pb[3] - pb[1] >= (rb[3] - rb[1]) * 0.08
-            && pb[3] - pb[1] >= (pb[2] - pb[0]) * 0.35
-        {
+            && pb[3] - pb[1] >= (pb[2] - pb[0]) * 0.35;
+        if !patch.is_empty() && (reads || kept.is_some()) {
             // Creases across a patch less than half as tall as it is wide
             // read as the stripes of a belt, so a flat patch stays plain.
-            let plated = belly_kind == 2 && pb[3] - pb[1] >= (pb[2] - pb[0]) * 0.5;
+            let plated = match kept {
+                Some(k) => k.plated,
+                None => belly_kind == 2 && pb[3] - pb[1] >= (pb[2] - pb[0]) * 0.5,
+            };
             if belly_kind == 4 {
                 // A round spot on the belly in place of the patch.
                 belly.push(filled(
