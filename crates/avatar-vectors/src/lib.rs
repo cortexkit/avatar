@@ -145,9 +145,9 @@ mod tests {
 
     // Including file names and lengths makes this pin sensitive to boundary
     // changes, not only to the concatenated SVG payloads.
-    const TREE_SVG_BOUNDARY_SIZE: usize = 1_754_946;
+    const TREE_SVG_BOUNDARY_SIZE: usize = 2_142_650;
     const TREE_SVG_BOUNDARY_HASH: &str =
-        "0c14a150287d24c60503a674e3cfdee1c184648f4429da8a91c45f0ae16b836c";
+        "04d2df31b3fbd9562536c815d49d6bf2a951ff894d4b96ad7cb55f86d1bf9fce";
 
     /// Pins for the identity-derived wild corpus: at version 1, neutral for
     /// each of twelve genomes plus all seven moods for one of them; at
@@ -509,6 +509,96 @@ mod tests {
             "wild-port-0007__v5__blocked.json",
             20942,
             "1e8467ee1af39f92db8e6069eea63d2b352c437b83a393f7ad1c662f2b3929af",
+        ),
+        (
+            "wild-port-0005__v6__neutral.json",
+            67216,
+            "1388e76510489b7a81f8aee0fb0078c5cf475e6031910f531b914a76f4fe72bd",
+        ),
+        (
+            "wild-port-0005__v6__working.json",
+            67478,
+            "61fe94a80f3f8167442e2620179af1291a10d5717bf82984b309f366e5c9b784",
+        ),
+        (
+            "wild-port-0005__v6__happy.json",
+            66723,
+            "8da188e67e47f2d8212036b787a7649c0e76454e1feca47e93c39ada3fd91628",
+        ),
+        (
+            "wild-port-0005__v6__waiting.json",
+            68085,
+            "286fd1a66b945385161d4c474e8e4846d28a6b9547db34e36c5492de0e7a6986",
+        ),
+        (
+            "wild-port-0005__v6__blocked.json",
+            67088,
+            "1e6cf4261e1954d76a06c9f4b9347f26429870ba36c2e54113e34a5807d3ea58",
+        ),
+        (
+            "wild-port-0005__v6__sad.json",
+            67012,
+            "1c78a09ebc2ddbb184a9dabe5f68459ff8b75d61019e5d0f2c7881153029b164",
+        ),
+        (
+            "wild-port-0005__v6__sleepy.json",
+            68973,
+            "b264b59dec16ab24b59fded0105beba12f4b3c02d648228a1eb85ab50710bced",
+        ),
+        (
+            "wild-port-0031__v6__neutral.json",
+            34939,
+            "dae9c18c9bda1af869ff2385dda645a6c9422d49a8261908850f383cb4d28aef",
+        ),
+        (
+            "wild-port-0009__v6__neutral.json",
+            64029,
+            "be1528b6e3369995cd42109d2288a69c257c74fb9606f272b9f07fa46c79a745",
+        ),
+        (
+            "wild-port-0022__v6__neutral.json",
+            27301,
+            "ae424b92cd62117ddd2db96e014c1c37300f27898902a4ec17a5a2ea5f9fe9b8",
+        ),
+        (
+            "wild-port-0077__v6__neutral.json",
+            44047,
+            "2b67b043e34bf943e7ec46a568785767c2a05366f607925f036bf36218f5d3fc",
+        ),
+        (
+            "wild-port-0043__v6__neutral.json",
+            39794,
+            "7e480992561bbeca8a1af054410b626b3b2e9f8dd68e7f6c25a72cbb8c6f17bc",
+        ),
+        (
+            "wild-port-0016__v6__neutral.json",
+            46468,
+            "f4873e743270679f0812965acbf11a44e304c56de0de440169d02c153b72eb76",
+        ),
+        (
+            "wild-port-0021__v6__neutral.json",
+            61421,
+            "b26e45f635e2ea8a214670e4f9800f6c34be11dfef4c3d115dc08d48d9569bac",
+        ),
+        (
+            "wild-port-0000__v6__neutral.json",
+            59754,
+            "dfcd474e43cd0baa0f199e5e6f1e1891b160a7a28716afb141d52e16333aa554",
+        ),
+        (
+            "wild-port-0001__v6__neutral.json",
+            28587,
+            "0f5f99e83f67e356240e017c1cbf8967eea8dad3d8c8eda39c2ca6989d605b54",
+        ),
+        (
+            "wild-port-0002__v6__neutral.json",
+            58018,
+            "e5192f32b4f26e22761969b6a4f42ba6bc6138a7c66a034870259f302fad90e1",
+        ),
+        (
+            "wild-port-0007__v6__neutral.json",
+            32342,
+            "d787ced7e29d62b05baa43c24d2df1dcf9e904fa3a839a5441d21f69f14732ed",
         ),
     ];
 

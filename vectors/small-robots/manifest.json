@@ -522,6 +522,186 @@
       "tree_blake3": "913716836faf17eb9cf2536605929836f533869ab127764ab2506e20304cf6e3",
       "tree_bytes": 49629,
       "version": 3
+    },
+    {
+      "mood": "neutral",
+      "name": "wild-port-0005__v4__neutral",
+      "project_id": "wild-port-0005",
+      "svg_blake3": "8a74342cbb6bc0d5d6162a745a461d805ffbfd45b582df5410c17d54a27f2824",
+      "svg_bytes": 24311,
+      "tree_blake3": "2473e9e5d80c613c5c26c3f0354691b3fee2795b25de976c1ee733048c1386fb",
+      "tree_bytes": 56721,
+      "version": 4
+    },
+    {
+      "mood": "working",
+      "name": "wild-port-0005__v4__working",
+      "project_id": "wild-port-0005",
+      "svg_blake3": "14e7f426a4f35217ad48b16080e31c43de54751d188aa402cc0ba58e098e9c70",
+      "svg_bytes": 29526,
+      "tree_blake3": "3cf7f708b447c26ae62ae20670ec41a1f548e345aecdb5969cb813135d1c094c",
+      "tree_bytes": 68563,
+      "version": 4
+    },
+    {
+      "mood": "happy",
+      "name": "wild-port-0005__v4__happy",
+      "project_id": "wild-port-0005",
+      "svg_blake3": "0d553a588e0a8bb6465bcee5205617a2d833f39e655b588a8287e7220e3f73c7",
+      "svg_bytes": 25476,
+      "tree_blake3": "8f1d8389f99b2321794dbd82eea1b2fd1f31707f3c0809a1de0dadd239d3b06c",
+      "tree_bytes": 59662,
+      "version": 4
+    },
+    {
+      "mood": "waiting",
+      "name": "wild-port-0005__v4__waiting",
+      "project_id": "wild-port-0005",
+      "svg_blake3": "95756f56c6983acda482a6371cdc643e0de7d858160c409120dd0c09fd501c14",
+      "svg_bytes": 23985,
+      "tree_blake3": "9978c2f16da0365d051d0dea63d474b42dbf72d9a52da5ee5a8bb9d0bf7ae502",
+      "tree_bytes": 56327,
+      "version": 4
+    },
+    {
+      "mood": "blocked",
+      "name": "wild-port-0005__v4__blocked",
+      "project_id": "wild-port-0005",
+      "svg_blake3": "859e09398562b3a4595d33499aeb04b12f5673c926519ed57e111178e481e84a",
+      "svg_bytes": 24848,
+      "tree_blake3": "a533ac37ce66d60f37537610da73bb21c64b1e21db86161110866d89e7108706",
+      "tree_bytes": 57772,
+      "version": 4
+    },
+    {
+      "mood": "sad",
+      "name": "wild-port-0005__v4__sad",
+      "project_id": "wild-port-0005",
+      "svg_blake3": "cb8b4a62207a89ed32db8739bbcaf5757d84628a9703c2b17e58fda9814f4ad6",
+      "svg_bytes": 26351,
+      "tree_blake3": "b7e74496ab4248ceb984cabb70ab9188abcdba082f24ca71e4111937ef2916c5",
+      "tree_bytes": 61063,
+      "version": 4
+    },
+    {
+      "mood": "sleepy",
+      "name": "wild-port-0005__v4__sleepy",
+      "project_id": "wild-port-0005",
+      "svg_blake3": "d4835d1a52ed4da4b95775df5348bffa97afc2c7dd7454ec5778686b1841eace",
+      "svg_bytes": 25334,
+      "tree_blake3": "2f838936c103ee6a550d781fc99f80c2ba3aab3cf69a689baaa91cd93a052462",
+      "tree_bytes": 59145,
+      "version": 4
+    },
+    {
+      "mood": "neutral",
+      "name": "wild-port-0031__v4__neutral",
+      "project_id": "wild-port-0031",
+      "svg_blake3": "a5ae38632005c855fef556a692d35657f7310511841adc0b8d1350628252091c",
+      "svg_bytes": 43065,
+      "tree_blake3": "a3b46542a97461a3e71f1f570e8633652e9bd6a709e7ffa3289db4f80c3b6856",
+      "tree_bytes": 104886,
+      "version": 4
+    },
+    {
+      "mood": "neutral",
+      "name": "wild-port-0009__v4__neutral",
+      "project_id": "wild-port-0009",
+      "svg_blake3": "5903d8400c798f3da97f7854f9d3f27658ebc703045181d0b376e76971bf205e",
+      "svg_bytes": 33445,
+      "tree_blake3": "fd6a9e556c8287589ba0e4d367cd5fe1e6e074b407c8ac537a5a846165caaac0",
+      "tree_bytes": 75242,
+      "version": 4
+    },
+    {
+      "mood": "neutral",
+      "name": "wild-port-0022__v4__neutral",
+      "project_id": "wild-port-0022",
+      "svg_blake3": "8ce555c50e2ba72bc35c9e817e7ef0cd303c4aa63269bbf7d6187543701485c9",
+      "svg_bytes": 39531,
+      "tree_blake3": "b7aad9526199a25fa21a72354628921526257d046cddb7a1505491925434a170",
+      "tree_bytes": 100407,
+      "version": 4
+    },
+    {
+      "mood": "neutral",
+      "name": "wild-port-0077__v4__neutral",
+      "project_id": "wild-port-0077",
+      "svg_blake3": "2bbde3654fe2c5aa10e68b3b67b067dce5e278b5bf01956f281ff68ff6f99e95",
+      "svg_bytes": 45111,
+      "tree_blake3": "8c7b72976c26b9c26ce4454f9246b7ed3dd10425934dfd654dfd45b7c9d6acbc",
+      "tree_bytes": 107088,
+      "version": 4
+    },
+    {
+      "mood": "neutral",
+      "name": "wild-port-0043__v4__neutral",
+      "project_id": "wild-port-0043",
+      "svg_blake3": "7e4937087060b79a2bb705eefba9988f2cfdf6974eba64c360eeef1ad5e5d96b",
+      "svg_bytes": 25076,
+      "tree_blake3": "412219c7b91d6d24b5d5ddfd111e47f144c12e827891df1e729d038d90b5fa27",
+      "tree_bytes": 58286,
+      "version": 4
+    },
+    {
+      "mood": "neutral",
+      "name": "wild-port-0016__v4__neutral",
+      "project_id": "wild-port-0016",
+      "svg_blake3": "df4f8750637d6eb7d59fc65996ee82178c2ff7a96ed9219c1fcdc8e6e8d5a432",
+      "svg_bytes": 39631,
+      "tree_blake3": "22c3cbaf59c7f58bbbc87cbb0a1d451533b23b4c1a856f606abde06062fbcf50",
+      "tree_bytes": 94493,
+      "version": 4
+    },
+    {
+      "mood": "neutral",
+      "name": "wild-port-0021__v4__neutral",
+      "project_id": "wild-port-0021",
+      "svg_blake3": "9059302e49037c8616c1874197bd53864c654ebcf4f637d5a3b0a121c1ad6bb7",
+      "svg_bytes": 41713,
+      "tree_blake3": "b82339b0bc16c73db949991f996c9a2e04753c1d7f12445c3bd0ac7f66e90a34",
+      "tree_bytes": 103789,
+      "version": 4
+    },
+    {
+      "mood": "neutral",
+      "name": "wild-port-0000__v4__neutral",
+      "project_id": "wild-port-0000",
+      "svg_blake3": "0e4cb603df3ad9bc470c298add69ff54e69fa807942e35d11cbc67df185829cf",
+      "svg_bytes": 41718,
+      "tree_blake3": "b6924373587ed330d9a98945326a5b30ed8e3a7ad0f8b2ec46b377c884d62dcb",
+      "tree_bytes": 107746,
+      "version": 4
+    },
+    {
+      "mood": "neutral",
+      "name": "wild-port-0001__v4__neutral",
+      "project_id": "wild-port-0001",
+      "svg_blake3": "0f03cd3278da65f4e1fcd24f910d36a8c70ec9956d0e151d2bb8c4bb31a117c5",
+      "svg_bytes": 33601,
+      "tree_blake3": "d1e9aacf27ca486811977c488ccfdf4750fec96b2e564d396543b83d018701de",
+      "tree_bytes": 77864,
+      "version": 4
+    },
+    {
+      "mood": "neutral",
+      "name": "wild-port-0002__v4__neutral",
+      "project_id": "wild-port-0002",
+      "svg_blake3": "98552ea5a1535f4a3c65e49aca57c87239e58899a4e1fc3405a6024434a2f36f",
+      "svg_bytes": 30326,
+      "tree_blake3": "e07b64591ceeea67b1423b22af758ad53ed825d730b2977425bdbbfaa49f9940",
+      "tree_bytes": 73985,
+      "version": 4
+    },
+    {
+      "mood": "neutral",
+      "name": "wild-port-0007__v4__neutral",
+      "project_id": "wild-port-0007",
+      "svg_blake3": "5a0bf3b678ed746269240a1274fbfa37980675ce6b71b2aabd888b081267968b",
+      "svg_bytes": 43305,
+      "tree_blake3": "90db2d4f1150ec163a08227989c3f39b68373a213692d0114fb05d6ecb6bbbb3",
+      "tree_bytes": 106390,
+      "version": 4
     }
   ],
   "type": "creature.small-robots",
