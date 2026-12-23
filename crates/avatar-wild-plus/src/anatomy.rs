@@ -10,7 +10,7 @@ use crate::geom::{
 };
 use crate::grow::crest::CrestGrow;
 use crate::grow::genes::{ARMS, FEET, LIMBS, STALKS, TAIL};
-use crate::grow::limbs::{fluff, foot_poly, LimbGrow, LIMB_GENES};
+use crate::grow::limbs::{fluff, foot_poly, LimbGrow, LIMB_GENES, TAIL_REACH};
 use crate::grow::picks::SlotPick;
 use crate::grow::Grow;
 use crate::parts::{
@@ -1135,7 +1135,7 @@ pub fn compose_anatomy(
         };
         let own = grow.map(|g| LimbGrow::read(g, TAIL, 8));
         let ways = own.unwrap_or(LimbGrow::PLAIN);
-        let len = u * r.lin(1490, 0.8, 1.7) * ways.len;
+        let mut len = u * r.lin(1490, 0.8, 1.7) * ways.len;
         let curl = -side * r.lin(1491, 0.5, 2.3);
         let tw = u * r.lin(1492, 0.07, 0.2);
         let dir = unit(side * 0.9, -r.lin(1493, 0.0, 0.6));
@@ -1162,6 +1162,23 @@ pub fn compose_anatomy(
                 if s.spine[7..].iter().all(clear) {
                     break;
                 }
+            }
+            // Moved out and uncurled, the same length reaches much farther to
+            // the side, and the whole creature would shrink to fit the frame.
+            // The tail is shortened until it reaches no farther than it did,
+            // or no more than a little past the body.
+            let reach = |o: f64, len: f64, curl: f64| {
+                let root = [side * edge * o, root_y];
+                let opts = LimbOpts::new(root, dir, len, curl, 0.0, &one);
+                let s = limb_shape(&opts.grown(own.as_ref()));
+                s.spine.iter().fold(0.0, |far, q| max(far, side * q[0]))
+            };
+            let most = max(reach(0.6, len, curl), TAIL_REACH * b.mass[2]);
+            for _ in 0..12 {
+                if reach(out, len, curl * ease) <= most {
+                    break;
+                }
+                len *= 0.94;
             }
         }
         let curl = curl * ease;

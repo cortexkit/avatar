@@ -254,6 +254,10 @@ pub fn fold_cap(turn: f64, step: f64) -> f64 {
     }
 }
 
+/// How far to the side a grown tail may reach, in half-widths of the body,
+/// unless version 3's already did.
+pub const TAIL_REACH: f64 = 1.15;
+
 /// The widest a grown limb may be, given version 3's greatest half-width.
 pub fn width_cap(v3: f64) -> f64 {
     1.25 * v3
