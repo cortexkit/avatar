@@ -7,7 +7,7 @@
 //! halfway between the two edges of the body at their height, so they stay
 //! level, and the mouth moves to halfway between the edges at its own.
 
-use super::face::{brow_curve, on_curve, BrowForm};
+use super::face::{brow_curve, on_curve, BrowFit, BrowForm};
 use super::lopsided::Lopsided;
 use super::Pt;
 use crate::wild::merge::Poly;
@@ -143,37 +143,74 @@ pub(super) fn on_bent_body(
     (face, [shift(-1.8, 0.7), shift(1.9, 0.55)])
 }
 
-/// Whether brows of `kind` are drawn: each must show on the body `outline`
-/// as one piece at least half its length, the pair being `dx` to the right
-/// of the eyes' middle. The body hides what of a brow lies beyond its edge,
-/// and what is left of one that spans a gap or sticks far out are specks of
-/// ink. One brow without the other would look lost.
-pub(super) fn brows_show(
-    outline: &[Pt],
+/// The kinds of brow a face may wear, in the order [`super::Face::brows`]
+/// keeps their fits.
+pub(super) const BROWS: [Brows; 4] = [Brows::Focus, Brows::Raised, Brows::Knit, Brows::Worry];
+
+/// How a pair of brows of `kind` fits on `body`, their middle
+/// `dx` to the right of the eyes', or `None` when it doesn't.
+///
+/// The body hides what of a brow lies beyond its edge, and what is left of
+/// one that spans a gap or sticks far out are specks of ink. So brows that
+/// the body would cut come nearer to the eyes and to each other, or get a
+/// little shorter. They are left out where even then less than half of one
+/// would show in one piece; one brow without the other would look lost.
+/// `eye_top` is how far the eyes reach up, as a share of their radius.
+pub(super) fn fit_brows(
+    body: &Poly,
     face: FacePlacement,
     dx: f64,
     form: &BrowForm,
     kind: Brows,
-) -> bool {
-    const POINTS: usize = 13;
-    let poly = Poly::new(outline, 1);
-    let offsets = brow_offsets(kind, face.r).unwrap_or_default();
-    [-1.0, 1.0].iter().all(|side| {
-        let eye = (face.fx + dx + side * face.ipd, face.eye_y);
-        let [from, top, to] = brow_curve(form, offsets, eye, face.r, *side);
-        let depths: Vec<f64> = (0..POINTS)
-            .map(|k| {
-                let t = k as f64 / (POINTS - 1) as f64;
-                let p = on_curve(from, top, to, t);
-                -poly.sdf(p.0, p.1)
+    eye_top: f64,
+) -> Option<BrowFit> {
+    const POINTS: usize = 11;
+    let r = face.r;
+    let offsets = brow_offsets(kind, r)?;
+    // The share of the worse brow that shows, or 0 if either is in pieces.
+    let shown = |fit: &BrowFit| {
+        [-1.0, 1.0]
+            .iter()
+            .map(|&side| {
+                let eye = (face.fx + dx + side * face.ipd, face.eye_y);
+                let [from, top, to] = brow_curve(form, fit, offsets, eye, r, side);
+                let depths: [f64; POINTS] = std::array::from_fn(|k| {
+                    let p = on_curve(from, top, to, k as f64 / (POINTS - 1) as f64);
+                    -body.sdf(p.0, p.1)
+                });
+                let starts = depths.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0);
+                let pieces = usize::from(depths[0] > 0.0) + starts.count();
+                let well_on = depths.iter().filter(|&&d| d > 1.5).count();
+                if pieces == 1 {
+                    well_on as f64 / POINTS as f64
+                } else {
+                    0.0
+                }
             })
-            .collect();
-        let well_on = depths.iter().filter(|&&d| d > 1.5).count();
-        let pieces = usize::from(depths[0] > 0.0)
-            + depths
-                .windows(2)
-                .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
-                .count();
-        pieces == 1 && 2 * well_on >= POINTS
-    })
+            .fold(1.0, f64::min)
+    };
+    // How far the lower end of a brow may come down and stay clear of the
+    // eye, and how far in before the two read as one.
+    let (inner, outer, lift) = offsets;
+    let lowest = 1.7 + form.lift - form.slope.abs() - (inner.max(outer) + lift) / r;
+    let most_down = (lowest - eye_top - 0.1).clamp(0.0, 0.6);
+    let most_in = |long: f64| (face.ipd / r - 0.95 * form.long * long - 0.45).clamp(0.0, 0.35);
+    let mut best: Option<(f64, BrowFit)> = None;
+    for long in [1.0, 0.8] {
+        for down in [0.0, 0.5 * most_down, most_down] {
+            for inward in [0.0, most_in(long)] {
+                let fit = BrowFit { down, inward, long };
+                let cost = 0.3 * down + 0.35 * inward + 0.5 * (1.0 - long);
+                if best.as_ref().is_some_and(|(score, _)| 1.0 - cost <= *score) {
+                    continue;
+                }
+                let share = shown(&fit);
+                let score = share - cost;
+                if share >= 0.5 && best.as_ref().is_none_or(|(s, _)| score > *s) {
+                    best = Some((score, fit));
+                }
+            }
+        }
+    }
+    best.map(|(_, fit)| fit)
 }

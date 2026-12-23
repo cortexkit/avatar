@@ -135,6 +135,20 @@ pub(crate) fn disc(form: &EyeForm, kind: EyeKind, wonk: f64, side: f64) -> (f64,
     }
 }
 
+/// How far above its middle an eye of `kind` reaches, as a share of the
+/// face's eye radius, with the light disc behind it when it has one.
+pub(super) fn eye_top(kind: EyeKind, backed: bool) -> f64 {
+    match (kind, backed) {
+        (EyeKind::HappyArc, _) => 0.7,
+        (EyeKind::HalfLid, false) => 0.45,
+        (EyeKind::DotShine, false) => 1.05,
+        (EyeKind::DotShine | EyeKind::HalfLid, true) => 1.25,
+        (EyeKind::Lidded, _) => 1.35,
+        (EyeKind::Uneven, false) => 1.3,
+        (EyeKind::Uneven, true) => 1.5,
+    }
+}
+
 /// The shine on a pupil of radius `r` at (`x`, `y`), placed and sized as
 /// version 5 has it, `at` right and up and `size` across.
 fn shine(form: &EyeForm, x: f64, y: f64, r: f64, at: (f64, f64), size: f64) -> Primitive {
@@ -343,19 +357,32 @@ fn lidded(form: &EyeForm, x: f64, y: f64, r: f64, side: f64, ink: &EyeInk<'_>) -
     out
 }
 
+/// How a pair of brows moves from its usual place to fit on the body:
+/// lengths in shares of the eye's radius.
+#[derive(Clone, Copy, Debug)]
+pub struct BrowFit {
+    /// How much lower the brows sit, and how much nearer to each other.
+    pub down: f64,
+    pub inward: f64,
+    /// Their length, as a share of the usual.
+    pub long: f64,
+}
+
 /// The curve of the brow over the eye at (`x`, `y`) of radius `r`, on the
 /// left (`side` -1) or right (1), from the mood's offsets of its inner and
 /// outer end and their lift ([`crate::wild::mood`]): its inner end, the
 /// point it bows towards and its outer end.
 pub(super) fn brow_curve(
     form: &BrowForm,
+    fit: &BrowFit,
     (inner, outer, lift): (f64, f64, f64),
     (x, y): (f64, f64),
     r: f64,
     side: f64,
 ) -> [(f64, f64); 3] {
-    let line = y - r * (1.7 + form.lift) + lift;
-    let half = r * 0.95 * form.long;
+    let line = y - r * (1.7 + form.lift - fit.down) + lift;
+    let half = r * 0.95 * form.long * fit.long;
+    let x = x - side * fit.inward * r;
     let from = (x - side * half, line + inner + r * form.slope);
     let to = (x + side * half, line + outer - r * form.slope);
     let top = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0 - r * form.bow);
@@ -365,13 +392,14 @@ pub(super) fn brow_curve(
 /// The brow [`brow_curve`] describes, drawn in `ink`.
 pub(crate) fn brow(
     form: &BrowForm,
+    fit: &BrowFit,
     offsets: (f64, f64, f64),
     eye: (f64, f64),
     r: f64,
     side: f64,
     ink: &str,
 ) -> Vec<Primitive> {
-    let [from, top, to] = brow_curve(form, offsets, eye, r, side);
+    let [from, top, to] = brow_curve(form, fit, offsets, eye, r, side);
     vec![render::stroked(
         render::path(
             vec![

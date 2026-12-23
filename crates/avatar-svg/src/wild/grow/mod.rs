@@ -31,10 +31,10 @@ pub mod trunk;
 mod weld;
 
 use super::{
-    belly, belly_patch, belly_top_for, face_placement, merge::Poly, mood::Brows, ring_r_at,
-    shape as wild, Creature, FacePlacement, Generation, Scene, Scheme, GENOME_LEN,
+    belly, belly_patch, belly_top_for, creature_colors, face_placement, merge::Poly, mood::Brows,
+    ring_r_at, shape as wild, Creature, FacePlacement, Generation, Scene, Scheme, GENOME_LEN,
 };
-use face::FaceForm;
+use face::{BrowFit, FaceForm};
 use hide::Patch;
 use limbs::LimbForm;
 use lopsided::Lopsided;
@@ -71,11 +71,19 @@ pub struct Face {
     pub mouth_dx: f64,
     /// The same for the brows.
     pub brows_dx: f64,
-    /// Whether the brows are drawn, first at their usual height and then
-    /// raised: a body too narrow above the eyes would show no more than
-    /// specks of them.
-    pub brows_show: [bool; 2],
+    /// How brows of each kind fit on the body, in the order focused, raised,
+    /// knit and worried, or `None` for a kind of which a body too narrow
+    /// above the eyes would show no more than specks.
+    pub brows: [Option<BrowFit>; 4],
     pub form: FaceForm,
+}
+
+impl Face {
+    /// How brows of `kind` fit, or `None` when they are not drawn.
+    pub(crate) fn brow_fit(&self, kind: Brows) -> Option<BrowFit> {
+        let at = place::BROWS.iter().position(|&k| k == kind)?;
+        self.brows[at]
+    }
 }
 
 /// Every shape version 6 grows, in canvas units about the middle of the
@@ -183,17 +191,21 @@ fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
     let bend_all = |pts: &[Pt]| -> Vec<Pt> { pts.iter().map(bend).collect() };
 
     let outline = bend_all(&even.outline);
+    let backed = creature_colors(c).sclera.is_some();
+    let eye_top = face::eye_top(c.eyes, backed);
     let face = even.face.map(|placement| {
         let (placement, [brows_dx, mouth_dx]) = match &lopsided {
             None => (placement, [0.0, 0.0]),
             Some(l) => place::on_bent_body(&outline, placement, l),
         };
-        let show = |kind| place::brows_show(&outline, placement, brows_dx, &face_form.brows, kind);
+        let form = &face_form.brows;
+        let body = Poly::new(&outline, 2);
         Face {
             placement,
             mouth_dx,
             brows_dx,
-            brows_show: [show(Brows::Focus), show(Brows::Raised)],
+            brows: place::BROWS
+                .map(|kind| place::fit_brows(&body, placement, brows_dx, form, kind, eye_top)),
             form: face_form,
         }
     });

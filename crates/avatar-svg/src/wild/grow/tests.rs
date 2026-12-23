@@ -196,23 +196,21 @@ fn at_least_half_of_a_drawn_brow_is_on_the_body() {
         let Some(face) = &g.face else { continue };
         let p = face.placement;
         let body = Poly::new(&g.outline, 1);
-        for (show, offsets) in face.brows_show.into_iter().zip([
-            mood::brow_offsets(Brows::Focus, p.r),
-            mood::brow_offsets(Brows::Raised, p.r),
-        ]) {
+        for kind in place::BROWS {
+            let Some(fit) = face.brow_fit(kind) else {
+                continue;
+            };
+            let offsets = mood::brow_offsets(kind, p.r).expect("a brow has offsets");
             for side in [-1.0, 1.0] {
                 let eye = (p.fx + face.brows_dx + side * p.ipd, p.eye_y);
-                let offsets = offsets.expect("these brows have offsets");
-                let [a, b, c] = face::brow_curve(&face.form.brows, offsets, eye, p.r, side);
-                let on = |t: f64| {
-                    let q = face::on_curve(a, b, c, t);
-                    body.sdf(q.0, q.1) < 0.0
-                };
-                let on: Vec<bool> = (0..=60).map(|k| on(f64::from(k) / 60.0)).collect();
-                let count = on.iter().filter(|&&o| o).count();
+                let [a, b, c] = face::brow_curve(&face.form.brows, &fit, offsets, eye, p.r, side);
+                let count = (0..=60)
+                    .map(|k| face::on_curve(a, b, c, f64::from(k) / 60.0))
+                    .filter(|q| body.sdf(q.0, q.1) < 0.0)
+                    .count();
                 assert!(
-                    !show || count >= 28,
-                    "seed {seed}: {count} of 61 points show"
+                    count >= 28,
+                    "seed {seed}, {kind:?}: {count} of 61 points show"
                 );
             }
         }
