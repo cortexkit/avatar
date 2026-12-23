@@ -9,7 +9,7 @@
 //! limb, as skin moves with a bone, and what the grid made of the body is
 //! carried along.
 
-use super::limbs::LimbForm;
+use super::limbs::{LimbForm, Spine};
 use super::trunk::{close, smooth, soften};
 use super::Pt;
 use crate::wild::math;
@@ -147,6 +147,29 @@ impl Line {
         let d = direction(&self.new, on.at);
         (p.0 + d.0 * past - d.1 * side, p.1 + d.1 * past + d.0 * side)
     }
+}
+
+/// The middle line of the right copy of `bone`'s limb as its form bends it,
+/// with the half-width it gives the skin there, in ring coordinates; `carry`
+/// then moves each point as the rest of the body's growth does. Unlike the
+/// line of a limb that is a shape of its own, it ends where the limb's skin
+/// begins to close, with the width it has there.
+pub(super) fn spine(bone: &Bone, mean_r: f64, carry: impl Fn(Pt) -> Pt) -> Spine {
+    let line = Line::of(bone, mean_r, false);
+    let mut out = Spine::default();
+    for (k, &w) in line.widths.iter().enumerate() {
+        let edge = |side: f64| {
+            let on = OnLimb {
+                at: k as f64,
+                side,
+                past: 0.0,
+                away: side.abs(),
+            };
+            carry(line.moved(&on, bone.form))
+        };
+        out.between(edge(w), edge(-w));
+    }
+    out
 }
 
 /// The right half `right` of version 5's welded silhouette with its limbs

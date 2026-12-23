@@ -11,29 +11,40 @@
 //! Every value is computed by the same code [`super::draw_full`] draws with,
 //! so a layout always describes the drawn creature. Coordinates are on the
 //! 240-unit canvas the creature is drawn on, y down; the creature is drawn
-//! about the canvas centre, and version 3 creatures are mirror-symmetric
-//! about the vertical line through it ([`AXIS_X`]).
+//! about the canvas centre, and its shapes are mirror-symmetric about the
+//! vertical line through it ([`AXIS_X`]).
 //!
-//! Only version 3 has a layout: versions 1 and 2 can draw a lopsided body
-//! and a face off the axis, which a symmetric 3D body cannot wear.
+//! Some version 6 creatures are lopsided. Such a creature is built even
+//! first and then bent as a whole, and its layout has the two apart: the
+//! shapes a body is built from (outline, trunk, limbs, belly and hide cells)
+//! are those of the even creature, and [`Layout::bend`] says where the
+//! drawing has each point of it. The face, the blush and every drawing the
+//! layout makes are the bent creature's, as the 2D shows them.
+//!
+//! Versions 1 and 2 have no layout: they can draw a lopsided body and a
+//! face off the axis with no even creature behind them, which a symmetric
+//! 3D body cannot wear.
 
 use std::fmt;
 
 use super::{
     belly, belly_and_blush, blush_ellipses, body_mask, bounds, creature_colors, face,
-    face_fade_mask, face_features, face_placement, hide_cells, hide_primitives, limb_fill, mood,
-    palette, render, ring_r_at, shape as wild, Creature, FaceInputs, FacePlacement, FaceStyle,
-    Generation, Scene, BLUSH_OPACITY, GENOME_LEN,
+    face_fade_mask, face_features, face_placement, grow, hide_cells, hide_primitives, limb_fill,
+    mood, palette, render, ring_r_at, shape as wild, Creature, FaceInputs, FacePlacement,
+    FaceStyle, Generation, Scene, BLUSH_OPACITY, GENOME_LEN,
 };
 use crate::tree::COORDS_PER_CANVAS_UNIT;
 use crate::{FillRule, Mood, Primitive, RenderTree, Rgb, TransformOp};
+
+mod grown;
+pub use grown::Bend;
 
 /// The edge of the square canvas every Wild creature is drawn on, in canvas
 /// units.
 pub const CANVAS: u32 = 240;
 
-/// The canvas x every creature is drawn centred on, and the vertical line a
-/// version 3 creature is mirror-symmetric about.
+/// The canvas x every creature is drawn centred on, and the vertical line
+/// the shapes of a layout are mirror-symmetric about.
 pub const AXIS_X: f64 = 120.0;
 
 /// The canvas y every creature is drawn centred on.
@@ -43,8 +54,8 @@ const CENTRE_Y: f64 = 120.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LayoutError {
-    /// The generation draws creatures that a layout cannot describe; only
-    /// version 3 has a layout.
+    /// The generation draws creatures that a layout cannot describe:
+    /// versions 1 and 2.
     UnsupportedGeneration(Generation),
 }
 
@@ -53,7 +64,7 @@ impl fmt::Display for LayoutError {
         match self {
             Self::UnsupportedGeneration(generation) => write!(
                 formatter,
-                "wild generation {generation:?} has no layout; only versions 3 and 4 do"
+                "wild generation {generation:?} has no layout; versions 3 and later do"
             ),
         }
     }
@@ -127,15 +138,26 @@ pub struct Limb {
     /// two, the one whose tip is farther right is [`Side::Right`]. When the
     /// tips coincide the decoded limb is the right one.
     pub side: Side,
-    /// Fifteen points along the limb's middle, from the root, which lies
-    /// inside the body, to the tip.
+    /// Points along the limb's middle, from the root, which lies inside the
+    /// body, to the tip. Fifteen, but for a layered limb of version 6, which
+    /// has more and ends at the very end of its tip.
     pub spine: Vec<(f64, f64)>,
     /// The limb's half-width at each spine point. The drawn capsule is the
     /// spine offset either side by these, closed by one point beyond the tip
-    /// along the last spine step, at the tip's half-width.
+    /// along the last spine step, at the tip's half-width. A layered limb of
+    /// version 6 has its whole tip in its spine, so its last half-width is
+    /// 0 and nothing lies beyond it.
     pub half_widths: Vec<f64>,
+    /// Where the drawn root reaches back to inside the body, behind the
+    /// spine's first point, and the half-width there: only on a layered limb
+    /// of version 6.
+    pub root: Option<((f64, f64), f64)>,
+    /// The two prongs of a forked tip, only on a layered limb of version 6.
+    /// The spine of such a limb ends in the notch between them.
+    pub prongs: Vec<Prong>,
     /// The capsule's closed outline as drawn: for a layered limb its own
-    /// shape, for a welded one the shape that was welded on.
+    /// shape, for a welded one the shape that was welded on. A welded limb
+    /// of version 6 has none: its skin is only ever part of the body's.
     pub outline: Vec<(f64, f64)>,
     /// The limb's fill; a welded limb is part of the body and has the body's.
     pub fill: Fill,
@@ -158,14 +180,25 @@ pub struct Limb {
     pub drawn: bool,
 }
 
+/// One prong of a forked limb.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Prong {
+    /// Points along the prong's middle, from inside the limb to its end.
+    pub spine: Vec<(f64, f64)>,
+    /// The half-width at each of them, 0 at the last.
+    pub half_widths: Vec<f64>,
+}
+
 /// How many leading spine points of a welded limb, of the fifteen from root
 /// to tip, must lie inside the body outline for the limb to count as drawn.
 pub const WELDED_DRAWN_POINTS: usize = 12;
 
 /// The square a face texture is drawn on, in whole canvas units: centred on
-/// [`AXIS_X`], its top at the face box's top rounded down, and its edge the
-/// smallest even number of units that reaches the face box's left, right
-/// and bottom. An even edge keeps the left edge on a whole unit.
+/// [`AXIS_X`], or on a lopsided creature on the whole unit nearest to the
+/// middle of its face, its top at the face box's top rounded down, and its
+/// edge the smallest even number of units that reaches the face box's left,
+/// right and bottom. An even edge keeps the left edge on a whole unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FaceCanvas {
     /// The square's top-left corner.
@@ -175,14 +208,15 @@ pub struct FaceCanvas {
 }
 
 impl FaceCanvas {
-    fn covering(face_box: Bounds) -> Self {
+    /// The square about the whole canvas x `middle` that covers `face_box`.
+    fn covering(face_box: Bounds, middle: f64) -> Self {
         let top = face_box.top.floor();
-        let reach = (2.0 * (AXIS_X - face_box.left))
-            .max(2.0 * (face_box.right - AXIS_X))
+        let reach = (2.0 * (middle - face_box.left))
+            .max(2.0 * (face_box.right - middle))
             .max(face_box.bottom - top);
         let extent = (2.0 * (reach / 2.0).ceil()).max(2.0);
         FaceCanvas {
-            origin: ((AXIS_X - extent / 2.0) as i32, top as i32),
+            origin: ((middle - extent / 2.0) as i32, top as i32),
             extent: extent as u32,
         }
     }
@@ -235,6 +269,9 @@ pub struct Blush {
     pub centre: (f64, f64),
     /// The radii across and down.
     pub radii: (f64, f64),
+    /// How far the ellipse is turned about its centre, in degrees,
+    /// clockwise: 0 before version 6.
+    pub tilt: f64,
     pub fill: Fill,
 }
 
@@ -302,6 +339,11 @@ pub struct Layout {
     mouth: face::MouthKind,
     style: FaceStyle,
     placement: Option<FacePlacement>,
+    /// The face version 6 grew.
+    grown_face: Option<grow::Face>,
+    bend: Option<Bend>,
+    /// The face's place on the even creature, for a creature that is bent.
+    even_placement: Option<FacePlacement>,
     face_box: Option<Bounds>,
     face_canvas: Option<FaceCanvas>,
     belly: Option<Belly>,
@@ -319,8 +361,8 @@ pub struct Layout {
 
 impl Layout {
     /// The layout of the creature `bytes` decodes to, at `generation`, in
-    /// the colours that generation draws it in: versions 4 and 5 decode in
-    /// the scheme the genome picks, as [`super::render_tree`] does.
+    /// the colours that generation draws it in: versions 4 and later decode
+    /// in the scheme the genome picks, as [`super::render_tree`] does.
     pub fn from_genome(
         bytes: &[u8; GENOME_LEN],
         generation: Generation,
@@ -330,15 +372,17 @@ impl Layout {
                 super::decode_genome_in(bytes, super::Scheme::of_genome(bytes))
             }
             Generation::V1 | Generation::V2 | Generation::V3 => super::decode_genome(bytes),
-            Generation::V6 => return Err(LayoutError::UnsupportedGeneration(generation)),
+            Generation::V6 => grow::decode(bytes),
         };
         Self::new(&creature, generation)
     }
 
     /// The layout of `c` at `generation`, or an error for a generation
-    /// without one: versions 3 to 5 have a layout, version 4 differs from
-    /// version 3 only in the colours `c` was decoded in, and version 5 from
-    /// version 4 only in the Blocked face.
+    /// without one: versions 3 and later have a layout, version 4 differs
+    /// from version 3 only in the colours `c` was decoded in, and version 5
+    /// from version 4 only in the Blocked face. Version 6 has the shapes
+    /// [`grow::decode`] grew; a creature decoded without them gets version
+    /// 5's, which is also what the 2D draws for it.
     pub fn new(c: &Creature, generation: Generation) -> Result<Self, LayoutError> {
         Self::build(c, generation, true)
     }
@@ -354,11 +398,12 @@ impl Layout {
     }
 
     fn build(c: &Creature, generation: Generation, with_face: bool) -> Result<Self, LayoutError> {
-        match generation {
-            Generation::V1 | Generation::V2 | Generation::V6 => {
+        match (generation, &c.grown) {
+            (Generation::V1 | Generation::V2, _) => {
                 return Err(LayoutError::UnsupportedGeneration(generation))
             }
-            Generation::V3 | Generation::V4 | Generation::V5 => {}
+            (Generation::V6, Some(grown)) => return Ok(grown::layout(c, grown, with_face)),
+            _ => {}
         }
         let cx = AXIS_X;
         let colors = creature_colors(c);
@@ -405,6 +450,7 @@ impl Layout {
                     .map(|(x, y, rx, ry)| Blush {
                         centre: (x, y),
                         radii: (rx, ry),
+                        tilt: 0.0,
                         fill: Fill::css(&colors.blush, BLUSH_OPACITY),
                     })
                     .to_vec()
@@ -418,7 +464,7 @@ impl Layout {
             })
             .collect();
 
-        let mut layout = Layout {
+        Ok(Layout {
             generation,
             outline,
             trunk,
@@ -428,6 +474,9 @@ impl Layout {
             mouth: c.mouth,
             style: c.face_style,
             placement,
+            grown_face: None,
+            bend: None,
+            even_placement: None,
             face_box: None,
             face_canvas: None,
             belly,
@@ -441,10 +490,20 @@ impl Layout {
             body_mask,
             front_marks,
             back_hide,
+        }
+        .measured())
+    }
+
+    /// The same layout with its face box and face canvas worked out from the
+    /// face it draws.
+    fn measured(mut self) -> Self {
+        let middle = match (&self.bend, self.placement) {
+            (Some(_), Some(p)) => p.fx.round(),
+            _ => AXIS_X,
         };
-        layout.face_box = layout.measure_face_box();
-        layout.face_canvas = layout.face_box.map(FaceCanvas::covering);
-        Ok(layout)
+        self.face_box = self.measure_face_box();
+        self.face_canvas = self.face_box.map(|b| FaceCanvas::covering(b, middle));
+        self
     }
 
     /// The union of the ink bounds of every face drawing: every mood, every
@@ -467,9 +526,10 @@ impl Layout {
         self.generation
     }
 
-    /// The body outline as drawn: a closed polygon, filled under
+    /// The body outline: a closed polygon, filled under
     /// [`Self::fill_rule`]. For [`Topology::Welded`] it is the traced
-    /// silhouette of the body and its welded limbs.
+    /// silhouette of the body and its welded limbs. It is drawn as it is
+    /// here, or where [`Self::bend`] takes it.
     pub fn outline(&self) -> &[(f64, f64)] {
         &self.outline
     }
@@ -490,6 +550,14 @@ impl Layout {
     /// outline itself unless the topology is [`Topology::Welded`].
     pub fn trunk(&self) -> &[(f64, f64)] {
         &self.trunk
+    }
+
+    /// How the drawing bends the even creature the layout's shapes describe,
+    /// or `None` for a creature drawn as it is laid out. The outline, the
+    /// trunk, the limbs, the belly and the hide cells are drawn where the
+    /// bend takes their points.
+    pub fn bend(&self) -> Option<&Bend> {
+        self.bend.as_ref()
     }
 
     /// How the body and limbs make up the silhouette, as drawn.
@@ -544,6 +612,30 @@ impl Layout {
     /// reach past the body. `None` without a face.
     pub fn face_box(&self) -> Option<Bounds> {
         self.face_box
+    }
+
+    /// The stretch of the body, as [`Self::outline`] has it, that the face
+    /// lies on. It is the face box, but on a creature with a bend, whose face
+    /// slides sideways with the body and not quite as far as the skin under
+    /// it: there it is the box before and after the slide, and as wide on
+    /// either side of the axis. `None` without a face.
+    pub fn face_band(&self) -> Option<Bounds> {
+        let drawn = self.face_box?;
+        let (Some(even), Some(p)) = (self.even_placement, self.placement) else {
+            return Some(drawn);
+        };
+        let (dx, dy) = (even.fx - p.fx, even.eye_y - p.eye_y);
+        let half = [drawn.right, drawn.right + dx]
+            .map(|x| x - AXIS_X)
+            .into_iter()
+            .chain([drawn.left, drawn.left + dx].map(|x| AXIS_X - x))
+            .fold(0.0, f64::max);
+        Some(Bounds {
+            left: AXIS_X - half,
+            top: drawn.top.min(drawn.top + dy),
+            right: AXIS_X + half,
+            bottom: drawn.bottom.max(drawn.bottom + dy),
+        })
     }
 
     /// The square face textures are drawn on, which covers the face box.
@@ -630,7 +722,7 @@ impl Layout {
             placement,
             generation: self.generation,
             body_mask: &self.body_mask,
-            grown: None,
+            grown: self.grown_face.as_ref(),
         };
         face_features(&inputs, mood, opening, blinking)
     }
@@ -648,7 +740,7 @@ impl Layout {
         canvas_tree(self.back_hide.clone())
     }
 
-    /// The body outline filled in opaque white: the region every face and
+    /// The body outline as drawn, filled in opaque white: the region every face and
     /// mark drawing is clipped to.
     pub fn body_mask(&self) -> RenderTree {
         canvas_tree(self.body_mask.clone())
@@ -728,6 +820,8 @@ fn drawn_limbs(c: &Creature, scene: &Scene, colors: &palette::Colors) -> Vec<Lim
                 half_widths: half_widths.clone(),
                 outline,
                 fill,
+                root: None,
+                prongs: Vec::new(),
                 welded: scene.merged_mode,
                 drawn: !scene.merged_mode || spine_inside >= WELDED_DRAWN_POINTS,
                 spine_inside,

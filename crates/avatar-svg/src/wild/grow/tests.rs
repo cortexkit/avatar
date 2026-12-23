@@ -2,7 +2,7 @@
 //! reads, and the shapes of even and of lopsided creatures.
 
 use super::*;
-use crate::wild::{draw_full, mood, outline_at, probe_genome, render_tree};
+use crate::wild::{draw_full, mood, outline_at, probe_genome, render_tree, Layout};
 use crate::Mood;
 
 /// The strongest lopsided strength, whatever the other genes say.
@@ -217,15 +217,117 @@ fn at_least_half_of_a_drawn_brow_is_on_the_body() {
     }
 }
 
+/// Where the drawing has the points `pts` of the layout `l`.
+fn drawn(l: &Layout, pts: &[Pt]) -> crate::Shape {
+    let bent: Vec<Pt> = pts
+        .iter()
+        .map(|&p| l.bend().map_or(p, |b| b.at(p)))
+        .collect();
+    crate::wild::render::polygon(&bent)
+}
+
 #[test]
-fn a_layout_refuses_version_6() {
-    let bytes = probe_genome(1);
-    assert_eq!(
-        crate::wild::Layout::from_genome(&bytes, Generation::V6).err(),
-        Some(crate::wild::LayoutError::UnsupportedGeneration(
-            Generation::V6
-        ))
-    );
+fn a_layout_describes_the_creature_version_6_draws() {
+    for seed in 6000..6120 {
+        for bytes in [probe_genome(seed), even(seed), crooked(seed)] {
+            let layout = Layout::from_genome(&bytes, Generation::V6).expect("version 6 layout");
+            let tree = render_tree(&bytes, Mood::Neutral, Generation::V6);
+            let labelled = |label: &str| -> Vec<&crate::Primitive> {
+                tree.primitives
+                    .iter()
+                    .filter(|p| p.label == label)
+                    .collect()
+            };
+            // The even body and limbs, sent through the bend, are the drawing.
+            assert_eq!(
+                labelled("wild-body")[0].shape,
+                drawn(&layout, layout.outline()),
+                "seed {seed}"
+            );
+            let loose: Vec<crate::Shape> = layout
+                .drawn_limbs()
+                .filter(|l| !l.welded)
+                .map(|l| drawn(&layout, &l.outline))
+                .collect();
+            let shapes: Vec<crate::Shape> = labelled("wild-extremity")
+                .iter()
+                .map(|p| p.shape.clone())
+                .collect();
+            assert_eq!(loose, shapes, "seed {seed}");
+            if let Some(belly) = layout.belly() {
+                assert_eq!(
+                    labelled("wild-belly")[0].shape,
+                    drawn(&layout, &belly.outline),
+                    "seed {seed}"
+                );
+            }
+            // Its marks and its face are the drawing's own primitives.
+            let marks = layout.front_marks().primitives;
+            let face = layout
+                .face_layer(Mood::Neutral, 0, false)
+                .expect("opening 0")
+                .primitives;
+            let whole: Vec<crate::Primitive> = tree
+                .primitives
+                .iter()
+                .filter(|p| {
+                    !matches!(
+                        p.label.as_str(),
+                        "wild-shadow" | "wild-extremity" | "wild-body"
+                    )
+                })
+                .cloned()
+                .collect();
+            assert_eq!([marks, face].concat(), whole, "seed {seed}");
+        }
+        assert!(Layout::from_genome(&even(seed), Generation::V6)
+            .expect("version 6 layout")
+            .bend()
+            .is_none());
+    }
+}
+
+/// The distance from `p` to the closed line `ring`.
+fn off(ring: &[Pt], p: Pt) -> f64 {
+    let q = trunk::nearest(ring, p);
+    ((p.0 - q.0) * (p.0 - q.0) + (p.1 - q.1) * (p.1 - q.1)).sqrt()
+}
+
+#[test]
+fn a_limbs_line_and_widths_are_those_of_its_outline() {
+    let (mut limbs, mut forks) = (0, 0);
+    for seed in 7000..7200 {
+        let bytes = probe_genome(seed);
+        let layout = Layout::from_genome(&bytes, Generation::V6).expect("version 6 layout");
+        for limb in layout.drawn_limbs().filter(|l| !l.welded) {
+            limbs += 1;
+            let lines = std::iter::once((&limb.spine, &limb.half_widths))
+                .chain(limb.prongs.iter().map(|p| (&p.spine, &p.half_widths)));
+            for (spine, widths) in lines {
+                assert_eq!(spine.len(), widths.len());
+                assert_eq!(widths.last(), Some(&0.0));
+                let end = off(&limb.outline, spine[spine.len() - 1]);
+                // The outline's corners need not fall on a prong's very end.
+                assert!(end < 0.4, "seed {seed}: the tip is {end} off");
+            }
+            forks += limb.prongs.len();
+            // Down the limb the outline is one half-width to either side,
+            // but where a sharp bend cuts a fold off its inside.
+            let mut on = 0;
+            for k in 1..26 {
+                let (a, b) = (limb.spine[k - 1], limb.spine[k + 1]);
+                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                let l = (dx * dx + dy * dy).sqrt();
+                let (p, w) = (limb.spine[k], limb.half_widths[k]);
+                for w in [w, -w] {
+                    let edge = (p.0 - dy / l * w, p.1 + dx / l * w);
+                    on += usize::from(off(&limb.outline, edge) < 0.05);
+                }
+            }
+            assert!(on >= 25, "seed {seed}: {on} of 50 edge points");
+        }
+    }
+    assert!(limbs > 200 && forks > 10, "{limbs} limbs, {forks} prongs");
 }
 
 // The regions stay inside bytes 2,048 to 3,071.
