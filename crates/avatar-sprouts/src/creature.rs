@@ -227,12 +227,16 @@ fn build(
         plant::free_arms(&mut c);
         limit_ears(&mut c);
         limit_reach(&mut c, None);
+        plant::free_arms(&mut c);
+        plant::free_tail(&mut c);
         limit_bunches(&mut c);
         limit_held(&mut c);
         keep_clear(&mut c);
         c.lopsided = Lopsided::read(&gr, &c.b, c.f.ey);
         if let Some(l) = c.lopsided.clone() {
             lopsided::bend(&mut c, &l);
+            // A side that swells may have grown over its arm.
+            plant::free_arms(&mut c);
         }
         return Ok(c);
     }

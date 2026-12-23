@@ -19,9 +19,9 @@ use crate::creature::Creature;
 use crate::face::Face;
 use crate::growth::{interpret, ShootOwn, Site, SiteName, StemOwn};
 use crate::limits::{head_gap, head_has};
-use crate::maths::{lerp, max, min, UP};
+use crate::maths::{clamp, lerp, max, min, UP};
 use crate::mood::NEUTRAL;
-use crate::organs::{FlowerOwn, FruitOwn, LeafOwn, TendrilOwn, ThornOwn};
+use crate::organs::{organ_item, FlowerOwn, FruitOwn, LeafOwn, TendrilOwn, ThornOwn};
 
 /// How many bytes one organ and one stem have.
 const BYTES: usize = 8;
@@ -31,6 +31,10 @@ const BYTES: usize = 8;
 /// that a gene for the top shoot never turns into one for an arm when the
 /// top shoot grows a leaf more.
 const ORGANS: usize = 26;
+
+/// The most the lower half of a trunk bends, in radians: a short, broad
+/// trunk that bends further rolls up into a bun.
+pub(crate) const TRUNK: f64 = 0.5;
 
 /// Where a shoot's own shapes start in the plant's lists.
 struct Slots {
@@ -209,8 +213,8 @@ fn stem_reach(s: &Site, main: bool) -> StemReach {
         SiteName::Apex => StemReach {
             raise: 0.12,
             len: [0.8, 1.3],
-            bend: [0.5, 0.8],
-            foot: [0.95, 1.15],
+            bend: [0.4, 0.6],
+            foot: [0.95, 1.1],
             ..arm
         },
         SiteName::Stalk => StemReach {
@@ -299,11 +303,12 @@ pub(crate) fn shape_shoots(gr: &Grow, sites: &mut [Site], b: &Body, f: &Face) {
             // the foot would stick out of the body as a spike.
             let lean = asin_of(s.dir[0]);
             s.dir = UP;
+            s.lead += b.apex_deep - 5.0;
             let foot = max(stems[0][0].wide[0], stems[1][0].wide[0]);
             s.w0 = min(s.w0, 1.8 * b.hw(s.root[1]) / foot);
             for stems in stems.iter_mut() {
                 let trunk = &mut stems[0];
-                trunk.bend[0] += lean - trunk.raise;
+                trunk.bend[0] = clamp(trunk.bend[0] + lean - trunk.raise, -TRUNK, TRUNK);
                 trunk.raise = 0.0;
             }
         }
@@ -325,13 +330,17 @@ fn asin_of(x: f64) -> f64 {
 /// reach as high as the head.
 fn hold_arms(gr: &Grow, s: &mut Site, stems: &mut [Vec<StemOwn>; 2], b: &Body, f: &Face) {
     let o = genes::ARMS;
-    // Arms hang less steeply than they rise: straight down they would lie
-    // on the legs.
+    // Arms hang less steeply than they rise, and less still from low on the
+    // body: straight down they would lie on the legs.
     let raise = gr.signed(o);
-    let raise = if raise < 0.0 { 0.55 } else { 1.0 } * raise;
+    let room = clamp((b.bottom - s.root[1]) / (0.7 * b.w), 0.2, 1.0);
+    let raise = if raise < 0.0 { 0.6 * room } else { 1.0 } * raise;
     for stems in stems.iter_mut() {
         stems[0].raise += raise;
     }
+    // Where broad arms run into the foot of a squat body, the two together
+    // make a hat's brim.
+    s.w0 *= lerp(0.66, 1.0, step(0.68, 0.98, b.h / (2.0 * b.w)));
     let depth = 0.5 * s.w0;
     let y = s.root[1];
     let root = |gene: usize| {
@@ -352,22 +361,51 @@ fn hold_arms(gr: &Grow, s: &mut Site, stems: &mut [Vec<StemOwn>; 2], b: &Body, f
 }
 
 /// Turns each arm that runs over the body or close along it back outwards
-/// until most of it shows and its end stands clear: a stem drawn over a body of its own colour is lost, and its leaves
-/// hang on nothing.
+/// until all of it shows and its end stands clear: a stem drawn over a body
+/// of its own colour is lost, and its leaves hang on nothing. A cactus arm
+/// is held out further before it turns up instead.
 pub(crate) fn free_arms(c: &mut Creature) {
     let m = c.mood(NEUTRAL);
     for index in 0..c.s.len() {
-        if !c.s[index].pair || c.s[index].cactus {
+        if !c.s[index].pair {
+            continue;
+        }
+        if c.s[index].cactus {
+            // The gap between each arm and the body, from where it turns up.
+            let gap = |c: &Creature| {
+                [1.0, -1.0]
+                    .into_iter()
+                    .flat_map(|sign| interpret(&c.hb, &c.s[index], sign, &m).axes.remove(0).pts)
+                    .filter(|p| p[1] < c.s[index].root[1] - 0.9 * p[2])
+                    .map(|p| head_gap(c, p[0], p[1]) - p[2] / 2.0)
+                    .fold(f64::INFINITY, min)
+            };
+            for _ in 0..8 {
+                if gap(c) > 0.13 * c.b.w {
+                    break;
+                }
+                // It sets out further, and more level, before it turns up.
+                c.s[index].lead += 0.05 * c.b.w;
+                let own = c.s[index].own.as_mut().expect("a grown shoot");
+                for stem in own.stems.iter_mut().filter_map(|s| s.first_mut()) {
+                    stem.raise = 0.7 * stem.raise - 0.05;
+                }
+            }
             continue;
         }
         for (side, sign) in [(0, 1.0), (1, -1.0)] {
-            for _ in 0..8 {
+            for attempt in 0..9 {
                 let grown = interpret(&c.hb, &c.s[index], sign, &m);
                 let pts = &grown.axes[0].pts;
-                let hidden = pts[3..].iter().filter(|p| head_has(c, p[0], p[1])).count();
+                // Once an arm is out of the body it stays out.
+                let hidden = pts
+                    .iter()
+                    .skip_while(|p| head_has(c, p[0], p[1]))
+                    .any(|p| head_gap(c, p[0], p[1]) < 0.3 * p[2] && p[2] < 0.8 * pts[0][2]);
+                let out = pts.iter().filter(|p| !head_has(c, p[0], p[1])).count();
                 let tip = pts[pts.len() - 1];
                 let far = head_gap(c, tip[0], tip[1]) > 0.24 * c.b.w;
-                if hidden * 5 <= pts.len() && far {
+                if far && !hidden && 3 * out >= 2 * pts.len() {
                     break;
                 }
                 let own = c.s[index].own.as_mut().expect("a grown shoot");
@@ -376,7 +414,48 @@ pub(crate) fn free_arms(c: &mut Creature) {
                 stem.bend = stem.bend.map(|b| 0.75 * b);
                 if !far {
                     stem.len = min(1.18 * stem.len, 2.4);
+                    // Under a head that overhangs it, an arm that is held
+                    // out level still ends in its shadow: it hangs clear.
+                    if attempt >= 4 {
+                        stem.raise = max(stem.raise - 0.16, -0.6);
+                    }
                 }
+            }
+        }
+    }
+}
+
+/// Straightens a tail until everything it bears hangs outside its foot. A
+/// leaf that curls in under the body shows between the legs.
+pub(crate) fn free_tail(c: &mut Creature) {
+    let m = c.mood(NEUTRAL);
+    let Some(index) = c.s.iter().position(|s| s.name == SiteName::Tail) else {
+        return;
+    };
+    let foot = c.s[index].root[0];
+    let side = if foot < 0.0 { -1.0 } else { 1.0 };
+    for _ in 0..8 {
+        let grown = interpret(&c.hb, &c.s[index], 1.0, &m);
+        let inside = grown.organs.iter().any(|o| {
+            let bx = organ_item(c, o, &m).bx().expect("an organ has a box");
+            side * ((bx[0] + bx[2]) / 2.0 - foot) < 0.1 * c.b.w
+        });
+        if !inside {
+            return;
+        }
+        let own = c.s[index].own.as_mut().expect("a grown shoot");
+        for stem in own.stems.iter_mut().flatten() {
+            stem.raise *= 0.6;
+            stem.bend = stem.bend.map(|b| 0.6 * b);
+        }
+        let first = own.organs[0];
+        if let Some(plant) = c.plant.as_mut() {
+            for leaf in plant.leaves[first..].iter_mut() {
+                leaf.turn *= 0.6;
+                leaf.bend *= 0.6;
+            }
+            for t in plant.tendrils[first..].iter_mut() {
+                t.turn *= 0.6;
             }
         }
     }

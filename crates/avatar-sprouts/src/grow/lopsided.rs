@@ -17,6 +17,7 @@
 
 use avatar_svg::wild::lopsided::strength;
 
+use super::plant::TRUNK;
 use super::{genes, hump, step, Grow};
 use crate::body::{measure, Body, Kind, Weld};
 use crate::creature::Creature;
@@ -104,8 +105,11 @@ impl Lopsided {
                     * match form {
                         Form::Lean => clamp(b.h / (1.6 * b.w), 1.35, 1.75),
                         // A swelling is in proportion to the part that
-                        // swells.
-                        Form::Bulge => 1.9 * (0.4 + 0.6 * half(place) / b.w),
+                        // swells, and no longer than it is high: on a low
+                        // body it would be a snout.
+                        Form::Bulge => {
+                            1.9 * (0.4 + 0.6 * half(place) / b.w) * min(1.0, b.h / (2.0 * b.w))
+                        }
                         // A lumpy edge hides a small rise.
                         Form::Rise if matches!(b.kind, Kind::Berry | Kind::Bush) => 1.6,
                         Form::Rise => 1.2,
@@ -315,7 +319,7 @@ pub(crate) fn bend(c: &mut Creature, l: &Lopsided) {
             let more = l.turn(root, s.dir)[0] - s.dir[0];
             if let Some(own) = s.own.as_mut() {
                 for stem in own.stems.iter_mut().filter_map(|s| s.first_mut()) {
-                    stem.bend[0] += more;
+                    stem.bend[0] = clamp(stem.bend[0] + more, -1.2 * TRUNK, 1.2 * TRUNK);
                 }
             }
         }

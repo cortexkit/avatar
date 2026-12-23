@@ -106,6 +106,11 @@ fn drift(gr: &Grow, b: &Body, p: V, reach: f64) -> V {
 /// Moves one mark, drawn by one or more items, to its own place and gives it
 /// its own size and turn.
 fn own_mark(gr: &Grow, b: &Body, i: usize, items: &mut [Node], reach: f64) {
+    sized_mark(gr, b, i, items, reach, [0.65, 1.5]);
+}
+
+/// As [`own_mark`], with its size a factor from `sizes[0]` to `sizes[1]`.
+fn sized_mark(gr: &Grow, b: &Body, i: usize, items: &mut [Node], reach: f64, sizes: [f64; 2]) {
     let o = MARKS + 3 * (i % 22);
     let place = gr.byte(o);
     let half = |v: u8| f64::from(v & 15) / 7.5 - 1.0;
@@ -113,7 +118,7 @@ fn own_mark(gr: &Grow, b: &Body, i: usize, items: &mut [Node], reach: f64) {
         reach * 0.09 * b.w * half(place >> 4),
         reach * 0.05 * b.h * half(place),
     ];
-    let size = gr.lin(o + 1, 0.65, 1.5);
+    let size = gr.lin(o + 1, sizes[0], sizes[1]);
     // Only a mark with a direction shows that it is turned, so a round one
     // leaves this byte alone.
     let round = items.iter().all(|n| {
@@ -246,7 +251,9 @@ pub(crate) fn shape(gr: &Grow, skin: &mut Skin, old: &Body, lumps: &[f64]) {
             items,
             if old.kind == Kind::Taproot { 1 } else { 2 },
         ),
-        _ => own_marks(gr, old, items, 1),
+        "speckles" => own_marks(gr, old, items, 1),
+        // The scar on a plain seed stays a small one.
+        _ => sized_mark(gr, old, 0, items, 1.0, [0.6, 1.0]),
     }
 }
 

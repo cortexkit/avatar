@@ -28,7 +28,7 @@ pub(crate) fn read(gr: &Grow) -> FaceOwn {
         mouth_deep: gr.lin(o + 19, 0.7, 1.35),
         mouth_lift: 0.3 * s(20),
         tooth_at: 0.16 * s(21),
-        tooth_long: gr.lin(o + 22, 0.7, 1.4),
+        tooth_long: gr.lin(o + 22, 0.7, 1.3),
         freckles: std::array::from_fn(|i| [0.12 * s(23 + 2 * i), 0.1 * s(24 + 2 * i)]),
         lid: 0.07 * s(29),
         iris: gr.lin(o + 30, 0.92, 1.1),

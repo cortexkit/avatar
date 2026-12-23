@@ -545,7 +545,8 @@ fn mouth_items(c: &Creature, kind: &str, w: f64, d: f64, y: f64) -> Vec<Node> {
             let out = own.tooth_at;
             // The tooth keeps its root on the lip wherever it stands.
             let up = 0.8 * ((0.41 + out) * (0.41 + out) - 0.41 * 0.41);
-            let tip = 0.51 + 0.99 * own.tooth_long;
+            // A deeper mouth does not make its tooth longer too.
+            let tip = 0.51 + 0.99 * own.tooth_long / max(1.0, own.mouth_deep);
             items.push(tooth(&[
                 at(0.2 + out, 0.6 - up),
                 at(0.62 + out, 0.42 - up),

@@ -380,7 +380,7 @@ impl TendrilOwn {
 fn blob(c: V, r: f64, edge: &[f64; 5]) -> Vec<Pt> {
     (0..10)
         .map(|i| {
-            let (a, b) = (edge[i / 2], edge[((i + 1) / 2) % 5]);
+            let (a, b) = (edge[i / 2], edge[i.div_ceil(2) % 5]);
             let k = r * (1.0 + (a + b) / 2.0);
             let v = rot(UP, TAU * i as f64 / 10.0);
             pt(c[0] + v[0] * k, c[1] + v[1] * k)

@@ -29,7 +29,7 @@ const KNOTS: usize = 12;
 const SQUAT: f64 = 0.72;
 /// How far a body's height over its width may move from version 3's, as a
 /// factor either way.
-const SAME: f64 = 1.18;
+const SAME: f64 = 1.15;
 /// How many heights the stretch across is tabled at.
 const ROWS: usize = 64;
 
@@ -309,9 +309,9 @@ fn warped(gr: &Grow, old: &Body, warp: &Warp) -> Body {
     b.ear = band(old.ear);
     b.arm = band(old.arm);
     b.apex_w = old.apex_w * warp.across(0.06);
-    if old.kind == Kind::Bulb {
-        b.apex_deep = 0.07 * b.h;
-    }
+    // Deep enough for the body to hide the square foot of the trunk even
+    // where its top slopes away.
+    b.apex_deep = 0.08 * b.h;
     b.welds = grow_welds(gr, old, warp, b.bottom);
     b.lobes = b
         .welds
