@@ -439,10 +439,12 @@ solver (`roots_real` in tiny-skia's `src/path64/cubic64.rs`) calls the
 platform's `acos` and `cos`, and Apple's maths library and glibc can
 differ in the last bit. On the golden images that moved one pixel of one
 small-robots image by 6/255 between macOS and Linux. So an image is
-byte-identical on any one platform, and between platforms it agrees
-within a fixed rule: identical, or no channel more than 8/255 off on at
-most max(1, 0.1%) of its pixels (`scripts/wild-port/compare_images.py`).
-The tree it is drawn from is still identical everywhere.
+byte-identical on any one platform, and between platforms the golden
+images agree within a fixed rule: identical, or no channel more than 8/255
+off on at most max(1, 0.1%) of its pixels
+(`scripts/wild-port/compare_images.py`). Another genome's image can differ
+a little more in a few pixels (11/255 is the most seen), so don't compare
+or name images by a hash of their pixels across computers. The tree it is drawn from is still identical everywhere.
 
 How it is checked:
 
