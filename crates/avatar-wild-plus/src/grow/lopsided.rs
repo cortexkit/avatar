@@ -89,8 +89,10 @@ impl Lopsided {
     /// The form of the creature `g` grows, or `None` for one that is its own
     /// mirror image. `eyes` is the height of its eye line and `foot` that of
     /// the underside of its body, as shares of the body's height above the
-    /// ground.
-    pub fn read(g: &Grow, eyes: f64, foot: f64) -> Option<Self> {
+    /// ground. `domed` says that the top of its head is round. A head with a
+    /// hollow between two ears of its own never rises on one side: its top
+    /// would run slanted from ear to ear, as if it were cut off.
+    pub fn read(g: &Grow, eyes: f64, foot: f64, domed: bool) -> Option<Self> {
         let o = LOPSIDED;
         let most = strength(g.r.u8(o), g.r.u8(o + 1)) * MOST;
         if most == 0.0 {
@@ -112,7 +114,8 @@ impl Lopsided {
             }
             FormKind::Rise => clamp(eyes + lerp(-0.04, 0.06, x), 0.42, 0.64),
         };
-        let main = KINDS[usize::from(g.r.u8(o + 2)) * 3 / 256];
+        let kinds = if domed { &KINDS[..] } else { &KINDS[..2] };
+        let main = kinds[usize::from(g.r.u8(o + 2)) * kinds.len() / 256];
         let mut forms = vec![Form {
             kind: main,
             side: side(o + 3),
@@ -121,8 +124,8 @@ impl Lopsided {
         }];
         // Two in five also have a second, weaker form of another kind.
         if g.r.u8(o + 5) < 102 {
-            let others: Vec<FormKind> = KINDS.iter().copied().filter(|&k| k != main).collect();
-            let kind = others[usize::from(g.r.u8(o + 6)) * 2 / 256];
+            let others: Vec<FormKind> = kinds.iter().copied().filter(|&k| k != main).collect();
+            let kind = others[usize::from(g.r.u8(o + 6)) * others.len() / 256];
             forms.push(Form {
                 kind,
                 side: side(o + 7),
@@ -164,9 +167,13 @@ impl Lopsided {
         let o = part.root;
         let to = self.warp(f, o);
         // The turn of the bend at the root, from where a point just above
-        // the root goes. A foot or a tail near the ground hardly turns.
+        // the root goes. A foot does not turn: it stands flat on the ground.
         let e = 0.02 * f.h;
-        let up = self.warp(f, [o[0], o[1] - e]);
+        let up = if part.kind == "foot" {
+            [to[0], to[1] - e]
+        } else {
+            self.warp(f, [o[0], o[1] - e])
+        };
         let (dx, dy) = (up[0] - to[0], to[1] - up[1]);
         let l = max((dx * dx + dy * dy).sqrt(), 1e-9);
         let (s, c) = (dx / l, dy / l);
@@ -379,14 +386,14 @@ fn bend(form: &Form, f: &Frame, p: P) -> P {
             // rises higher and a little wider. It rises most near its middle and
             // less toward its edge: a square head raised by its corner gets
             // a point there that reads as a single ear. The far side sinks a
-            // little.
+            // little, but only well above the eyes, which need their room.
             let u = form.side * (p[0] - f.axis) / f.crown;
             let most = form.amount * min(f.w, 1.6 * f.crown);
-            let top = step(form.at, form.at + 0.34, t);
-            let up = hill(u, 0.45, 1.3) - 0.45 * hill(u, -0.8, 0.9);
+            let rise = step(form.at, form.at + 0.34, t) * hill(u, 0.4, 1.12);
+            let sink = step(form.at + 0.14, form.at + 0.44, t) * hill(u, -0.8, 0.9);
             [
-                p[0] + 0.6 * form.side * most * top * max(up, 0.0),
-                p[1] - 1.15 * most * top * up,
+                p[0] + 0.6 * form.side * most * rise,
+                p[1] - most * (1.2 * rise - 0.4 * sink),
             ]
         }
     }

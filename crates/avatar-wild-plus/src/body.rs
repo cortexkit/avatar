@@ -457,8 +457,10 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
         ground = cut_y;
         for i in 0..pairs {
             let uu = (i as f64 + 0.5) / pairs as f64;
-            let len =
-                base_len * r.lin(1192 + i, 0.75, 1.15) * (0.8 + 0.3 * uu) * own.size[i].sqrt();
+            // The inner pairs grow no longer than the outermost, or the
+            // creature stands on one thin point.
+            let size = min(own.size[i], own.size[pairs - 1]).sqrt();
+            let len = base_len * r.lin(1192 + i, 0.75, 1.15) * (0.8 + 0.3 * uu) * size;
             let root = [uu * hem_half * 0.92, cut_y - ch * 0.08];
             let turn = curl * (0.5 + uu);
             let curl_at = |t: f64| 0.25 + 1.5 * t;

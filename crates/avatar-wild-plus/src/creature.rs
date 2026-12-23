@@ -15,7 +15,7 @@ use crate::geom::{
     resample_open, smooth_half, trace_half, P,
 };
 use crate::grow::lopsided::{Frame, Lopsided};
-use crate::grow::masses::crown_width;
+use crate::grow::masses::{crown_width, is_domed};
 use crate::grow::skin::grow_skin;
 use crate::grow::Grow;
 use crate::mood::{mood_turn, spec, spec_at, way_for, way_of, Temper, Version, MOODS};
@@ -189,7 +189,7 @@ pub fn finish(
         // A head on legs or tentacles swells above them.
         let foot = if b.plan >= 5 { b.ct + b.ch } else { b.ground };
         let share = |y: f64| (b.ground - y) / frame_m.h;
-        Lopsided::read(g, share(eyes), share(foot))
+        Lopsided::read(g, share(eyes), share(foot), is_domed(&b.head))
     });
     if let Some(l) = &lopsided {
         for part in b.parts.iter_mut() {

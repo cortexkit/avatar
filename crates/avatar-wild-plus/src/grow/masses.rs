@@ -190,28 +190,36 @@ pub fn crown_width(head: &[P]) -> f64 {
         .fold(0.0, |w, p| max(w, p[0]))
 }
 
-/// Lowers the corners of a flat top until it falls round from its middle: a
-/// head cut off flat reads as a block or a felled tree, all the more once it
-/// leans. A top that already falls away keeps its form, and so does one with
-/// a hollow in its middle, whose two sides stand up as ears.
-fn round_top(head: &mut [P]) {
+/// The height of a head's top on its axis and its half-width a little below
+/// that, or `None` for a head with a hollow there, whose two sides stand up
+/// as ears.
+fn dome(head: &[P]) -> Option<(f64, f64)> {
     let bx = bbox_of(head);
     let h = bx[3] - bx[1];
-    // The half-width a little below the top, and how far a round top falls
-    // up to there.
-    let half = |depth: f64| {
-        let span = span_through(head, bx[1] + depth * h, 0.0);
-        span.map_or(0.0, |s| s[1])
-    };
-    let w = half(0.14);
-    let fall = min(0.23 * h, 0.62 * w);
+    let w = span_through(head, bx[1] + 0.14 * h, 0.0)?[1];
     let middle = head
         .iter()
         .filter(|p| p[0].abs() < 0.12 * w)
         .fold(f64::INFINITY, |y, p| min(y, p[1]));
-    if w == 0.0 || middle > bx[1] + 0.035 * h {
+    (w > 0.0 && middle <= bx[1] + 0.035 * h).then_some((middle, w))
+}
+
+/// Whether the top of a head is round, not hollow between two ears.
+pub fn is_domed(head: &[P]) -> bool {
+    dome(head).is_some()
+}
+
+/// Lowers the corners of a flat top until it falls round from its middle: a
+/// head cut off flat reads as a block or a felled tree, all the more once it
+/// leans. A top that already falls away keeps its form, and so does one with
+/// a hollow in its middle.
+fn round_top(head: &mut [P]) {
+    let Some((middle, w)) = dome(head) else {
         return;
-    }
+    };
+    let bx = bbox_of(head);
+    // How far a round top falls up to that half-width.
+    let fall = min(0.23 * (bx[3] - bx[1]), 0.62 * w);
     for p in head.iter_mut() {
         let u = p[0].abs() / w;
         if u <= 1.3 {
