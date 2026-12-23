@@ -9,6 +9,8 @@ use crate::geom::{
     flattened, lerp, max, min, or, poly_area, poly_sdf, poly_shape, ray_hit, ray_hit_far, rot,
     span_through, spline_open, thin, traced_loop, wild_body, WShape, P,
 };
+use crate::grow::genes::{LEGS, TENTACLES};
+use crate::grow::limbs::{foot_poly, leg_poly, LimbGrow, LIMB_GENES};
 use crate::grow::masses::{grow_head, neck_poly, Masses};
 use crate::grow::picks::SlotPick;
 use crate::grow::Grow;
@@ -434,6 +436,7 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
             let turn = curl * (0.5 + uu);
             let curl_at = |t: f64| 0.25 + 1.5 * t;
             let prof = |t: f64| 1.0 - 0.68 * t;
+            let own = grow.map(|g| LimbGrow::read(g, TENTACLES + LIMB_GENES * i, 8));
             let s = limb_shape(
                 &LimbOpts::new(
                     root,
@@ -445,7 +448,8 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
                 )
                 .curl_at(&curl_at)
                 .round()
-                .steps(16),
+                .steps(16)
+                .grown(own.as_ref()),
             );
             shapes.push(poly_shape(s.outline.clone(), cw * 0.05, true));
             kinds.push(MassKind::Tentacle);
@@ -494,6 +498,8 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
         kinds.push(MassKind::Head);
         let mid_y = (ct + cb) / 2.0;
         // Where a leg leaves the body: the underside at the hip's x.
+        let own = grow.map(|g| LimbGrow::read(g, LEGS, 0));
+        let ways = own.unwrap_or(LimbGrow::PLAIN);
         let mut hx = cw * r.lin(1250, 0.22, 0.6);
         let under = match ray_hit_far(&head, hx, mid_y, 0.0, 1.0) {
             Some(v) => v,
@@ -516,19 +522,29 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
             "toneUp" => "body",
             t => t,
         };
+        // A foot whose toes point to `side`.
+        let sole = |side: f64, c: P, rx: f64, ry: f64| match &own {
+            Some(g) => foot_poly(g, c, rx, ry, side),
+            None => ellipse_poly(c[0], c[1], rx, ry, [1.0, 0.0], 18),
+        };
         if style == 0 {
             let rad = cw * r.lin(1251, 0.1, 0.2);
             let splay = cw * r.lin(1252, -0.08, 0.25);
-            shapes.push(capsule_shape(
-                hx,
-                hip_y - rad,
-                hx + splay,
-                ground - rad,
-                rad,
-                rad * r.lin(1254, 0.85, 1.35),
-                rad * 0.5,
-                true,
-            ));
+            let ankle = rad * r.lin(1254, 0.85, 1.35);
+            let (hip, foot) = ([hx, hip_y - rad], [hx + splay, ground - rad]);
+            shapes.push(match &own {
+                Some(g) => poly_shape(leg_poly(g, hip, foot, rad, ankle), rad * 0.5, true),
+                None => capsule_shape(
+                    hip[0],
+                    hip[1],
+                    foot[0],
+                    foot[1],
+                    rad,
+                    ankle,
+                    rad * 0.5,
+                    true,
+                ),
+            });
             kinds.push(MassKind::Leg);
             let frx = rad * r.lin(1255, 1.3, 2.2);
             let fry = rad * r.lin(1256, 0.7, 1.1);
@@ -540,13 +556,11 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
                     [side * (hx + splay), ground],
                     0.0,
                     vec![Layer::poly(
-                        ellipse_poly(
-                            side * (hx + splay + frx * 0.25),
-                            ground - fry * 0.3,
+                        sole(
+                            side,
+                            [side * (hx + splay + frx * 0.25), ground - fry * 0.3],
                             frx,
                             fry,
-                            [1.0, 0.0],
-                            18,
                         ),
                         foot_tone,
                         true,
@@ -561,14 +575,17 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
             limbs_in_skin = true;
         } else if style == 1 {
             let knee_side = if r.u8(1251) & 1 == 1 { 1.0 } else { -1.0 };
-            let knee = knee_side * r.lin(1251, 0.12, 0.3) * cw;
-            let mw = cw * r.lin(1252, 0.05, 0.085);
+            let knee = knee_side * r.lin(1251, 0.12, 0.3) * cw * ways.times(0, 0.4);
+            let mw = cw * r.lin(1252, 0.05, 0.085) * ways.times(1, 0.25);
             let toe = cw * r.lin(1254, 0.14, 0.26);
+            // Each toe's length, and how high the knee is.
+            let [inner, outer, spur] = [2, 3, 4].map(|i| toe * ways.times(i, 0.3));
+            let bent = 0.5 + 0.12 * ways.piece[5];
             let fx = hx + cw * r.lin(1255, -0.1, 0.2);
             let leg = spline_open(
                 &[
                     [hx, hip_y - ch * 0.06],
-                    [hx + knee, lerp(hip_y, ground, 0.5)],
+                    [hx + knee, lerp(hip_y, ground, bent)],
                     [fx, ground],
                 ],
                 6,
@@ -582,9 +599,9 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
                 vec![
                     Layer::tube(
                         vec![
-                            [fx - toe, ground],
+                            [fx - inner, ground],
                             [fx, ground - toe * 0.15],
-                            [fx + toe, ground],
+                            [fx + outer, ground],
                         ],
                         mw,
                         tone,
@@ -593,7 +610,7 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
                     Layer::tube(
                         vec![
                             [fx, ground - toe * 0.15],
-                            [fx + toe * 0.1, ground + toe * 0.35],
+                            [fx + toe * 0.1, ground + spur * 0.35],
                         ],
                         mw,
                         tone,
@@ -640,6 +657,10 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
                 );
                 let len = (ground - hip[1]) / max(probe.tip[1], 0.35);
                 let prof = |t: f64| 1.0 - 0.68 * t;
+                let own = grow.map(|g| LimbGrow::read(g, LEGS + LIMB_GENES * i, 8));
+                // Its genes give the leg its widths alone: its length and
+                // its bend are what set its foot on the ground.
+                let own = own.map(LimbGrow::unbent);
                 let leg = limb_shape(
                     &LimbOpts::new(
                         hip,
@@ -650,7 +671,8 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
                         &prof,
                     )
                     .curl_at(&arc)
-                    .cap(0.0),
+                    .cap(0.0)
+                    .grown(own.as_ref()),
                 );
                 let pad = ellipse_poly(
                     leg.tip[0] + thick * 0.2,
@@ -683,16 +705,20 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
             let fry = rad * r.lin(1256, 0.6, 0.9);
             let ankle = rad * r.lin(1254, 0.6, 0.78);
             let fore_x = hx + cw * r.lin(1258, -0.08, 0.12);
-            shapes.push(capsule_shape(
-                hx,
-                hip_y - rad,
-                fore_x,
-                ground - ankle,
-                rad * 1.2,
-                ankle,
-                rad * 0.5,
-                true,
-            ));
+            let (hip, foot) = ([hx, hip_y - rad], [fore_x, ground - ankle]);
+            shapes.push(match &own {
+                Some(g) => poly_shape(leg_poly(g, hip, foot, rad * 1.2, ankle), rad * 0.5, true),
+                None => capsule_shape(
+                    hip[0],
+                    hip[1],
+                    foot[0],
+                    foot[1],
+                    rad * 1.2,
+                    ankle,
+                    rad * 0.5,
+                    true,
+                ),
+            });
             kinds.push(MassKind::Leg);
             let bx = hx + rad * r.lin(1252, 1.6, 2.6);
             let top = mid_y
@@ -711,6 +737,9 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
             let probe = limb_shape(&LimbOpts::new([0.0, 0.0], dir0, 1.0, bow, 0.0, &one));
             let hind_len = max(back - ankle - top, rad) / max(probe.tip[1], 0.5);
             let prof = |t: f64| (0.7 + 1.6 * t * (1.0 - t)) * (1.0 - 0.5 * t);
+            let behind = grow
+                .map(|g| LimbGrow::read(g, LEGS + LIMB_GENES, 0))
+                .map(LimbGrow::unbent);
             let hind = limb_shape(
                 &LimbOpts::new(
                     [bx, top],
@@ -720,7 +749,8 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
                     min(rad * 1.5, curl_cap(hind_len, bow)),
                     &prof,
                 )
-                .round(),
+                .round()
+                .grown(behind.as_ref()),
             );
             let paw = ellipse_poly(
                 hind.tip[0] + frx * 0.2,
@@ -750,13 +780,11 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
                     [side * fore_x, ground],
                     0.0,
                     vec![Layer::poly(
-                        ellipse_poly(
-                            side * (fore_x + frx * 0.2),
-                            ground - fry * 0.3,
+                        sole(
+                            side,
+                            [side * (fore_x + frx * 0.2), ground - fry * 0.3],
                             frx,
                             fry,
-                            [1.0, 0.0],
-                            18,
                         ),
                         foot_tone,
                         true,

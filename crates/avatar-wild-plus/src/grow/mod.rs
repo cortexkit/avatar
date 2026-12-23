@@ -6,9 +6,9 @@
 //!
 //! - **Broad genes** multiply the sizes of whole masses: a narrow crown, a
 //!   heavy bottom, a long neck. They make creatures differ at a glance.
-//! - **Knots** give a curve its own value at each of a row of places. Most
-//!   stay small and a few are strong, because one clear waist reads as a
-//!   character and ten small dents read as dirt.
+//! - **Features** are a few clear bumps and hollows along a curve. Most
+//!   genes of a row give none and a few give a strong one, because one clear
+//!   waist reads as a character and ten small dents read as dirt.
 //!
 //! A gene in the middle of its range leaves the shape as version 3 draws it.
 //!
@@ -17,6 +17,7 @@
 //! has, the less they move ([`Grow::calm`]).
 
 pub mod genes;
+pub mod limbs;
 pub mod lopsided;
 pub mod masses;
 pub mod picks;
@@ -26,9 +27,9 @@ mod tests;
 
 use avatar_svg::wild::tog::TogColour;
 
-use crate::creature::{build, creature, Built};
+use crate::creature::{compose, creature, finish, Built};
 use crate::genes::Reader;
-use crate::geom::{clamp, lerp};
+use crate::geom::{clamp, lerp, smooth01};
 use crate::mood::Version;
 use crate::parts::Part;
 use picks::Picks;
@@ -53,35 +54,78 @@ impl Grow<'_> {
         1.0 + s * (if s < 0.0 { 1.0 - lo } else { hi - 1.0 })
     }
 
-    /// `n` knots from byte `at` on, most of them small and a few strong, up
-    /// to `reach` either way. Neighbours are smoothed into each other, so
-    /// that no run of genes can make a saw edge.
-    pub fn events(&self, at: usize, n: usize, reach: f64) -> Vec<f64> {
-        let raw: Vec<f64> = (at..at + n)
-            .map(|i| {
-                let s = self.r.sgn(i);
-                reach * self.calm * (0.25 * s + 0.75 * s * s * s)
+    /// The factor gene `at` gives a part of the body: as [`Self::broad`],
+    /// but calmer on a busy creature.
+    pub fn fine(&self, at: usize, lo: f64, hi: f64) -> f64 {
+        let s = self.signed(at);
+        1.0 + s * (if s < 0.0 { 1.0 - lo } else { hi - 1.0 })
+    }
+
+    /// Gene `at` from -1 to 1, 0 in the middle of its range, less on a busy
+    /// creature.
+    pub fn signed(&self, at: usize) -> f64 {
+        self.r.sgn(at) * self.calm
+    }
+
+    /// The features `n` genes from byte `at` on give a curve: most genes
+    /// give none, and about one in six gives one of up to `reach` either
+    /// way, spread softly over its neighbours. A curve on which every gene
+    /// moves a little undulates evenly and reads as melting; one with two or
+    /// three clear features has a shoulder, a hump or a hip.
+    pub fn features(&self, at: usize, n: usize, reach: f64) -> Features {
+        Features(
+            (at..at + n)
+                .map(|i| {
+                    let s = self.r.sgn(i);
+                    let strong = smooth01((s.abs() - 0.7) / 0.3);
+                    reach * self.calm * strong * (if s < 0.0 { -1.0 } else { 1.0 })
+                })
+                .collect(),
+        )
+    }
+}
+
+/// A row of soft features along a curve, one for each gene, most of them 0.
+pub struct Features(Vec<f64>);
+
+impl Features {
+    /// How far features reach to either side, in steps between genes.
+    const SPREAD: f64 = 2.2;
+
+    /// The features' height at `t`, from 0 at the curve's start to 1 at its
+    /// end.
+    pub fn at(&self, t: f64) -> f64 {
+        let u = t * (self.0.len() - 1) as f64;
+        self.0
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                let away = clamp((u - i as f64).abs() / Self::SPREAD, 0.0, 1.0);
+                v * (1.0 - smooth01(away))
             })
-            .collect();
-        (0..n)
-            .map(|i| {
-                let near = raw[i.saturating_sub(1)] + raw[(i + 1).min(n - 1)];
-                0.5 * raw[i] + 0.25 * near
-            })
-            .collect()
+            .sum()
     }
 }
 
 /// How much smaller than version 3's a grown creature's eyes may come out
 /// before its masses are grown less.
 const FACE_SLACK: f64 = 0.9;
+/// How far the body's width over its height may move from version 3's before
+/// its masses are grown less.
+const BUILD_SLACK: f64 = 1.16;
+
+/// The width of a box over its height.
+pub fn ratio(bx: [f64; 4]) -> f64 {
+    (bx[2] - bx[0]) / (bx[3] - bx[1])
+}
 
 /// The version 4 creature of a genome, in the TOG colours `tog` when it is
 /// set and in today's colours when it is `None`.
 ///
 /// A grown body must still hold a face as large as version 3's: where a
 /// heavy trunk or a narrow head leaves the eyes too small, the masses are
-/// grown again with less reach, and in the end at version 3's own sizes.
+/// grown again with less reach, and in the end at version 3's own sizes. So
+/// are masses that come out much wider or taller than version 3's.
 pub fn grown(bytes: &[u8], tog: Option<TogColour>) -> Built {
     let picks = Picks::of(&creature(bytes, tog, Version::V3));
     let calm = clamp(1.12 - 0.11 * picks.busy, 0.5, 1.0);
@@ -91,15 +135,25 @@ pub fn grown(bytes: &[u8], tog: Option<TogColour>) -> Built {
         calm,
         ease: 1.0,
     };
-    for ease in [1.0, 0.5] {
+    let mut full = 0;
+    for ease in [1.0, 0.8, 0.6, 0.4, 0.2] {
         g.ease = ease;
-        let c = build(bytes, g.picks.spread, tog, Version::V4, Some(&g));
+        let masses = compose(bytes, tog, Some(&g));
+        if !g.same_build(masses.b.mass) {
+            continue;
+        }
+        let c = finish(bytes, masses, g.picks.spread, Version::V4, Some(&g));
         if g.holds_face(&c) {
             return c;
         }
+        full += 1;
+        if full == 2 {
+            break;
+        }
     }
     g.ease = 0.0;
-    build(bytes, g.picks.spread, tog, Version::V4, Some(&g))
+    let masses = compose(bytes, tog, Some(&g));
+    finish(bytes, masses, g.picks.spread, Version::V4, Some(&g))
 }
 
 impl Grow<'_> {
@@ -115,6 +169,13 @@ impl Grow<'_> {
                 }
             }
         }
+    }
+
+    /// Whether masses that fill `bx` have nearly version 3's width for their
+    /// height: a creature much wider or taller for its size is another one.
+    fn same_build(&self, bx: [f64; 4]) -> bool {
+        let k = ratio(bx) / self.picks.ratio;
+        (1.0 / BUILD_SLACK..=BUILD_SLACK).contains(&k)
     }
 
     /// Whether `c` has version 3's eyes and mouth, at nearly their size.

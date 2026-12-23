@@ -66,3 +66,39 @@ fn version_4_keeps_version_3_kinds_counts_and_colours() {
         other.join("\n")
     );
 }
+
+#[test]
+#[ignore]
+fn debug_slots() {
+    let hex = std::fs::read_to_string("../../vectors/wild/wild-port-0009.hex").unwrap();
+    let b: Vec<u8> = (0..GENOME_LEN)
+        .map(|i| u8::from_str_radix(&hex.trim()[2 * i..2 * i + 2], 16).unwrap())
+        .collect();
+    let a = creature(&b, None, Version::V3);
+    let c = grown(&b, None);
+    for x in [&a, &c] {
+        println!(
+            "ct {} ch {} cw {} u {} ratio {}",
+            x.b.ct,
+            x.b.ch,
+            x.b.cw,
+            x.b.u,
+            crate::grow::ratio(x.b.mass)
+        );
+        for s in &x.b.slots {
+            println!(
+                "  {} d {:?} len {} near {} shows {}",
+                s.drawn, s.d, s.e.len, s.near, s.shows
+            );
+        }
+        for p in &x.parts {
+            println!(
+                "  {} {} root {:?} box {:?}",
+                p.name,
+                p.kind,
+                p.root,
+                crate::geom::bbox_of(&crate::parts::part_points(p))
+            );
+        }
+    }
+}

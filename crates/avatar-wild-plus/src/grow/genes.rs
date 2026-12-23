@@ -17,6 +17,27 @@ pub const HEAD: usize = 3088;
 /// The masses under the head: broad genes, then the size of each segment,
 /// lobe or tentacle, and the neck. 40 bytes.
 pub const TRUNK: usize = 3112;
+/// The limb slots: each slot's length, widths, bend and pieces
+/// ([`super::limbs::LimbGrow`]), 24 bytes a slot. 96 bytes.
+pub const LIMBS: usize = 3152;
+/// The arms, read as a limb slot is. 24 bytes.
+pub const ARMS: usize = 3248;
+/// The tail, read as a limb slot is. 24 bytes.
+pub const TAIL: usize = 3272;
+/// The legs under a head that stands on them, three pairs read as limb
+/// slots are. 72 bytes.
+pub const LEGS: usize = 3296;
+/// The feet of the plans that sit on the ground, read as a limb slot is. 24
+/// bytes.
+pub const FEET: usize = 3368;
+/// The tentacles under a head cut off square, three pairs read as limb
+/// slots are. 72 bytes.
+pub const TENTACLES: usize = 3392;
+/// The stalks that carry eyes, read as a limb slot is. 24 bytes.
+pub const STALKS: usize = 3464;
+/// The coat: how long it is and how it leans down the side of the body. 24
+/// bytes.
+pub const COAT: usize = 3488;
 /// The first byte after the regions.
 #[cfg(test)]
-pub const END: usize = 3152;
+pub const END: usize = 3512;

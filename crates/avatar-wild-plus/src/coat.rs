@@ -109,7 +109,12 @@ fn chain_at(pts: &[P], cum: &[f64], d: f64) -> P {
 /// or in by a unit or two along its length. The base, where the body rests,
 /// is left flat. Works on the right half; the left mirrors it.
 pub fn wobble_half(r: &Reader, half: &[P], bottom_y: f64) -> Vec<P> {
-    let amp = r.lin(2432, 0.7, 2.4);
+    skin_half(r, half, bottom_y, 1.0)
+}
+
+/// [`wobble_half`] with the genes' reach multiplied by `share`.
+pub fn skin_half(r: &Reader, half: &[P], bottom_y: f64, share: f64) -> Vec<P> {
+    let amp = r.lin(2432, 0.7, 2.4) * share;
     let knots: Vec<f64> = (0..24).map(|i| r.sgn(2433 + i)).collect();
     let cum = cumulative(half);
     let total = or(cum[cum.len() - 1], 1.0);

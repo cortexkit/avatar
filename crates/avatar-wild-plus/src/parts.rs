@@ -5,7 +5,8 @@
 //! a literal hex colour, resolved when the tree is built.
 
 use crate::genes::{Ext, Reader};
-use crate::geom::{clamp, ellipse_poly, fluff_poly, lerp, max, min, rot, unit, P};
+use crate::geom::{clamp, ellipse_poly, lerp, max, min, rot, unit, P};
+use crate::grow::limbs::{ear_poly, fluff, fold_cap, held, slid, width_cap, LimbGrow};
 
 /// What a layer draws.
 #[derive(Clone, Debug)]
@@ -339,6 +340,8 @@ pub struct LimbOpts<'a> {
     pub cap: Option<f64>,
     pub round: bool,
     pub steps: usize,
+    /// The limb's own length, widths and bend, at version 4.
+    pub grow: Option<&'a LimbGrow>,
 }
 
 impl<'a> LimbOpts<'a> {
@@ -361,6 +364,7 @@ impl<'a> LimbOpts<'a> {
             cap: None,
             round: false,
             steps: 14,
+            grow: None,
         }
     }
     pub fn cap(mut self, cap: f64) -> Self {
@@ -373,6 +377,10 @@ impl<'a> LimbOpts<'a> {
     }
     pub fn steps(mut self, steps: usize) -> Self {
         self.steps = steps;
+        self
+    }
+    pub fn grown(mut self, grow: Option<&'a LimbGrow>) -> Self {
+        self.grow = grow;
         self
     }
     pub fn curl_at(mut self, f: &'a dyn Fn(f64) -> f64) -> Self {
@@ -411,6 +419,9 @@ pub fn limb_shape(o: &LimbOpts) -> Limb {
                 None => 1.0,
             };
             d = rot(d, o.curl / sf * k);
+            if let Some(g) = o.grow {
+                d = rot(d, g.turn((i as f64 + 0.5) / sf) / sf);
+            }
             p = [p[0] + d[0] * o.len / sf, p[1] + d[1] * o.len / sf];
         }
     }
@@ -418,8 +429,17 @@ pub fn limb_shape(o: &LimbOpts) -> Limb {
     let mut right = Vec::with_capacity(steps + 1);
     let mut widths = Vec::with_capacity(steps + 1);
     let mut tang = Vec::with_capacity(steps + 1);
+    let widest = (0..=steps).fold(0.0, |w, i| max(w, o.base_w * (o.profile)(i as f64 / sf)));
     for i in 0..=steps {
-        let w = o.base_w * (o.profile)(i as f64 / sf);
+        let mut w = o.base_w * (o.profile)(i as f64 / sf);
+        if let Some(g) = o.grow {
+            // The limb's own width, short of where its inner edge would
+            // fold over itself in the bend.
+            let t = i as f64 / sf;
+            let k = o.curl_at.map_or(1.0, |f| f(t));
+            let turn = o.curl * k + g.turn(t);
+            w = held(w * g.width_at(t), fold_cap(turn, o.len), width_cap(widest));
+        }
         widths.push(w);
         let a = spine[i.saturating_sub(1)];
         let b = spine[if i == 0 { 1 } else { i }];
@@ -504,7 +524,7 @@ fn skin_of(fill: u32) -> &'static str {
 
 /// One wild limb slot drawn as `kind`. `at` is the slot's block of new
 /// genes. Built for the right side; `odd` asks for the slot's one-sided
-/// quirk.
+/// quirk. `grow` is how version 4 grows the limb.
 #[allow(clippy::too_many_arguments)]
 pub fn build_limb(
     r: &Reader,
@@ -516,8 +536,14 @@ pub fn build_limb(
     u: f64,
     limb_fill: &'static str,
     odd: bool,
+    grow: Option<&LimbGrow>,
 ) -> Part {
-    let len = e.len * u;
+    let own = grow.copied().unwrap_or(LimbGrow::PLAIN);
+    let grown = grow.is_some();
+    // Whether a limb is wide enough to carry marks is decided on its version
+    // 3 length.
+    let len_3 = e.len * u;
+    let len = len_3 * own.len;
     let mut layers = Vec::new();
     let mut weld = None;
     let mut sway = 1.0;
@@ -552,13 +578,16 @@ pub fn build_limb(
             // nub: the wild limb
             let base_w = min(e.width * u, curl_cap(len, e.curl));
             let prof = |t: f64| (1.0 - (1.0 - e.taper) * t) * lump(t);
-            let s = limb_shape(
-                &LimbOpts::new(root, dir, len, e.curl, base_w, &prof).cap(base_w * e.taper),
-            );
+            let o = LimbOpts::new(root, dir, len, e.curl, base_w, &prof);
+            let s = limb_shape(&if grown {
+                o.round().grown(grow)
+            } else {
+                o.cap(base_w * e.taper)
+            });
             layers.push(Layer::poly(s.outline.clone(), limb_fill, true, "skin").base());
             // Rings across the limb, where it is wide enough to carry them.
             let rings = count % 4;
-            if rings != 0 && base_w > 0.07 * u {
+            if rings != 0 && min(e.width * u, curl_cap(len_3, e.curl)) > 0.07 * u {
                 for j in 0..rings {
                     let i = 3 + ((f64::from(j) + 0.5) * 9.0 / f64::from(rings)).floor() as usize;
                     layers.push(Layer::poly(
@@ -589,11 +618,11 @@ pub fn build_limb(
                 1.0
             };
             let prof = |t: f64| (1.0 - t * cut) * (1.0 + 0.5 * t * cut);
-            let s =
-                limb_shape(
-                    &LimbOpts::new(root, dir, l * cut, curl * cut, base_w, &prof)
-                        .cap(if cut < 1.0 { 0.0 } else { base_w * 0.1 }),
-                );
+            let s = limb_shape(
+                &LimbOpts::new(root, dir, l * cut, curl * cut, base_w, &prof)
+                    .cap(if cut < 1.0 { 0.0 } else { base_w * 0.1 })
+                    .grown(grow),
+            );
             let mut pts = s.outline.clone();
             if cut < 1.0 {
                 // The break: a ragged end instead of a point.
@@ -638,9 +667,9 @@ pub fn build_limb(
                 e.curl
             };
             let one = |_: f64| 1.0;
-            let s = limb_shape(&LimbOpts::new(root, dir, l, curl, 0.0, &one));
+            let s = limb_shape(&LimbOpts::new(root, dir, l, curl, 0.0, &one).grown(grow));
             let mw = u * lerp(0.035, 0.065, wid_gain);
-            let rr = u * lerp(0.075, 0.17, pa);
+            let rr = u * lerp(0.075, 0.17, pa) * own.times(0, 0.2);
             layers.push(Layer::tube(s.spine.clone(), mw, "part", "stalk"));
             let bulb = count % 5;
             let (tip, td) = (s.tip, s.tip_dir);
@@ -649,7 +678,7 @@ pub fn build_limb(
                     ellipse_poly(
                         tip[0] + td[0] * rr * 0.6,
                         tip[1] + td[1] * rr * 0.6,
-                        rr * 1.5,
+                        rr * 1.5 * own.times(1, 0.25),
                         rr * 0.75,
                         td,
                         18,
@@ -659,11 +688,11 @@ pub fn build_limb(
                     "bulb",
                 ));
             } else if bulb == 2 {
-                let mid = s.spine[9];
+                let mid = s.spine[(9.0 + 2.6 * own.piece[2]) as usize];
                 layers.push(Layer::disc(
                     mid[0],
                     mid[1],
-                    rr * 0.6,
+                    rr * 0.6 * own.times(3, 0.3),
                     "accent",
                     true,
                     "bulb",
@@ -684,7 +713,8 @@ pub fn build_limb(
                 let n = s.spine.len();
                 let mut i = 3;
                 while i < n {
-                    let b = u * 0.16 * (1.0 - 0.5 * i as f64 / n as f64);
+                    let b =
+                        u * 0.16 * (1.0 - 0.5 * i as f64 / n as f64) * own.times(4 + i / 2, 0.4);
                     let (p, t) = (s.spine[i], s.tang[i]);
                     layers.push(Layer::curve(
                         vec![
@@ -734,8 +764,11 @@ pub fn build_limb(
                 l * 0.7,
             );
             let prof = |t: f64| (1.0 - t) * (1.0 + 0.8 * t);
-            let s =
-                limb_shape(&LimbOpts::new(root, dir, l, curl, base_w, &prof).cap(base_w * 0.08));
+            let s = limb_shape(
+                &LimbOpts::new(root, dir, l, curl, base_w, &prof)
+                    .cap(base_w * 0.08)
+                    .grown(grow),
+            );
             layers.push(Layer::poly(s.outline.clone(), skin_fill, true, "skin").base());
             let si = limb_shape(
                 &LimbOpts::new(
@@ -747,13 +780,15 @@ pub fn build_limb(
                     &prof,
                 )
                 .cap(0.0)
-                .steps(8),
+                .steps(8)
+                .grown(grow),
             );
             layers.push(Layer::poly(si.outline, ear_inner, false, "inner"));
             if count % 3 == 0 {
                 // Lynx tufts off the tip.
-                for a in [-0.35, 0.3] {
-                    let d2 = rot(s.tip_dir, a);
+                for (i, a) in [-0.35, 0.3].into_iter().enumerate() {
+                    let d2 = rot(s.tip_dir, a + 0.3 * own.piece[i]);
+                    let l = l * own.times(2 + i, 0.4);
                     layers.push(Layer::curve(
                         vec![
                             s.end,
@@ -772,16 +807,27 @@ pub fn build_limb(
             // round ear: a disc with an inner disc
             let rr = u * lerp(0.2, 0.4, wid_gain) * (0.75 + e.width);
             let c = [root[0] + dir[0] * rr * 0.95, root[1] + dir[1] * rr * 0.95];
-            layers.push(Layer::disc(c[0], c[1], rr, skin_fill, true, "skin").base());
-            layers.push(Layer::disc(
-                c[0] - dir[0] * rr * 0.12,
-                c[1] - dir[1] * rr * 0.12,
-                rr * lerp(0.45, 0.68, pa),
-                ear_inner,
-                false,
-                "inner",
-            ));
-            weld = Some(Weld::Circle([c[0], c[1], rr]));
+            let ri = rr * lerp(0.45, 0.68, pa);
+            if let Some(g) = grow {
+                let ear = ear_poly(g, c, dir, rr);
+                layers.push(Layer::poly(ear.clone(), skin_fill, true, "skin").base());
+                let down = rr * (0.12 + 0.1 * g.piece[1]);
+                let at = [c[0] - dir[0] * down, c[1] - dir[1] * down];
+                let hollow = ear_poly(g, at, dir, ri * g.times(2, 0.14));
+                layers.push(Layer::poly(hollow, ear_inner, false, "inner"));
+                weld = Some(Weld::Poly(ear));
+            } else {
+                layers.push(Layer::disc(c[0], c[1], rr, skin_fill, true, "skin").base());
+                layers.push(Layer::disc(
+                    c[0] - dir[0] * rr * 0.12,
+                    c[1] - dir[1] * rr * 0.12,
+                    ri,
+                    ear_inner,
+                    false,
+                    "inner",
+                ));
+                weld = Some(Weld::Circle([c[0], c[1], rr]));
+            }
             sway = 0.3;
         }
         5 => {
@@ -800,7 +846,8 @@ pub fn build_limb(
             let s = limb_shape(
                 &LimbOpts::new(root, dir, l, curl, base_w, &prof)
                     .cap(base_w * 0.2)
-                    .round(),
+                    .round()
+                    .grown(grow),
             );
             layers.push(Layer::poly(s.outline.clone(), skin_fill, true, "skin").base());
             let prof_in = |t: f64| (0.4 + 2.2 * t * (1.0 - t)) * (1.0 - t * t);
@@ -814,7 +861,8 @@ pub fn build_limb(
                     &prof_in,
                 )
                 .cap(0.0)
-                .steps(10),
+                .steps(10)
+                .grown(grow),
             );
             layers.push(Layer::poly(si.outline, ear_inner, false, "inner"));
             weld = Some(Weld::Poly(s.outline));
@@ -834,8 +882,11 @@ pub fn build_limb(
                 } else {
                     j as f64 / (rays as f64 - 1.0) * 2.0 - 1.0
                 };
-                let d2 = rot(dir, uu * spread + e.curl * 0.25);
-                let ll = l * (1.0 - 0.3 * uu * uu) * lerp(0.75, 1.1, r.unit(at + 9 + j));
+                let d2 = rot(dir, uu * spread + e.curl * 0.25 + 0.1 * own.piece[j]);
+                let ll = l
+                    * (1.0 - 0.3 * uu * uu)
+                    * lerp(0.75, 1.1, r.unit(at + 9 + j))
+                    * own.times(4 + j, 0.2);
                 tips.push([root[0] + d2[0] * ll, root[1] + d2[1] * ll]);
             }
             // The base is a short edge across the root; the first ray leans
@@ -846,6 +897,7 @@ pub fn build_limb(
                 if j + 1 < rays {
                     let mx = (tips[j][0] + tips[j + 1][0]) / 2.0;
                     let my = (tips[j][1] + tips[j + 1][1]) / 2.0;
+                    let dip = dip * own.times(8 + j, 0.5);
                     pts.push([lerp(mx, root[0], dip), lerp(my, root[1], dip)]);
                 }
             }
@@ -869,20 +921,23 @@ pub fn build_limb(
                     dir,
                     (uu - 0.25) * spread * (if dir[0] >= 0.0 { 1.0 } else { -1.0 }),
                 );
-                let ll = l * (1.0 - 0.45 * uu) * lerp(0.85, 1.1, r.unit(at + 9 + j));
+                let ll =
+                    l * (1.0 - 0.45 * uu) * lerp(0.85, 1.1, r.unit(at + 9 + j)) * own.times(j, 0.2);
                 let prof = |t: f64| 0.45 + 2.2 * t * (1.0 - t);
+                let d2 = rot(d2, 0.09 * own.piece[4 + j]);
                 let s = limb_shape(
                     &LimbOpts::new(
                         root,
                         d2,
                         ll,
                         e.curl * 0.3,
-                        max(e.width * u, 0.1 * u) * 0.9,
+                        max(e.width * u, 0.1 * u) * 0.9 * own.times(8 + j, 0.2),
                         &prof,
                     )
                     .cap(0.02 * u)
                     .steps(8)
-                    .round(),
+                    .round()
+                    .grown(grow),
                 );
                 layers.push(Layer::poly(
                     s.outline,
@@ -906,10 +961,15 @@ pub fn build_limb(
                 &LimbOpts::new(root, dir, l, e.curl, base_w, &prof)
                     .curl_at(&curl_at)
                     .round()
-                    .steps(18),
+                    .steps(18)
+                    .grown(grow),
             );
             layers.push(Layer::poly(s.outline.clone(), limb_fill, true, "skin").base());
-            if base_w > 0.09 * u {
+            let width_3 = min(
+                e.width * u * lerp(0.8, 1.2, wid_gain),
+                curl_cap(l / own.len * 0.5, e.curl * 1.6),
+            );
+            if width_3 > 0.09 * u {
                 let mut i = 4;
                 while i < 16 {
                     let (w, p, t) = (s.widths[i], s.spine[i], s.tang[i]);
@@ -942,9 +1002,11 @@ pub fn build_limb(
                 0.18 * (1.0 - uu) + 3.8 * uu * (1.0 - uu)
             };
             // prof peaks at 1.04 halfway along the blade.
-            let scaled = |t: f64| prof(t) / 1.04;
+            let scaled = |t: f64| prof(slid(t, own.piece[0])) / 1.04;
             let s = limb_shape(
-                &LimbOpts::new(root, dir, l, e.curl * 0.6, base_w, &scaled).cap(base_w * 0.25),
+                &LimbOpts::new(root, dir, l, e.curl * 0.6, base_w, &scaled)
+                    .cap(base_w * 0.25)
+                    .grown(grow),
             );
             layers.push(Layer::poly(s.outline.clone(), soft, true, "blade"));
             layers.push(Layer::curve(s.spine[2..].to_vec(), 1.2, Some(0.55), "rib"));
@@ -985,28 +1047,38 @@ pub fn build_limb(
             let s = limb_shape(
                 &LimbOpts::new(root, dir, l * snap, curl * snap, base_w, &prof)
                     .cap(base_w * 0.3)
-                    .round(),
+                    .round()
+                    .grown(grow),
             );
             let mut polys = vec![s.outline.clone()];
             let tines = 2 + (count % 3) as usize;
             let outer = if pa < 0.5 { 1.0 } else { -1.0 };
             for j in 0..tines {
                 let i = 3 + (j as f64 * 9.0 / tines as f64).floor() as usize;
+                let i = (i as f64 + 1.4 * own.piece[j]).round() as usize;
                 if i >= s.spine.len() - 1 {
                     break;
                 }
                 let flip = (if j % 2 == 0 || pb < 0.5 { 1.0 } else { -1.0 }) * outer;
                 let d2 = rot(s.tang[i], flip * lerp(0.6, 1.1, r.unit(at + 9 + j)));
                 let tl = l
+                    * own.times(4 + j, 0.24)
                     * lerp(0.22, 0.48, r.unit(at + 13 + j))
                     * (1.0 - 0.3 * j as f64 / tines as f64);
                 let tprof = |t: f64| 1.0 - 0.75 * t;
                 polys.push(
                     limb_shape(
-                        &LimbOpts::new(s.spine[i], d2, tl, -flip * 0.5, s.widths[i] * 0.85, &tprof)
-                            .cap(base_w * 0.2)
-                            .steps(6)
-                            .round(),
+                        &LimbOpts::new(
+                            s.spine[i],
+                            d2,
+                            tl,
+                            -flip * (0.5 + 0.4 * own.piece[8 + j]),
+                            s.widths[i] * 0.85,
+                            &tprof,
+                        )
+                        .cap(base_w * 0.2)
+                        .steps(6)
+                        .round(),
                     )
                     .outline,
                 );
@@ -1023,8 +1095,9 @@ pub fn build_limb(
             let b = max(e.width * u * 0.42, 0.045 * u);
             for j in 0..quills {
                 let uu = j as f64 / (quills as f64 - 1.0) * 2.0 - 1.0;
-                let d2 = rot(dir, uu * spread);
-                let ll = l * lerp(0.6, 1.15, r.unit(at + 9 + j));
+                let d2 = rot(dir, uu * spread + 0.1 * own.piece[j]);
+                let ll = l * lerp(0.6, 1.15, r.unit(at + 9 + j)) * own.times(4 + j, 0.2);
+                let b = b * own.times(8 + j, 0.3);
                 let o = [root[0] + d2[0] * 0.02 * u, root[1] + d2[1] * 0.02 * u];
                 polys.push(vec![
                     [o[0] - d2[1] * b, o[1] + d2[0] * b],
@@ -1039,8 +1112,8 @@ pub fn build_limb(
             // pom: a fluffy ball on a stalk
             let l = len * lerp(0.6, 1.2, len_gain);
             let one = |_: f64| 1.0;
-            let s = limb_shape(&LimbOpts::new(root, dir, l, e.curl * 0.8, 0.0, &one));
-            let rr = u * lerp(0.13, 0.26, pa);
+            let s = limb_shape(&LimbOpts::new(root, dir, l, e.curl * 0.8, 0.0, &one).grown(grow));
+            let rr = u * lerp(0.13, 0.26, pa) * own.times(11, 0.18);
             layers.push(Layer::tube(
                 s.spine.clone(),
                 u * lerp(0.035, 0.06, wid_gain),
@@ -1048,7 +1121,8 @@ pub fn build_limb(
                 "stalk",
             ));
             layers.push(Layer::poly(
-                fluff_poly(
+                fluff(
+                    grow,
                     s.tip[0] + s.tip_dir[0] * rr * 0.5,
                     s.tip[1] + s.tip_dir[1] * rr * 0.5,
                     rr,
@@ -1066,10 +1140,14 @@ pub fn build_limb(
             let base_w = min(max(e.width * u, 0.13 * u), curl_cap(len, e.curl));
             let taper = max(e.taper, 0.55);
             let prof = |t: f64| 1.0 - (1.0 - taper) * t;
-            let s = limb_shape(&LimbOpts::new(root, dir, len, e.curl, base_w, &prof).cap(0.0));
+            let s = limb_shape(
+                &LimbOpts::new(root, dir, len, e.curl, base_w, &prof)
+                    .cap(0.0)
+                    .grown(grow),
+            );
             let mut polys = vec![s.outline.clone()];
-            let tw = base_w * taper;
-            let open = lerp(0.35, 0.8, pa);
+            let tw = base_w * taper * own.times(0, 0.18);
+            let open = lerp(0.35, 0.8, pa) * own.times(1, 0.2);
             polys.push(ellipse_poly(
                 s.tip[0],
                 s.tip[1],
@@ -1084,6 +1162,7 @@ pub fn build_limb(
                 let jprof = |t: f64| (1.0 - t) * (1.0 + 0.6 * t);
                 let jaw_len = len
                     * lerp(0.4, 0.65, len_gain)
+                    * own.times(if sgn < 0.0 { 2 } else { 3 }, 0.22)
                     * (if sgn < 0.0 { 1.0 } else { lerp(0.6, 1.0, pb) });
                 polys.push(
                     limb_shape(
@@ -1108,7 +1187,11 @@ pub fn build_limb(
                 l * 0.45,
             );
             let prof = |t: f64| (0.55 + 1.8 * t * (1.0 - t) - 0.2 * t) * lump(t);
-            let s = limb_shape(&LimbOpts::new(root, dir, l, e.curl, base_w, &prof).round());
+            let s = limb_shape(
+                &LimbOpts::new(root, dir, l, e.curl, base_w, &prof)
+                    .round()
+                    .grown(grow),
+            );
             layers.push(Layer::poly(s.outline.clone(), limb_fill, true, "skin").base());
             let marks = (count % 3) as usize;
             for j in 0..marks {

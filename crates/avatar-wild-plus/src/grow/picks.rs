@@ -7,6 +7,7 @@
 //! and a creature would gain or lose a part. It takes them from the version
 //! 3 creature instead.
 
+use super::ratio;
 use crate::creature::Built;
 use crate::face_draw::rests_with_brows;
 use crate::genes::Ext;
@@ -24,12 +25,17 @@ pub struct SlotPick {
     pub near: bool,
     /// One of the pair has a quirk of its own.
     pub odd: bool,
+    /// How far the limb stands out from the head, in the unit limb lengths
+    /// are given in.
+    pub shows: f64,
 }
 
 /// The decisions of one version 3 creature that version 4 keeps.
 pub struct Picks {
     /// The limbs on top are turned outward to make room for a low face.
     pub spread: bool,
+    /// The width over the height of the body's masses.
+    pub ratio: f64,
     pub slots: Vec<SlotPick>,
     pub eye_plan: usize,
     pub mouth_plan: usize,
@@ -72,6 +78,7 @@ impl Picks {
             + [0.0, 0.0, 0.4, 0.3, 0.0, 0.6, 0.3][c.b.plan];
         Self {
             spread: c.spread,
+            ratio: ratio(c.b.mass),
             slots: c.b.slots.clone(),
             eye_plan: f.eye_plan,
             mouth_plan: f.mouth_plan,

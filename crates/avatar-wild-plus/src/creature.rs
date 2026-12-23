@@ -15,6 +15,7 @@ use crate::geom::{
     resample_open, smooth_half, trace_half, P,
 };
 use crate::grow::lopsided::{Frame, Lopsided};
+use crate::grow::masses::crown_width;
 use crate::grow::skin::grow_skin;
 use crate::grow::Grow;
 use crate::mood::{mood_turn, spec, spec_at, way_for, way_of, Temper, Version, MOODS};
@@ -62,11 +63,11 @@ pub struct Built {
 /// colours `tog` when it is set, and in today's colours when it is `None`,
 /// with the moods of `version`.
 pub fn creature(bytes: &[u8], tog: Option<TogColour>, version: Version) -> Built {
-    let c = build(bytes, false, tog, version, None);
+    let c = finish(bytes, compose(bytes, tog, None), false, version, None);
     if !(c.face.low && c.b.limbs_on_top) {
         return c;
     }
-    let spread = build(bytes, true, tog, version, None);
+    let spread = finish(bytes, compose(bytes, tog, None), true, version, None);
     if spread.s >= 0.95 * c.s {
         spread
     } else {
@@ -106,20 +107,36 @@ fn reach_of(part: &Part) -> Vec<[f64; 3]> {
     pts
 }
 
-/// Builds a creature once. `spread` turns the limbs on top outward, and `grow`
-/// holds the genes version 4 grows the shapes with.
-pub fn build(
-    bytes: &[u8],
-    spread: bool,
-    tog: Option<TogColour>,
-    version: Version,
-    grow: Option<&Grow>,
-) -> Built {
+/// A creature's genes and the masses of its body, before the anatomy.
+pub struct Masses {
+    w: Wild,
+    pub b: Body,
+    eye_plan: usize,
+}
+
+/// Composes the masses of a creature's body. `grow` holds the genes version
+/// 4 grows them with.
+pub fn compose(bytes: &[u8], tog: Option<TogColour>, grow: Option<&Grow>) -> Masses {
     let r = Reader::new(bytes);
     let w = decode_wild(&r, tog);
     // two eyes, one, three, four, a cluster, eyes on stalks, eyes set wide
     let eye_plan = r.pick(2464, &[10.0, 2.0, 2.0, 2.0, 1.0, 2.0, 2.0]);
-    let mut b = compose_body(&r, &w, eye_plan, grow);
+    let b = compose_body(&r, &w, eye_plan, grow);
+    Masses { w, b, eye_plan }
+}
+
+/// Finishes a creature from the masses of its body. `spread` turns the limbs
+/// on top outward, and `grow` holds the genes version 4 grows the shapes
+/// with.
+pub fn finish(
+    bytes: &[u8],
+    masses: Masses,
+    spread: bool,
+    version: Version,
+    grow: Option<&Grow>,
+) -> Built {
+    let r = Reader::new(bytes);
+    let Masses { w, mut b, eye_plan } = masses;
     compose_anatomy(&r, &w, &mut b, eye_plan, spread, grow);
     let g = coat_genes(&r);
     let mut p = build_palette(&r, &w);
@@ -165,6 +182,7 @@ pub fn build(
         h: b.ground - b.mass[1],
         w: b.mass[2],
         head: b.cw,
+        crown: crown_width(&b.head),
     };
     let lopsided = grow.and_then(|g| {
         let eyes = lerp(b.ct, b.ct + b.ch, g.picks.eye_line);
@@ -355,6 +373,7 @@ pub fn build(
             h: frame_m.h * s,
             w: frame_m.w * s,
             head: frame_m.head * s,
+            crown: frame_m.crown * s,
         };
         l.apply(&frame, &mut built);
         let recipe = built.p.recipe;

@@ -21,7 +21,7 @@ use super::genes::LOPSIDED;
 use super::Grow;
 use crate::coat::Seg;
 use crate::creature::Built;
-use crate::geom::{clamp, lerp, max, smooth01, P};
+use crate::geom::{clamp, lerp, max, min, smooth01, P};
 use crate::parts::{map_part, Part};
 
 /// The three ways a body is lopsided.
@@ -37,8 +37,9 @@ pub enum FormKind {
 
 const KINDS: [FormKind; 3] = [FormKind::Lean, FormKind::Bulge, FormKind::Rise];
 
-/// The most a form dares, as a share of the body's half-width. A lean is
-/// measured at the crown.
+/// The most a form dares, as a share of the body's half-width: how far the
+/// top of the head moves over in a lean, or how much further one side
+/// reaches than the other in a bulge, about. A rise is measured on the head alone.
 const MOST: f64 = 0.36;
 
 /// One form of a lopsided body.
@@ -60,8 +61,8 @@ pub struct Lopsided {
 }
 
 /// The body a bend is measured on: the line it stands on, its height, its
-/// greatest half-width, the head's half-width and its axis, in model or in
-/// frame units.
+/// greatest half-width, the half-widths of the head and of its crown, and
+/// its axis, in model or in frame units.
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
     pub axis: f64,
@@ -69,6 +70,7 @@ pub struct Frame {
     pub h: f64,
     pub w: f64,
     pub head: f64,
+    pub crown: f64,
 }
 
 /// 0 below `a`, 1 above `b`, smooth between.
@@ -288,38 +290,39 @@ fn bend(form: &Form, f: &Frame, p: P) -> P {
     let far = form.side * form.amount * f.w;
     match form.kind {
         FormKind::Lean => {
-            // Nothing at the ground and all of it at the crown, more and
-            // more the higher up, and on at the same slope over what stands
-            // on the head. The curve matters: a body slanted evenly from
-            // foot to crown reads as one that is falling over.
-            let r = if t <= 0.0 {
-                0.0
-            } else if t <= 1.0 {
-                t * t
+            // Nothing at the ground, all of it at the brow, and on at the
+            // same slope over the crown and what stands on it. The curve
+            // matters: a body slanted evenly from foot to crown reads as one
+            // that is falling over.
+            let v = max(t, 0.0) / 0.8;
+            let r = if v <= 1.0 {
+                v * v.sqrt()
             } else {
-                1.0 + 2.0 * (t - 1.0)
+                1.0 + 1.5 * (v - 1.0)
             };
             [p[0] + far * r, p[1]]
         }
         FormKind::Bulge => {
-            // The swelling side moves out by the whole amount and the other
-            // side not at all; the middle, where the face is, half as far.
-            let out = if u > 0.0 { 1.0 } else { -1.0 } * step(0.35, 0.9, u.abs());
-            [
-                p[0] + far * hill(t, form.at, 0.34) * (0.5 + 0.5 * out),
-                p[1],
-            ]
+            // The swelling side moves out, the other side hardly, and the
+            // middle, where the face is, by half the amount. A swelling is
+            // spread over so much of the side that it needs to be larger
+            // than the amount to be seen as clearly as a lean of that much.
+            let out = step(0.15, 0.7, u.abs()) * (if u > 0.0 { 1.2 } else { -0.4 });
+            [p[0] + far * hill(t, form.at, 0.38) * (0.5 + out), p[1]]
         }
         FormKind::Rise => {
             // Above the eyes one side of the head, with what stands on it,
             // rises higher and a little wider. It rises most halfway out and
             // less toward its edge: a square head raised by its corner gets
-            // a point there that reads as a single ear.
-            let u = form.side * (p[0] - f.axis) / f.head;
-            let up = step(form.at, form.at + 0.34, t) * hill(u, 0.45, 0.95);
+            // a point there that reads as a single ear. The far side sinks a
+            // little.
+            let u = form.side * (p[0] - f.axis) / f.crown;
+            let most = form.amount * min(f.head, 1.5 * f.crown);
+            let top = step(form.at, form.at + 0.34, t);
+            let up = hill(u, 0.5, 1.0) - 0.35 * hill(u, -0.6, 0.7);
             [
-                p[0] + 0.35 * form.side * form.amount * f.head * up,
-                p[1] - form.amount * f.head * up,
+                p[0] + 0.4 * form.side * most * top * max(up, 0.0),
+                p[1] - 1.15 * most * top * up,
             ]
         }
     }

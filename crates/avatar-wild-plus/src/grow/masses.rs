@@ -2,17 +2,17 @@
 //! neck, tentacles or legs its plan puts under it.
 //!
 //! Broad genes multiply the sizes version 3 gives a mass, with enough reach
-//! that a head on a torso can be a tadpole, a bear or a bowling pin. The
-//! head also gets a width of its own at each of a row of heights. Most
-//! knots stay small and a few are strong: a head whose every knot moves
-//! alike reads as a pebble, and one clear cheek or waist reads as a
-//! character.
+//! that a head on a torso can be a tadpole, a bear or a bowling pin. No mass
+//! grows past about one and a quarter times its version 3 size in either
+//! direction, or a small lobe becomes a wing and the creature another one.
+//! The head also gets a few features down its side, a cheek or a temple, and
+//! a top that falls round.
 
-use super::Grow;
+use super::{Features, Grow};
 use crate::geom::{bbox_of, clamp, lerp, max, min, smooth01, P};
 use crate::grow::genes::{HEAD, TRUNK};
 
-/// Knots down the side of the head.
+/// Genes for features down the side of the head.
 const HEAD_KNOTS: usize = 9;
 
 /// The factors version 4 multiplies version 3's sizes by. [`Self::PLAIN`],
@@ -66,44 +66,44 @@ impl Masses {
             std::array::from_fn(|i| g.broad(at + i, lo, hi))
         };
         Self {
-            head_ratio: g.broad(HEAD + 3, 0.78, 1.28),
-            under_h: g.broad(t, 0.55, 1.75),
-            under_w: g.broad(t + 1, 0.6, 1.45),
-            shoulders: g.broad(t + 2, 0.55, 1.4),
-            chest: g.broad(t + 3, 0.7, 1.3),
-            belly: g.broad(t + 4, 0.72, 1.35),
-            hips: g.broad(t + 5, 0.68, 1.4),
+            head_ratio: g.broad(HEAD + 3, 0.84, 1.18),
+            under_h: g.broad(t, 0.68, 1.3),
+            under_w: g.broad(t + 1, 0.68, 1.27),
+            shoulders: g.broad(t + 2, 0.6, 1.27),
+            chest: g.broad(t + 3, 0.72, 1.24),
+            belly: g.broad(t + 4, 0.76, 1.25),
+            hips: g.broad(t + 5, 0.72, 1.27),
             base: g.broad(t + 6, 0.9, 1.08),
-            neck_len: g.broad(t + 7, 0.5, 1.6),
-            neck: three(t + 8, 0.66, 1.5),
-            size: three(t + 11, 0.62, 1.42),
-            flat: three(t + 14, 0.72, 1.45),
-            out: three(t + 17, 0.86, 1.14),
+            neck_len: g.broad(t + 7, 0.6, 1.35),
+            neck: three(t + 8, 0.7, 1.35),
+            size: three(t + 11, 0.72, 1.25),
+            flat: three(t + 14, 0.76, 1.25),
+            out: three(t + 17, 0.88, 1.08),
         }
     }
 }
 
-/// The three broad widths of a head and the width at each knot.
+/// The three broad widths of a head and the features down its side.
 struct HeadForm {
     crown: f64,
     middle: f64,
     base: f64,
-    knots: Vec<f64>,
+    features: Features,
 }
 
 impl HeadForm {
     fn read(g: &Grow) -> Self {
-        let middle = g.broad(HEAD + 1, 0.8, 1.2);
+        let middle = g.broad(HEAD + 1, 0.82, 1.16);
         // A crown wider than what is under it reads as a lamp or a mushroom,
         // so the crown spreads less than it narrows, and never much past the
         // middle.
-        let crown = min(g.broad(HEAD, 0.68, 1.16), middle + 0.1);
-        let base = g.broad(HEAD + 2, 0.72, 1.26);
+        let crown = min(g.broad(HEAD, 0.84, 1.12), middle + 0.1);
+        let base = g.broad(HEAD + 2, 0.75, 1.22);
         Self {
             crown,
             middle,
             base,
-            knots: g.events(HEAD + 8, HEAD_KNOTS, 0.26),
+            features: g.features(HEAD + 8, HEAD_KNOTS, 0.15),
         }
     }
 
@@ -113,7 +113,7 @@ impl HeadForm {
         let top = 1.0 - smooth01(t / 0.55);
         let low = smooth01((t - 0.45) / 0.55);
         let broad = self.crown * top + self.base * low + self.middle * (1.0 - top - low);
-        broad * (1.0 + along(&self.knots, t))
+        clamp(broad * (1.0 + self.features.at(t)), 0.76, 1.2)
     }
 }
 
@@ -134,6 +134,51 @@ pub fn grow_head(g: &Grow, head: &mut [P]) {
     let h = max(bx[3] - bx[1], 1e-9);
     for p in head.iter_mut() {
         p[0] *= form.at((p[1] - bx[1]) / h);
+    }
+    round_top(head);
+}
+
+/// The half-width of a head's crown: its widest place in the upper quarter
+/// of its height.
+pub fn crown_width(head: &[P]) -> f64 {
+    let bx = bbox_of(head);
+    let low = lerp(bx[1], bx[3], 0.25);
+    head.iter()
+        .filter(|p| p[1] <= low)
+        .fold(0.0, |w, p| max(w, p[0]))
+}
+
+/// Lowers the shoulders of a flat top until it falls round from its middle: a
+/// head cut off flat reads as a block or a felled tree, all the more once it
+/// leans. A top that already falls away keeps its form, and so does one with
+/// a hollow in its middle, whose two sides stand up as ears.
+fn round_top(head: &mut [P]) {
+    /// Where the fall is measured, and how much of it a round top has, as
+    /// shares of the crown's half-width.
+    const AT: f64 = 0.62;
+    const FALL: f64 = 0.3;
+    let bx = bbox_of(head);
+    let (w, h) = (crown_width(head), bx[3] - bx[1]);
+    // The height of the head's upper skin at `x` from its axis.
+    let skin = |x: f64| -> f64 {
+        let mut top = f64::INFINITY;
+        for i in 0..head.len() {
+            let (a, b) = (head[i], head[(i + 1) % head.len()]);
+            if (a[0] <= x) != (b[0] <= x) {
+                top = min(top, a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]));
+            }
+        }
+        top
+    };
+    let fall = (skin(AT * w) - skin(1e-6)) / w;
+    let missing = clamp((FALL - fall) / FALL, 0.0, 1.0) * smooth01((fall + 0.22) / 0.16);
+    if missing == 0.0 {
+        return;
+    }
+    for p in head.iter_mut() {
+        let t = (p[1] - bx[1]) / h;
+        let u = min(p[0].abs() / (AT * w), 1.2);
+        p[1] += missing * FALL * w * u * u * (1.0 - smooth01(t / 0.55));
     }
 }
 

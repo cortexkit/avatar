@@ -3,13 +3,14 @@
 //!
 //! Every version moves the outline by two dozen knots along its length, but
 //! only by a unit or two, too little to see. Version 4 reads the same knots
-//! again and gives the strong ones a real reach.
+//! again and makes the few strongest real features. Between them a smooth
+//! creature has long calm curves: its knots move it less than they did.
 
 use super::Grow;
-use crate::coat::{cumulative, wobble_half};
+use crate::coat::{cumulative, skin_half};
 use crate::geom::{clamp, max, min, smooth01, unit, P};
 
-/// How far the strongest knot moves the skin, in frame units.
+/// How far the strongest feature moves the skin, in frame units.
 const REACH: f64 = 9.0;
 /// The first of the knots every version reads, and how many there are.
 const KNOTS: usize = 2433;
@@ -28,8 +29,8 @@ pub fn grow_skin(
     coated: bool,
     depth: &dyn Fn(f64, f64) -> f64,
 ) -> Vec<P> {
-    let skin = wobble_half(&g.r, half, bottom_y);
-    let knots = g.events(KNOTS, COUNT, if coated { 0.5 * REACH } else { REACH });
+    let skin = skin_half(&g.r, half, bottom_y, if coated { 1.0 } else { 0.5 });
+    let features = g.features(KNOTS, COUNT, if coated { 0.5 * REACH } else { REACH });
     let cum = cumulative(&skin);
     let total = max(cum[cum.len() - 1], 1e-9);
     let n = skin.len();
@@ -51,7 +52,7 @@ pub fn grow_skin(
             // hardly rises or dips where it crosses the axis.
             let base = 1.0 - smooth01((q[1] - (bottom_y - 16.0)) / 8.0);
             let crown = smooth01((q[0] - 120.0) / 12.0 + min((q[1] - top) / 12.0, 1.0));
-            let d = super::masses::along(&knots, cum[i] / total) * thick * base * crown;
+            let d = features.at(cum[i] / total) * thick * base * crown;
             if i == 0 || i == n - 1 {
                 q
             } else {
