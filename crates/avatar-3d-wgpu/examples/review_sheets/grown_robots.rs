@@ -42,7 +42,7 @@ pub const SEED: u64 = 611;
 const EDGE: u32 = 320;
 const CLOSE: u32 = 640;
 /// The robots in every mood; the first also in every reaction.
-const MOVING: [u64; 6] = [0, 3, 6, 9, 14, 21];
+const MOVING: [u64; 6] = [22, 0, 5, 9, 14, 16];
 /// The views: azimuth and elevation in degrees.
 const FRONT: [f64; 2] = [0.0, 2.0];
 const THREE_QUARTER: [f64; 2] = [32.0, 14.0];

@@ -14,8 +14,10 @@ use super::shapes::{self, bolt, boss, lathed, plate, profile, stem, Mouth};
 use crate::mesh::{LimbEnd, Mesh};
 use crate::robot::build::{Builder, NewPart, SkinSpec};
 use crate::robot::fittings::tan_deg;
+use crate::robot::hulls::front_z;
 use crate::robot::limbs::ARM_INK;
 use crate::robot::solids::{ball, dot, merge, mid, sub, transform, Affine, V3};
+use crate::robot::UNIT;
 
 const SIDES: [&str; 2] = ["L", "R"];
 /// How much thicker a finger is to each side than its line, in robot units:
@@ -30,13 +32,20 @@ struct Place {
     /// Takes the arm's drawing (x, y down, z) to robot space, leaning.
     leaning: Affine,
     oy: f64,
+    /// The shoulder's depth and the lean.
+    chosen: [f64; 2],
 }
 
 impl Place {
     fn new(b: &Builder, g: &GrownLayout, arm: &ArmLayout) -> Self {
         let own = b.depth.shoulder_z * 2.0 * b.body_half_depth();
         let lean = tan_deg(b.depth.arm_tilt);
-        let (z0, lean) = in_front(b, g, arm, own, lean).unwrap_or((own, lean));
+        // In front of the gear and of a hull the hand would hang in, or,
+        // where that is too far to reach, of the gear alone.
+        let (z0, lean) = [true, false]
+            .into_iter()
+            .find_map(|hull| in_front(b, g, arm, [own, lean], hull))
+            .unwrap_or((own, lean));
         let oy = b.oy(Frame::UpperBody);
         Self {
             leaning: Affine {
@@ -44,6 +53,7 @@ impl Place {
                 t: [0.0, -oy, z0 - arm.rest.shoulder[1] * lean],
             },
             oy,
+            chosen: [z0, lean],
         }
     }
 
@@ -67,14 +77,15 @@ const MOST_LEAN: f64 = 0.9;
 const MOST_FORWARD: f64 = 0.5;
 
 /// The shoulder's depth and the lean, from the arm's own `z0` and `lean`
-/// on, at which it passes in front of the gear it is drawn over. `None` when
-/// it is drawn over none, or would have to reach too far.
+/// on, at which it passes in front of the gear it is drawn over and, with
+/// `hull`, its hand in front of the hull it hangs on. `None` when it would
+/// have to reach too far.
 fn in_front(
     b: &Builder,
     g: &GrownLayout,
     arm: &ArmLayout,
-    z0: f64,
-    lean: f64,
+    [z0, lean]: [f64; 2],
+    hull: bool,
 ) -> Option<(f64, f64)> {
     let r = arm.rest;
     let tip = 19.0 * arm.hand_scale;
@@ -100,6 +111,12 @@ fn in_front(
             let z = super::gear::front_of(b, g, p, thick)?;
             Some((p[1] - r.shoulder[1], z))
         })
+        .chain(
+            hand_over_hull(b, r.wrist, end, hand)
+                .into_iter()
+                .filter(|_| hull)
+                .map(|(y, z)| (y - r.shoulder[1], z)),
+        )
         .collect();
     let front = (MOST_FORWARD * b.body_half_depth()).max(z0);
     // The nearest to its own place that needs no steeper lean than allowed.
@@ -117,6 +134,27 @@ fn in_front(
     })
 }
 
+/// Where the hand between `wrist` and `end`, `thick` to each side, hangs in
+/// front of the hull that carries the arm in the drawing: how far below the
+/// drawing's zero, and how far in front of the robot's middle the hull is
+/// there with the hand's thickness added.
+fn hand_over_hull(b: &Builder, wrist: [f64; 2], end: [f64; 2], thick: f64) -> Vec<(f64, f64)> {
+    let part = if b.layout.chassis.is_some() {
+        "chassis"
+    } else {
+        "head"
+    };
+    let hull = b.parts.iter().find(|p| p.name == part);
+    (0..=4)
+        .filter_map(|i| {
+            let t = f64::from(i) / 4.0;
+            let p = [0, 1].map(|k| wrist[k] + (end[k] - wrist[k]) * t);
+            let z = front_z(&hull?.mesh, p)?;
+            Some((p[1], z / UNIT + thick))
+        })
+        .collect()
+}
+
 /// Both arms.
 pub fn arms(b: &mut Builder, g: &GrownLayout) {
     for (side, x) in SIDES.into_iter().enumerate() {
@@ -124,6 +162,7 @@ pub fn arms(b: &mut Builder, g: &GrownLayout) {
             continue;
         };
         let place = Place::new(b, g, &arm);
+        b.arm_places[side] = Some(place.chosen);
         let r = arm.rest;
         let body = b.find("body");
         let upper = b.bone(format!("upperarm.{x}"), Some(body), place.at(r.shoulder));

@@ -15,6 +15,7 @@
 mod anchor;
 pub(super) mod fittings;
 pub(super) mod gear;
+pub(super) mod headroom;
 pub(super) mod limbs;
 pub(super) mod shapes;
 pub(super) mod taper;

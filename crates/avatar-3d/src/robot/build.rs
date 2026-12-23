@@ -48,6 +48,10 @@ pub(super) struct Builder<'a> {
     /// Whether the chest fitting is drawn straight onto its hull, among the
     /// hull's marks, and is no part of its own. Only from version 4 on.
     pub chest_painted: bool,
+    /// The depth of each arm's shoulder and how much the arm leans forward
+    /// for a unit it hangs down, left then right, where the builder chose
+    /// them; an arm without them follows the depth traits.
+    pub arm_places: [Option<[f64; 2]>; 2],
     pub chassis_half_depth: Option<f64>,
 }
 
@@ -175,6 +179,7 @@ pub(super) fn robot(
         bones: Vec::new(),
         head_half_depth: 0.0,
         chest_painted: false,
+        arm_places: [None; 2],
         chassis_half_depth: None,
     };
     skeleton::trunk(&mut b);

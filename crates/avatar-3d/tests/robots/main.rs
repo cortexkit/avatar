@@ -17,6 +17,8 @@ mod containment;
 mod faces;
 mod ground;
 mod grown;
+mod grown_motion;
+mod grown_silhouette;
 mod mapping;
 mod motion;
 mod motion_faces;

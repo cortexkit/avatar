@@ -21,7 +21,7 @@ const LOPSIDED: usize = 2560;
 
 /// Robot `i` of this module: the first `plain` are as their genomes say, and
 /// those after them are as lopsided as a robot gets.
-fn genome(i: u64, plain: u64) -> Box<[u8; GENOME_LEN]> {
+pub fn genome(i: u64, plain: u64) -> Box<[u8; GENOME_LEN]> {
     let mut genome = random_genome(SEED, i);
     if i >= plain {
         genome[LOPSIDED] = 255;
@@ -29,13 +29,13 @@ fn genome(i: u64, plain: u64) -> Box<[u8; GENOME_LEN]> {
     genome
 }
 
-fn untextured(genome: &[u8; GENOME_LEN], version: Version) -> Model {
+pub fn untextured(genome: &[u8; GENOME_LEN], version: Version) -> Model {
     build_at(genome, version, BuildOptions::untextured())
 }
 
 /// Runs `check` for every number below `count` on all the cores there are
 /// and returns what it reports.
-fn each(count: u64, check: impl Fn(u64) -> Vec<String> + Sync) -> Vec<String> {
+pub fn each(count: u64, check: impl Fn(u64) -> Vec<String> + Sync) -> Vec<String> {
     let next = AtomicU64::new(0);
     let found = Mutex::new(Vec::new());
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
@@ -57,7 +57,7 @@ fn each(count: u64, check: impl Fn(u64) -> Vec<String> + Sync) -> Vec<String> {
 }
 
 /// Fails with how many reports there are and the first few.
-fn assert_none(reports: &[String]) {
+pub fn assert_none(reports: &[String]) {
     assert!(
         reports.is_empty(),
         "{} reports, among them:\n{}",
@@ -134,7 +134,7 @@ fn bevel(model: &Model, part: &str) -> Option<[f64; 2]> {
     flat.then_some([least / UNIT, side(0).min(side(1)) / UNIT])
 }
 
-fn median(values: &mut [f64]) -> f64 {
+pub fn median(values: &mut [f64]) -> f64 {
     values.sort_by(f64::total_cmp);
     values[values.len() / 2]
 }
@@ -213,7 +213,7 @@ fn grown_round_hulls_stay_round() {
 
 /// How often a closed mesh, whose solids may overlap, goes round a point: 0
 /// outside all of them.
-fn winding(mesh: &Mesh, p: [f64; 3]) -> i32 {
+pub fn winding(mesh: &Mesh, p: [f64; 3]) -> i32 {
     let mut round = 0;
     for t in &mesh.triangles {
         let [a, b, c] = t.map(|v| mesh.positions[v as usize]);

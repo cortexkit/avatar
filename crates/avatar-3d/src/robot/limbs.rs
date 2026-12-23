@@ -21,8 +21,11 @@ pub(super) const ARM_INK: f64 = 2.0;
 /// leans toward the viewer by the arm-tilt trait, so the front view keeps
 /// the 2D arm.
 pub(super) fn arm_point(b: &Builder, arm: &ArmLayout, p: [f64; 2]) -> V3 {
-    let z0 = b.depth.shoulder_z * 2.0 * b.body_half_depth();
-    let lean = tan_deg(b.depth.arm_tilt);
+    let side = usize::from(arm.rest.shoulder[0] > 0.0);
+    let [z0, lean] = b.arm_places[side].unwrap_or([
+        b.depth.shoulder_z * 2.0 * b.body_half_depth(),
+        tan_deg(b.depth.arm_tilt),
+    ]);
     b.at(
         Frame::UpperBody,
         p,

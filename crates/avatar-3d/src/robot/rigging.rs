@@ -6,6 +6,7 @@ use avatar_small_robots::layout::{ArmPlacement, BackLayout, Frame, MastPlacement
 use avatar_small_robots::{Mood, GENOME_LEN, MOODS};
 
 use super::build::Builder;
+use super::grown::headroom::{Headroom, Raised};
 use super::UNIT;
 use crate::model::Bone;
 use crate::motion::math::{
@@ -23,6 +24,9 @@ const GRIP_CLOSE: f64 = 0.3;
 
 /// The degrees a gauge needle turns per unit of the 2D needle setting.
 const NEEDLE_DEGREES: f64 = 62.0;
+
+/// The sine of the most a reaction tilts the head toward a raised hand.
+const HEAD_TILT: f64 = 0.16;
 
 /// The genome byte, and the bit in it, whose set bit has a robot that
 /// draws Blocked as worried waiting glance toward +x, the viewer's right,
@@ -82,6 +86,9 @@ struct Rigging<'a> {
     /// the earlier versions. With it the blocked reaction is a sigh and the
     /// blocked loop a held sag with a slow glance.
     blocked_waits: Option<f64>,
+    /// From version 4 on, where a raised hand has room beside the head; an
+    /// earlier robot's hand is raised wherever the head is.
+    headroom: Option<Headroom>,
 }
 
 /// The XYZ Euler angles, in radians, of the shoulder and elbow turns that
@@ -123,6 +130,23 @@ fn dir(x: f64, y: f64, z: f64) -> V3 {
 /// `d` turned about +z by `degrees`.
 fn swing(d: V3, degrees: f64) -> V3 {
     q_rotate(q_from_axis_angle([0.0, 0.0, 1.0], degrees * DEG), d)
+}
+
+/// A raised arm turned about +z by `degrees`, from the elbow alone when it
+/// was turned outward at the shoulder alone.
+fn swung(arm: &Raised, degrees: f64) -> Raised {
+    if degrees == 0.0 {
+        return *arm;
+    }
+    Raised {
+        upper: if arm.bent {
+            arm.upper
+        } else {
+            swing(arm.upper, degrees)
+        },
+        fore: swing(arm.fore, degrees),
+        ..*arm
+    }
 }
 
 /// A track from keys whose rotations are in degrees.
@@ -241,6 +265,34 @@ impl<'a> Rigging<'a> {
                     -1.0
                 }
             }),
+            headroom: layout.grown.as_ref().map(|_| {
+                let round = super::hulls::lathed("head", layout.head.kind);
+                // On a pod the arms move with the head.
+                let (drop, tilt) = if pod {
+                    (0.0, 0.0)
+                } else {
+                    let rest = layout.mood(Mood::Neutral).drop;
+                    let most = layout.moods.iter().map(|m| m.drop - rest);
+                    (most.fold(0.0, f64::max) * UNIT, HEAD_TILT)
+                };
+                Headroom::new(&b.parts[0].mesh, round, drop, tilt)
+            }),
+        }
+    }
+
+    /// An arm raised so that it points along `upper` and `fore` with its
+    /// shoulder slid up by `lift`, or turned outward where its hand would be
+    /// in the head, held or swung to any of `swings` degrees ([`swung`]).
+    fn raised(&self, a: &ArmRig, upper: V3, fore: V3, lift: f64, swings: &[f64]) -> Raised {
+        let pose = Raised {
+            upper,
+            fore,
+            lift,
+            bent: false,
+        };
+        match &self.headroom {
+            Some(room) => room.outward(a, pose, self.hand, &swung, swings),
+            None => pose,
         }
     }
 
@@ -315,7 +367,12 @@ impl<'a> Rigging<'a> {
                 point(placed.elbow),
                 point(placed.wrist),
             );
-            let (u, f) = arm_to(rig, sub(e, s), sub(w, e));
+            let (mut upper, mut fore) = (sub(e, s), sub(w, e));
+            if self.headroom.is_some() && m != Mood::Neutral {
+                let room = self.raised(rig, normalize(upper), normalize(fore), 0.0, &[0.0]);
+                (upper, fore) = (room.upper, room.fore);
+            }
+            let (u, f) = arm_to(rig, upper, fore);
             put(rig.upper, u, sub(s, rig.joints[0]), Z);
             put(rig.fore, f, Z, Z);
             put(rig.grip, Z, Z, [-GRIP_CLOSE * (p.grip - n.grip), 0.0, 0.0]);
@@ -519,17 +576,19 @@ impl<'a> Rigging<'a> {
             if let Some(a) = cam {
                 let sd = a.side;
                 let up = dir(sd * 0.45, 1.0, 0.2);
-                let (wa, wb) = (swing(up, 25.0 * sd), swing(up, -25.0 * sd));
-                let lift = self.shoulder_lift(a);
+                let swings = [0.0, 25.0 * sd, -25.0 * sd];
+                let raised = self.raised(a, up, up, self.shoulder_lift(a), &swings);
+                let lift = raised.lift;
+                let [up, wa, wb] = swings.map(|s| swung(&raised, s));
                 tracks.extend(Self::arm_keys(
                     a,
                     &[
-                        (0.32, up, up),
-                        (0.48, wa, wa),
-                        (0.66, wb, wb),
-                        (0.84, wa, wa),
-                        (1.02, wb, wb),
-                        (1.2, up, up),
+                        (0.32, up.upper, up.fore),
+                        (0.48, wa.upper, wa.fore),
+                        (0.66, wb.upper, wb.fore),
+                        (0.84, wa.upper, wa.fore),
+                        (1.02, wb.upper, wb.fore),
+                        (1.2, up.upper, up.fore),
                     ],
                 ));
                 channel = Some(Channel::Track {
@@ -605,8 +664,10 @@ impl<'a> Rigging<'a> {
             let sd = cam.map_or(1.0, |a| a.side);
             if let Some(a) = cam {
                 let up = dir(sd * 0.12, 1.0, 0.12);
-                let lift = self.shoulder_lift(a);
-                tracks.extend(Self::arm_keys(a, &[(0.0, up, up)]));
+                let swings = [0.0, 10.0, -10.0];
+                let raised = self.raised(a, up, up, self.shoulder_lift(a), &swings);
+                let lift = raised.lift;
+                tracks.extend(Self::arm_keys(a, &[(0.0, raised.upper, raised.fore)]));
                 tracks.push(track(
                     a.upper,
                     TrackPath::Translation,
@@ -723,16 +784,20 @@ impl<'a> Rigging<'a> {
             ));
             for a in arms {
                 let cheer = dir(a.side * 0.55, 1.0, 0.1);
+                let cheer = self.raised(a, cheer, cheer, 0.0, &[0.0]);
+                let down = self.raised(
+                    a,
+                    dir(a.side * 0.9, 0.5, 0.2),
+                    dir(a.side * 0.3, 1.0, 0.1),
+                    0.0,
+                    &[0.0],
+                );
                 tracks.extend(Self::arm_keys(
                     a,
                     &[
-                        (0.22, cheer, cheer),
-                        (0.62, cheer, cheer),
-                        (
-                            0.8,
-                            dir(a.side * 0.9, 0.5, 0.2),
-                            dir(a.side * 0.3, 1.0, 0.1),
-                        ),
+                        (0.22, cheer.upper, cheer.fore),
+                        (0.62, cheer.upper, cheer.fore),
+                        (0.8, down.upper, down.fore),
                     ],
                 ));
             }
@@ -921,10 +986,11 @@ impl<'a> Rigging<'a> {
             ];
             for a in arms {
                 let jerk = dir(a.side * 0.75, -0.4, 0.3);
+                let jerked = self.raised(a, jerk, jerk, 0.0, &[0.0]);
                 tracks.extend(Self::arm_keys(
                     a,
                     &[
-                        (0.1, jerk, jerk),
+                        (0.1, jerked.upper, jerked.fore),
                         (0.34, lerp3(rest_upper(a), jerk, 0.35), rest_fore(a)),
                     ],
                 ));

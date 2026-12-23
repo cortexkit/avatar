@@ -59,7 +59,7 @@ pub fn robot(genome: &[u8]) -> Model {
 
 /// The untextured creature a genome builds as `avatar_type` at
 /// `avatar_version`, built once per type, version and genome: a small
-/// robot at version 1 to 3, a Wild creature at version 3 to 5, or a Wild++
+/// robot at version 1 to 4, a Wild creature at version 3 to 5, or a Wild++
 /// creature, a Pixel critter, a Sprout or a Knitted toy at version 1 to 3.
 pub fn model(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Model {
     (*cached(avatar_type, avatar_version, genome)).clone()
@@ -89,6 +89,7 @@ pub fn fresh(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Model {
         (SMALL_ROBOTS, SMALL_ROBOTS_VERSION) => build_with(genome, untextured),
         (SMALL_ROBOTS, 2) => build_at(genome, Version::V2, untextured),
         (SMALL_ROBOTS, 3) => build_at(genome, Version::V3, untextured),
+        (SMALL_ROBOTS, 4) => build_at(genome, Version::V4, untextured),
         (WILD, 3..=5) => {
             let generation = match avatar_version {
                 3 => Generation::V3,
