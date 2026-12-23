@@ -20,7 +20,9 @@
 // projected along, it would stretch across the surface, so a texture fades
 // out as that direction's share of the rest normal falls from 0.42 to
 // 0.12: the rest normal's z for the face and for a layer drawn on the
-// front, and its -z for a layer drawn on the back.
+// front, and its -z for a layer drawn on the back. A drawing that runs
+// straight through a part is meant to stretch along its depth: it never
+// fades, and takes the shaded layer's place as far as that one has faded.
 //
 // A part a builder draws with the pixel finish is not lit at all. Each
 // face takes its material's flat colour for the direction it faced at
@@ -77,6 +79,9 @@ const NO_TEXTURE: u32 = 0xffffffffu;
 // The vertex is knitted: it carries knit coordinates, and its material a
 // yarn in `yarns`.
 const FLAG_KNIT: u32 = 4096u;
+// From this bit up, one more than the index of the drawing that runs
+// straight through the vertex's part, or 0 when none does.
+const THROUGH_SHIFT: u32 = 16u;
 
 // The knit detail sizes, in pixels, from which the grooves and the
 // stitches show.
@@ -557,10 +562,17 @@ fn shade(
         layer_fade = smoothstep(FADE.x, FADE.y, -in.rest_nz);
     }
     var base = paint;
+    var over = vec4<f32>(0.0);
     if (in.info.w != NO_TEXTURE) {
-        let t = layer_sample(in.info.w, in.projection, dx, dy) * layer_fade;
-        base = t.rgb + base * (1.0 - t.a);
+        over = layer_sample(in.info.w, in.projection, dx, dy) * layer_fade;
+    } else {
+        layer_fade = 0.0;
     }
+    let through = flags >> THROUGH_SHIFT;
+    if (through != 0u) {
+        over += layer_sample(through - 1u, in.projection, dx, dy) * (1.0 - layer_fade);
+    }
+    base = over.rgb + base * (1.0 - over.a);
 
     let v = normalize(-in.view_position);
     let key = normalize(KEY);

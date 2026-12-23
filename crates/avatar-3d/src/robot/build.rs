@@ -6,8 +6,8 @@ use avatar_small_robots::{Creature, Mood, GENOME_LEN};
 
 use super::depth::Depth;
 use super::materials::Materials;
-use super::solids::V3;
-use super::{fittings, gear, hulls, limbs, rigging, skeleton, textures};
+use super::solids::{from_drawing, Affine, V3};
+use super::{fittings, gear, grown, hulls, limbs, rigging, skeleton, textures};
 use super::{GearInfo, RobotExtension, RobotPart, UNIT};
 use crate::mesh::Mesh;
 use crate::model::{BuildOptions, Model, Part, Skin, TextureContent, FACE};
@@ -60,9 +60,25 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// How far a 2D frame's x = 0 is to the side of the robot's middle: 0,
+    /// but for the head's over a lopsided chassis.
+    pub fn ox(&self, frame: Frame) -> f64 {
+        match frame {
+            Frame::Head => self.layout.head.origin[0],
+            _ => 0.0,
+        }
+    }
+
     /// A point of a 2D frame, at depth `z`, in robot space.
     pub fn at(&self, frame: Frame, [x, y]: [f64; 2], z: f64) -> V3 {
-        [x, -(y + self.oy(frame)), z].map(|v| v + 0.0)
+        [x + self.ox(frame), -(y + self.oy(frame)), z].map(|v| v + 0.0)
+    }
+
+    /// The map from a 2D frame, read as (x, y down, z), to robot space.
+    pub fn drawing(&self, frame: Frame) -> Affine {
+        let mut map = from_drawing(self.oy(frame));
+        map.t[0] = self.ox(frame);
+        map
     }
 
     /// Adds a bone and returns its index.
@@ -159,14 +175,26 @@ pub(super) fn robot(
     };
     skeleton::trunk(&mut b);
     hulls::build(&mut b);
-    fittings::joints(&mut b);
-    fittings::stalks(&mut b);
-    fittings::masts(&mut b);
-    fittings::sides(&mut b);
-    limbs::arms(&mut b);
-    fittings::chest(&mut b);
-    fittings::back(&mut b);
-    let grounded = gear::build(&mut b);
+    let grounded = if let Some(g) = &layout.grown {
+        grown::fittings::waist(&mut b);
+        grown::fittings::neck(&mut b, g);
+        fittings::stalks(&mut b);
+        grown::fittings::masts(&mut b, g);
+        grown::fittings::sides(&mut b, g);
+        grown::limbs::arms(&mut b, g);
+        fittings::chest(&mut b);
+        grown::fittings::back(&mut b, g);
+        grown::gear::build(&mut b, g)
+    } else {
+        fittings::joints(&mut b);
+        fittings::stalks(&mut b);
+        fittings::masts(&mut b);
+        fittings::sides(&mut b);
+        limbs::arms(&mut b);
+        fittings::chest(&mut b);
+        fittings::back(&mut b);
+        gear::build(&mut b)
+    };
     let anchors = skeleton::anchors(&b);
     let textures = textures::build(&b, options);
     let bones = skeleton::finish(&b.bones);

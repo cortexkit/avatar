@@ -1,9 +1,8 @@
 //! Fittings in the frames used by the 2D emitter.
 
 use crate::arms::ArmPose;
-use crate::body::chassis_rivet_points;
+use crate::body::{chassis_rivet_points, waist_half_width};
 use crate::face::Tech;
-use crate::kit::min;
 use crate::marks::Spot;
 use crate::mood::MoodSpec;
 use crate::parts::{cable_geom, mast_geom, pod_eye, stalk_at, MastGeom};
@@ -336,8 +335,8 @@ impl BodyJoints {
     pub(super) fn new(c: &Robot) -> Self {
         let neck = c.neck.as_ref().map(|n| JointLayout {
             kind: n.kind,
-            base: [0.0, c.body_top + 3.0],
-            end: [0.0, c.head_y - 3.0],
+            base: [c.head_x, c.body_top + 3.0],
+            end: [c.head_x, c.head_y - 3.0],
             half_width: n.w,
         });
         let waist = c
@@ -348,7 +347,7 @@ impl BodyJoints {
                 kind: "waist",
                 base: [0.0, -p.h + 2.5],
                 end: [0.0, -p.h - 7.5],
-                half_width: min(p.hw_at(-p.h + 2.0), b.hw_at(-2.0)) * 0.56,
+                half_width: waist_half_width(c, p, b),
             });
         Self { neck, waist }
     }
@@ -383,7 +382,7 @@ impl ChestLayout {
         Self {
             kind: f.kind,
             frame,
-            centre: [0.0, f.y],
+            centre: [f.x, f.y],
             radii: [f.w, f.h],
             count: f.n,
             digits: f.text.clone(),

@@ -451,6 +451,9 @@ const STEPS_SHIFT: u32 = 8;
 /// A vertex flag: its part is knitted, and the vertex carries its knit
 /// coordinates.
 const FLAG_KNIT: u32 = 1 << 12;
+/// Where a vertex's flags hold the drawing that runs straight through its
+/// part ([`Model::through_layer`]): one more than its index, or 0 for none.
+const THROUGH_SHIFT: u32 = 16;
 /// The bytes of the uniform each robot's per-frame data starts with: its
 /// placement matrix, its face slots and its knit detail size.
 const UNIFORM_BYTES: u64 = 96;
@@ -2046,9 +2049,10 @@ fn watch(device: &wgpu::Device, lost: &Arc<Lost>) {
 /// f32, its joints and weights (a rigid part's bone with weight one), and
 /// its material, flags, face slot ([`avatar_3d::model::Part::face_slot`])
 /// and shaded layer. The flags say whether the triangle is tagged textured
-/// front, whether its outward normal at rest has z > 0, and whether its
-/// shaded layer is bound to the back. The shaded layer is the one
-/// [`Model::shaded_layer`] picks for the triangle, or none. A vertex shared
+/// front, whether its outward normal at rest has z > 0, whether its shaded
+/// layer is bound to the back, and which drawing runs straight through its
+/// part. The shaded layer is the one [`Model::shaded_layer`] picks for the
+/// triangle, or none. A vertex shared
 /// by triangles with different flags or shaded layers is split, so every
 /// triangle's flags and layer hold over its whole surface.
 ///
@@ -2120,9 +2124,17 @@ pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
             .textures
             .iter()
             .enumerate()
-            .filter(|(_, t)| t.binding.part == index && !t.binding.content.is_face())
+            .filter(|(_, t)| {
+                let binding = &t.binding;
+                binding.part == index && !binding.content.is_face() && !binding.surface.is_through()
+            })
             .map(|(i, t)| (i as u32, t.binding.surface))
             .collect();
+        let through = robot.through_layer(index).map_or(0, |i| {
+            let entry = i as u32 + 1;
+            assert!(entry < 1 << 16, "a model has fewer than 65,535 textures");
+            entry << THROUGH_SHIFT
+        });
         // Each original vertex's copies so far: the flags and shaded layer
         // of the triangles that share the copy, whether it carries its
         // angle a turn further on, and its new index.
@@ -2132,7 +2144,7 @@ pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
             let layer = layers
                 .iter()
                 .find(|(_, surface)| surface.admits(mesh.textured_front[t], facing));
-            let mut flags = 0;
+            let mut flags = through;
             if mesh.textured_front[t] {
                 flags |= FLAG_TEXTURED_FRONT;
             }

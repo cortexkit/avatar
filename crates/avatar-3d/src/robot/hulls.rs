@@ -7,7 +7,7 @@ use super::build::Builder;
 use super::depth::Depth;
 use super::mapping::{self, Kind, Solid};
 use super::solids::{self, from_drawing, Affine, V3};
-use crate::mesh::{self, Extrusion, Mesh, Outline};
+use crate::mesh::{self, Extrusion, Level, Mesh, Outline};
 
 /// Straight steps in each quarter-round bevel of a hull.
 pub const BEVEL_STEPS: u32 = 3;
@@ -34,7 +34,7 @@ pub(super) fn build(b: &mut Builder) {
         &elements,
     );
     b.head_half_depth = head.half_depth;
-    let oy = b.oy(Frame::Head);
+    let place = b.drawing(Frame::Head);
     b.rigid(
         "head",
         ("head", layout.head.kind),
@@ -44,7 +44,7 @@ pub(super) fn build(b: &mut Builder) {
         [0.0, 0.0],
         paint,
         head_bone,
-        solids::transform(head.mesh, &from_drawing(oy)),
+        solids::transform(head.mesh, &place),
     );
     let oy = b.oy(Frame::UpperBody);
     if let Some(chassis) = &layout.chassis {
@@ -153,7 +153,13 @@ pub(super) fn hull(
     let pts = outline_points(h, dy);
     let width = 2.0 * h.half_width;
     if lathed(field, h.kind) {
-        if let Some(made) = lathe(&pts, width, Depth::lathe_ratio(ratio, low)) {
+        let ratio = Depth::lathe_ratio(ratio, low);
+        let made = if h.levels.is_empty() {
+            lathe(&pts, width, ratio)
+        } else {
+            stacked(&h.levels, dy, ratio)
+        };
+        if let Some(made) = made {
             return made;
         }
     }
@@ -275,6 +281,64 @@ fn lathe(pts: &[[f64; 2]], width: f64, ratio: f64) -> Option<Made> {
         mesh,
         half_depth: 0.5 * width * ratio,
     })
+}
+
+/// A grown round hull: a stack of ellipses, one through each pair of points
+/// the outline's left and right edge share, `ratio` times as deep as they
+/// are wide. Between edges that are each other's mirror image this is their
+/// lathe. On a lopsided hull each ellipse lies where its two points are, so
+/// the body leans, swells or raises a shoulder as a solid, whichever side
+/// it is seen from. A level hull top or bottom may dip in the middle.
+fn stacked(levels: &[[[f64; 2]; 2]], dy: f64, ratio: f64) -> Option<Made> {
+    let width = |[a, b]: &[[f64; 2]; 2]| {
+        let d = [b[0] - a[0], b[1] - a[1]];
+        (d[0] * d[0] + d[1] * d[1]).sqrt()
+    };
+    let levels: Vec<Level> = fewer(levels)
+        .iter()
+        .map(|pair| Level {
+            ends: pair.map(|p| [p[0], p[1] + dy]),
+            depth: 0.5 * width(pair) * ratio,
+        })
+        .collect();
+    let mesh = mesh::stack(&levels, LATHE_SEGMENTS).ok()?;
+    let half_depth = levels.iter().map(|l| l.depth).fold(0.0, f64::max);
+    Some(Made { mesh, half_depth })
+}
+
+/// How far either edge of a grown hull may stray, in robot units, when pairs
+/// of points it does not need are left out.
+const LEVEL_STRAY: f64 = 0.12;
+
+/// The pairs of points needed to keep both edges within [`LEVEL_STRAY`].
+fn fewer(levels: &[[[f64; 2]; 2]]) -> Vec<[[f64; 2]; 2]> {
+    let last = levels.len() - 1;
+    let mut kept = vec![false; levels.len()];
+    (kept[0], kept[last]) = (true, true);
+    let mut spans = vec![(0, last)];
+    while let Some((from, to)) = spans.pop() {
+        let far = (from + 1..to)
+            .map(|i| {
+                let stray = |side: usize| {
+                    let [p, a, b] = [i, from, to].map(|k| levels[k][side]);
+                    let (d, q) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+                    let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-9);
+                    ((q[0] * d[1] - q[1] * d[0]) / l).abs()
+                };
+                (i, stray(0).max(stray(1)))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, _)) = far.filter(|(_, d)| *d > LEVEL_STRAY) {
+            kept[i] = true;
+            spans.extend([(from, i), (i, to)]);
+        }
+    }
+    let kept: Vec<[[f64; 2]; 2]> = levels
+        .iter()
+        .zip(&kept)
+        .filter_map(|(l, k)| k.then_some(*l))
+        .collect();
+    kept
 }
 
 /// The outline's part with x > 0, closed at both ends where it meets the

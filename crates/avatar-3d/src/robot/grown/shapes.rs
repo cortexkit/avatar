@@ -1,0 +1,347 @@
+//! How the finished 2D geometry of a grown part becomes a solid: lines with
+//! half-widths become round limbs, flat outlines become plates with rounded
+//! edges, and turned profiles are lathed about their own axis.
+
+use avatar_small_robots::layout::{Bolt, Spring, Stem, Turned};
+
+use crate::mesh::{self, Extrusion, LimbEnd, Mesh, Outline};
+use crate::robot::solids::{self, add, dot, merge, or_ball, scale, sub, unit, Affine, V3};
+
+/// Steps round a limb, and round one no thicker than [`THIN`].
+const SIDES: u32 = 12;
+const THIN_SIDES: u32 = 8;
+/// The half-width up to which a limb is thin, in robot units.
+const THIN: f64 = 2.6;
+/// Steps round a turned part.
+pub const TURNS: u32 = 20;
+/// How far a line or an outline may stray, in robot units, when points it
+/// does not need are left out.
+pub const STRAY: f64 = 0.12;
+
+/// How far `p` is from the segment from `a` to `b`.
+fn off(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (d, q) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+    let l = d[0] * d[0] + d[1] * d[1];
+    let t = if l > 0.0 {
+        ((q[0] * d[0] + q[1] * d[1]) / l).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let e = [q[0] - t * d[0], q[1] - t * d[1]];
+    (e[0] * e[0] + e[1] * e[1]).sqrt()
+}
+
+/// The points of an open line that are needed to keep within `tol` of it,
+/// its ends always among them.
+pub fn simplified(points: &[[f64; 2]], tol: f64) -> Vec<[f64; 2]> {
+    let last = points.len().saturating_sub(1);
+    let mut kept = vec![false; points.len()];
+    if points.is_empty() {
+        return Vec::new();
+    }
+    (kept[0], kept[last]) = (true, true);
+    let mut spans = vec![(0, last)];
+    while let Some((from, to)) = spans.pop() {
+        let far = (from + 1..to)
+            .map(|i| (i, off(points[i], points[from], points[to])))
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, _)) = far.filter(|(_, d)| *d > tol) {
+            kept[i] = true;
+            spans.extend([(from, i), (i, to)]);
+        }
+    }
+    let mut out: Vec<[f64; 2]> = points
+        .iter()
+        .zip(&kept)
+        .filter_map(|(p, k)| k.then_some(*p))
+        .collect();
+    out.dedup();
+    out
+}
+
+/// [`simplified`] for a closed outline: split at its first point and the
+/// point furthest from it.
+pub fn simplified_outline(points: &[[f64; 2]], tol: f64) -> Vec<[f64; 2]> {
+    let n = points.len();
+    if n < 5 {
+        return points.to_vec();
+    }
+    let away = |p: &[f64; 2]| {
+        let d = [p[0] - points[0][0], p[1] - points[0][1]];
+        d[0] * d[0] + d[1] * d[1]
+    };
+    let far = (1..n)
+        .max_by(|&a, &b| away(&points[a]).total_cmp(&away(&points[b])))
+        .unwrap_or(n / 2);
+    let mut ring = points.to_vec();
+    ring.push(points[0]);
+    let mut out = simplified(&ring[..=far], tol);
+    out.pop();
+    out.extend(simplified(&ring[far..], tol));
+    out.pop();
+    out
+}
+
+/// A round limb along `points`, `radii` thick to each side, its corners bent
+/// rather than mitred, closed as `ends` says. A limb the mesh module
+/// refuses, because it bends too sharply for its thickness, is one limb a
+/// segment, their round ends meeting in balls at the corners.
+pub fn limb(points: &[V3], radii: &[f64], ends: [LimbEnd; 2]) -> Mesh {
+    let radii: Vec<f64> = radii.iter().map(|r| r.max(0.3)).collect();
+    let thick = radii.iter().copied().fold(0.0, f64::max);
+    let sides = if thick <= THIN { THIN_SIDES } else { SIDES };
+    let (path, wide) = bent(points, &radii);
+    if let Ok(mesh) = mesh::limb(&path, &wide, sides, 2, ends) {
+        return mesh;
+    }
+    let pieces = points
+        .windows(2)
+        .zip(radii.windows(2))
+        .enumerate()
+        .filter(|(_, (p, _))| dot(sub(p[1], p[0]), sub(p[1], p[0])) > 1e-12)
+        .map(|(i, (p, r))| {
+            let end = |at: usize, k: usize| {
+                if i == at {
+                    ends[k]
+                } else {
+                    LimbEnd::Round
+                }
+            };
+            let mesh = mesh::limb(p, r, sides, 2, [end(0, 0), end(points.len() - 2, 1)]);
+            or_ball(mesh, solids::mid(p[0], p[1]), r[0])
+        })
+        .collect();
+    merge(pieces)
+}
+
+/// A line whose sharp corners are cut and bent: each corner turning by more
+/// than about 20 degrees becomes three points along a curve, as wide a curve
+/// as the limb's thickness and its segments allow.
+fn bent(points: &[V3], radii: &[f64]) -> (Vec<V3>, Vec<f64>) {
+    let n = points.len();
+    let mut path = vec![points[0]];
+    let mut wide = vec![radii[0]];
+    for i in 1..n.saturating_sub(1) {
+        let (a, b) = (sub(points[i], points[i - 1]), sub(points[i + 1], points[i]));
+        let (la, lb) = (dot(a, a).sqrt(), dot(b, b).sqrt());
+        if la < 1e-6 || lb < 1e-6 {
+            continue;
+        }
+        let (ua, ub) = (scale(a, 1.0 / la), scale(b, 1.0 / lb));
+        if dot(ua, ub) > 0.94 {
+            path.push(points[i]);
+            wide.push(radii[i]);
+            continue;
+        }
+        let cut = (1.7 * radii[i]).min(0.45 * la).min(0.45 * lb);
+        let before = sub(points[i], scale(ua, cut));
+        let after = add(points[i], scale(ub, cut));
+        for t in [0.0, 0.5, 1.0] {
+            let u = 1.0 - t;
+            path.push(
+                [0, 1, 2]
+                    .map(|k| u * u * before[k] + 2.0 * u * t * points[i][k] + t * t * after[k]),
+            );
+            wide.push(radii[i]);
+        }
+    }
+    path.push(points[n - 1]);
+    wide.push(radii[n - 1]);
+    (path, wide)
+}
+
+/// A stem as a round limb with round ends: `at` places its points, and `ink`
+/// is how much thicker it is to each side than its line.
+pub fn stem(s: &Stem, ink: f64, at: impl Fn([f64; 2]) -> V3) -> Mesh {
+    stem_ending(s, ink, [LimbEnd::Round; 2], at)
+}
+
+/// [`stem`] with its ends closed as `ends` says.
+pub fn stem_ending(s: &Stem, ink: f64, ends: [LimbEnd; 2], at: impl Fn([f64; 2]) -> V3) -> Mesh {
+    let points: Vec<V3> = s.points.iter().map(|p| at(*p)).collect();
+    let radii: Vec<f64> = s.half_widths.iter().map(|w| w + ink).collect();
+    limb(&points, &radii, ends)
+}
+
+/// A hose: a limb along a stem whose ribs, `ribs` of them spread evenly over
+/// its points, stand out between grooves.
+pub fn ribbed(s: &Stem, ink: f64, ribs: u32, at: impl Fn([f64; 2]) -> V3) -> Mesh {
+    let points: Vec<V3> = s.points.iter().map(|p| at(*p)).collect();
+    let n = points.len() as u32 - 1;
+    // The points come in pairs a rib: grooves lie on the even ones.
+    let radii: Vec<f64> = s
+        .half_widths
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let groove = i as u32 % 2 == 0 && i as u32 != 0 && i as u32 != n;
+            (w + ink) * if groove && n == 2 * ribs { 0.82 } else { 1.0 }
+        })
+        .collect();
+    let round = [LimbEnd::Round; 2];
+    match mesh::limb(&points, &radii, SIDES, 2, round) {
+        Ok(mesh) => mesh,
+        Err(_) => limb(&points, &radii, round),
+    }
+}
+
+/// How the open end of a turned part looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mouth {
+    /// Closed flat.
+    Flat,
+    /// Hollowed out to this share of the part's length.
+    Hollow(f64),
+}
+
+/// The profile of a turned part as lathe points (radius, height), closed to
+/// the axis at both ends, its far end as `mouth` says.
+pub fn profile(t: &Turned, ink: f64, mouth: Mouth) -> Vec<[f64; 2]> {
+    let mut points: Vec<[f64; 2]> = simplified(&t.profile, STRAY)
+        .iter()
+        .map(|[along, half]| [half + ink, *along])
+        .collect();
+    let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
+        return points;
+    };
+    points.insert(0, [0.0, first[1]]);
+    match mouth {
+        Mouth::Flat => points.push([0.0, last[1]]),
+        Mouth::Hollow(share) => {
+            // A lip as thick as a stamped part's, then the bowl behind it.
+            let lip = (0.16 * last[0]).clamp(0.5, 1.4);
+            let deep = share * (last[1] - first[1]);
+            points.push([last[0] - lip, last[1]]);
+            points.push([0.55 * (last[0] - lip), last[1] - 0.7 * deep]);
+            points.push([0.0, last[1] - deep]);
+        }
+    }
+    points.dedup();
+    points
+}
+
+/// Lathes `points` (radius, height along `axis` from `base`).
+pub fn lathed(points: &[[f64; 2]], base: V3, axis: V3, segments: u32) -> Mesh {
+    let (lo, hi) = points.iter().fold((f64::INFINITY, 0.0_f64), |(lo, hi), p| {
+        (lo.min(p[1]), hi.max(p[0]))
+    });
+    let mesh = or_ball(mesh::lathe(points, segments), [0.0, lo, 0.0], hi);
+    solids::transform(mesh, &Affine::along(axis, base))
+}
+
+/// A short drum with rounded edges, `half` its half-length along `axis`
+/// about `centre`.
+pub fn boss(centre: V3, axis: V3, radius: f64, half: f64, round: f64, segments: u32) -> Mesh {
+    let c = round.min(0.9 * half).min(0.6 * radius);
+    // A quarter of a circle in three steps.
+    let (s, k) = (0.292_893 * c, c);
+    let points = [
+        [0.0, -half],
+        [radius - k, -half],
+        [radius - s, -half + s],
+        [radius, -half + k],
+        [radius, half - k],
+        [radius - s, half - s],
+        [radius - k, half],
+        [0.0, half],
+    ];
+    lathed(&points, centre, axis, segments)
+}
+
+/// A flat outline as a plate `depth` thick, its edges rounded by at most
+/// `bevel`, in the outline's own drawing frame (x, y down, z).
+pub fn plate(outline: &[[f64; 2]], depth: f64, bevel: f64) -> Mesh {
+    let points = simplified_outline(outline, STRAY);
+    let shape = Outline::new(&points).or_else(|_| Outline::new(outline));
+    let Ok(shape) = shape else {
+        solids::stand_in("a ball for a plate outline the mesh module refused");
+        return solids::ball([points[0][0], points[0][1], 0.0], depth);
+    };
+    let limit = (shape.max_bevel(2) * 0.99).min(0.49 * depth);
+    let spec = Extrusion {
+        depth,
+        bevel: bevel.min(limit).max(0.0),
+        bevel_steps: 2,
+    };
+    let flat = Extrusion { bevel: 0.0, ..spec };
+    let made = mesh::extrude(&shape, &spec).or_else(|_| mesh::extrude(&shape, &flat));
+    let [x, y] = points[0];
+    or_ball(made, [x, y, 0.0], depth)
+}
+
+/// A bolt head: its outline as a thick button, `half` its half-depth along
+/// z, with its hub standing a little out of both faces, in the outline's own
+/// drawing frame.
+pub fn bolt(b: &Bolt, ink: f64, half: f64) -> Mesh {
+    let [x, y] = b.centre;
+    let k = (b.radius + ink) / b.radius;
+    let outline: Vec<[f64; 2]> = b
+        .outline
+        .iter()
+        .map(|p| [x + (p[0] - x) * k, y + (p[1] - y) * k])
+        .collect();
+    let r = b.radius + ink;
+    let head = plate(&outline, 2.0 * half, (0.42 * r).min(0.8 * half));
+    let hub = boss(
+        [x, y, 0.0],
+        [0.0, 0.0, 1.0],
+        b.hub.min(0.5 * r).max(0.8),
+        half + 0.9,
+        0.6,
+        12,
+    );
+    merge(vec![head, hub])
+}
+
+/// A spring as a coil of round wire: each two runs of the zigzag it is drawn
+/// as are one turn. `at` places its ends.
+pub fn coil(s: &Spring, ink: f64, at: impl Fn([f64; 2]) -> V3) -> Mesh {
+    use avatar_svg::wild::math::{cos, sin};
+    let [a, b] = s.ends.map(at);
+    let turns = (0.5 * f64::from(s.runs)).max(1.0);
+    let steps = (turns * 9.0).ceil() as usize;
+    let frame = Affine::along(sub(b, a), a);
+    let length = dot(sub(b, a), sub(b, a)).sqrt();
+    let wire = s.half_width + ink;
+    // The wire's runs may not touch: it is thinned where they would.
+    let wire = wire.min(0.36 * length / turns).max(0.5);
+    let points: Vec<V3> = (0..=steps)
+        .map(|i| {
+            let t = i as f64 / steps as f64;
+            let phi = 2.0 * std::f64::consts::PI * turns * t;
+            // The ends wind in to the middle of what the spring stands on.
+            let swing = s.swing * (6.0 * t.min(1.0 - t)).min(1.0).max(0.45);
+            frame.apply([swing * cos(phi), length * t, swing * sin(phi)])
+        })
+        .collect();
+    let radii = vec![wire; points.len()];
+    let round = [LimbEnd::Round; 2];
+    match mesh::limb(&points, &radii, THIN_SIDES, 2, round) {
+        Ok(mesh) => mesh,
+        Err(_) => limb(&points, &radii, round),
+    }
+}
+
+/// A plain box of half extents `half`, centred on the origin of `frame`.
+pub fn brick(frame: Affine, half: V3) -> Mesh {
+    solids::block(frame, half, 0.0)
+}
+
+/// Moves a mesh up or down so that its lowest point is exactly on the
+/// floor.
+pub fn standing(mut mesh: Mesh) -> Mesh {
+    let low = mesh
+        .positions
+        .iter()
+        .map(|p| p[1])
+        .fold(f64::INFINITY, f64::min);
+    for p in &mut mesh.positions {
+        p[1] = (p[1] - low) + 0.0;
+    }
+    mesh
+}
+
+/// The unit direction of a 2D drawing direction with a share of depth.
+pub fn toward(d: [f64; 2], z: f64) -> V3 {
+    unit([d[0], -d[1], z])
+}

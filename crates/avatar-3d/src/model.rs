@@ -56,6 +56,14 @@
 //! direction its drawing was projected along: by the rest normal's z for
 //! a front binding, and by −z for [`TextureSurface::FacingBack`].
 //!
+//! A part may also carry one drawing that runs straight through it
+//! ([`TextureSurface::Through`], [`Model::through_layer`]): the cuts between
+//! a hull's panels, say, which lie the same on its front, its sides and its
+//! back. It takes the place of the triangle's shaded layer as far as that
+//! one has faded out, and all of it where the triangle has none, so the
+//! same colour drawn in both runs on without a step round a rounded edge.
+//! It never fades itself.
+//!
 //! A model lists every binding whichever textures were rasterized.
 //!
 //! # The pixel finish
@@ -364,7 +372,8 @@ impl Model {
     /// face texture, that belongs to no mood or to `mood` (a
     /// [`TextureContent::Surface`] belongs to its mood), and whose surface
     /// admits the triangle (see [`TextureSurface::admits`]). `None` when no
-    /// such binding admits it.
+    /// such binding admits it. The drawing that runs through the part
+    /// ([`Self::through_layer`]) is not one of them.
     ///
     /// # Panics
     ///
@@ -376,9 +385,20 @@ impl Model {
         self.textures.iter().position(|t| {
             t.binding.part == part
                 && !t.binding.content.is_face()
+                && !t.binding.surface.is_through()
                 && t.binding.content.mood().is_none_or(|m| m == mood)
                 && t.binding.surface.admits(textured_front, facing)
         })
+    }
+
+    /// The drawing that runs straight through part `part`, as an index into
+    /// [`Self::textures`]: the first texture bound to it with
+    /// [`TextureSurface::Through`]. Every triangle of the part shows it
+    /// where its own shaded layer does not.
+    pub fn through_layer(&self, part: usize) -> Option<usize> {
+        self.textures
+            .iter()
+            .position(|t| t.binding.part == part && t.binding.surface.is_through())
     }
 }
 
@@ -777,6 +797,11 @@ pub enum TextureSurface {
     /// drawing projected along −z covers. A shaded layer bound so fades by
     /// the rest normal's −z.
     FacingBack,
+    /// Every triangle, whichever way it faces: a drawing that runs straight
+    /// through the solid along z, so that each point of its surface shows
+    /// the drawing at its own x and y. It shows as far as the triangle's
+    /// shaded layer does not ([`Model::through_layer`]) and never fades.
+    Through,
 }
 
 impl TextureSurface {
@@ -788,7 +813,13 @@ impl TextureSurface {
             Self::TexturedFront => textured_front,
             Self::FacingFront => facing == Facing::Front,
             Self::FacingBack => facing == Facing::Back,
+            Self::Through => true,
         }
+    }
+
+    /// Whether the drawing runs straight through the solid.
+    pub fn is_through(self) -> bool {
+        self == Self::Through
     }
 
     /// Whether the drawing was projected onto the back, along −z, so it

@@ -98,7 +98,8 @@ fn rasterize(layer: &Layer, px: u32) -> Vec<u8> {
 
 /// Every texture, in binding order: the face sets ([`face_plan`]), then the
 /// head's and the chassis's marks where their marks calls return a drawing,
-/// then the chest's drawing where the chest is a plate. With textures on,
+/// then the head's and the chassis's panels where they have any, then the
+/// chest's drawing where the chest is a plate. With textures on,
 /// the marks, the chest and the face sets of `options.moods` are drawn at
 /// `options.texture_px`; every other texture keeps its binding without
 /// pixels.
@@ -123,6 +124,19 @@ pub(super) fn build(b: &Builder, options: BuildOptions) -> Vec<Texture> {
             origin: layer.region.origin,
             layer,
         });
+    }
+    // The cuts between a version 4 hull's panels go straight through it: the
+    // panels alone show wherever the marks on its front do not.
+    for (name, layer) in [("head", c.head_panels()), ("chassis", c.chassis_panels())] {
+        if let (Some(layer), Some(_)) = (layer, part(name)) {
+            planned.push(Planned {
+                part: name,
+                content: TextureContent::Marks,
+                surface: TextureSurface::Through,
+                origin: layer.region.origin,
+                layer,
+            });
+        }
     }
     // Only a plate chest has a part named `chest`; its projection is in the
     // chest's frame, where the layer's canvas lies.

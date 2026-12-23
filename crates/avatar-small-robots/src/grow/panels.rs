@@ -9,7 +9,7 @@
 //! into a chassis.
 
 use crate::draw::{clip_of, rivets, Ctx, El, Out};
-use crate::geom::{line_path, poly_path};
+use crate::geom::{line_path, place, poly_path, unit_of};
 use crate::grow::genes::Genes;
 use crate::hull::Hull;
 use crate::kit::{hyp, lerp, max, min, Material, P2};
@@ -183,6 +183,33 @@ pub(crate) fn cut(g: Genes, hull: &Hull, clear: Option<[f64; 4]>, rows: &[f64]) 
     Panels { cuts }
 }
 
+/// What of a hull's panels is drawn, and where it ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Skin {
+    /// The panels, seams and rivets, ending at the hull's outline: the 2D
+    /// drawing.
+    Drawn,
+    /// The same, with the panels and seams running on past the outline: a
+    /// drawing to lay on the front of a solid, whose own edge ends it.
+    Front,
+    /// Only the panels and seams, running on past the outline: a drawing cut
+    /// straight through a solid, which shows on its sides and back.
+    Through,
+}
+
+/// How far a seam runs on past the outline.
+const OVERRUN: f64 = 12.0;
+
+/// A seam with each end run on by [`OVERRUN`] in the direction it ends in.
+fn overrun(seam: &[P2]) -> Vec<P2> {
+    let mut out = seam.to_vec();
+    let n = seam.len();
+    let beyond = |end: P2, before: P2| place(end, unit_of(before, end), 0.0, OVERRUN);
+    out[0] = beyond(seam[0], seam[1]);
+    out[n - 1] = beyond(seam[n - 1], seam[n - 2]);
+    out
+}
+
 /// Draws the panels of a hull whose outline is `outline`, moved down by
 /// `dy`: the tints at sizes that shade, the seams and rivets at the sizes
 /// that show such detail.
@@ -196,12 +223,15 @@ pub(crate) fn draw(
     paint: &Material,
     metal: &Material,
     line: avatar_svg::Rgb,
+    skin: Skin,
 ) {
     if panels.cuts.is_empty() {
         return;
     }
     let shift = |pts: &[P2]| pts.iter().map(|p| [p[0], p[1] + dy]).collect::<Vec<P2>>();
-    let clip = clip_of(&line_path(&shift(outline), true));
+    let clip = (skin == Skin::Drawn)
+        .then(|| clip_of(&line_path(&shift(outline), true)))
+        .flatten();
     if ctx.shade {
         for c in panels.cuts.iter().filter(|c| c.tint != 0.0) {
             let fill = if c.tint > 0.0 { paint.lite } else { paint.dark };
@@ -223,13 +253,20 @@ pub(crate) fn draw(
         return;
     }
     for c in &panels.cuts {
+        let seam = if skin == Skin::Drawn {
+            shift(&c.seam)
+        } else {
+            overrun(&shift(&c.seam))
+        };
         out.put(
-            El::path(&line_path(&shift(&c.seam), false))
+            El::path(&line_path(&seam, false))
                 .stroke(line, 1.2)
                 .round()
                 .opacity(0.8)
                 .clip(clip.clone()),
         );
-        rivets(out, ctx, &shift(&c.rivets), metal);
+        if skin != Skin::Through {
+            rivets(out, ctx, &shift(&c.rivets), metal);
+        }
     }
 }
