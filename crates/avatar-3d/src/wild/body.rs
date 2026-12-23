@@ -1,14 +1,21 @@
 //! The body and the layered limbs' tubes in canvas units, before the lean
-//! and the move to model space.
+//! and the move to model space. A lopsided creature's are those of the even
+//! creature it was bent from.
 
-use avatar_svg::wild::layout::Side;
-use avatar_svg::wild::Layout;
+use std::cell::OnceCell;
+
+use avatar_svg::wild::layout::{Limb, Side};
+use avatar_svg::wild::{Generation, Layout};
 
 use super::depth::Depth;
 use super::ground::ground_cut;
 use super::{AXIS, CELL};
+use crate::inflated::islands::{islands, leave_out};
 use crate::inflated::scale::Scale;
-use crate::inflated::{front_z, inflate_body, sweep, BodySpec, Silhouette, Sweep, Swept, Welded};
+use crate::inflated::{
+    front_z, inflate_body, joined, sweep, sweep_about, thin_spine, BodySpec, Edges, Hinge,
+    Silhouette, Sweep, Swept, Welded,
+};
 use crate::mesh::{mirror_pair, Inflation, MeshError, Region, Solid};
 
 /// Where the inflation grid's levels next to z = 0 lie, over the cell: a
@@ -27,6 +34,25 @@ pub const TUBE_BACK: f64 = 0.12;
 /// How much of the body's front depth at a layered limb's root its tube may
 /// reach there, so that the body's front hides the root as the 2D does.
 pub const TUBE_TUCK: f64 = 0.85;
+
+/// How far, in canvas units, a grown limb's tube may stray from the line and
+/// widths of the 2D limb between its cross-sections.
+const LIMB_SLACK: f64 = 0.4;
+
+/// The most triangles a grown creature should have: less than the 12,000 any
+/// creature may, as the limbs' share is only estimated.
+const MOST_TRIANGLES: usize = 11_800;
+
+/// About how many triangles a grown limb's tube has at most.
+const TUBE_TRIANGLES: usize = 640;
+
+/// The farthest from the outline, in canvas units, a grown limb's root looks
+/// for the body's depth.
+const DEEP: f64 = 24.0;
+
+/// The fewest stretches a grown limb's tube has down its length, so that it
+/// bends smoothly between its bones.
+const LIMB_STRETCHES: usize = 8;
 
 /// The least front depth over half the trunk's widest row above the ground
 /// cut. The front depth otherwise follows the largest disc inside the
@@ -126,10 +152,35 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
         outline: layout.outline(),
         trunk: layout.trunk(),
         welded: &welded,
-        band: layout.face_box(),
+        band: layout.face_band(),
         axis: AXIS,
     };
     let cut = ground_cut(layout);
+    let mut spec = BodySpec {
+        cell: CELL,
+        levels: LEVELS,
+        front: depth.front,
+        back: depth.back,
+        floor: DEPTH_FLOOR,
+        cut,
+    };
+    let mut made = inflate_body(&silhouette, &spec)?;
+    if layout.generation() == Generation::V6 {
+        // A creature that fills the canvas is meshed on larger cells, which
+        // on so large a body show no more than small ones do elsewhere.
+        // Earlier versions keep their cells, as they must stay what they
+        // are.
+        let tubes = layout.drawn_limbs().filter(|l| !l.welded).count();
+        let most = MOST_TRIANGLES.saturating_sub(tubes * TUBE_TRIANGLES);
+        while made.solid.mesh.triangles.len() > most && spec.cell < 2.0 * CELL {
+            spec.cell *= 1.1;
+            made = inflate_body(&silhouette, &spec)?;
+        }
+        // The very end of a tip thinner than a cell can come apart from the
+        // rest of it and would float over the creature.
+        let islands = islands(&made.solid.mesh);
+        leave_out(&mut made.solid, &islands.iter().skip(1).collect::<Vec<_>>());
+    }
     let crate::inflated::Body {
         region,
         spec,
@@ -137,18 +188,15 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
         thickness,
         half_width,
         solid: body,
-    } = inflate_body(
-        &silhouette,
-        &BodySpec {
-            cell: CELL,
-            levels: LEVELS,
-            front: depth.front,
-            back: depth.back,
-            floor: DEPTH_FLOOR,
-            cut,
-        },
-    )?;
+    } = made;
 
+    // How deep inside the outline a point lies, for rooting grown limbs.
+    let inside = OnceCell::new();
+    let inside = |p: [f64; 2]| {
+        inside
+            .get_or_init(|| Edges::new([layout.outline()], DEEP))
+            .signed(p)
+    };
     let mut tubes = Vec::new();
     for (index, limb) in layout.limbs().iter().enumerate() {
         if !limb.drawn || limb.welded || limb.side != Side::Right {
@@ -161,11 +209,7 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
         let body_z = front_z(&body.mesh, root).unwrap_or(0.0).max(0.0);
         let root_z = (TUBE_TUCK * body_z - half_depth).min(0.0) - TUBE_BACK * limb.half_widths[0];
         // A limb reaching below the floor is cut flat there, as the body is.
-        let Some(Swept {
-            solid,
-            direction,
-            tilt,
-        }) = sweep(&Sweep {
+        let along = Sweep {
             spine: &spine,
             half_widths: &limb.half_widths,
             thickness: depth.thickness,
@@ -173,7 +217,16 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
             angle,
             root_z,
             floor: cut,
-        })?
+        };
+        let swept = match limb.root {
+            None => sweep(&along)?,
+            Some(root) => grown_limb(limb, root, &along, &inside)?,
+        };
+        let Some(Swept {
+            solid,
+            direction,
+            tilt,
+        }) = swept
         else {
             continue;
         };
@@ -221,4 +274,77 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
         body,
         tubes,
     })
+}
+
+/// The tube of a limb grown to a form of its own, which `along` says how to
+/// sweep: from the point `root` its drawing reaches back to inside the body
+/// to the end of its tip, and a tube for each prong of a fork, all turned
+/// about the limb's first spine point as one. `inside` says how deep a point
+/// lies inside the body's outline.
+fn grown_limb(
+    limb: &Limb,
+    ((x, y), width): ((f64, f64), f64),
+    along: &Sweep,
+    inside: &dyn Fn([f64; 2]) -> f64,
+) -> Result<Option<Swept>, MeshError> {
+    let hinge = Hinge::of(along.spine);
+    let sweep_line = |spine: &[[f64; 2]], half_widths: &[f64], stretches| {
+        let (spine, half_widths) = thin_spine(spine, half_widths, LIMB_SLACK, stretches);
+        let line = Sweep {
+            spine: &spine,
+            half_widths: &half_widths,
+            ..*along
+        };
+        sweep_about(&line, &hinge)
+    };
+    // Where the skin is a thin horn, the drawing's root can reach through it
+    // and out again, held only by its width. A tube needs its end inside.
+    let mut root = [x, y];
+    if inside(root) <= 0.0 {
+        root = deeper(along.spine[0], width, inside);
+    }
+    // What the body hides to both sides of the limb has no shape of its own:
+    // the tube runs straight from the root to the last hidden point.
+    let hidden = along
+        .spine
+        .iter()
+        .zip(along.half_widths)
+        .take_while(|(p, w)| inside(**p) >= **w)
+        .count();
+    let from = hidden.saturating_sub(1).min(along.spine.len() - 2);
+    let mut spine = vec![root];
+    spine.extend(&along.spine[from..]);
+    let mut half_widths = vec![width];
+    half_widths.extend(&along.half_widths[from..]);
+    let mut tubes = vec![sweep_line(&spine, &half_widths, LIMB_STRETCHES)?];
+    for prong in &limb.prongs {
+        let spine: Vec<[f64; 2]> = prong.spine.iter().map(|&(x, y)| [x, y]).collect();
+        tubes.push(sweep_line(&spine, &prong.half_widths, 1)?);
+    }
+    let mut tubes = tubes.into_iter().flatten();
+    let Some(stem) = tubes.next() else {
+        return Ok(None);
+    };
+    let solids = std::iter::once(stem.solid).chain(tubes.map(|t| t.solid));
+    Ok(joined(solids.collect()).map(|solid| Swept { solid, ..stem }))
+}
+
+/// The point near `from` where a limb `width` wide to each side has the body
+/// round it: the nearest one, but a deeper one before a shallow one.
+fn deeper(from: [f64; 2], width: f64, inside: &dyn Fn([f64; 2]) -> f64) -> [f64; 2] {
+    const REACH: i32 = 24;
+    const STEP: f64 = 2.0;
+    let mut best = (f64::INFINITY, from);
+    for j in -REACH..=REACH {
+        for i in -REACH..=REACH {
+            let d = [f64::from(i) * STEP, f64::from(j) * STEP];
+            let p = [from[0] + d[0], from[1] + d[1]];
+            let depth = inside(p).min(width);
+            let cost = (d[0] * d[0] + d[1] * d[1]).sqrt() - 2.0 * depth;
+            if depth > 0.0 && cost < best.0 {
+                best = (cost, p);
+            }
+        }
+    }
+    best.1
 }

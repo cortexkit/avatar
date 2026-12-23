@@ -31,5 +31,6 @@ mod pins;
 mod same_individual;
 mod soundness;
 mod support;
+mod version_6;
 mod versions;
 mod welded;

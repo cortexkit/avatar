@@ -42,6 +42,17 @@ pub struct Swept {
     pub tilt: f64,
 }
 
+/// The line a tilted tube turns about.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hinge {
+    /// The point of the plane the line goes through, where the tube's middle
+    /// lies at [`Sweep::root_z`].
+    pub at: [f64; 2],
+    /// The unit direction in the plane, square to the line, in which the
+    /// tube's middle comes forward for a positive angle.
+    pub direction: [f64; 2],
+}
+
 /// Sweeps the tube `sweep` describes: along its spine stretched from the
 /// root by 1/cos of its angle, so that tilted it spans the spine seen from
 /// the front, then tilted rigidly by the angle about the line through the
@@ -49,16 +60,35 @@ pub struct Swept {
 /// `root_z`, then cut at the floor. `None` when nothing of the tilted tube
 /// stands above the floor.
 pub fn sweep(sweep: &Sweep) -> Result<Option<Swept>, MeshError> {
+    sweep_about(sweep, &Hinge::of(sweep.spine))
+}
+
+impl Hinge {
+    /// The hinge of a tube that turns about its own root: the line across
+    /// the direction from the first point of `spine` to its last.
+    pub fn of(spine: &[[f64; 2]]) -> Self {
+        let root = spine[0];
+        let tip = spine[spine.len() - 1];
+        let d = [tip[0] - root[0], tip[1] - root[1]];
+        let l = (d[0] * d[0] + d[1] * d[1]).sqrt();
+        let direction = if l > 0.0 {
+            [d[0] / l, d[1] / l]
+        } else {
+            [0.0, 1.0]
+        };
+        Self {
+            at: root,
+            direction,
+        }
+    }
+}
+
+/// [`sweep`] about a hinge of its own, for the tubes of one limb, which tilt
+/// together: a fork's prongs with its stem, and a stem that reaches back
+/// into the body behind the place it turns about.
+pub fn sweep_about(sweep: &Sweep, hinge: &Hinge) -> Result<Option<Swept>, MeshError> {
     let spine = sweep.spine;
-    let root = spine[0];
-    let tip = spine[spine.len() - 1];
-    let d = [tip[0] - root[0], tip[1] - root[1]];
-    let l = (d[0] * d[0] + d[1] * d[1]).sqrt();
-    let direction = if l > 0.0 {
-        [d[0] / l, d[1] / l]
-    } else {
-        [0.0, 1.0]
-    };
+    let (root, direction) = (hinge.at, hinge.direction);
     let stretch = 1.0 / math::cos(sweep.angle);
     let stretched: Vec<[f64; 2]> = spine
         .iter()
@@ -116,4 +146,138 @@ pub fn tilt(mesh: &mut Mesh, root: [f64; 2], direction: [f64; 2], angle: f64, ro
     for (q, p) in mesh.projection.iter_mut().zip(&mesh.positions) {
         *q = [p[0], p[1]];
     }
+}
+
+/// The points of a spine a tube needs: the fewest whose straight stretches,
+/// in the plane and in half-width, keep within `slack` of all of them, but
+/// at least `least` stretches of about equal length, so that the tube still
+/// bends smoothly when its bones turn. Points whose cross-sections would
+/// cross their neighbours', as on the inside of a bend tighter than the tube
+/// is wide, are left out too: there the drawing has no edge of its own
+/// either.
+///
+/// Returns the spine and the half-width at each of its points, the first and
+/// the last of the ones given among them.
+pub fn thin_spine(
+    spine: &[[f64; 2]],
+    half_widths: &[f64],
+    slack: f64,
+    least: usize,
+) -> (Vec<[f64; 2]>, Vec<f64>) {
+    let n = spine.len();
+    let mut along = vec![0.0];
+    for w in spine.windows(2) {
+        let d = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
+        along.push(along[along.len() - 1] + (d[0] * d[0] + d[1] * d[1]).sqrt());
+    }
+    let longest = 1.01 * along[n - 1] / least.max(1) as f64;
+    // Halve every stretch that strays too far or is too long, at the point
+    // that strays most or lies nearest to its middle.
+    let mut keep = vec![false; n];
+    (keep[0], keep[n - 1]) = (true, true);
+    let mut open = vec![(0, n - 1)];
+    while let Some((a, b)) = open.pop() {
+        if b - a < 2 {
+            continue;
+        }
+        let stray = |k: usize| {
+            let u = (along[k] - along[a]) / (along[b] - along[a]).max(1e-12);
+            let mix = |p: f64, q: f64| p + u * (q - p);
+            let d = [
+                spine[k][0] - mix(spine[a][0], spine[b][0]),
+                spine[k][1] - mix(spine[a][1], spine[b][1]),
+                half_widths[k] - mix(half_widths[a], half_widths[b]),
+            ];
+            (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+        };
+        let middle = 0.5 * (along[a] + along[b]);
+        let worst = (a + 1..b).max_by(|&i, &j| stray(i).total_cmp(&stray(j)));
+        let nearest = (a + 1..b).min_by(|&i, &j| {
+            let off = |k: usize| (along[k] - middle).abs();
+            off(i).total_cmp(&off(j))
+        });
+        let split = match worst {
+            Some(k) if stray(k) > slack => Some(k),
+            _ if along[b] - along[a] > longest => nearest,
+            _ => None,
+        };
+        if let Some(k) = split {
+            keep[k] = true;
+            open.extend([(a, k), (k, b)]);
+        }
+    }
+    let (mut points, mut widths): (Vec<[f64; 2]>, Vec<f64>) = (0..n)
+        .filter(|&k| keep[k])
+        .map(|k| (spine[k], half_widths[k]))
+        .unzip();
+    while points.len() > 2 {
+        let Some(k) = crossed(&points, &widths) else {
+            break;
+        };
+        points.remove(k);
+        widths.remove(k);
+    }
+    (points, widths)
+}
+
+/// The first point of a spine that must go because its cross-section
+/// crosses a neighbour's, with a little room to spare for a tube stretched
+/// by its tilt, or because the spine turns too sharply there.
+fn crossed(spine: &[[f64; 2]], half_widths: &[f64]) -> Option<usize> {
+    /// The least way a side of the tube goes on over the way its middle
+    /// does.
+    const ROOM: f64 = 0.25;
+    let n = spine.len();
+    let step = |k: usize| {
+        let d = [spine[k + 1][0] - spine[k][0], spine[k + 1][1] - spine[k][1]];
+        let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-12);
+        ([d[0] / l, d[1] / l], l)
+    };
+    let direction = |k: usize| {
+        let (a, b) = (step(k.saturating_sub(1)).0, step(k.min(n - 2)).0);
+        let d = [a[0] + b[0], a[1] + b[1]];
+        let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-12);
+        [d[0] / l, d[1] / l]
+    };
+    let inner = |k: usize| if k + 2 < n { k + 1 } else { k.max(1) };
+    for k in 0..n - 1 {
+        let (d, l) = step(k);
+        if k > 0 {
+            let before = step(k - 1).0;
+            if before[0] * d[0] + before[1] * d[1] <= ROOM {
+                return Some(k);
+            }
+        }
+        let (a, b) = (direction(k), direction(k + 1));
+        for side in [1.0, -1.0] {
+            // How far the edge point moves along the stretch: a point to the
+            // side of direction (x, y) lies at (-y, x).
+            let edge = |t: [f64; 2], w: f64| side * w * (-t[1] * d[0] + t[0] * d[1]);
+            let way = l + edge(b, half_widths[k + 1]) - edge(a, half_widths[k]);
+            if way <= ROOM * l {
+                return Some(inner(k));
+            }
+        }
+    }
+    None
+}
+
+/// The solids `solids` as one: a limb made of several tubes that run into
+/// one another. Each stays closed in itself.
+pub fn joined(solids: Vec<Solid>) -> Option<Solid> {
+    let mut solids = solids.into_iter();
+    let mut out = solids.next()?;
+    for solid in solids {
+        let first = out.mesh.positions.len() as u32;
+        let mesh = solid.mesh;
+        out.mesh.positions.extend(mesh.positions);
+        out.mesh.normals.extend(mesh.normals);
+        out.mesh.projection.extend(mesh.projection);
+        out.mesh
+            .triangles
+            .extend(mesh.triangles.iter().map(|t| t.map(|v| v + first)));
+        out.mesh.textured_front.extend(mesh.textured_front);
+        out.rough.extend(solid.rough);
+    }
+    Some(out)
 }
