@@ -39,9 +39,9 @@ pub struct CoatGenes {
 impl CoatGenes {
     /// The largest scale at which a grown coat still fits the frame.
     /// `half` is the right half of the outline and `both` the whole one, bent
-    /// if the creature is lopsided, in model units; `mid` is the height-wise
-    /// line the drawing is centred on, and `side` and `tall` are how far the
-    /// drawing may reach from it and from its base.
+    /// if the creature is lopsided, in model units. The drawing is centred on
+    /// the vertical line at `mid` and may reach `side` frame units to either
+    /// side of it and `tall` above its base.
     ///
     /// The room is measured where the coat grows: long locks over a waist
     /// need none, and counting them would only make the creature smaller.
