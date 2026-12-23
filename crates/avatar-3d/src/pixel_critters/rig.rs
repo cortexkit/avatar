@@ -90,7 +90,19 @@ pub(super) fn build(
                 .map(|c| c as i32 / 24)
                 .max()
                 .unwrap_or(0);
-            to_model([axis, f64::from(lowest), shape.head_z + 0.5])
+            // The head of a lopsided critter does not sit over the middle of
+            // the lobe it stands on, so it turns about the middle of its own
+            // lowest row.
+            let middle = if version.grown() {
+                let row = (0..AREA)
+                    .filter(|&c| parts[h].mask[c] && c as i32 / 24 == lowest)
+                    .map(|c| c as i32 % 24);
+                let (lo, hi) = row.fold((i32::MAX, i32::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
+                f64::from(lo + hi + 1) / 2.0
+            } else {
+                axis
+            };
+            to_model([middle, f64::from(lowest), shape.head_z + 0.5])
         }
         None => [0.0; 3],
     };
@@ -396,7 +408,9 @@ pub(super) fn build(
         moving: rig_parts,
         hands,
         face: face_part.is_some(),
-        blocked_waits: (version == Version::V3).then(|| f64::from(temper.side.signum())),
+        blocked_waits: version
+            .blocked_waits()
+            .then(|| f64::from(temper.side.signum())),
     });
     let grounded = model_parts
         .iter()

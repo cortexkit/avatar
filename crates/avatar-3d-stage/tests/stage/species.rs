@@ -303,15 +303,16 @@ fn wild_plus_and_pixel_critter_rows_are_built_as_their_own_type_and_version() {
         CreatureSpec::wild_plus("p1", genome.clone(), 1),
         CreatureSpec::wild_plus("p4", genome.clone(), 4),
         CreatureSpec::pixel_critter("c2", genome.clone(), 2),
-        CreatureSpec::pixel_critter("c4", genome.clone(), 4),
+        CreatureSpec::pixel_critter("c5", genome.clone(), 5),
         short,
         CreatureSpec::wild_plus("p2", genome.clone(), 2),
         head,
         CreatureSpec::pixel_critter("c1", genome.clone(), 1),
         CreatureSpec::wild_plus("p3", genome.clone(), 3),
         CreatureSpec::pixel_critter("c3", genome.clone(), 3),
+        CreatureSpec::pixel_critter("c4", genome.clone(), 4),
     ]);
-    let drawn = ["p1", "c2", "p2", "c1", "p3", "c3"];
+    let drawn = ["p1", "c2", "p2", "c1", "p3", "c3", "c4"];
     h.until_drawn(&drawn);
     assert_eq!(h.last().unwrap().keys(), drawn);
     let skipped = |key: &str, reason| (key.to_owned(), reason);
@@ -320,7 +321,7 @@ fn wild_plus_and_pixel_critter_rows_are_built_as_their_own_type_and_version() {
         [
             skipped("p0", SkipReason::UnknownVersion),
             skipped("p4", SkipReason::UnknownVersion),
-            skipped("c4", SkipReason::UnknownVersion),
+            skipped("c5", SkipReason::UnknownVersion),
             skipped("short", SkipReason::GenomeLength),
             skipped("s", SkipReason::UnknownType),
         ]
@@ -334,6 +335,7 @@ fn wild_plus_and_pixel_critter_rows_are_built_as_their_own_type_and_version() {
         (PIXEL_CRITTERS, 1),
         (WILD_PLUS, 3),
         (PIXEL_CRITTERS, 3),
+        (PIXEL_CRITTERS, 4),
     ];
     let calls: Vec<_> = h
         .builder

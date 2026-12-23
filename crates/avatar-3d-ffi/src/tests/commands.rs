@@ -210,14 +210,14 @@ fn wild_rows_at_versions_3_and_5_are_drawn_beside_robots_and_other_versions_skip
 }
 
 #[test]
-fn wild_plus_and_pixel_critter_rows_at_versions_1_to_3_are_drawn_and_others_skipped() {
+fn wild_plus_and_pixel_critter_rows_of_known_versions_are_drawn_and_others_skipped() {
     let mut f = Fixture::new(Target::Image);
     let mut short = Row::pixel_critter("s", 7, 1);
     short.genome.pop();
     let rows = [
         Row::wild_plus("p0", 7, 0),
         Row::wild_plus("p1", 7, 1),
-        Row::pixel_critter("c4", 7, 4),
+        Row::pixel_critter("c5", 7, 5),
         Row::pixel_critter("c1", 7, 1),
         Row::wild_plus("p4", 7, 4),
         short,
@@ -225,9 +225,10 @@ fn wild_plus_and_pixel_critter_rows_at_versions_1_to_3_are_drawn_and_others_skip
         Row::pixel_critter("c2", 8, 2),
         Row::wild_plus("p3", 9, 3),
         Row::pixel_critter("c3", 9, 3),
+        Row::pixel_critter("c4", 9, 4),
     ];
     assert_eq!(f.set_creatures(&rows), OK);
-    let keys = ["p1", "c1", "p2", "c2", "p3", "c3"];
+    let keys = ["p1", "c1", "p2", "c2", "p3", "c3", "c4"];
     let events = f.until_ready(&keys);
     let skipped: Vec<(Option<String>, u32)> = events
         .into_iter()
@@ -239,7 +240,7 @@ fn wild_plus_and_pixel_critter_rows_at_versions_1_to_3_are_drawn_and_others_skip
         skipped,
         [
             row("p0", SKIP_UNKNOWN_VERSION),
-            row("c4", SKIP_UNKNOWN_VERSION),
+            row("c5", SKIP_UNKNOWN_VERSION),
             row("p4", SKIP_UNKNOWN_VERSION),
             row("s", SKIP_GENOME_LENGTH),
         ]

@@ -3,13 +3,13 @@
 //! front view is the sprite.
 
 use avatar_3d::mesh::Direction;
-use avatar_3d::model::{DirectionColours, Model, TextureContent};
+use avatar_3d::model::{BuildOptions, DirectionColours, Model, MoodSet, TextureContent};
 use avatar_3d::pixel_critters::{self, base, extension, Shape, Version};
 use avatar_pixel_critters::{GridPart, PartKind, Ramp, Slot};
 use avatar_svg::wild::probe_genome;
 use avatar_svg::{Mood, Rgb};
 
-use crate::support::{cases, models, quads, shapes};
+use crate::support::{cases, each, lopsided, models, quads, shapes, Case};
 
 /// The slots the unit face of part `a` at voxel `v` facing `d` takes: the
 /// cell's front slot on the frontmost front face of a column the part
@@ -363,6 +363,39 @@ fn the_front_view_is_the_sprite() {
     for ((case, shape), model) in cases().iter().zip(shapes()).zip(models()) {
         check_front_view(&case.label, shape, model);
     }
+}
+
+/// Grown parts turn, thicken and hide behind one another in more ways than
+/// the shared cases show, and a lopsided critter's rows are off its axis: the
+/// front view is the sprite for 300 genomes at version 4, and for 300 at
+/// their most lopsided.
+#[test]
+fn the_front_view_of_a_grown_critter_is_its_sprite() {
+    let cases: Vec<Case> = (0..300)
+        .flat_map(|seed| {
+            let genome = probe_genome(1_000 + seed);
+            [
+                (format!("probe/{}", 1_000 + seed), Box::new(genome)),
+                (
+                    format!("probe/{}/lopsided", 1_000 + seed),
+                    lopsided(&genome),
+                ),
+            ]
+        })
+        .map(|(label, genome)| Case {
+            label,
+            genome,
+            version: Version::V4,
+        })
+        .collect();
+    let neutral = BuildOptions::default()
+        .with_texture_px(64)
+        .with_moods(MoodSet::NONE.with(Mood::Neutral));
+    each(&cases, |case| {
+        let shape = pixel_critters::shape(&case.genome, case.version);
+        let model = pixel_critters::build_with(&case.genome, case.version, neutral);
+        check_front_view(&case.label, &shape, &model);
+    });
 }
 
 /// Checks that the front view of `model` is the sprite of `shape`'s grid.

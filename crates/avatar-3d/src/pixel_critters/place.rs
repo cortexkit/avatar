@@ -80,10 +80,14 @@ pub(super) struct Plan<'a> {
     pub arm_flat: f64,
     /// Which parts there are, for the depth traits.
     pub has: Has,
+    /// Whether the parts are grown cell by cell, as version 4 draws them:
+    /// their widths change from cell to cell, and the critter may be
+    /// lopsided.
+    pub grown: bool,
 }
 
 impl<'a> Plan<'a> {
-    pub fn new(creature: &Creature, grid: &'a Grid) -> Self {
+    pub fn new(creature: &Creature, grid: &'a Grid, grown: bool) -> Self {
         let parts = grid.parts();
         let owner = grid.cells().iter().map(|c| c.owner).collect();
         let stand = parts
@@ -188,6 +192,7 @@ impl<'a> Plan<'a> {
             host,
             arm_flat,
             has,
+            grown,
         }
     }
 
@@ -207,12 +212,15 @@ impl<'a> Plan<'a> {
     }
 
     /// How wide a mass looks from the front, for its depth: 85% of the
-    /// widest half of the sprite over the mass's rows, from the axis,
-    /// counting the mass and the parts the sprite sets at the sides of a
-    /// mass, other than lines.
+    /// widest half of the sprite over the mass's rows, counting the mass and
+    /// the parts the sprite sets at the sides of a mass, other than lines.
+    /// Halves are measured from the axis, or on a grown critter as half of
+    /// each row's whole width: its rows may lie to one side of the axis, and
+    /// a row is no wider for that.
     fn visible_half(&self, mass: usize) -> f64 {
         let rows = Self::rows(&self.parts[mass].mask);
         let mut half: f64 = 0.0;
+        let mut ends: Vec<Option<(i32, i32)>> = vec![None; N as usize];
         for (i, p) in self.parts.iter().enumerate() {
             if i != mass && (self.line[i] || !SIDE_KINDS.contains(&p.kind)) {
                 continue;
@@ -221,8 +229,14 @@ impl<'a> Plan<'a> {
                 let (x, y) = xy(c);
                 if rows[y as usize].is_some() {
                     half = half.max((f64::from(x) + 0.5 - self.axis).abs() + 0.5);
+                    let (a, b) = ends[y as usize].unwrap_or((x, x));
+                    ends[y as usize] = Some((a.min(x), b.max(x)));
                 }
             }
+        }
+        if self.grown {
+            let wide = |(a, b): (i32, i32)| f64::from(b - a + 1) / 2.0;
+            half = ends.into_iter().flatten().map(wide).fold(0.0, f64::max);
         }
         0.85 * half
     }
@@ -582,6 +596,11 @@ pub(super) fn place(plan: &Plan, depth: &Depth) -> Placed {
     }
 
     let face_of = face_plane(plan, &mut spans);
+    if plan.grown {
+        for &i in &order {
+            mend(plan, &mut spans, i, rules[i].expect("a rule").line);
+        }
+    }
     Placed {
         spans,
         head_z,
@@ -1057,45 +1076,101 @@ fn place_appendage(mask: &[bool], r: &Rule, host: &Span) -> Span {
     span
 }
 
-/// Makes each cell's span reach its parent's (the neighbour nearest the
-/// root), so neighbouring cells share a face: four-connected parents first,
-/// diagonal ones for a line or where there is no other.
-fn watertight(span: &mut Span, cells: &[usize], line: bool) {
+/// The cells of `cells` that have a parent, from the root outward, each with
+/// its parent: the neighbour nearest the root, a four-connected one first,
+/// and a diagonal one for a line or where there is no other.
+fn parents(span: &Span, cells: &[usize], line: bool) -> Vec<(usize, usize)> {
     let mut order = cells.to_vec();
     order.sort_by(|a, b| span.dist[*a].total_cmp(&span.dist[*b]));
-    for i in order {
-        if span.dist[i] <= 0.0 {
-            continue;
-        }
+    order.retain(|&i| span.dist[i] > 0.0);
+    let parent_in = |set: &[(i32, i32)], i: usize| {
         let (x, y) = xy(i);
-        let parent_in = |set: &[(i32, i32)], span: &Span| {
-            let mut par: Option<usize> = None;
-            for (dx, dy) in set {
-                let (nx, ny) = (x + dx, y + dy);
-                if !in_grid(nx, ny) {
-                    continue;
-                }
-                let n = cell(nx, ny);
-                if !span.has(n) || span.dist[n] < 0.0 || span.dist[n] >= span.dist[i] {
-                    continue;
-                }
-                if par.is_none_or(|p| span.dist[n] < span.dist[p]) {
-                    par = Some(n);
-                }
+        let mut par: Option<usize> = None;
+        for (dx, dy) in set {
+            let (nx, ny) = (x + dx, y + dy);
+            if !in_grid(nx, ny) {
+                continue;
             }
-            par
-        };
-        let par = if line {
-            parent_in(&NB8, span)
-        } else {
-            parent_in(&NB4, span).or_else(|| parent_in(&NB8, span))
-        };
-        let Some(par) = par else { continue };
+            let n = cell(nx, ny);
+            if !span.has(n) || span.dist[n] < 0.0 || span.dist[n] >= span.dist[i] {
+                continue;
+            }
+            if par.is_none_or(|p| span.dist[n] < span.dist[p]) {
+                par = Some(n);
+            }
+        }
+        par
+    };
+    order
+        .into_iter()
+        .filter_map(|i| {
+            let par = if line {
+                parent_in(&NB8, i)
+            } else {
+                parent_in(&NB4, i).or_else(|| parent_in(&NB8, i))
+            };
+            Some((i, par?))
+        })
+        .collect()
+}
+
+/// Makes each cell's span reach its parent's ([`parents`]), so neighbouring
+/// cells share a face.
+fn watertight(span: &mut Span, cells: &[usize], line: bool) {
+    for (i, par) in parents(span, cells, line) {
         if span.lo[i] > span.hi[par] {
             span.lo[i] = span.hi[par];
         }
         if span.hi[i] < span.lo[par] {
             span.hi[i] = span.lo[par];
+        }
+    }
+}
+
+/// Joins the cells of appendage `i` to their parents ([`parents`]) where
+/// cutting it back behind other parts took one away from the other, and
+/// makes the joints between cells that meet only at a corner of the sprite
+/// hold: a grown limb turns at every step, and seen from the side a run of
+/// voxels that meet at single edges falls apart.
+///
+/// - The one of two cells that lies further forward reaches back to the
+///   other.
+/// - Where another part covers one of the two cells between a diagonal pair,
+///   the limb goes round that corner behind it, and the pair shares faces.
+/// - Where the sprite shows both of them empty, the two cells overlap by two
+///   voxels in depth.
+///
+/// Nothing comes forward and no empty column is filled, so the front view
+/// stays the sprite.
+fn mend(plan: &Plan, spans: &mut [Span], i: usize, line: bool) {
+    let cells = spans[i].cells();
+    for (c, par) in parents(&spans[i], &cells, line) {
+        let span = &mut spans[i];
+        if span.lo[c] > span.hi[par] {
+            span.lo[c] = span.hi[par];
+        }
+        if span.lo[par] > span.hi[c] {
+            span.lo[par] = span.hi[c];
+        }
+        let ((x, y), (px, py)) = (xy(c), xy(par));
+        let corners = [cell(x, py), cell(px, y)];
+        if x == px || y == py || corners.iter().any(|&k| spans[i].has(k)) {
+            continue;
+        }
+        let (lo, hi) = (
+            spans[i].lo[c].max(spans[i].lo[par]),
+            spans[i].hi[c].min(spans[i].hi[par]),
+        );
+        let behind = corners.iter().copied().find(|&k| {
+            plan.owner[k].is_some_and(|o| o != i && spans[o].has(k) && spans[o].hi[k] > hi)
+        });
+        match behind {
+            Some(k) => spans[i].set(k, lo, hi),
+            None => {
+                for k in [c, par] {
+                    spans[i].lo[k] = spans[i].lo[k].min(hi - 1);
+                }
+            }
         }
     }
 }
@@ -1148,14 +1223,21 @@ fn special(plan: &Plan, depth: &Depth, i: usize, span: &mut Span, body: &Span) {
             // at its sides, as far forward as the leg-root trait puts it.
             let (a, b) = body_rows[body_y1 as usize].unwrap_or((0, 0));
             let u_max = f64::from(b - a + 1) / 2.0 + 0.8;
-            let axis_cell = cell((plan.axis.floor() as i32).clamp(0, N - 1), body_y1);
+            // The middle of the ring: the axis, or on a grown critter the
+            // middle of the row the tentacles hang from.
+            let middle = if plan.grown {
+                f64::from(a + b + 1) / 2.0
+            } else {
+                plan.axis
+            };
+            let axis_cell = cell((middle.floor() as i32).clamp(0, N - 1), body_y1);
             let df = if body.has(axis_cell) {
                 f64::from(body.hi[axis_cell])
             } else {
                 3.0
             };
             for &c in &cells {
-                let u = (f64::from(xy(c).0) + 0.5 - plan.axis) / u_max;
+                let u = (f64::from(xy(c).0) + 0.5 - middle) / u_max;
                 let f = (1.0 - u * u).max(0.0).sqrt();
                 let zc = f * df * (depth.leg_root + 0.12);
                 let n = (span.hi[c] - span.lo[c] + 1).min(3);

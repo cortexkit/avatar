@@ -17,6 +17,10 @@ pub const SCHEME_BYTE: usize = 16_002;
 /// How many probe genomes, from seed 0, are built beside the corpus.
 pub const PROBES: u64 = 32;
 
+/// How many probe genomes, from seed 0, are built at version 4, each as it
+/// is and as lopsided as the type allows.
+pub const GROWN: u64 = 20;
+
 /// One genome at one version.
 pub struct Case {
     pub label: String,
@@ -80,8 +84,17 @@ pub fn with_scheme(genome: &[u8; GENOME_LEN], tog: bool) -> Box<[u8; GENOME_LEN]
     out
 }
 
+/// `genome` as lopsided as version 4 draws a critter.
+pub fn lopsided(genome: &[u8; GENOME_LEN]) -> Box<[u8; GENOME_LEN]> {
+    let mut out = Box::new(*genome);
+    out[2048] = 255;
+    out[2051] = 255;
+    out
+}
+
 /// Every case: each corpus row, then each probe genome at version 1 and at
-/// version 2 in both colour schemes.
+/// version 2 in both colour schemes, then the first of them at version 4,
+/// each as it is and at its most lopsided.
 pub fn cases() -> &'static [Case] {
     static CASES: OnceLock<Vec<Case>> = OnceLock::new();
     CASES.get_or_init(|| {
@@ -105,6 +118,19 @@ pub fn cases() -> &'static [Case] {
                     label: format!("probe/{seed}/V2/{}", if tog { "tog" } else { "today" }),
                     genome: with_scheme(&genome, tog),
                     version: Version::V2,
+                });
+            }
+        }
+        for seed in 0..GROWN {
+            let genome = probe_genome(seed);
+            for (label, genome) in [
+                (format!("probe/{seed}/V4"), Box::new(genome)),
+                (format!("probe/{seed}/V4/lopsided"), lopsided(&genome)),
+            ] {
+                out.push(Case {
+                    label,
+                    genome,
+                    version: Version::V4,
                 });
             }
         }
