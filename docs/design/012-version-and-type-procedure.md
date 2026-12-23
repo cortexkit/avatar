@@ -14,15 +14,16 @@ at its own newest. So changing rendered output is not something that
 happens by editing code — it is something that happens when a row moves,
 and a row moves only by consent.
 
-## Which change is this? Three kinds, and only one is a version bump
+## Which change is this? Four kinds, and two are a version bump
 
 | You want to | That is | Existing rows |
 | --- | --- | --- |
 | Fix a bug in a type's generation | version bump | keep their old face until upgraded |
+| Draw the SAME creature in more detail, from more of its genome | version bump | keep their old face until upgraded |
 | Offer a different depiction of the same genome | **new type** | untouched |
 | Change the genome layout | **new type** (needs its own genome) | untouched |
 
-The middle row is the one people get wrong. A redesign that makes
+The third row is the one people get wrong. A redesign that makes
 creatures look different is NOT a version bump, however much better it
 is. It is a new type, and it reaches an agent when someone chooses it.
 The wild-creature redesign in flight is `creature.wild`, not
@@ -33,6 +34,23 @@ at once.
 A version bump is for when the generation is WRONG: a spline that
 self-crosses, an eye placed outside a silhouette, a mouth that renders
 off the body. Something a user would call a defect rather than a style.
+
+It is also for growing a type (decided 2026-12-22). The first versions of
+each type pick many parts from short lists, so two creatures of a type can
+share the same head or the same hands. A later version may shape those
+parts from genome bytes nobody read before. That is a version, not a type,
+when all of this holds:
+
+- Everything the older version picks stays as picked: the kinds, how many
+  of each part, the colours, the eyes, what each mood does. Put side by
+  side, anyone says "that's the same one".
+- Only bytes that no version of the type read before add the new shapes, so
+  the agent's stored genome needs no change, and going back to the older
+  version restores the older drawing byte for byte.
+- It would make no sense to offer both in a picker, because they are one
+  look at two levels of detail.
+
+If any of these fails, it is a different depiction, and so a new type.
 
 ## Bumping a version
 
