@@ -146,7 +146,7 @@ impl Extent {
     }
 
     fn bounds(&self, grow: f64) -> Option<Bounds> {
-        (self.left <= self.right).then(|| Bounds {
+        (self.left <= self.right).then_some(Bounds {
             left: (self.left - grow) / UNIT,
             top: (self.top - grow) / UNIT,
             right: (self.right + grow) / UNIT,

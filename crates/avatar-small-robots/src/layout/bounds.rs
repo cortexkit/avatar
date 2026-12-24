@@ -186,14 +186,14 @@ fn extrema([p, q, r, s]: [f64; 4]) -> [Option<f64>; 2] {
     let b = 2.0 * ((r - q) - (q - p));
     let c = q - p;
     if a.abs() <= f64::EPSILON * (b.abs() + c.abs()) {
-        return [(b != 0.0).then(|| -c / b), None];
+        return [(b != 0.0).then_some(-c / b), None];
     }
     let d = b * b - 4.0 * a * c;
     if d < 0.0 {
         return [None, None];
     }
     let q = -0.5 * (b + d.sqrt().copysign(b));
-    [Some(q / a), (q != 0.0).then(|| c / q)]
+    [Some(q / a), (q != 0.0).then_some(c / q)]
 }
 
 fn cubic_at([p, q, r, s]: [f64; 4], t: f64) -> f64 {

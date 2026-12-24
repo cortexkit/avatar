@@ -120,7 +120,7 @@ fn inflate_about(
     // A body the floor thickens keeps, near its rim, the depth it would have
     // without the floor, and swells to the floor's depth toward its middle:
     // a texture's rim stays turned toward the viewer as before.
-    let swell = (front > unfloored).then(|| 1.0 - unfloored / front);
+    let swell = (front > unfloored).then_some(1.0 - unfloored / front);
     let inflation = Inflation {
         cell: spec.cell,
         front,

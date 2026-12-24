@@ -170,7 +170,7 @@ pub(crate) fn clip_of(d: &Path) -> Option<Shape> {
 /// when it is fully opaque.
 fn opacity_q32(o: f64) -> Option<Q32> {
     let hundredths = clamp(h2(o) as f64, 0.0, 100.0) as i64;
-    (hundredths < 100).then(|| Q32((((i128::from(hundredths) << 32) + 50) / 100) as i64))
+    (hundredths < 100).then_some(Q32((((i128::from(hundredths) << 32) + 50) / 100) as i64))
 }
 
 /// Where a drawing's primitives are collected, in painter's order, with the

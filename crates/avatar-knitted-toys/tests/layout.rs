@@ -938,7 +938,7 @@ fn inside(q: (f64, f64), poly: &[(f64, f64)]) -> bool {
 fn middle_at(poly: &[(f64, f64)], y: f64) -> Option<f64> {
     let crossings = (0..poly.len()).filter_map(|i| {
         let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
-        ((a.1 > y) != (b.1 > y)).then(|| a.0 + (y - a.1) / (b.1 - a.1) * (b.0 - a.0))
+        ((a.1 > y) != (b.1 > y)).then_some(a.0 + (y - a.1) / (b.1 - a.1) * (b.0 - a.0))
     });
     let (lo, hi) = crossings.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
         (lo.min(x), hi.max(x))

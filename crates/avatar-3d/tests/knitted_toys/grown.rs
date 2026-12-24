@@ -322,7 +322,7 @@ fn fill(top: &mut [Option<usize>], poly: &[(f64, f64)], index: usize) {
         let mut xs: Vec<f64> = (0..poly.len())
             .filter_map(|i| {
                 let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
-                ((a.1 > at) != (b.1 > at)).then(|| a.0 + (at - a.1) / (b.1 - a.1) * (b.0 - a.0))
+                ((a.1 > at) != (b.1 > at)).then_some(a.0 + (at - a.1) / (b.1 - a.1) * (b.0 - a.0))
             })
             .collect();
         xs.sort_by(f64::total_cmp);

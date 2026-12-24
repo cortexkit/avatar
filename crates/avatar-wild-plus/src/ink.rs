@@ -235,7 +235,7 @@ fn shape_bounds(shape: &Shape, map: &Affine) -> Option<Bounds> {
             }
         }
     }
-    (!extent.is_empty()).then(|| Bounds {
+    (!extent.is_empty()).then_some(Bounds {
         left: extent.min.0 / UNIT,
         top: extent.min.1 / UNIT,
         right: extent.max.0 / UNIT,
