@@ -212,6 +212,76 @@ fn a_version_6_creature_covers_its_drawing_from_the_front() {
             now.0,
             before.0
         );
-        assert!(now.1 >= 0.9, "{what}: least {}", now.1);
+        assert!(
+            now.1 >= before.1,
+            "{what}: least {} after {}",
+            now.1,
+            before.1
+        );
     }
+}
+
+/// The pieces of the drawing that the 3D creature lacks, by their area in
+/// square canvas units: patches of what the 2D body and limbs cover above
+/// the floor that lie more than two units from all that the 3D creature
+/// covers from the front.
+fn missing(genome: &[u8; GENOME_LEN], generation: Generation) -> Vec<usize> {
+    const NEAR: isize = 2;
+    let layout = Layout::from_genome(genome, generation).expect("a layout");
+    let model = build(genome, generation).expect("a model");
+    let (has, wanted) = (silhouette_3d(&model), drawn(&layout));
+    let floor = wild::extension(&model).cut;
+    let size = CANVAS as isize;
+    let at = |mask: &[bool], x: isize, y: isize| {
+        (0..size).contains(&x) && (0..size).contains(&y) && mask[(y * size + x) as usize]
+    };
+    let mut lacks: Vec<bool> = (0..size * size)
+        .map(|k| {
+            let (x, y) = (k % size, k / size);
+            wanted[k as usize]
+                && (y as f64) < floor
+                && !(-NEAR..=NEAR).any(|dy| {
+                    (-NEAR..=NEAR)
+                        .any(|dx| dx * dx + dy * dy <= NEAR * NEAR && at(&has, x + dx, y + dy))
+                })
+        })
+        .collect();
+    let mut areas = Vec::new();
+    for k in 0..lacks.len() {
+        if !std::mem::take(&mut lacks[k]) {
+            continue;
+        }
+        let (mut area, mut open) = (0, vec![k as isize]);
+        while let Some(k) = open.pop() {
+            area += 1;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (x, y) = (k % size + dx, k / size + dy);
+                    if at(&lacks, x, y) {
+                        lacks[(y * size + x) as usize] = false;
+                        open.push(y * size + x);
+                    }
+                }
+            }
+        }
+        areas.push(area);
+    }
+    areas
+}
+
+/// Every part the drawing shows is there in 3D, also a fin on a neck of no
+/// width, a needle beside a horn and the elbow of a limb behind the body: no
+/// piece larger than two cells of the body's grid is missing. The last bits
+/// of tips are smaller than that.
+#[test]
+fn nothing_the_drawing_shows_is_missing() {
+    const TWO_CELLS: usize = 32;
+    let reports = each(300, |i| {
+        missing(&genome(i, None), Generation::V6)
+            .into_iter()
+            .filter(|area| *area > TWO_CELLS)
+            .map(|area| format!("creature {i} lacks a piece of {area} square units"))
+            .collect()
+    });
+    assert_none(&reports);
 }
