@@ -254,7 +254,7 @@ fn ink_width(line: impl Iterator<Item = [u8; 4]>) -> f64 {
 
 #[test]
 #[ignore = "needs a GPU adapter"]
-fn the_border_is_as_wide_as_in_the_drawing_at_three_sizes() {
+fn the_border_is_as_wide_as_the_model_says_at_three_sizes() {
     let renderer = renderer();
     let border = 0.05;
     let toy = Toy::new(vec![ball()], WHITE, Some(border));
