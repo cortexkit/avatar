@@ -10,7 +10,7 @@ use crate::geometry::{
     path_item, polygon, pt, ptt, shape, Node, PathD, Pt, Style,
 };
 use crate::maths::{clamp, cos, hyp, lerp, max, min, rot, sin, unit, DEG, DOWN, TAU, UP, V};
-use crate::mood::{Brows, Mood, MouthMood, BLOCKED, HAPPY, SAD, SLEEPY, WORKING};
+use crate::mood::{Brows, Mood, MouthMood, Version, BLOCKED, HAPPY, SAD, SLEEPY, WORKING};
 use crate::organs::{blade, lens, BladeForm};
 use crate::palette::{hsl, WHITE};
 use crate::reader::{dna, Reader};
@@ -1032,7 +1032,7 @@ pub(crate) fn face_groups(c: &Creature, m: &Mood, how: FaceDraw) -> FaceGroups {
         }
     }
     // The mouth.
-    let open = matches!(f.mouth, "open" | "grin" | "jag" | "o");
+    let open = opens(f.mouth);
     let kind = match m.mouth {
         MouthMood::Rest => f.mouth,
         MouthMood::Pressed => {
@@ -1062,7 +1062,7 @@ pub(crate) fn face_groups(c: &Creature, m: &Mood, how: FaceDraw) -> FaceGroups {
         MouthMood::Sleep => "sleep",
     };
     let mouth = if how.talk > 0 {
-        talking_mouth(c, kind, f.mw, r * 0.42, f.my, how.talk)
+        talking_mouth(c, kind, how.talk)
     } else {
         mouth_items(c, kind, f.mw, r * 0.42, f.my)
     };
@@ -1144,6 +1144,11 @@ pub(crate) fn face_groups(c: &Creature, m: &Mood, how: FaceDraw) -> FaceGroups {
     }
 }
 
+/// Whether a mouth of `kind` opens when the face is happy.
+fn opens(kind: &str) -> bool {
+    matches!(kind, "open" | "grin" | "jag" | "o")
+}
+
 /// How wide and deep a mouth of `kind` is drawn, in units of the mouth's
 /// half-width and depth: how far it reaches either side of the middle, and
 /// how far below the line the lips meet on its open shape reaches. A
@@ -1163,22 +1168,31 @@ fn mouth_extent(kind: &str) -> (f64, f64) {
     }
 }
 
-/// The open talking mouth: the happy mood's open mouth with its tongue,
-/// `half` either side of the middle and reaching `depth` below the line `y`
-/// the lips meet on, its corners a tenth of the mouth's depth unit `d`
-/// above that line.
-fn open_mouth(c: &Creature, half: f64, depth: f64, d: f64, y: f64) -> Vec<Node> {
-    let p = &c.p;
+/// The outline of the open talking mouth of the face `f`: `half` either side
+/// of the mouth's middle and reaching `depth` below the line the lips meet
+/// on, its corners a tenth of the mouth's depth unit above that line, one
+/// higher than the other where the face's own mouth is crooked.
+fn open_outline(f: &Face, half: f64, depth: f64) -> [Pt; 5] {
+    let (x0, d, y) = (f.mouth_dx, f.r * 0.42, f.my);
     let inner = half * 0.7 / TALK_HALF;
+    let lift = |x: f64| x / f.mw * f.own.mouth_lift * d;
+    [
+        ptt(x0 - half, y - d * 0.1 + lift(-half), 0.2),
+        pt(x0 - inner, y + depth * 0.75 + lift(-inner)),
+        pt(x0, y + depth),
+        pt(x0 + inner, y + depth * 0.75 + lift(inner)),
+        ptt(x0 + half, y - d * 0.1 + lift(half), 0.2),
+    ]
+}
+
+/// The open talking mouth: the happy mood's open mouth with its tongue,
+/// `half` either side of the middle and reaching `depth` below the line the
+/// lips meet on.
+fn open_mouth(c: &Creature, half: f64, depth: f64) -> Vec<Node> {
+    let p = &c.p;
     vec![
         shape(
-            &[
-                ptt(-half, y - d * 0.1, 0.2),
-                pt(-inner, y + depth * 0.75),
-                pt(0.0, y + depth),
-                pt(inner, y + depth * 0.75),
-                ptt(half, y - d * 0.1, 0.2),
-            ],
+            &open_outline(&c.f, half, depth),
             Style::filled(
                 p.mouth_inside,
                 if p.dark { p.mouth } else { p.outline },
@@ -1188,8 +1202,8 @@ fn open_mouth(c: &Creature, half: f64, depth: f64, d: f64, y: f64) -> Vec<Node> 
             .round_join(),
         ),
         oval(
-            0.0,
-            y + depth * 0.7,
+            c.f.mouth_dx,
+            c.f.my + depth * 0.7,
             half * 0.42,
             depth * 0.2415,
             Style::fill(p.tongue, "sp-tongue"),
@@ -1199,8 +1213,7 @@ fn open_mouth(c: &Creature, half: f64, depth: f64, d: f64, y: f64) -> Vec<Node> 
 
 /// The mouth a face draws while it talks, at opening `step` (1 to
 /// [`TALK_STEPS`]; anything above draws as the last), in place of the
-/// mood's mouth `kind`. `w`, `d` and `y` mean what they mean for the
-/// mood's own mouth. The 2D drawing never shows it.
+/// mood's mouth `kind`. The 2D drawing never shows it.
 ///
 /// A round mouth (the o of waiting, the small o of sleep) stays round and
 /// grows wider and deeper from its top. Every other mouth becomes the open
@@ -1211,8 +1224,9 @@ fn open_mouth(c: &Creature, half: f64, depth: f64, d: f64, y: f64) -> Vec<Node> 
 /// strictly deeper, its corners just above the line the resting mouth is
 /// drawn about. Fully open, either reaches as deep as [`talk_depth`] says
 /// the body has room for.
-fn talking_mouth(c: &Creature, kind: &str, w: f64, d: f64, y: f64, step: u8) -> Vec<Node> {
-    let p = &c.p;
+fn talking_mouth(c: &Creature, kind: &str, step: u8) -> Vec<Node> {
+    let (p, f) = (&c.p, &c.f);
+    let (x0, w, d, y) = (f.mouth_dx, f.mw, f.r * 0.42, f.my);
     let deepest = talk_depth(c).unwrap_or(TALK_DEPTHS[0]);
     let k = f64::from(step.clamp(1, TALK_STEPS) + 1) / f64::from(TALK_STEPS + 1);
     let lerp = |from: f64, to: f64| from + (to - from) * k;
@@ -1225,12 +1239,12 @@ fn talking_mouth(c: &Creature, kind: &str, w: f64, d: f64, y: f64, step: u8) -> 
             "sp-mouth-inside sp-mouth-talk",
         )
         .round_join();
-        return vec![oval(0.0, y + d * top + ry, rx, ry, inside)];
+        return vec![oval(x0, y + d * top + ry, rx, ry, inside)];
     }
     let (own_half, own_depth) = mouth_extent(kind);
     let half = w * lerp(own_half, max(own_half, TALK_HALF));
-    let depth = d * lerp(own_depth, deepest);
-    open_mouth(c, half, depth, d, y)
+    let depth = d * lerp(own_depth * f.own.mouth_deep, deepest);
+    open_mouth(c, half, depth)
 }
 
 /// A round mouth's radii, in units of the mouth's half-width and depth,
@@ -1244,6 +1258,17 @@ fn round_mouth(kind: &str) -> Option<(f64, f64, f64)> {
     }
 }
 
+/// How deep the deepest mouth is that a mood draws the face with, in units
+/// of the mouth's depth: its own, or the happy mood's.
+fn mood_depth(c: &Creature) -> f64 {
+    let happy = if opens(c.f.mouth) || !c.t.smile_eyes {
+        "bigopen"
+    } else {
+        "bigsmile"
+    };
+    max(mouth_extent(c.f.mouth).1, mouth_extent(happy).1) * c.f.own.mouth_deep
+}
+
 /// How deep the fully open talking mouth is below the line `y` the lips
 /// meet on, in units of the mouth's depth: the deepest of
 /// [`TALK_DEPTHS`] at which the open mouth and each round one, fully open,
@@ -1252,7 +1277,7 @@ fn round_mouth(kind: &str) -> Option<(f64, f64, f64)> {
 /// does: the mouth cannot open.
 pub(crate) fn talk_depth(c: &Creature) -> Option<f64> {
     let f = &c.f;
-    let (w, d, y) = (f.mw, f.r * 0.42, f.my);
+    let (x0, w, d, y) = (f.mouth_dx, f.mw, f.r * 0.42, f.my);
     let lobes = c.lobes.as_ref().map_or(&[][..], |l| l.quads.as_slice());
     let has = |x: f64, y: f64| {
         inside(&c.b.poly, x, y)
@@ -1262,25 +1287,24 @@ pub(crate) fn talk_depth(c: &Creature) -> Option<f64> {
             })
             || lobes.iter().any(|q| inside(q, x, y))
     };
-    TALK_DEPTHS.into_iter().find(|&deepest| {
-        let half = w * TALK_HALF;
-        let depth = d * deepest;
-        let inner = half * 0.7 / TALK_HALF;
-        let mut outline = crate::geometry::sample_of(
-            &[
-                ptt(-half, y - d * 0.1, 0.2),
-                pt(-inner, y + depth * 0.75),
-                pt(0.0, y + depth),
-                pt(inner, y + depth * 0.75),
-                ptt(half, y - d * 0.1, 0.2),
-            ],
-            true,
-            8,
-        );
+    // A grown face's mouth has a depth of its own: talking opens it further
+    // than any mood does, and may stop short of the depths above, or one
+    // sprout in eight could not talk.
+    let depths = if c.version == Version::V4 {
+        let least = 1.05 * mood_depth(c);
+        let mut depths = TALK_DEPTHS.to_vec();
+        depths.extend([1.9, 1.7]);
+        depths.iter().map(|&depth| max(depth, least)).collect()
+    } else {
+        TALK_DEPTHS.to_vec()
+    };
+    depths.into_iter().find(|&deepest| {
+        let open = open_outline(f, w * TALK_HALF, d * deepest);
+        let mut outline = crate::geometry::sample_of(&open, true, 8);
         for kind in ["o", "sleep"] {
             let (_, _, top) = round_mouth(kind).expect("a round mouth");
             let (rx, ry) = (w * 0.6, d * (deepest - top) / 2.0);
-            outline.extend(ellipse_poly(0.0, y + d * top + ry, rx, ry, 24));
+            outline.extend(ellipse_poly(x0, y + d * top + ry, rx, ry, 24));
         }
         outline.iter().all(|q| {
             has(q[0], q[1])

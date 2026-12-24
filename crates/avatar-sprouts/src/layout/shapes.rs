@@ -238,7 +238,9 @@ pub struct Organ {
     /// The axis of the shoot ([`Shoot::axes`]) the organ grows on; `None`
     /// for one that grows at the shoot's foot before any stem.
     pub axis: Option<usize>,
-    /// The point of that axis it grows from.
+    /// The point of that axis it grows from, or, from version 4 on, the end
+    /// of the stretch between two points that it grows from: [`Self::base`]
+    /// is then where on it.
     pub node: usize,
     /// Where the organ grows.
     pub base: Point,
@@ -424,6 +426,9 @@ pub struct Flower {
     /// A bell's outline.
     pub bell: Option<Spline>,
     pub rose: Option<Rose>,
+    /// A rose's own outline round [`Rose::ball`]'s centre, where it is not
+    /// that disc: from version 4 on.
+    pub rim: Option<Spline>,
 }
 
 /// One berry on its stalk.
@@ -447,6 +452,10 @@ pub struct Fruit {
     pub direction: Point,
     /// A berry, or the two of a pair.
     pub berries: Vec<Berry>,
+    /// Each berry's own outline round its ball's centre, in the order of
+    /// [`Self::berries`]: from version 4 on. Empty where each berry is its
+    /// disc.
+    pub rims: Vec<Spline>,
     /// A drop's or a bean's outline.
     pub outline: Option<Spline>,
 }
@@ -523,10 +532,11 @@ pub struct Lobes {
 pub struct Body {
     /// One of [`crate::BODY_KINDS`].
     pub kind: &'static str,
-    /// The closed outline, mirror-symmetric about [`Self::axis_x`].
+    /// The closed outline, mirror-symmetric about [`Self::axis_x`] unless it
+    /// is a lopsided body as drawn ([`super::Layout::drawn_body`]).
     pub outline: Spline,
     pub axis_x: f64,
-    /// The top and bottom of the outline.
+    /// The top and bottom of the even outline.
     pub top: f64,
     pub bottom: f64,
     /// The discs welded to it: a tuber's knobs, a berry's drupelets, a
