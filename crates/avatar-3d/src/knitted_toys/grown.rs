@@ -225,9 +225,9 @@ type Line = (Vec<(f64, f64)>, Vec<f64>);
 
 /// A tube's points without those that all but coincide with another: the
 /// drawing's are rounded to a tenth of a unit or less, and the way between two
-/// such says nothing. The root and the tip stay, so there are two at least; the
-/// tip of a stub shorter than that is moved out, or down where the stub has no
-/// way of its own.
+/// such says nothing. The root and the tip stay, so there are two at least.
+/// Where a stub is shorter than that its tip is moved farther from the root, and
+/// straight down where the two coincide.
 fn apart_enough(spine: &[(f64, f64)], widths: &[f64]) -> Line {
     let last = spine.len() - 1;
     let mut kept: Vec<usize> = vec![0];

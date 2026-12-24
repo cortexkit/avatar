@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 use avatar_3d::knitted_toys::{self, Source, GENOME_LEN, SCALE};
 use avatar_3d::mesh::{check, Mesh};
-use avatar_3d::model::{BuildOptions, Model};
+use avatar_3d::model::{mesh_bytes, BuildOptions, Model};
 use avatar_3d::motion::math::{compose, q_from_euler, DEG};
 use avatar_knitted_toys::layout::{Form, Layout, PartKind, Plan, Version};
 use avatar_raster::{rasterize_tree, ImageOptions};
@@ -162,6 +162,28 @@ fn an_even_toy_is_its_own_mirror_image() {
             }
         }
         out
+    });
+    assert_none(&reports);
+}
+
+/// The size a toy's stitches are drawn at changes its face's textures alone:
+/// its meshes, its bones and what each texture is bound to stay the same.
+#[test]
+fn a_grown_toy_has_one_shape_at_every_knit_detail_size() {
+    let reports = each(60, |k| {
+        let genome = genome(if k % 2 == 0 { k } else { PLAIN + k });
+        let at = |detail: u32| {
+            let options = BuildOptions::untextured();
+            let model = knitted_toys::build_detail(&genome, Version::V4, options, detail)
+                .expect("a toy builds");
+            (mesh_bytes(&model), format!("{:?}", model.bones))
+        };
+        let first = at(256);
+        [32, 48, 100, 700]
+            .into_iter()
+            .filter(|&detail| at(detail) != first)
+            .map(|detail| format!("toy {k} has another shape at {detail}"))
+            .collect()
     });
     assert_none(&reports);
 }
