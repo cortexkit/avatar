@@ -57,6 +57,22 @@ pub struct Built {
     pub lopsided: Option<Lopsided>,
     /// How much its outline hid that before it was bent.
     pub hiding: Hiding,
+    /// The creature before it was bent, for one that is lopsided.
+    pub even: Option<Even>,
+}
+
+/// The symmetric creature a lopsided one was bent from, so far as the 3D
+/// builds it. Everything else is the same on both.
+pub struct Even {
+    /// The parts in model space, in the order of the bent ones. Only their
+    /// geometry counts: what order they are drawn in and in which colours is
+    /// settled on the bent ones.
+    pub parts: Vec<Part>,
+    /// The closed body path in frame units.
+    pub body_start: P,
+    pub body_segs: Vec<Seg>,
+    /// What the bend is measured on, in frame units.
+    pub frame: Frame,
 }
 
 /// A face that sits low on its body is raised where the head has room.
@@ -195,12 +211,14 @@ pub fn finish(
         let share = |y: f64| (b.ground - y) / frame_m.h;
         Lopsided::read(g, share(eyes), share(foot), is_domed(&b.head))
     });
-    if let Some(l) = &lopsided {
-        for part in b.parts.iter_mut() {
+    let even_parts = lopsided.as_ref().map(|l| {
+        let bent = |part: &Part| {
             let way = if part.side == 0.0 { 0.4 } else { part.side };
-            *part = l.part(&frame_m, part, way);
-        }
-    }
+            l.part(&frame_m, part, way)
+        };
+        let bent = b.parts.iter().map(bent).collect();
+        std::mem::replace(&mut b.parts, bent)
+    });
     let bent_m: Vec<P> = match &lopsided {
         Some(l) => outline_m.iter().map(|&q| l.warp(&frame_m, q)).collect(),
         None => outline_m.clone(),
@@ -376,8 +394,9 @@ pub fn finish(
         spread,
         lopsided: None,
         hiding: Hiding::NONE,
+        even: None,
     };
-    if let Some(l) = lopsided {
+    if let (Some(l), Some(parts)) = (lopsided, even_parts) {
         built.hiding = Hiding::of(&built);
         let frame = Frame {
             axis: 120.0,
@@ -387,6 +406,12 @@ pub fn finish(
             head: frame_m.head * s,
             crown: frame_m.crown * s,
         };
+        built.even = Some(Even {
+            parts,
+            body_start: built.body_start,
+            body_segs: built.body_segs.clone(),
+            frame,
+        });
         l.apply(&frame, &mut built);
         let recipe = built.p.recipe;
         settle_front(&mut built.parts, &built.face, &temper, recipe);

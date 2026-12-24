@@ -23,7 +23,7 @@ use crate::coat::Seg;
 use crate::creature::Built;
 use crate::face::{out_k, FaceEye};
 use crate::geom::{clamp, lerp, max, min, poly_sdf, smooth01, span_through, P};
-use crate::parts::{map_part, Part};
+use crate::parts::{map_part, Eye, Part};
 
 /// The three ways a body is lopsided.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +73,55 @@ pub struct Frame {
     pub w: f64,
     pub head: f64,
     pub crown: f64,
+}
+
+/// How a bend moves one part of the creature.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Move {
+    /// Point by point, as it bends the skin.
+    Bent,
+    /// As a whole: its root goes from `from` to `to`, and the part turns
+    /// about it by the angle whose cosine and sine are `turn`, clockwise on
+    /// the page.
+    Carried { from: P, to: P, turn: [f64; 2] },
+    /// An eye stalk's: what stands on the height `foot` moves by `foot_by`,
+    /// what stands `reach` above it by `eye_by`, and what is between them
+    /// by a smooth share of each.
+    Stalk {
+        foot: f64,
+        reach: f64,
+        foot_by: [f64; 2],
+        eye_by: [f64; 2],
+    },
+}
+
+impl Move {
+    /// Where the bend `l`, measured on `f`, takes the point `p` of the part.
+    pub fn at(&self, l: &Lopsided, f: &Frame, p: P) -> P {
+        match *self {
+            Move::Bent => l.warp(f, p),
+            Move::Carried {
+                from: o,
+                to,
+                turn: [c, s],
+            } => {
+                let (x, y) = (p[0] - o[0], p[1] - o[1]);
+                [to[0] + x * c - y * s, to[1] + x * s + y * c]
+            }
+            Move::Stalk {
+                foot,
+                reach,
+                foot_by,
+                eye_by,
+            } => {
+                let k = smooth01((foot - p[1]) / reach);
+                [
+                    p[0] + lerp(foot_by[0], eye_by[0], k),
+                    p[1] + lerp(foot_by[1], eye_by[1], k),
+                ]
+            }
+        }
+    }
 }
 
 /// 0 below `a`, 1 above `b`, smooth between.
@@ -152,21 +201,27 @@ impl Lopsided {
 
     /// A part of the creature where the bend leaves it.
     pub fn part(&self, f: &Frame, part: &Part, way: f64) -> Part {
-        let mut out = if part.eye.is_some() {
-            self.stalk(f, part)
-        } else if part.over || part.side == 0.0 || part.name.contains("leg") {
-            // What lies on the skin or along the crown, and a leg between
-            // the body and the ground, bends point by point.
-            map_part(part, &|p| self.warp(f, p), 1.0)
-        } else {
-            self.carried(f, part)
-        };
+        let to = self.part_move(f, part);
+        let mut out = map_part(part, &|p| to.at(self, f, p), 1.0);
         out.way = Some(way);
         out
     }
 
+    /// How the bend moves the part `part`.
+    pub fn part_move(&self, f: &Frame, part: &Part) -> Move {
+        if let Some(eye) = part.eye {
+            self.stalk(f, part, eye)
+        } else if part.over || part.side == 0.0 || part.name.contains("leg") {
+            // What lies on the skin or along the crown, and a leg between
+            // the body and the ground, bends point by point.
+            Move::Bent
+        } else {
+            self.carried(f, part)
+        }
+    }
+
     /// A part moved and turned as a whole with the place it grows from.
-    fn carried(&self, f: &Frame, part: &Part) -> Part {
+    fn carried(&self, f: &Frame, part: &Part) -> Move {
         let o = part.root;
         let to = self.warp(f, o);
         // The turn of the bend at the root, from where a point just above
@@ -179,40 +234,30 @@ impl Lopsided {
         };
         let (dx, dy) = (up[0] - to[0], to[1] - up[1]);
         let l = max((dx * dx + dy * dy).sqrt(), 1e-9);
-        let (s, c) = (dx / l, dy / l);
-        map_part(
-            part,
-            &|p| {
-                let (x, y) = (p[0] - o[0], p[1] - o[1]);
-                [to[0] + x * c - y * s, to[1] + x * s + y * c]
-            },
-            1.0,
-        )
+        Move::Carried {
+            from: o,
+            to,
+            turn: [dy / l, dx / l],
+        }
     }
 
     /// An eye stalk: its foot goes with the skin, and its eye sideways, so
     /// that the two eyes stay level however the head is bent. Where one side
     /// of the head rises, both eyes rise by as much, or the head would cover
     /// one of them.
-    fn stalk(&self, f: &Frame, part: &Part) -> Part {
-        let eye = part.eye.expect("a stalk carries an eye");
+    fn stalk(&self, f: &Frame, part: &Part, eye: Eye) -> Move {
         let o = part.root;
         let to = self.warp(f, o);
         let over = self.shift(f, o[1]);
         let twin = [2.0 * f.axis - o[0], o[1]];
         let up = min(min(to[1] - o[1], self.warp(f, twin)[1] - o[1]), 0.0);
         let reach = max(o[1] - eye.y, 1e-9);
-        map_part(
-            part,
-            &|p| {
-                let k = smooth01((o[1] - p[1]) / reach);
-                [
-                    p[0] + lerp(to[0] - o[0], over, k),
-                    p[1] + lerp(to[1] - o[1], up, k),
-                ]
-            },
-            1.0,
-        )
+        Move::Stalk {
+            foot: o[1],
+            reach,
+            foot_by: [to[0] - o[0], to[1] - o[1]],
+            eye_by: [over, up],
+        }
     }
 
     /// Bends what is already in the frame: the outline, the head and what is

@@ -12,15 +12,18 @@ use avatar_svg::{
     StrokeJoin, TransformOp,
 };
 
+use crate::creature::Built;
 use crate::draw::{
     circle, filled, lined, path_of, plain_stroke, prim, q1, q2, q32, rotate, round_stroke, scale,
     solid, stroke, translate, PathB,
 };
+use crate::grow::genes::LOPSIDED;
 use crate::ink::{ink_bounds, union, Affine};
 use crate::layout::{
-    AnatomyPart, Bounds, DrawOrder, Geometry, Layout, MassKind, OutlineStep, Side,
+    AnatomyPart, Bounds, DrawOrder, Geometry, Layout, MassKind, OutlineStep, PartBend, Side,
 };
 use crate::mood::{Version, MOODS};
+use crate::parts::{Part, Shape as PartShape};
 use crate::tests::reference_genomes;
 use crate::{decode, render_tree, render_tree_v2, LIMB_KINDS};
 
@@ -887,4 +890,119 @@ fn the_cases_cover_the_fixtures() {
 fn a_layout_can_be_shared_between_threads() {
     fn shared<T: Send + Sync + Clone>() {}
     shared::<Layout>();
+}
+
+/// Version 4's layout of probe genome `seed`, as lopsided as `strength`
+/// says, and the creature it describes as the drawing draws it.
+fn version_4(seed: u64, strength: u8) -> (Layout, Built) {
+    let mut genome = avatar_svg::wild::probe_genome(seed);
+    genome[LOPSIDED] = strength;
+    genome[LOPSIDED + 1] = strength;
+    let layout = Layout::from_genome(&genome, Version::V4);
+    (layout, crate::built(&genome, Version::V4))
+}
+
+/// The points of a drawn part and of its layout part, one for one.
+fn point_pairs(drawn: &Part, part: &AnatomyPart) -> Vec<([f64; 2], (f64, f64))> {
+    // A line with no stroke is in no layout.
+    let layers = drawn.layers.iter().filter(|l| match l.shape {
+        PartShape::Curve { .. } => l.line.is_some(),
+        _ => true,
+    });
+    let mut out = vec![(drawn.root, part.root)];
+    for (layer, shape) in layers.zip(&part.shapes) {
+        match (&layer.shape, &shape.geometry) {
+            (PartShape::Poly(a), Geometry::Polygon(b))
+            | (PartShape::Curve { pts: a, .. }, Geometry::Line(b))
+            | (PartShape::Tube { pts: a, .. }, Geometry::Tube { path: b, .. }) => {
+                assert_eq!(a.len(), b.len());
+                out.extend(a.iter().copied().zip(b.iter().copied()));
+            }
+            (PartShape::Set(a), Geometry::Polygons(b)) => {
+                let (a, b) = (a.iter().flatten(), b.iter().flatten());
+                out.extend(a.copied().zip(b.copied()));
+            }
+            (PartShape::Disc { x, y, .. }, Geometry::Disc { centre, .. })
+            | (PartShape::Glow { x, y, .. }, Geometry::Glow { centre, .. }) => {
+                out.push(([*x, *y], *centre));
+            }
+            (a, b) => panic!("{a:?} is laid out as {b:?}"),
+        }
+    }
+    out
+}
+
+/// The bend takes every point of a lopsided creature's even outline and
+/// parts to where the drawing has it.
+#[test]
+fn the_bend_takes_the_even_creature_to_its_drawing() {
+    let mut whole = 0;
+    for seed in 0..60 {
+        let (layout, drawn) = version_4(seed, 255);
+        let bend = layout.bend().expect("a lopsided creature is bent");
+        let near = |at: (f64, f64), to: [f64; 2], what: &str| {
+            let (dx, dy) = (at.0 - layout.shift() - to[0], at.1 - to[1]);
+            // The even points are written to a tenth, and the bend can
+            // stretch what that leaves out a little.
+            let off = (dx * dx + dy * dy).sqrt();
+            assert!(off < 0.2, "seed {seed}, {what}: {off} away");
+        };
+        let ends = drawn.body_segs.iter().map(|s| s.end());
+        let steps = layout.outline().steps.iter().map(|s| match *s {
+            OutlineStep::Line(p) | OutlineStep::Cubic(_, _, p) => p,
+        });
+        near(
+            bend.at(layout.outline().start),
+            drawn.body_start,
+            "the start",
+        );
+        for (p, to) in steps.zip(ends) {
+            near(bend.at(p), to, "the outline");
+        }
+        assert_eq!(layout.parts().len(), drawn.parts.len());
+        for (i, (part, of)) in layout.parts().iter().zip(&drawn.parts).enumerate() {
+            for (to, p) in point_pairs(of, part) {
+                near(bend.part_at(i, p), to, &part.name);
+            }
+            whole += usize::from(matches!(bend.part(i), PartBend::Whole { .. }));
+        }
+        for eye in layout.stalk_eyes() {
+            let to = [eye.drawn.0 - layout.shift(), eye.drawn.1];
+            near(bend.part_at(eye.part, eye.centre), to, "a stalk eye");
+        }
+        let ground = (layout.axis_x() + 30.0, layout.ground_y());
+        assert_eq!(bend.at(ground).1, ground.1, "seed {seed}: the ground");
+        let p = (layout.axis_x() - 20.0, layout.ground_y() - 90.0);
+        let there = bend.at(bend.back(p));
+        assert!((there.0 - p.0).abs() < 1e-6 && (there.1 - p.1).abs() < 1e-6);
+    }
+    assert!(whole > 60, "{whole} parts are moved as a whole");
+}
+
+/// The creature a lopsided one was bent from is its own mirror image, and
+/// one that isn't lopsided has no bend.
+#[test]
+fn a_version_4_layout_describes_an_even_creature() {
+    for seed in 0..60 {
+        for strength in [0, 255] {
+            let (layout, _) = version_4(seed, strength);
+            assert_eq!(layout.bend().is_some(), strength > 0, "seed {seed}");
+            let points = layout.outline().polygon(1);
+            let mirror = |p: (f64, f64)| (2.0 * layout.axis_x() - p.0, p.1);
+            for p in &points {
+                let m = mirror(*p);
+                let near = |q: &(f64, f64)| (q.0 - m.0).abs() < 1e-6 && (q.1 - m.1).abs() < 1e-6;
+                assert!(
+                    points.iter().any(near),
+                    "seed {seed}: {p:?} has no mirror image"
+                );
+            }
+            let parts = layout.parts();
+            for pair in parts.windows(2).filter(|p| p[0].pair == p[1].pair) {
+                let m = mirror(pair[1].root);
+                assert!((pair[0].root.0 - m.0).abs() < 1e-6, "seed {seed}");
+                assert_eq!(pair[0].shapes.len(), pair[1].shapes.len(), "seed {seed}");
+            }
+        }
+    }
 }
