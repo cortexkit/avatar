@@ -426,7 +426,7 @@ fn check_level_shadow(renderer: &Renderer, what: &str, model: &Model, edge: f64)
     let creature = frame(Background::Transparent, false);
     renderer.retire(gpu);
 
-    // The ellipse as the 2D tree has it, on the frame.
+    // The ellipse the 2D drawing itself draws, on the frame.
     let picture = model.picture().expect("a picture");
     let unit = edge / picture.canvas;
     let [cx, cy, rx, ry] = picture.shadow.expect("the drawing has a shadow");

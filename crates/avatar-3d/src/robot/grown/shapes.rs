@@ -289,7 +289,7 @@ pub fn stem_ending(
 }
 
 /// A hose: a limb along a stem, cut into `ribs` ribs by narrow grooves
-/// spread evenly over its points, of which it has two a rib.
+/// spread evenly over its points: two points to each rib, and the last one.
 pub fn ribbed(s: &Stem, ink: f64, ribs: u32, at: impl Fn([f64; 2]) -> V3) -> Mesh {
     let round = [LimbEnd::Round; 2];
     let line: Vec<V3> = s.points.iter().map(|p| at(*p)).collect();

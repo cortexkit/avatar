@@ -457,8 +457,8 @@ const SHADOW_BYTES: u64 = 60;
 /// The bytes of the frame's uniform: the view and projection matrices and
 /// the background.
 const FRAME_BYTES: u64 = 144;
-/// Where a vertex holds the way it moves outward for the border: after its
-/// place in the knitting.
+/// The byte of a vertex at which the way it moves outward for the border
+/// starts: after the last attribute the creature itself is drawn with.
 const PUSH_OFFSET: u64 = 100;
 /// The no-texture marker of a vertex's shaded-layer slot.
 const NO_TEXTURE: u32 = u32::MAX;

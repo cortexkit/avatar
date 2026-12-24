@@ -1,4 +1,4 @@
-# What the 3D models of the Wild corpus genomes at versions 3 to 5 and probe genomes 0 to 63 at version 3 take from their 2D drawings besides
+# What the 3D models of the Wild corpus genomes at versions 3 to 6 and probe genomes 0 to 63 at version 3 take from their 2D drawings besides
 # their shapes, one line per model: its label; its border's width; its
 # ground shadow's middle x and y, radii across and up, sRGB colour,
 # opacity and edge; then each material's name and the sRGB colour of the
@@ -108,3 +108,16 @@ drawn/corpus/wild-port-0001/V5	3f93a92a30553262	0000000000000000 bfaa36e2eb1c432
 drawn/corpus/wild-port-0002/V5	3f93a92a30553262	0000000000000000 bfaa36e2eb1c432d 3fed94c1b365aa48 3fb3a92a30553262 281e32 3fc1eb851eb851ec hard	body=7c451d limb=7c451d limb=7c451d
 drawn/corpus/wild-port-0007/V5	3f93a92a30553262	0000000000000000 bfaa36e2eb1c432d 3feb7bdd7d843dda 3fb3a92a30553262 281e32 3fc1eb851eb851ec hard	body=7c611d
 drawn/corpus/wild-port-0869/V5	3f93a92a30553262	0000000000000000 bfaa36e2eb1c432d 3fec49ebe47c61e9 3fb3a92a30553262 281e32 3fc1eb851eb851ec hard	body=60395c
+drawn/corpus/wild-port-0005/V6	3f93a92a30553262	0000000000000000 bfaa36e2eb1c432d 3fe82f5c9bed1ce7 3fb3a92a30553262 281e32 3fc1eb851eb851ec hard	body=617c1d limb=617c1d limb=617c1d limb=617c1d
+drawn/corpus/wild-port-0031/V6	3f93a92a30553262	0000000000000000 bfaa36e2eb1c432d 3fed96e9bbf0dc76 3fb3a92a30553262 281e32 3fc1eb851eb851ec hard	body=1d7c46
+drawn/corpus/wild-port-0009/V6	3f93a92a30553262	0000000000000000 bfaa36e2eb1c432d 3fed96e9bbf0dc76 3fb3a92a30553262 281e32 3fc1eb851eb851ec hard	body=388a38 accent=388a38
+drawn/corpus/wild-port-0022/V6	3f93a92a30553262	3f4d329c2bc92a31 bfaa36e2eb1c432d 3fed98f083661f3d 3fb3a92a30553262 281e32 3fc1eb851eb851ec hard	body=526039
+drawn/corpus/wild-port-0077/V6	3f93a92a30553262	3f7c7446009dd495 bfaa36e2eb1c432d 3fed96e9bbf0dc76 3fb3a92a30553262 281e32 3fc1eb851eb851ec hard	body=222e19
+drawn/corpus/wild-port-0043/V6	3f93a92a30553262	bf71ecd3f64089a0 bfaa36e2eb1c432d 3fedb506f713af49 3fb3a92a30553262 281e32 3fc1eb851eb851ec hard	body=395b60
+drawn/corpus/wild-port-0016/V6	3f93a92a30553262	3f88df3e2b1a652c bfaa36e2eb1c432d 3fedda4116feae04 3fb3a92a30553262 281e32 3fc1eb851eb851ec hard	body=2e191e limb=2e191e limb=2e191e
+drawn/corpus/wild-port-0021/V6	3f93a92a30553262	3f2dba44e793a92b bfaa36e2eb1c432d 3febf507cc89624d 3fb3a92a30553262 281e32 3fc1eb851eb851ec hard	body=6f1d7c accent=6f1d7c
+drawn/corpus/wild-port-0000/V6	3f93a92a30553262	3f76e08ef9f88e8b bfaa36e2eb1c432d 3fe63bafd63bcc81 3fb3a92a30553262 281e32 3fc1eb851eb851ec hard	body=393b60 limb=393b60 limb=393b60
+drawn/corpus/wild-port-0001/V6	3f93a92a30553262	bf83da44de6bd980 bfaa36e2eb1c432d 3fec99f8bfc75fee 3fb3a92a30553262 281e32 3fc1eb851eb851ec hard	body=331d7c limb=331d7c
+drawn/corpus/wild-port-0002/V6	3f93a92a30553262	0000000000000000 bfaa36e2eb1c432d 3fed96e9bbf0dc76 3fb3a92a30553262 281e32 3fc1eb851eb851ec hard	body=7c451d limb=7c451d limb=7c451d
+drawn/corpus/wild-port-0007/V6	3f93a92a30553262	3f5a98ef2d0b9f56 bfaa36e2eb1c432d 3fed9e5c3c59a246 3fb3a92a30553262 281e32 3fc1eb851eb851ec hard	body=7c611d
+drawn/corpus/wild-port-0869/V6	3f93a92a30553262	bf7193a98aae1063 bfaa36e2eb1c432d 3fed0a6c7bed9b25 3fb3a92a30553262 281e32 3fc1eb851eb851ec hard	body=60395c

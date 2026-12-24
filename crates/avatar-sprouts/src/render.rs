@@ -20,8 +20,9 @@ pub(crate) const WEIGHT: f64 = 1.7;
 pub(crate) const SHADOW_OPACITY: f64 = 0.14;
 
 /// The ground shadow of a creature whose feet fill `feet` in one mood: the
-/// ellipse's middle, then its radii across and down, in the creature's own
-/// units, of which a unit of the 240 frame takes `px`.
+/// ellipse's middle, then its radii across and down, all in the creature's
+/// own units. The drawing scales the creature to fit a square of 240 units;
+/// `px` is how many of the creature's units make one of that square's.
 pub(crate) fn shadow_ellipse(feet: [f64; 4], px: f64) -> [f64; 4] {
     [
         (feet[0] + feet[2]) / 2.0,

@@ -25,7 +25,7 @@ pub const MODEL_PINS: &str = "wild-3d/models.tsv";
 pub const DRAWN_PINS: &str = "wild-3d/drawn.tsv";
 /// The models that file has, as its comment lines name them.
 pub const DRAWN: &str =
-    "the Wild corpus genomes at versions 3 to 5 and probe genomes 0 to 63 at version 3";
+    "the Wild corpus genomes at versions 3 to 6 and probe genomes 0 to 63 at version 3";
 
 /// The pins file's comment lines.
 pub const MODEL_HEADER: &str =
@@ -60,7 +60,7 @@ pub fn drawn_models() -> Vec<(String, Model)> {
         .into_iter()
         .map(|(label, genome)| (format!("{label}/V3"), model(&genome)))
         .collect();
-    for generation in [Generation::V4, Generation::V5] {
+    for generation in [Generation::V4, Generation::V5, Generation::V6] {
         for (id, genome) in corpus() {
             let label = format!("corpus/{id}/{generation:?}");
             out.push((label, model_at(&genome, generation)));

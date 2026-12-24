@@ -148,8 +148,8 @@ pub fn pushes(mesh: &Mesh, border: f64) -> Vec<Push> {
 
 /// Half of how thick a part is under each of its places `at`, whose ways
 /// outward are `ways`: half the way inward to the nearest place on the
-/// other side, more behind than beside, or `most` when there is none that
-/// near.
+/// other side that lies more behind than beside, or `most` when there is
+/// none within twice `most`.
 fn halves(at: &[V3], ways: &[Option<V3>], most: f64) -> Vec<f64> {
     // The places by the cube they lie in, as wide as the search is far.
     let cube = |p: V3| p.map(|v| (v / (2.0 * most)).floor() as i32);
@@ -184,9 +184,12 @@ fn halves(at: &[V3], ways: &[Option<V3>], most: f64) -> Vec<f64> {
                         if deep <= 1e-6 || deep >= nearest {
                             continue;
                         }
-                        // The corners across a plate's edge from each other
-                        // face a third the same way, and lie a third
-                        // straight behind each other.
+                        // Two corners across a square-cornered plate from
+                        // each other still face partly the same way (the dot
+                        // product of their ways is a third) and lie partly
+                        // beside each other (three times as far apart,
+                        // squared, as straight behind). Both limits let such
+                        // a pair count, with a little to spare.
                         let across = ways[j].is_some_and(|w| dot(w, *way) < 0.4);
                         if across && dot(v, v) <= 3.3 * deep * deep {
                             nearest = deep;

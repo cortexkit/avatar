@@ -109,7 +109,7 @@ fn build(kind: &str, genome: &[u8; GENOME_LEN], px: u32) -> Model {
         "small-robots" => {
             avatar_3d::robot::build_at(genome, avatar_3d::robot::Version::V4, options)
         }
-        "wild" => avatar_3d::wild::build_with(genome, Generation::V5, options).expect("builds"),
+        "wild" => avatar_3d::wild::build_with(genome, Generation::V6, options).expect("builds"),
         "wild-plus" => {
             avatar_3d::wild_plus::build_with(genome, avatar_wild_plus::Version::V3, options)
                 .expect("builds")
@@ -138,7 +138,7 @@ fn build(kind: &str, genome: &[u8; GENOME_LEN], px: u32) -> Model {
 fn tree(kind: &str, genome: &[u8; GENOME_LEN], mood: Mood, size: u32) -> RenderTree {
     match kind {
         "small-robots" => avatar_small_robots::render_tree_v4(genome, mood, Some(size)),
-        "wild" => avatar_svg::wild::render_tree(genome, mood, Generation::V5),
+        "wild" => avatar_svg::wild::render_tree(genome, mood, Generation::V6),
         "wild-plus" => avatar_wild_plus::render_tree_v3(genome, mood, Some(size)),
         "sprouts" => avatar_sprouts::render_tree_v3(genome, mood),
         "knitted-toys" => avatar_knitted_toys::render_tree_v3(genome, mood, Some(size)),
