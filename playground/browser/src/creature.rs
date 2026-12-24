@@ -15,7 +15,7 @@ pub const TEXTURE_PX: u32 = 512;
 /// likely to show one, so that every stitch line is there.
 const KNIT_DETAIL_PX: u32 = 480;
 
-/// A type and the version of it that a new row gets.
+/// The types that exist in 3D, each built at its newest version.
 #[derive(Clone, Copy)]
 pub enum Kind {
     Wild,

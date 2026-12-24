@@ -41,7 +41,6 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 panic = "abort"
-strip = true
 # Building a creature is mostly these crates' arithmetic, and a page waits
 # for it.
 [profile.release.package.cortexkit-avatar-3d]

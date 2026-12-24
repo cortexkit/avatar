@@ -12,7 +12,8 @@ target_dir=$(cargo metadata --locked --format-version 1 --no-deps |
     sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
 bound=$(mktemp -d)
 trap 'rm -rf "$bound"' EXIT
-wasm-bindgen --target no-modules --no-typescript --out-dir "$bound" \
+wasm-bindgen --target no-modules --no-typescript --remove-name-section \
+    --remove-producers-section --out-dir "$bound" \
     "$target_dir/wasm32-unknown-unknown/release/avatar_browser.wasm"
 mkdir -p dist
 python3 - "$bound" <<'P'

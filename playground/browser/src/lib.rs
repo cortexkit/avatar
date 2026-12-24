@@ -3,8 +3,10 @@
 //! crosses into Rust.
 //!
 //! A type is named by its stored string, such as `creature.wild`, and is
-//! drawn at the version a new row gets (`avatar::types()`). A genome is the
-//! 16,384 bytes every one of these types reads.
+//! drawn at its newest version, flat and in 3D alike. That can be ahead of
+//! `TypeInfo::current_version`, the version apps store for a new avatar,
+//! until every app draws it. A genome is the 16,384 bytes every one of these
+//! types reads.
 
 mod creature;
 #[cfg(target_arch = "wasm32")]
@@ -25,6 +27,12 @@ fn info(avatar_type: &str) -> Result<&'static TypeInfo, String> {
         .iter()
         .find(|t| t.wire == avatar_type)
         .ok_or_else(|| format!("no creature type is called {avatar_type:?}"))
+}
+
+/// The newest version of a type, the one `creature.rs` builds in 3D.
+fn newest(avatar_type: &str) -> Result<u32, String> {
+    let versions = info(avatar_type)?.versions;
+    Ok(*versions.last().expect("every type has a version"))
 }
 
 fn checked(genome: &[u8]) -> Result<&[u8; GENOME_LEN], String> {
@@ -92,7 +100,7 @@ pub fn image(
         },
         alpha: Alpha::Straight,
     };
-    let version = info(avatar_type)?.current_version;
+    let version = newest(avatar_type)?;
     avatar::render_image(genome, avatar_type, version, mood(mood_name)?, px, &options)
         .map(|image| image.pixels)
         .map_err(|e| format!("the picture was not drawn: {e:?}"))
@@ -103,7 +111,7 @@ pub fn image(
 /// identity colour, the dark page's, the background and the dark page's.
 #[wasm_bindgen]
 pub fn colours(avatar_type: &str, genome: &[u8]) -> Result<Vec<u8>, String> {
-    let version = info(avatar_type)?.current_version;
+    let version = newest(avatar_type)?;
     let calls = [
         avatar::identity_colour,
         avatar::identity_colour_dark,

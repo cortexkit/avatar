@@ -1,6 +1,6 @@
 //! Works out which genome bytes each type reads and writes them to
 //! `src/reads.bin`: one bit per byte, lowest bit first, for each type in the
-//! order of `avatar::types()`.
+//! order of `avatar::types()`, at the type's newest version.
 //!
 //! ```text
 //! cargo run --release --example reads
@@ -34,7 +34,8 @@ fn main() {
                     if index >= GENOMES {
                         break;
                     }
-                    one_genome(info.wire, info.current_version, index, &read);
+                    let version = *info.versions.last().expect("a version");
+                    one_genome(info.wire, version, index, &read);
                 });
             }
         });
