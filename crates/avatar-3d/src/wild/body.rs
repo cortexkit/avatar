@@ -1,14 +1,18 @@
 //! The body and the layered limbs' tubes in canvas units, before the lean
-//! and the move to model space.
+//! and the move to model space. A lopsided creature's are those of the even
+//! creature it was bent from.
 
 use avatar_svg::wild::layout::Side;
 use avatar_svg::wild::Layout;
 
 use super::depth::Depth;
 use super::ground::ground_cut;
+use super::grown::{eased, grown_body, GrownLimbs};
 use super::{AXIS, CELL};
 use crate::inflated::scale::Scale;
-use crate::inflated::{front_z, inflate_body, sweep, BodySpec, Silhouette, Sweep, Swept, Welded};
+use crate::inflated::{
+    front_z, inflate_body, sweep, Body, BodySpec, Silhouette, Sweep, Swept, Welded,
+};
 use crate::mesh::{mirror_pair, Inflation, MeshError, Region, Solid};
 
 /// Where the inflation grid's levels next to z = 0 lie, over the cell: a
@@ -96,14 +100,18 @@ pub struct Tube {
     pub tilt: f64,
     /// The unit direction from the root to the tip in the plane.
     pub direction: [f64; 2],
+    /// Over how many canvas units to either side of the root the tilt sets
+    /// in, on a limb that reaches further back into the body than its spine;
+    /// `None` for a tube that is tilted as a whole.
+    ease: Option<f64>,
 }
 
 impl Tube {
     /// The tube's middle along z at plane point `p`.
     pub fn z_at(&self, p: [f64; 2]) -> f64 {
         let r = self.spine[0];
-        self.root_z
-            + self.tilt * ((p[0] - r[0]) * self.direction[0] + (p[1] - r[1]) * self.direction[1])
+        let on = (p[0] - r[0]) * self.direction[0] + (p[1] - r[1]) * self.direction[1];
+        self.root_z + self.tilt * self.ease.map_or(on, |ease| eased(on, ease).0)
     }
 }
 
@@ -126,28 +134,31 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
         outline: layout.outline(),
         trunk: layout.trunk(),
         welded: &welded,
-        band: layout.face_box(),
+        band: layout.face_band(),
         axis: AXIS,
     };
     let cut = ground_cut(layout);
-    let crate::inflated::Body {
+    let spec = BodySpec {
+        cell: CELL,
+        levels: LEVELS,
+        front: depth.front,
+        back: depth.back,
+        floor: DEPTH_FLOOR,
+        cut,
+    };
+    let grown = GrownLimbs::of(layout);
+    let made = match &grown {
+        Some(limbs) => grown_body(&silhouette, spec, limbs.triangles())?,
+        None => inflate_body(&silhouette, &spec)?,
+    };
+    let Body {
         region,
         spec,
         scale,
         thickness,
         half_width,
         solid: body,
-    } = inflate_body(
-        &silhouette,
-        &BodySpec {
-            cell: CELL,
-            levels: LEVELS,
-            front: depth.front,
-            back: depth.back,
-            floor: DEPTH_FLOOR,
-            cut,
-        },
-    )?;
+    } = made;
 
     let mut tubes = Vec::new();
     for (index, limb) in layout.limbs().iter().enumerate() {
@@ -161,11 +172,7 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
         let body_z = front_z(&body.mesh, root).unwrap_or(0.0).max(0.0);
         let root_z = (TUBE_TUCK * body_z - half_depth).min(0.0) - TUBE_BACK * limb.half_widths[0];
         // A limb reaching below the floor is cut flat there, as the body is.
-        let Some(Swept {
-            solid,
-            direction,
-            tilt,
-        }) = sweep(&Sweep {
+        let mut along = Sweep {
             spine: &spine,
             half_widths: &limb.half_widths,
             thickness: depth.thickness,
@@ -173,7 +180,21 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
             angle,
             root_z,
             floor: cut,
-        })?
+        };
+        let swept = match &grown {
+            None => sweep(&along)?,
+            Some(limbs) => {
+                along.root_z += limbs.set_back(index, &along, &body.mesh);
+                limbs.sweep(index, &along)?
+            }
+        };
+        let root_z = along.root_z;
+        let ease = grown.is_some().then_some(limb.half_widths[0]);
+        let Some(Swept {
+            solid,
+            direction,
+            tilt,
+        }) = swept
         else {
             continue;
         };
@@ -194,6 +215,7 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
             root_z,
             tilt,
             direction,
+            ease,
         };
         tubes.push(made);
         if let Some(twin) = twin {
@@ -207,6 +229,7 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
                 root_z,
                 tilt,
                 direction: [-direction[0], direction[1]],
+                ease,
             });
         }
     }

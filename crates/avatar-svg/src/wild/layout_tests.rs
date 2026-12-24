@@ -77,7 +77,7 @@ fn is_face_feature(label: &str) -> bool {
 }
 
 #[test]
-fn only_versions_3_and_4_have_a_layout() {
+fn versions_1_and_2_have_no_layout() {
     let bytes = probe_genome(0);
     for generation in [Generation::V1, Generation::V2] {
         assert_eq!(
@@ -87,7 +87,12 @@ fn only_versions_3_and_4_have_a_layout() {
         let c = decode_genome(&bytes);
         assert!(Layout::new_without_face(&c, generation).is_err());
     }
-    for generation in [Generation::V3, Generation::V4] {
+    for generation in [
+        Generation::V3,
+        Generation::V4,
+        Generation::V5,
+        Generation::V6,
+    ] {
         assert_eq!(
             Layout::from_genome(&bytes, generation)
                 .unwrap()

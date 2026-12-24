@@ -84,6 +84,20 @@ pub fn anchors<K: PartialEq>(
     priority: &[K],
     candidates: &[HandCandidate<K>],
 ) -> Vec<Anchor> {
+    anchors_under(bones, head, [0.0, top], face, priority, candidates)
+}
+
+/// [`anchors`] of a creature whose head is not over the middle of its feet:
+/// `headTop` stands over the point `top` (model x and y), its y the highest
+/// rest point.
+pub fn anchors_under<K: PartialEq>(
+    bones: &[Bone],
+    head: usize,
+    top: [f64; 2],
+    face: [f64; 3],
+    priority: &[K],
+    candidates: &[HandCandidate<K>],
+) -> Vec<Anchor> {
     let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]].map(|v| v + 0.0);
     let joint = bones[head].joint;
     let mut out = vec![
@@ -91,7 +105,7 @@ pub fn anchors<K: PartialEq>(
         Anchor::new(
             "headTop",
             Some(head),
-            sub([0.0, top + HEAD_TOP_CLEARANCE, 0.0], joint),
+            sub([top[0], top[1] + HEAD_TOP_CLEARANCE, 0.0], joint),
         ),
         Anchor::new("face", Some(head), sub(face, joint)),
     ];

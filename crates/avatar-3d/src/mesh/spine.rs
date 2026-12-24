@@ -28,7 +28,9 @@ pub struct SpineTube<'a> {
     /// each different from the one before, turning by less than 90 degrees
     /// at each point.
     pub spine: &'a [[f64; 2]],
-    /// The half-width across the spine at each spine point, all positive.
+    /// The half-width across the spine at each spine point, all positive but
+    /// the last, which may be 0: the tube then ends in a pole at the spine's
+    /// last point, for a spine that has the shape of its tip in it.
     /// Neighbouring cross-sections must not cross where the spine bends.
     pub half_widths: &'a [f64],
     /// The cross-section's half-depth along z over its half-width.
@@ -46,7 +48,8 @@ pub struct SpineTube<'a> {
 /// in the direction their surface faces. Before the root, a half ellipsoid
 /// [`ROOT_DOME`] times the root's half-width deep closes the tube; past the
 /// tip, a rounded point [`TIP_LENGTH`] times the last half-width long ends
-/// at a pole. Normals are the area-weighted mean of the faces round each
+/// at a pole, or, with a last half-width of 0, the spine's last point is
+/// that pole. Normals are the area-weighted mean of the faces round each
 /// vertex, and the poles face along the spine. Each triangle whose face
 /// normal has z > 0 is tagged textured front, and projection coordinates
 /// are each vertex's (x, y). The solid's rough vertices are the tip's pole
@@ -64,8 +67,8 @@ pub fn spine_tube(spec: &SpineTube) -> Result<Solid, MeshError> {
     if spine.iter().flatten().any(|v| !v.is_finite()) {
         return Err(MeshError::NonFinite);
     }
-    for w in spec.half_widths {
-        length(*w, "half_widths", 0.0, false)?;
+    for (i, w) in spec.half_widths.iter().enumerate() {
+        length(*w, "half_widths", 0.0, i + 1 == spine.len())?;
     }
     let thickness = length(spec.thickness, "thickness", 0.0, false)?;
     let segments = count(spec.segments, "segments", 8, 4)?;
@@ -141,7 +144,12 @@ pub fn spine_tube(spec: &SpineTube) -> Result<Solid, MeshError> {
             radius: w0 * cos,
         });
     }
-    for i in 0..n {
+    let (rings, tip_rings) = if w1 > 0.0 {
+        (n, &turn[1..quarter])
+    } else {
+        (n - 1, &[][..])
+    };
+    for i in 0..rings {
         stations.push(Station::Ring {
             centre: lift(spine[i]),
             across: across(along[i]),
@@ -149,7 +157,7 @@ pub fn spine_tube(spec: &SpineTube) -> Result<Solid, MeshError> {
         });
     }
     let reach = TIP_LENGTH * w1;
-    for &[sin, cos] in &turn[1..quarter] {
+    for &[sin, cos] in tip_rings {
         stations.push(Station::Ring {
             centre: add3(tip, scale3(tip_dir, reach * sin)),
             across: across(along[n - 1]),

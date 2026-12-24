@@ -36,7 +36,7 @@ use super::{
 };
 use face::{BrowFit, FaceForm};
 use hide::Patch;
-use limbs::LimbForm;
+use limbs::{LimbForm, LimbShape};
 use lopsided::Lopsided;
 use marks::Blush;
 use trunk::{close, Guard, Terms, TrunkGenes};
@@ -96,7 +96,8 @@ pub struct Grown {
     pub outline: Vec<Pt>,
     /// The trunk alone.
     pub trunk: Vec<Pt>,
-    /// Each limb and its mirror image, pair by pair.
+    /// Each limb that is a shape of its own behind the body, and its mirror
+    /// image, pair by pair: none when the limbs are part of `outline`.
     pub limbs: Vec<Limb>,
     /// Whether the limbs are part of `outline` rather than shapes of their
     /// own behind it.
@@ -111,6 +112,9 @@ pub struct Grown {
     pub hide: Vec<Patch>,
     /// How busy the outline is, from 0 (calm) to 1.
     pub busy: f64,
+    /// The creature before its bend, which is its own mirror image, for
+    /// whoever builds it in depth and bends it there.
+    pub even: Even,
 }
 
 /// Decodes a genome as version 6 draws it, in the colours it picks.
@@ -120,15 +124,19 @@ pub fn decode(bytes: &[u8; GENOME_LEN]) -> Creature {
     c
 }
 
-/// The body before it is bent, in canvas units about the canvas's middle.
-struct Even {
-    trunk: Vec<Pt>,
-    /// The right copy of each limb.
-    limbs: Vec<(usize, Vec<Pt>)>,
-    outline: Vec<Pt>,
-    face: Option<FacePlacement>,
-    /// The belly patch before it takes its own outline.
-    belly: Option<Vec<Pt>>,
+/// The creature before it is bent, in canvas units about the canvas's middle.
+#[derive(Clone, Debug)]
+pub struct Even {
+    pub trunk: Vec<Pt>,
+    /// The right copy of each limb, with the limb pair it belongs to. A limb
+    /// that is part of the body has no outline of its own.
+    pub limbs: Vec<(usize, LimbShape)>,
+    pub outline: Vec<Pt>,
+    pub face: Option<FacePlacement>,
+    /// The belly patch, when the creature has one.
+    pub belly: Option<Vec<Pt>>,
+    /// The hide pattern's blotches.
+    pub hide: Vec<Patch>,
 }
 
 /// What every try at growing a body starts from: the version 5 creature,
@@ -177,14 +185,13 @@ fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
             break;
         }
     }
-    let (_, even) = best.expect("a body is grown at least once");
+    let (_, mut even) = best.expect("a body is grown at least once");
     let welded = start.old.merged_mode;
     let (forms, face_form) = (&start.forms, start.face_form);
 
     let (left, top, right, bottom) = wild::bbox(&even.outline);
     let lopsided = Lopsided::read(bytes, &even.trunk).map(|l| {
-        let loose = even.limbs.iter().filter(|_| !welded);
-        let points = loose.flat_map(|(_, limb)| limb.iter());
+        let points = even.limbs.iter().flat_map(|(_, limb)| &limb.outline);
         l.within_canvas(points.chain(&even.outline))
     });
     let bend = |p: &Pt| lopsided.as_ref().map_or(*p, |l| l.bend(*p));
@@ -209,27 +216,29 @@ fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
             form: face_form,
         }
     });
-    let belly = even
+    // The belly takes an outline of its own from the patch.
+    even.belly = even
         .belly
-        .as_ref()
-        .map(|patch| bend_all(&marks::belly(bytes, patch, &even.outline)));
+        .map(|patch| marks::belly(bytes, &patch, &even.outline));
+    let belly = even.belly.as_deref().map(bend_all);
     let blush = face.map(|f| marks::blush(bytes, f.placement));
-    let hide = if c.voronoi {
-        hide::grow(bytes, &c.sites, (left, top, right, bottom))
-    } else {
-        Vec::new()
-    };
-    let hide = hide
-        .into_iter()
+    if c.voronoi {
+        even.hide = hide::grow(bytes, &c.sites, (left, top, right, bottom));
+    }
+    let hide = even
+        .hide
+        .iter()
         .map(|patch| Patch {
             outline: bend_all(&patch.outline),
-            ..patch
+            ..*patch
         })
         .collect();
     let limbs = even
         .limbs
         .iter()
-        .flat_map(|(pair, right)| {
+        .filter(|_| !welded)
+        .flat_map(|(pair, limb)| {
+            let right = &limb.outline;
             let left: Vec<Pt> = right.iter().map(|p| (-p.0, p.1)).collect();
             [right.clone(), left].map(|l| Limb {
                 pair: *pair,
@@ -249,6 +258,7 @@ fn grow(bytes: &[u8; GENOME_LEN], c: &Creature) -> Grown {
         blush,
         hide,
         busy: start.busy,
+        even,
     }
 }
 
@@ -337,6 +347,18 @@ impl<'a> Start<'a> {
         ring_r_at(&self.old.raw, self.old.mean_r, &self.c.exts[pair])
     }
 
+    /// Each welded limb pair, as [`weld`] takes it.
+    fn bones(&self) -> impl Iterator<Item = (usize, weld::Bone<'_>)> {
+        self.pairs.iter().map(|&i| {
+            let bone = weld::Bone {
+                limb: &self.c.exts[i],
+                form: &self.forms[i],
+                root: self.root(i),
+            };
+            (i, bone)
+        })
+    }
+
     /// The right half of version 5's welded silhouette with its limbs grown.
     fn weld(&self) -> Vec<Pt> {
         let outline = &self.old.outline;
@@ -344,15 +366,7 @@ impl<'a> Start<'a> {
             .iter()
             .map(|p| (p.0 / self.old.scale, self.on_ring(p.1)))
             .collect();
-        let bones: Vec<weld::Bone> = self
-            .pairs
-            .iter()
-            .map(|&i| weld::Bone {
-                limb: &self.c.exts[i],
-                form: &self.forms[i],
-                root: self.root(i),
-            })
-            .collect();
+        let bones: Vec<weld::Bone> = self.bones().map(|(_, bone)| bone).collect();
         weld::grow_limbs(&half, &self.ring, &bones, self.old.mean_r)
     }
 
@@ -376,9 +390,9 @@ impl<'a> Start<'a> {
         })
     }
 
-    /// The limb pairs on the trunk whose right half is `right`, each as its
-    /// right copy.
-    fn limbs(&self, right: &[Pt]) -> Vec<(usize, Vec<Pt>)> {
+    /// The limb pairs of a creature whose limbs are shapes of their own, on
+    /// the trunk whose right half is `right`, each as its right copy.
+    fn loose_limbs(&self, right: &[Pt]) -> Vec<(usize, LimbShape)> {
         let (new, old) = (close(right), close(&self.ring));
         self.pairs
             .iter()
@@ -394,7 +408,7 @@ impl<'a> Start<'a> {
                 let root = self.root(i) * moved;
                 (
                     i,
-                    limbs::outline(e, &self.forms[i], root, self.old.mean_r, &new),
+                    limbs::grow(e, &self.forms[i], root, self.old.mean_r, &new),
                 )
             })
             .collect()
@@ -403,19 +417,29 @@ impl<'a> Start<'a> {
     /// Grows the body on the `terms` given.
     fn build(&self, terms: Terms) -> Even {
         let right = trunk::grow(&self.ring, &self.genes, terms);
-        let limbs = self.limbs(&right);
         // The outline version 5 draws, and the same grown.
         let source = self.silhouette.as_ref().unwrap_or(&self.ring);
         let body = match &self.silhouette {
             Some(silhouette) => trunk::grow(silhouette, &self.genes, terms),
             None => right.clone(),
         };
+        let limbs: Vec<(usize, LimbShape)> = match &self.silhouette {
+            Some(silhouette) => {
+                let broad = trunk::Broad::of(silhouette, &self.genes, terms);
+                let spine = |bone| weld::spine(&bone, self.old.mean_r, |p| broad.moved(p));
+                let limb = |bone| LimbShape {
+                    spine: spine(bone),
+                    ..LimbShape::default()
+                };
+                self.bones().map(|(i, bone)| (i, limb(bone))).collect()
+            }
+            None => self.loose_limbs(&right),
+        };
 
         // Fit the whole creature into its box, the axis in the middle.
         let mut wide = 0.0_f64;
         let (mut top, mut bottom) = (f64::MAX, f64::MIN);
-        let loose = limbs.iter().filter(|_| !self.old.merged_mode);
-        for p in loose.flat_map(|(_, l)| l.iter()).chain(&body) {
+        for p in limbs.iter().flat_map(|(_, l)| &l.outline).chain(&body) {
             wide = wide.max(p.0.abs());
             top = top.min(p.1);
             bottom = bottom.max(p.1);
@@ -462,10 +486,14 @@ impl<'a> Start<'a> {
         });
         Even {
             trunk: close(&place(&right)),
-            limbs: limbs.iter().map(|(i, l)| (*i, place(l))).collect(),
+            limbs: limbs
+                .iter()
+                .map(|(i, l)| (*i, l.placed(&place, scale)))
+                .collect(),
             outline,
             face,
             belly,
+            hide: Vec::new(),
         }
     }
 }
