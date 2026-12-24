@@ -22,7 +22,7 @@
 //! viewer), before the creature is leaned and moved to model space. Once it
 //! is, [`mend`] takes out what folds the bend and the lean leave.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::mesh::Mesh;
 
@@ -148,11 +148,15 @@ fn moved(mesh: &mut Mesh) {
 /// Where a surface folds back on itself round a vertex, as on the inside of
 /// a sharp bend, no normal agrees with every face, and the fold would show
 /// as a dark speck. Such a vertex moves towards the middle of its neighbours
-/// until the fold is out. Its projection coordinates stay, so what is drawn
-/// on it goes along.
+/// until the fold is out. Where the neighbours themselves lie crosswise, as
+/// they can in a crotch hardly wider than a cell, that doesn't help, and
+/// after a few rounds they move as well. Projection coordinates stay, so
+/// what is drawn on a vertex goes along with it.
 pub fn mend(mesh: &mut Mesh) {
-    /// The most times the folds are smoothed.
-    const ROUNDS: usize = 24;
+    /// The most times the folds are smoothed, and after how many the
+    /// neighbours move too.
+    const ROUNDS: usize = 40;
+    const ALONE: usize = 12;
     let mut copied = None;
     for round in 0..=ROUNDS {
         let faces: Vec<[f64; 3]> = mesh.triangles.iter().map(|t| face(mesh, *t)).collect();
@@ -175,30 +179,41 @@ pub fn mend(mesh: &mut Mesh) {
                 }
             }
         }
-        let mut moved = Vec::new();
+        let mut folded = BTreeSet::new();
         for (v, around) in wrong {
             let round_it: Vec<[f64; 3]> = around.iter().map(|&k| unit(faces[k])).collect();
             let normal = &mut mesh.normals[v as usize];
             *normal = agreeing(*normal, &round_it);
-            if round_it.iter().all(|face| dot(*normal, *face) > 0.0) || round == ROUNDS {
-                continue;
-            }
-            // Copies along a crease must stay where the others are.
-            let copied = copied.get_or_insert_with(|| copies(mesh));
-            if !copied[v as usize] {
-                let mut sum = [0.0; 3];
-                let corners = around.iter().flat_map(|&k| mesh.triangles[k]);
-                for q in corners.filter(|&u| u != v) {
-                    let q = mesh.positions[q as usize];
-                    sum = [sum[0] + q[0], sum[1] + q[1], sum[2] + q[2]];
+            if round_it.iter().any(|face| dot(*normal, *face) <= 0.0) {
+                folded.insert(v);
+                if round >= ALONE {
+                    folded.extend(around.iter().flat_map(|&k| mesh.triangles[k]));
                 }
-                let n = 2.0 * around.len() as f64;
-                let p = mesh.positions[v as usize];
-                moved.push((v, [0, 1, 2].map(|k| 0.5 * (p[k] + sum[k] / n))));
             }
         }
-        for (v, p) in moved {
-            mesh.positions[v as usize] = p.map(|v| v + 0.0);
+        if round == ROUNDS || folded.is_empty() {
+            break;
+        }
+        // Copies along a crease must stay where the others are.
+        let copied = copied.get_or_insert_with(|| copies(mesh));
+        folded.retain(|v| !copied[*v as usize]);
+        // The middle of each one's neighbours. Every triangle names two.
+        let mut middles: BTreeMap<u32, ([f64; 3], f64)> =
+            folded.into_iter().map(|v| (v, ([0.0; 3], 0.0))).collect();
+        for t in &mesh.triangles {
+            for k in 0..3 {
+                if let Some((sum, n)) = middles.get_mut(&t[k]) {
+                    for q in [t[(k + 1) % 3], t[(k + 2) % 3]] {
+                        let q = mesh.positions[q as usize];
+                        *sum = [sum[0] + q[0], sum[1] + q[1], sum[2] + q[2]];
+                        *n += 1.0;
+                    }
+                }
+            }
+        }
+        for (v, (sum, n)) in middles {
+            let p = &mut mesh.positions[v as usize];
+            *p = [0, 1, 2].map(|k| 0.5 * (p[k] + sum[k] / n) + 0.0);
         }
     }
 }

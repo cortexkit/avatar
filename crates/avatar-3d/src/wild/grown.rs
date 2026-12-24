@@ -59,12 +59,20 @@ pub(super) fn grown_body(
         cell: GROWN_CELL,
         ..spec
     };
-    let mut made = inflate_body(silhouette, &spec)?;
+    let inflate = |spec: &BodySpec| {
+        let outline = thickened(silhouette.outline, spec.cell);
+        let silhouette = Silhouette {
+            outline: &outline,
+            ..*silhouette
+        };
+        inflate_body(&silhouette, spec)
+    };
+    let mut made = inflate(&spec)?;
     while made.solid.mesh.triangles.len() > most && spec.cell < 2.0 * CELL {
         // The count goes with the square of the cell, nearly.
         let over = made.solid.mesh.triangles.len() as f64 / most.max(1) as f64;
         spec.cell *= 1.01 * over.sqrt();
-        made = inflate_body(silhouette, &spec)?;
+        made = inflate(&spec)?;
     }
     let mut pieces = islands(&made.solid.mesh);
     for _ in 0..3 {
@@ -72,7 +80,7 @@ pub(super) fn grown_body(
             break;
         }
         spec.cell *= 0.93;
-        let next = inflate_body(silhouette, &spec)?;
+        let next = inflate(&spec)?;
         if next.solid.mesh.triangles.len() > most {
             break;
         }
@@ -83,6 +91,93 @@ pub(super) fn grown_body(
     // the creature.
     leave_out(&mut made.solid, &pieces.iter().skip(1).collect::<Vec<_>>());
     Ok(made)
+}
+
+/// The closed outline `ring` with its thin stretches widened, both sides
+/// alike, by what inflating them on cells of `cell` takes off.
+///
+/// The inflation smooths its field from node to node. Under that a strip
+/// comes out thinner than it is, and one much thinner than two cells not at
+/// all: a strip `w` wide to either side of its middle has its surface at
+/// `√(w² − cell²/3)`. On a broad body that is nothing, but it takes the
+/// whiskers and the ends of the horns off a creature. So a thin stretch is
+/// made as much wider here. The thinnest whiskers get a little wider than
+/// they are drawn, or they would fall between the nodes.
+fn thickened(ring: &[(f64, f64)], cell: f64) -> Vec<(f64, f64)> {
+    /// The widest stretch that is widened, and the least half-width one is
+    /// given, over the cell.
+    const WIDEST: f64 = 4.0;
+    const LEAST: f64 = 0.8;
+    let widest = WIDEST * cell;
+    let n = ring.len();
+    let edge = |i: usize| {
+        let (a, b) = (ring[i], ring[(i + 1) % n]);
+        (a, (b.0 - a.0, b.1 - a.1))
+    };
+    let area: f64 = (0..n)
+        .map(|i| {
+            let (a, d) = edge(i);
+            a.0 * d.1 - a.1 * d.0
+        })
+        .sum();
+    let turn = if area > 0.0 { 1.0 } else { -1.0 };
+    // The outward normal at each point, across the line between its
+    // neighbours.
+    let normals: Vec<(f64, f64)> = (0..n)
+        .map(|i| {
+            let (a, b) = (ring[(i + n - 1) % n], ring[(i + 1) % n]);
+            let d = (b.0 - a.0, b.1 - a.1);
+            let l = (d.0 * d.0 + d.1 * d.1).sqrt().max(1e-12);
+            (turn * d.1 / l, -turn * d.0 / l)
+        })
+        .collect();
+    let mut push: Vec<f64> = (0..n)
+        .map(|i| {
+            // How far it is from this point straight through the body to the
+            // other side, up to the width looked for.
+            let (p, out) = (ring[i], normals[i]);
+            let mut width = widest;
+            for k in 0..n {
+                let (a, d) = edge(k);
+                let from = (a.0 - p.0, a.1 - p.1);
+                let far = widest + d.0.abs().max(d.1.abs());
+                if from.0.abs().max(from.1.abs()) > far || k == i || (k + 1) % n == i {
+                    continue;
+                }
+                // Where the way p - out * t meets the edge a + d * s.
+                let den = d.0 * out.1 - d.1 * out.0;
+                if den.abs() < 1e-12 {
+                    continue;
+                }
+                let t = (from.0 * d.1 - from.1 * d.0) / den;
+                let s = (from.1 * out.0 - from.0 * out.1) / den;
+                if t > 1e-6 && t < width && (0.0..=1.0).contains(&s) {
+                    width = t;
+                }
+            }
+            if width == widest {
+                return 0.0;
+            }
+            let half = 0.5 * width;
+            let wanted = (half * half + cell * cell / 3.0).sqrt();
+            wanted.max(LEAST * cell) - half
+        })
+        .collect();
+    if push.iter().all(|p| *p == 0.0) {
+        return ring.to_vec();
+    }
+    // Neighbours move together, so that the widened stretch runs smoothly
+    // into the rest.
+    for _ in 0..6 {
+        let before = push.clone();
+        for i in 0..n {
+            push[i] = 0.5 * before[i] + 0.25 * (before[(i + n - 1) % n] + before[(i + 1) % n]);
+        }
+    }
+    ring.iter()
+        .zip(normals.iter().zip(&push))
+        .map(|(p, (out, push))| (p.0 + out.0 * push, p.1 + out.1 * push))
+        .collect()
 }
 
 /// A tube's middle line and the half-width at each of its points.
