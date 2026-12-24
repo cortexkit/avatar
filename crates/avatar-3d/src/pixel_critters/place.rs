@@ -264,6 +264,9 @@ struct MassShape<'a> {
     min_e: f64,
     /// The reference half-width.
     ref_half: f64,
+    /// Whether the front and the back are each rounded to whole voxels on
+    /// their own ([`mass_span`]).
+    apart: bool,
 }
 
 /// A mass as a row-by-row rounded solid: each row of `mask` becomes a
@@ -272,6 +275,13 @@ struct MassShape<'a> {
 /// half-width and the reference half-width, split by the share into the
 /// halves in front of and behind the mid-plane. A mass whose deepest row
 /// would pass [`MASS_CAP`] voxels is scaled down to it.
+///
+/// A row's thickness and its middle are rounded to whole voxels, so where
+/// the one steps and the other does not the back goes out and in again, a
+/// groove or a pit in the smooth round, and a belly in front dents the back.
+/// With `apart` set, as for a grown critter, whose uneven outline would
+/// scatter such pits all over its back, front and back are rounded each on
+/// its own and only ever draw in toward the sides.
 fn mass_span(mask: &[bool], o: &MassShape) -> Span {
     let rows = Plan::rows(mask);
     let half = |a: i32, b: i32| f64::from(b - a + 1) / 2.0;
@@ -312,6 +322,16 @@ fn mass_span(mask: &[bool], o: &MassShape) -> Span {
             let s = (u / e).min(1.0);
             let t = d * pow((1.0 - pow(s, o.round)).max(0.0), 1.0 / o.round);
             let (tf, tb) = (t * o.share * kf, t * (1.0 - o.share) * kb);
+            if o.apart {
+                // Voxel z reaches half a voxel to either side of z. Each
+                // surface stands a fifth of a voxel further out than its
+                // depth, which makes up for the thickness below, always
+                // rounded up.
+                let lo = round_up(o.zc - tb + 0.3) as i32;
+                let hi = round_up(o.zc + tf - 0.3) as i32;
+                span.set(c, lo.min(hi), hi);
+                continue;
+            }
             let n = (tf + tb - 0.1).ceil().max(1.0);
             let lo = round_up(o.zc + (tf - tb) / 2.0 - (n - 1.0) / 2.0) as i32;
             span.set(c, lo, lo + n as i32 - 1);
@@ -448,6 +468,7 @@ pub(super) fn place(plan: &Plan, depth: &Depth) -> Placed {
             back: &back,
             min_e: 2.2,
             ref_half: plan.visible_half(plan.stand),
+            apart: plan.grown,
         },
     );
     let mut head_z = 0.0;
@@ -462,6 +483,7 @@ pub(super) fn place(plan: &Plan, depth: &Depth) -> Placed {
             back: &one,
             min_e: 0.0,
             ref_half: plan.visible_half(h),
+            apart: plan.grown,
         };
         let head0 = mass_span(&parts[h].mask, &shape(0.0));
         let need = (0..AREA)
@@ -697,7 +719,13 @@ fn rule_for(plan: &Plan, depth: &Depth, i: usize, head_z: f64) -> Option<Rule> {
             r.front = front;
         }
         PartKind::Foot | PartKind::Leg | PartKind::ForeLeg | PartKind::HindLeg => {
-            r.alpha = depth.leg_root;
+            // A critter on four legs stands under its whole body: with all
+            // four in one row across it, it would tip back over them.
+            r.alpha = match part.kind {
+                PartKind::ForeLeg if plan.grown => depth.leg_root + 0.14,
+                PartKind::HindLeg if plan.grown => 0.9 - depth.leg_root,
+                _ => depth.leg_root,
+            };
             if !line {
                 r.flat = 1.0;
                 r.front = true;
@@ -1143,10 +1171,10 @@ fn watertight(span: &mut Span, cells: &[usize], line: bool) {
 
 /// How far, in cells along the part, the root of a tail or a wing shows on
 /// its host's back.
-const ROOT_SHOWN: i32 = 1;
+const ROOT_SHOWN: i32 = 2;
 
-/// Keeps the root of a tail or a wing inside its host but for the cells next
-/// to where the part leaves the host's outline. A grown part's cells behind
+/// Keeps the root of a tail or a wing inside its host but for the cells near
+/// where the part leaves the host's outline. A grown part's cells behind
 /// its host are as uneven as the rest of it, though the sprite never shows
 /// them, and where they reach just past the host's back they litter it with
 /// loose bumps. A part no cell of which leaves the outline is left as it is.
