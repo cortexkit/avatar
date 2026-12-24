@@ -27,6 +27,7 @@ mod motion_faces;
 mod motion_floor;
 mod motion_values;
 mod rest;
+mod roots;
 mod same_individual;
 mod separation;
 mod skinning;

@@ -7,13 +7,13 @@ use avatar_small_robots::layout::{
 };
 use avatar_svg::wild::math::{cos, sin};
 
-use super::anchor::strut;
+use super::anchor::{room, strut};
 use super::shapes::{
     self, ball, bolt, boss, brick, coil, lathed, plate, profile, ribbed, simplified, standing,
     stem_ending, steps, Mouth, SIDES, STRAY, THIN_SIDES,
 };
 use crate::mesh::{self, Axis, LimbEnd, Mesh};
-use crate::robot::build::Builder;
+use crate::robot::build::{Builder, NewPart, SkinSpec};
 use crate::robot::gear::label;
 use crate::robot::solids::{
     add, dot, from_drawing, merge, or_ball, scale, sub, transform, unit, Affine, V3,
@@ -351,6 +351,25 @@ fn on_line(p: [f64; 2], a: [f64; 2], c: [f64; 2]) -> f64 {
     (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l).clamp(0.0, 1.0)
 }
 
+/// Weights for a leg between the hull and the floor: `top` follows the hull
+/// on the body's bone and the `ankle` stands on the leg's own, and what is
+/// between them blends the two evenly along the leg. So a hull that sinks,
+/// rises or tilts keeps the leg's top where it was in it, and the foot stays
+/// where it stands, as in the drawing.
+fn between(mesh: &Mesh, top: V3, ankle: V3, [body, leg]: [usize; 2]) -> SkinSpec {
+    let d = sub(ankle, top);
+    let long = dot(d, d).max(1e-9);
+    let down = mesh.positions.iter().map(|p| {
+        let t = (dot(sub(*p, top), d) / long).clamp(0.0, 1.0);
+        [1.0 - t, t, 0.0, 0.0]
+    });
+    let weights: Vec<[f64; 4]> = down.collect();
+    SkinSpec::Skinned(
+        vec![[body as u32, leg as u32, 0, 0]; weights.len()],
+        weights,
+    )
+}
+
 /// One leg and its foot: the foot's parts, which touch the floor.
 fn leg(b: &mut Builder, i: usize, count: usize, s: &SupportLayout, g: &GrownLeg) -> Vec<usize> {
     let kind = b.layout.gear.kind;
@@ -372,6 +391,22 @@ fn leg(b: &mut Builder, i: usize, count: usize, s: &SupportLayout, g: &GrownLeg)
     };
     let hip = s.base;
     let end = s.end.unwrap_or(hip);
+    // The thigh's round top is hidden in the drawing, by the hull in front
+    // of it. Round hulls and those that taper are not as deep at the hip as
+    // in their middle, so the leg starts nearer to the middle there.
+    let thigh = g
+        .parts
+        .iter()
+        .map(|(line, _)| line)
+        .chain(g.hose.iter().map(|(line, _)| line))
+        .find(|line| near(line.points[0], hip))
+        .map(|line| line.half_widths[0] + LEG_INK);
+    let at = b.at(s.frame, hip, 0.0);
+    let zh = match thigh.and_then(|r| room(b, [at[0], at[1]], r)) {
+        Some([back, front]) if back <= front => zh.clamp(back, front),
+        Some([back, front]) => 0.5 * (back + front),
+        None => zh,
+    };
     let place = |b: &Builder, p: [f64; 2]| b.at(s.frame, p, zh + (zf - zh) * on_line(p, hip, end));
     let root = b.find("root");
     let name = if kind == "pogo" {
@@ -404,13 +439,6 @@ fn leg(b: &mut Builder, i: usize, count: usize, s: &SupportLayout, g: &GrownLeg)
         }
     }
     // The hip may stand beside its hull.
-    let thigh = g
-        .parts
-        .iter()
-        .map(|(line, _)| line)
-        .chain(g.hose.iter().map(|(line, _)| line))
-        .find(|line| near(line.points[0], hip))
-        .map(|line| line.half_widths[0] + LEG_INK);
     bare.extend(thigh.and_then(|r| strut(b, place(b, hip), r)));
     if let Some(knee) = &g.knee {
         let c = place(b, knee.centre);
@@ -445,24 +473,39 @@ fn leg(b: &mut Builder, i: usize, count: usize, s: &SupportLayout, g: &GrownLeg)
             q
         }));
     }
+    // Four or six legs splayed from the edges of the hull would show their
+    // tops beside it in the moods that sink or tilt it.
+    let ends = matches!(kind, "quad" | "hexa").then(|| {
+        let bones = [b.find("body"), bone];
+        (place(b, hip), place(b, end), bones)
+    });
+    let put = |b: &mut Builder, name: String, material: usize, mesh: Mesh| {
+        let skin = match ends {
+            Some((top, ankle, bones)) => between(&mesh, top, ankle, bones),
+            None => SkinSpec::Rigid(bone),
+        };
+        b.add(NewPart {
+            name,
+            entry: ("gear", kind),
+            role: "leg",
+            class: s.class,
+            frame: s.frame,
+            placement: s.base,
+            material,
+            mesh,
+            skin,
+        });
+    };
     if !bare.is_empty() {
         let name = match hose {
             Some(_) => format!("leg.{x}.hip"),
             None => format!("leg.{x}"),
         };
-        part(b, name, "leg", s, metal, bone, merge(bare));
+        put(b, name, metal, merge(bare));
     }
     if !painted.is_empty() {
         let paint = b.mats.paint();
-        part(
-            b,
-            format!("leg.{x}.shell"),
-            "leg",
-            s,
-            paint,
-            bone,
-            merge(painted),
-        );
+        put(b, format!("leg.{x}.shell"), paint, merge(painted));
     }
     if let Some(mesh) = hose {
         let material = match &shape {
