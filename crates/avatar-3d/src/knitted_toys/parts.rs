@@ -983,7 +983,7 @@ impl Ctx<'_> {
 /// Runs a spine that reaches below the floor forward along it, from the
 /// first point whose ring would dip below, so a long arm rests on the floor
 /// in front of the toy and keeps its length rather than sinking in. Returns
-/// whether it does.
+/// whether the spine was run along the floor.
 fn run_on_floor(points: &mut [[f64; 3]], ws: &[f64], ds: &[f64]) -> bool {
     let n = points.len();
     let reach = |i: usize| ws[i].max(ds[i]);

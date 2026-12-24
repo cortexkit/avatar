@@ -288,8 +288,9 @@ fn normals(spine: &[(f64, f64)]) -> Result<Vec<(f64, f64)>, MeshError> {
 /// A tube's middle line and half-widths, narrower from the inside of each bend
 /// that is tighter than the tube is wide.
 fn curbed(spine: &[(f64, f64)], widths: &[f64]) -> Result<Line, MeshError> {
-    /// The least way the inside of a bend still goes on, over the way the
-    /// middle does, and the least share of the half-width it keeps.
+    /// From one round to the next the inside of a bend moves on by at least
+    /// this share of the distance the middle line does; and however tight the
+    /// bend, a side keeps at least this share of its half-width.
     const ROOM: f64 = 0.3;
     const LEAST: f64 = 0.1;
     let n = spine.len();
@@ -484,7 +485,8 @@ fn crossed(
     ds: &[f64],
     stand: Stand,
 ) -> Result<Option<usize>, MeshError> {
-    /// The least way a side of the tube goes on over the way its middle does.
+    /// From one round to the next each side of the tube moves on by at least
+    /// this share of the distance its middle does.
     const ROOM: f64 = 0.03;
     let n = points.len();
     let frames = frames(points, stand)?;
