@@ -24,6 +24,37 @@ impl Seg {
     }
 }
 
+/// What one tuft of a coat looks like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TuftKind {
+    /// A round bump of wool, or a wart.
+    Bump,
+    /// A lock of fur that leans the way it hangs.
+    Lock,
+    /// A straight spine.
+    Spine,
+}
+
+/// One tuft of the coat on the right half of the outline. The swells of a
+/// lumpy coat are no tufts: they are part of the body.
+#[derive(Clone, Debug)]
+pub struct Tuft {
+    pub kind: TuftKind,
+    /// Its edge from where it leaves the skin round to where it meets it
+    /// again.
+    pub edge: Vec<P>,
+    /// The point of the edge that stands out farthest.
+    pub tip: P,
+}
+
+/// The point at the share `t` of a curve from `p` to `q` with the control
+/// points `a` and `b`.
+fn curve_at([p, a, b, q]: [P; 4], t: f64) -> P {
+    let v = 1.0 - t;
+    let w = [v * v * v, 3.0 * v * v * t, 3.0 * v * t * t, t * t * t];
+    [0, 1].map(|k| w[0] * p[k] + w[1] * a[k] + w[2] * b[k] + w[3] * q[k])
+}
+
 /// The coat's genes.
 pub struct CoatGenes {
     pub kind: usize,
@@ -201,13 +232,15 @@ pub fn skin_half(r: &Reader, half: &[P], bottom_y: f64, share: f64) -> Vec<P> {
 /// Turns the right half of the outline (frame units, crown to base) into
 /// path segments, growing the coat outward from it. `depth(x, y)` is how far
 /// inside the body a point lies: the coat thins out where the body is thin
-/// and stops where the body rests on the ground.
+/// and stops where the body rests on the ground. The tufts that stand on the
+/// outline are added to `tufts`.
 pub fn coat_half(
     r: &Reader,
     g: &CoatGenes,
     half: &[P],
     depth: &dyn Fn(f64, f64) -> f64,
     bottom_y: f64,
+    tufts: &mut Vec<Tuft>,
 ) -> Vec<Seg> {
     let kind = g.kind;
     let mut segs = Vec::new();
@@ -301,33 +334,49 @@ pub fn coat_half(
                 p0[0] + t[0] * step * (0.45 + lean * 0.7) + n[0] * a,
                 p0[1] + t[1] * step * (0.45 + lean * 0.7) + n[1] * a,
             ];
-            segs.push(Seg::C(
-                [p0[0] + n[0] * a * 0.55, p0[1] + n[1] * a * 0.55],
-                [tip[0] - t[0] * step * 0.25, tip[1] - t[1] * step * 0.25],
-                tip,
-            ));
+            let out = [p0[0] + n[0] * a * 0.55, p0[1] + n[1] * a * 0.55];
+            let before = [tip[0] - t[0] * step * 0.25, tip[1] - t[1] * step * 0.25];
+            segs.push(Seg::C(out, before, tip));
             segs.push(Seg::L(p1));
+            let side = [0.0, 0.3, 0.6].map(|t| curve_at([p0, out, before, tip], t));
+            tufts.push(Tuft {
+                kind: TuftKind::Lock,
+                edge: side.into_iter().chain([tip, p1]).collect(),
+                tip,
+            });
         } else if kind == 3 {
-            segs.push(Seg::L([
+            let tip = [
                 pm[0] + n[0] * a + t[0] * step * (lean - 0.5) * 0.5,
                 pm[1] + n[1] * a + t[1] * step * (lean - 0.5) * 0.5,
-            ]));
+            ];
+            segs.push(Seg::L(tip));
             segs.push(Seg::L(p1));
+            tufts.push(Tuft {
+                kind: TuftKind::Spine,
+                edge: vec![p0, tip, p1],
+                tip,
+            });
         } else {
             // A round bump: wool, a wart, or one swell of a lumpy edge.
             let lift = a * 1.33;
             let slack = step * (if kind == 5 { 0.3 } else { 0.05 });
-            segs.push(Seg::C(
-                [
-                    p0[0] + n[0] * lift + t[0] * slack,
-                    p0[1] + n[1] * lift + t[1] * slack,
-                ],
-                [
-                    p1[0] + n[0] * lift - t[0] * slack,
-                    p1[1] + n[1] * lift - t[1] * slack,
-                ],
-                p1,
-            ));
+            let out = [
+                p0[0] + n[0] * lift + t[0] * slack,
+                p0[1] + n[1] * lift + t[1] * slack,
+            ];
+            let back = [
+                p1[0] + n[0] * lift - t[0] * slack,
+                p1[1] + n[1] * lift - t[1] * slack,
+            ];
+            segs.push(Seg::C(out, back, p1));
+            if kind != 5 {
+                let at = |t: f64| curve_at([p0, out, back, p1], t);
+                tufts.push(Tuft {
+                    kind: TuftKind::Bump,
+                    edge: (0..=12).map(|k| at(f64::from(k) / 12.0)).collect(),
+                    tip: at(0.5),
+                });
+            }
         }
     }
     segs

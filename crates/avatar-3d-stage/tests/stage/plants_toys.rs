@@ -1,5 +1,5 @@
-//! Sprouts and Knitted toys on the stage: rows of both types at versions 1
-//! and 2 checked and built as their own type and version; every texture
+//! Sprouts and Knitted toys on the stage: rows of both types at every
+//! version checked and built as their own type and version; every texture
 //! job served by the row's own builder at its edge and, for a toy, its
 //! knit detail size, through a mood change, speech and a new edge; a
 //! Sprout's front marks kept with its mood's face set; a muzzle toy with
@@ -487,7 +487,7 @@ fn sprout_and_knitted_toy_rows_are_built_as_their_own_type_and_version() {
     h.stage.set_creatures(&[
         CreatureSpec::sprout("s0", genome.clone(), 0),
         CreatureSpec::sprout("s1", genome.clone(), 1),
-        CreatureSpec::sprout("s4", genome.clone(), 4),
+        CreatureSpec::sprout("s5", genome.clone(), 5),
         CreatureSpec::knitted_toy("k2", genome.clone(), 2),
         CreatureSpec::knitted_toy("k4", genome.clone(), 4),
         short,
@@ -498,8 +498,9 @@ fn sprout_and_knitted_toy_rows_are_built_as_their_own_type_and_version() {
         CreatureSpec::knitted_toy("k0", genome.clone(), 0),
         CreatureSpec::sprout("s3", genome.clone(), 3),
         CreatureSpec::knitted_toy("k3", genome.clone(), 3),
+        CreatureSpec::sprout("s4", genome.clone(), 4),
     ]);
-    let drawn = ["s1", "k2", "s2", "k1", "s3", "k3"];
+    let drawn = ["s1", "k2", "s2", "k1", "s3", "k3", "s4"];
     h.until_drawn(&drawn);
     assert_eq!(h.last().unwrap().keys(), drawn);
     let skipped = |key: &str, reason| (key.to_owned(), reason);
@@ -507,7 +508,7 @@ fn sprout_and_knitted_toy_rows_are_built_as_their_own_type_and_version() {
         skips(&h.events),
         [
             skipped("s0", SkipReason::UnknownVersion),
-            skipped("s4", SkipReason::UnknownVersion),
+            skipped("s5", SkipReason::UnknownVersion),
             skipped("k4", SkipReason::UnknownVersion),
             skipped("short", SkipReason::GenomeLength),
             skipped("d", SkipReason::UnknownType),
@@ -525,6 +526,7 @@ fn sprout_and_knitted_toy_rows_are_built_as_their_own_type_and_version() {
         (KNITTED_TOYS, 1),
         (SPROUTS, 3),
         (KNITTED_TOYS, 3),
+        (SPROUTS, 4),
     ];
     let calls = h.builder.calls();
     let made: Vec<_> = calls

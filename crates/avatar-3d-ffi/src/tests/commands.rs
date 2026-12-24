@@ -173,7 +173,7 @@ fn per_row_refusals_return_ok_and_arrive_as_skipped_events() {
 }
 
 #[test]
-fn wild_rows_at_versions_3_and_5_are_drawn_beside_robots_and_other_versions_skipped() {
+fn wild_rows_of_known_versions_are_drawn_beside_robots_and_others_skipped() {
     let mut f = Fixture::new(Target::Image);
     // A robot at version 3, its Blocked mood worried waiting, is drawn too.
     let mut r3 = Row::robot("r3", 8);
@@ -185,11 +185,12 @@ fn wild_rows_at_versions_3_and_5_are_drawn_beside_robots_and_other_versions_skip
         Row::robot("r", 1),
         Row::robot("w", 2),
         Row::wild("w5", 8, 5),
+        Row::wild("w7", 8, 7),
         Row::wild("w6", 8, 6),
         r3,
     ];
     assert_eq!(f.set_creatures(&rows), OK);
-    let events = f.until_ready(&["w", "r", "w5", "r3"]);
+    let events = f.until_ready(&["w", "r", "w5", "w6", "r3"]);
     let skipped: Vec<(Option<String>, u32)> = events
         .into_iter()
         .filter(|e| e.kind == EVENT_SKIPPED)
@@ -202,11 +203,11 @@ fn wild_rows_at_versions_3_and_5_are_drawn_beside_robots_and_other_versions_skip
             row("w1", SKIP_UNKNOWN_VERSION),
             row("w2", SKIP_UNKNOWN_VERSION),
             row("w", SKIP_DUPLICATE_KEY),
-            row("w6", SKIP_UNKNOWN_VERSION),
+            row("w7", SKIP_UNKNOWN_VERSION),
         ]
     );
     let drawn = f.fake.last_frame().expect("a frame was drawn");
-    assert_eq!(drawn.keys(), ["w", "r", "w5", "r3"]);
+    assert_eq!(drawn.keys(), ["w", "r", "w5", "w6", "r3"]);
 }
 
 #[test]
@@ -219,16 +220,17 @@ fn wild_plus_and_pixel_critter_rows_of_known_versions_are_drawn_and_others_skipp
         Row::wild_plus("p1", 7, 1),
         Row::pixel_critter("c5", 7, 5),
         Row::pixel_critter("c1", 7, 1),
-        Row::wild_plus("p4", 7, 4),
+        Row::wild_plus("p5", 7, 5),
         short,
         Row::wild_plus("p2", 8, 2),
         Row::pixel_critter("c2", 8, 2),
         Row::wild_plus("p3", 9, 3),
         Row::pixel_critter("c3", 9, 3),
         Row::pixel_critter("c4", 9, 4),
+        Row::wild_plus("p4", 9, 4),
     ];
     assert_eq!(f.set_creatures(&rows), OK);
-    let keys = ["p1", "c1", "p2", "c2", "p3", "c3", "c4"];
+    let keys = ["p1", "c1", "p2", "c2", "p3", "c3", "c4", "p4"];
     let events = f.until_ready(&keys);
     let skipped: Vec<(Option<String>, u32)> = events
         .into_iter()
@@ -241,7 +243,7 @@ fn wild_plus_and_pixel_critter_rows_of_known_versions_are_drawn_and_others_skipp
         [
             row("p0", SKIP_UNKNOWN_VERSION),
             row("c5", SKIP_UNKNOWN_VERSION),
-            row("p4", SKIP_UNKNOWN_VERSION),
+            row("p5", SKIP_UNKNOWN_VERSION),
             row("s", SKIP_GENOME_LENGTH),
         ]
     );
@@ -250,7 +252,7 @@ fn wild_plus_and_pixel_critter_rows_of_known_versions_are_drawn_and_others_skipp
 }
 
 #[test]
-fn sprout_and_knitted_toy_rows_at_versions_1_to_3_are_drawn_beside_every_other_type() {
+fn sprout_and_knitted_toy_rows_of_known_versions_are_drawn_beside_every_other_type() {
     let mut f = Fixture::new(Target::Image);
     let mut short = Row::knitted_toy("s", 7, 1);
     short.genome.pop();
@@ -259,19 +261,22 @@ fn sprout_and_knitted_toy_rows_at_versions_1_to_3_are_drawn_beside_every_other_t
         Row::sprout("sp1", 7, 1),
         Row::knitted_toy("kt4", 7, 4),
         Row::knitted_toy("kt1", 7, 1),
-        Row::sprout("sp4", 7, 4),
+        Row::sprout("sp5", 7, 5),
         short,
         Row::sprout("sp2", 8, 2),
         Row::knitted_toy("kt2", 8, 2),
         Row::sprout("sp3", 10, 3),
         Row::knitted_toy("kt3", 10, 3),
+        Row::sprout("sp4", 7, 4),
         Row::wild_plus("p", 9, 1),
         Row::pixel_critter("c", 9, 2),
         Row::wild("w", 9, 3),
         Row::robot("r", 9),
     ];
     assert_eq!(f.set_creatures(&rows), OK);
-    let keys = ["sp1", "kt1", "sp2", "kt2", "sp3", "kt3", "p", "c", "w", "r"];
+    let keys = [
+        "sp1", "kt1", "sp2", "kt2", "sp3", "kt3", "sp4", "p", "c", "w", "r",
+    ];
     let events = f.until_ready(&keys);
     let skipped: Vec<(Option<String>, u32)> = events
         .into_iter()
@@ -284,7 +289,7 @@ fn sprout_and_knitted_toy_rows_at_versions_1_to_3_are_drawn_beside_every_other_t
         [
             row("sp0", SKIP_UNKNOWN_VERSION),
             row("kt4", SKIP_UNKNOWN_VERSION),
-            row("sp4", SKIP_UNKNOWN_VERSION),
+            row("sp5", SKIP_UNKNOWN_VERSION),
             row("s", SKIP_GENOME_LENGTH),
         ]
     );

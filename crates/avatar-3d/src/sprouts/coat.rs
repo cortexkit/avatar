@@ -7,8 +7,10 @@
 use avatar_sprouts::layout::{Coat, Lens};
 
 use super::materials::Look;
-use super::plan::{Class, Parent, Piece, Plan, Weights};
-use super::solids::{clip, cone, joined, lens_sheet, shift_z, tube, z_range, Density};
+use super::plan::{Class, Piece, Plan, Weights};
+use super::round::spike;
+use super::shoots::Ctx;
+use super::solids::{clip, cone, joined, lens_sheet, shift_z, tube, z_range};
 use super::{Source, GAP};
 use crate::mesh::Solid;
 
@@ -20,15 +22,9 @@ const FUZZ_TIP: f64 = 0.7;
 
 /// Builds the coat into `plan`; returns each site's bone request and its
 /// elements' tips (canvas x, y, z), in layout order.
-pub(super) fn coat(
-    plan: &mut Plan,
-    coat: &Coat,
-    thorn: avatar_svg::Rgb,
-    sheet: f64,
-    ground: f64,
-    density: Density,
-) -> Vec<(usize, Vec<[f64; 3]>)> {
-    let colour = coat.fill.unwrap_or(thorn);
+pub(super) fn coat(cx: &Ctx, plan: &mut Plan, coat: &Coat) -> Vec<(usize, Vec<[f64; 3]>)> {
+    let (density, ground) = (cx.density, cx.ground);
+    let colour = coat.fill.unwrap_or(cx.layout.colours().thorn);
     let line = 0.5 * coat.line_width;
     let mut out = Vec::new();
     for (i, site) in coat.sites.iter().enumerate() {
@@ -50,13 +46,22 @@ pub(super) fn coat(
                             roundness: 0.3,
                         },
                         line,
-                        sheet,
+                        cx.depth.sheet,
                         0.0,
                         density,
                     )
                 }
                 "fuzz" => tube(&[root, tip], &[line, FUZZ_TIP * line], 1.0, density),
-                _ => cone(root, tip, e.half_width.max(0.0) + line, CONE_DEPTH),
+                _ => {
+                    let half = e.half_width.max(0.0) + line;
+                    if density.grown() {
+                        let foot =
+                            |k: f64| [root[0] - k * e.direction.1, root[1] + k * e.direction.0];
+                        spike(foot(-half), tip, foot(half), CONE_DEPTH, density)
+                    } else {
+                        cone(root, tip, half, CONE_DEPTH)
+                    }
+                }
             };
             solids.extend(solid);
         }
@@ -75,7 +80,7 @@ pub(super) fn coat(
             .collect();
         let bone = plan.req(
             format!("coat.{i}"),
-            Parent::Trunk(site.point.1),
+            cx.trunk([site.point.0, site.point.1]),
             [site.point.0, site.point.1, c],
             Class::Coat { site: i },
         );

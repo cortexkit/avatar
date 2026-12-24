@@ -6,10 +6,12 @@
 //! from the layout of the generation it is drawn at; the 3D creature adds
 //! only depth, read from the genome's depth bytes 6160 to 6175 ([`Depth`]),
 //! which the 2D type never reads. Only generations with a layout are built:
-//! version 3; version 4, which differs from it only in colour; and version
-//! 5, which differs from version 4 only in its Blocked face, drawn as
-//! worried waiting rather than anger, and the Blocked posture that goes
-//! with it.
+//! version 3; version 4, which differs from it only in colour; version 5,
+//! which differs from version 4 only in its Blocked face, drawn as worried
+//! waiting rather than anger, and the Blocked posture that goes with it; and
+//! version 6, whose parts grow from the genome and some of whose creatures
+//! are lopsided. What follows holds for all of them; what only version 6
+//! does has a section of its own.
 //!
 //! # Space and units
 //!
@@ -56,6 +58,26 @@
 //! leans forward or back by [`Depth::lean`]: each point moves along z by
 //! the lean times its height above the cut, which moves nothing across the
 //! front view.
+//!
+//! # Version 6
+//!
+//! A lopsided creature is built even and then bent. The layout hands out the
+//! even creature and the bend its drawing goes through, and every solid,
+//! joint, tip and anchor here goes through the same one
+//! ([`crate::inflated::Bend`]), whatever its depth, so a lean shows from the
+//! back and the sides as well. The drawings it wears are those of the bent
+//! creature. An even creature skips the step and is its own mirror image to
+//! the last bit.
+//!
+//! The body is inflated on finer cells than [`CELL`], for its smaller
+//! shapes, or on larger ones where it would have more than 12,000 triangles.
+//! Its outline is prepared first, so that nothing the drawing shows is lost
+//! between the cells: whiskers, needles and thin necks are widened to what
+//! the grid can hold, and a fin whose outline crosses itself at the neck is
+//! untwisted. A layered limb is a tube with the drawn limb's own width at
+//! every point and the shape of its tip, with a tube more for each prong of
+//! a fork and for the elbow where the way to its root turns sharply. It
+//! passes behind every part of the body its drawing passes behind.
 //!
 //! # Bones
 //!
@@ -114,7 +136,7 @@
 mod body;
 mod depth;
 mod ground;
-mod grown;
+pub(crate) mod grown;
 mod materials;
 mod motion;
 mod rig;

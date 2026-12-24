@@ -59,8 +59,8 @@ pub fn robot(genome: &[u8]) -> Model {
 
 /// The untextured creature a genome builds as `avatar_type` at
 /// `avatar_version`, built once per type, version and genome: a small
-/// robot or a Pixel critter at version 1 to 4, a Wild creature at version 3
-/// to 5, or a Wild++ creature, a Sprout or a Knitted toy at version 1 to 3.
+/// robot, a Wild++ creature, a Pixel critter or a Sprout at version 1 to 4, a
+/// Wild creature at version 3 to 6, or a Knitted toy at version 1 to 3.
 pub fn model(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Model {
     (*cached(avatar_type, avatar_version, genome)).clone()
 }
@@ -90,20 +90,22 @@ pub fn fresh(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Model {
         (SMALL_ROBOTS, 2) => build_at(genome, Version::V2, untextured),
         (SMALL_ROBOTS, 3) => build_at(genome, Version::V3, untextured),
         (SMALL_ROBOTS, 4) => build_at(genome, Version::V4, untextured),
-        (WILD, 3..=5) => {
+        (WILD, 3..=6) => {
             let generation = match avatar_version {
                 3 => Generation::V3,
                 4 => Generation::V4,
-                _ => Generation::V5,
+                5 => Generation::V5,
+                _ => Generation::V6,
             };
             avatar_3d::wild::build_with(genome, generation, untextured)
                 .expect("the Wild creature builds")
         }
-        (WILD_PLUS, 1..=3) => {
+        (WILD_PLUS, 1..=4) => {
             let version = match avatar_version {
                 1 => avatar_wild_plus::Version::V1,
                 2 => avatar_wild_plus::Version::V2,
-                _ => avatar_wild_plus::Version::V3,
+                3 => avatar_wild_plus::Version::V3,
+                _ => avatar_wild_plus::Version::V4,
             };
             avatar_3d::wild_plus::build_with(genome, version, untextured)
                 .expect("the Wild++ creature builds")
@@ -117,11 +119,12 @@ pub fn fresh(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Model {
             };
             avatar_3d::pixel_critters::build_with(genome, version, untextured)
         }
-        (SPROUTS, 1..=3) => {
+        (SPROUTS, 1..=4) => {
             let version = match avatar_version {
                 1 => avatar_sprouts::Version::V1,
                 2 => avatar_sprouts::Version::V2,
-                _ => avatar_sprouts::Version::V3,
+                3 => avatar_sprouts::Version::V3,
+                _ => avatar_sprouts::Version::V4,
             };
             avatar_3d::sprouts::build_with(genome, version, untextured).expect("the Sprout builds")
         }

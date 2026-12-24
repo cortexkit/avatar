@@ -6,16 +6,16 @@
 //! - `lopsided`, `lopsided-side` and `lopsided-back`: creatures 28 to 55, as
 //!   lopsided as their genome can make them;
 //! - `moods`: the creatures of [`MOVING`] in every mood, a row each;
-//! - `reactions`: the first two of them in each reaction, a film strip each,
-//!   and in the strongest pose of each from the side;
+//! - `reactions`: those of [`REACTING`], which have arms, in each reaction, a
+//!   film strip each, and in the strongest pose of each from the side;
 //! - `beside-2d-and-5`: fourteen creatures, each as its 2D drawing, as
 //!   version 5 in 3D and as version 6 in 3D, the 3D ones fitted to their own
 //!   pictures so that all three are as large, and `beside-lopsided` the same
 //!   for the most lopsided ones;
 //! - `close-N`, `close-lopsided-N` and `close-probe-N`: creature N, or the
-//!   creature of the tests' probe genome N, alone and large: its 2D drawing
-//!   and version 6 in 3D fitted to it, then from three quarters, the side,
-//!   the back and above; only drawn when `--only` names it.
+//!   one the tests build from seed N ([`probe_genome`]), alone and large: its
+//!   2D drawing and version 6 in 3D fitted to it, then from three quarters,
+//!   the side, the back and above; only drawn when `--only` names it.
 //!
 //! `--seed S` draws the same sheets of another seed's creatures. A TSV of
 //! each sheet's name lists its cells.
@@ -42,8 +42,17 @@ use crate::sheet::Sheet;
 /// The edge of a cell, and of one in a close-up.
 const EDGE: u32 = 320;
 const CLOSE: u32 = 640;
-/// The creatures in every mood; the first two also in every reaction.
-const MOVING: [u64; 6] = [0, 1, 2, 3, 4, 5];
+/// The creatures in every mood and those in every reaction, each with
+/// whether it is made as lopsided as it gets.
+const MOVING: [(u64, bool); 6] = [
+    (0, false),
+    (7, false),
+    (10, false),
+    (17, false),
+    (36, true),
+    (47, true),
+];
+const REACTING: [(u64, bool); 3] = [(7, false), (10, false), (47, true)];
 /// The views: azimuth and elevation in degrees.
 const THREE_QUARTER: [f64; 2] = [32.0, 14.0];
 const SIDE: [f64; 2] = [90.0, 6.0];
@@ -164,8 +173,10 @@ impl Creature {
             .limbs
             .iter()
             .map(|l| {
-                let tip = &layout.limbs()[..];
-                let forked = tip.iter().any(|t| t.pair == l.pair && !t.prongs.is_empty());
+                let drawn = layout.limbs();
+                let forked = drawn
+                    .iter()
+                    .any(|t| t.pair == l.pair && !t.prongs.is_empty());
                 format!("{:?}{}", l.kind, if forked { "/forked" } else { "" })
             })
             .collect();
@@ -214,11 +225,10 @@ fn moods(renderer: &Renderer, creatures: &[Creature], seed: u64) -> Drawn {
     let mut images = Vec::new();
     let mut tsv = TSV_HEADER.to_owned();
     for c in creatures {
-        let stage = View::from(&c.model.camera()).orbit(THREE_QUARTER[0], THREE_QUARTER[1]);
         for mood in MOODS {
             let pose = Actor::new(&c.model, mood).without_idle().evaluate(0.0);
             tsv.push_str(&c.line(images.len(), seed, mood_name(mood)));
-            images.push(c.render(renderer, &pose, stage, EDGE));
+            images.push(c.render(renderer, &pose, c.close_view(THREE_QUARTER), EDGE));
         }
     }
     (sheet(&images, MOODS.len() as u32, EDGE), tsv)
@@ -298,6 +308,12 @@ pub fn run(dir: &Path, seed: u64, only: Option<&[String]>) -> Result<(), String>
             })
             .collect()
     };
+    let each = |creatures: &[(u64, bool)]| -> Vec<Creature> {
+        creatures
+            .iter()
+            .flat_map(|&(i, crooked)| make(&mut std::iter::once(i), crooked))
+            .collect()
+    };
     let write = |name: &str, (sheet, tsv): Drawn| -> Result<(), String> {
         sheet.write_png(&dir.join(format!("{name}.png")))?;
         let path = dir.join(format!("{name}.tsv"));
@@ -327,11 +343,11 @@ pub fn run(dir: &Path, seed: u64, only: Option<&[String]>) -> Result<(), String>
         }
     }
     if wanted("moods") {
-        let creatures = make(&mut MOVING.into_iter(), false);
+        let creatures = each(&MOVING);
         write("moods", moods(&renderer, &creatures, seed))?;
     }
     if wanted("reactions") {
-        let creatures = make(&mut MOVING.into_iter().take(2), false);
+        let creatures = each(&REACTING);
         write("reactions", reactions(&renderer, &creatures, seed))?;
     }
     for (name, crooked) in [("beside-2d-and-5", false), ("beside-lopsided", true)] {

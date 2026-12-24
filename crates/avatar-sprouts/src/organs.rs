@@ -1214,6 +1214,7 @@ fn flower_parts(
         heads: Vec::new(),
         bell: None,
         rose: None,
+        rim: None,
     });
     if b < 0.2 {
         let l = s * 1.25;
@@ -1406,6 +1407,7 @@ fn flower_parts(
                 ball: fr.disc(cc, rr),
                 swirl: fr.spline(&swirl, false),
             });
+            shape.rim = own.rim().map(|e| fr.spline(&blob(cc, rr, &e), true));
         }
     }
     (group(items), shape_of.map(OrganShape::Flower))
@@ -1506,6 +1508,12 @@ fn fruit_parts(
                     shine: fr.disc(shine, sr),
                 })
                 .collect(),
+            rims: own.edge.map_or(Vec::new(), |edge| {
+                berries
+                    .iter()
+                    .map(|&(_, cc, rr, _, _)| fr.spline(&blob(cc, rr, &edge), true))
+                    .collect()
+            }),
             outline: outline.as_ref().map(|pts| fr.spline(pts, true)),
         })
     });
@@ -1742,22 +1750,10 @@ pub(crate) fn lobe_quads(x: &Lobes, body_w: f64) -> Vec<[V; 4]> {
         .collect()
 }
 
-/// The lobes in one mood: shapes welded to the body, and the crease down the
-/// middle of each.
-pub(crate) fn lobe_shapes(c: &Creature, m: &Mood) -> (Vec<(PathD, Bx)>, Node) {
-    let (shapes, crease, _) = lobe_parts(c, m, None);
-    (shapes, crease)
-}
-
-/// [`lobe_shapes`], and the lobes as geometry in the canvas `frame` when
-/// one is given.
-pub(crate) fn lobe_parts(
-    c: &Creature,
-    m: &Mood,
-    frame: Option<&Frame>,
-) -> (Vec<(PathD, Bx)>, Node, Option<LLobes>) {
-    let b = &c.b;
-    let x = c.lobes.as_ref().expect("only a rosette has lobes");
+/// The lobes `x` of a body `w` wide to each side in one mood: where each
+/// starts, its direction, its length and its half-width, and how blunt they
+/// all are.
+fn lobes_in(x: &Lobes, w: f64, m: &Mood) -> (Vec<(V, V, f64, f64)>, f64) {
     let spiky = m.bristle > 1.5;
     let open = if m.fold > 0.5 {
         0.6
@@ -1768,8 +1764,8 @@ pub(crate) fn lobe_parts(
     } else {
         1.0
     };
-    let len = b.w * x.len * open * if spiky { 1.08 } else { 1.0 };
-    let wid = min(len * x.wide, 3.4 * (b.w + len * 0.4) / f64::from(x.n))
+    let len = w * x.len * open * if spiky { 1.08 } else { 1.0 };
+    let wid = min(len * x.wide, 3.4 * (w + len * 0.4) / f64::from(x.n))
         * if spiky {
             0.6
         } else if m.fold > 0.5 {
@@ -1778,45 +1774,70 @@ pub(crate) fn lobe_parts(
             1.0
         };
     let round = if spiky { 0.0 } else { x.round };
+    let lobes = (0..x.n as usize)
+        .map(|j| {
+            let own = x.own[j];
+            let v0 = turned(x.dir(j), own.turn);
+            let mut v = v0;
+            if m.droop > 0.0 {
+                v = toward(
+                    v,
+                    DOWN,
+                    m.droop * 0.45,
+                    if v0[0] >= 0.0 { 1.0 } else { -1.0 },
+                );
+            }
+            (x.at[j], v, len * own.len, wid * own.wide)
+        })
+        .collect();
+    (lobes, round)
+}
+
+/// The crease down the middle of a lobe that starts at `at` and is `len`
+/// long along `v`.
+fn crease_of(at: V, v: V, len: f64) -> [V; 2] {
+    [
+        [at[0] + v[0] * len * 0.3, at[1] + v[1] * len * 0.3],
+        [at[0] + v[0] * len * 0.74, at[1] + v[1] * len * 0.74],
+    ]
+}
+
+/// The lobes `x` of a body `w` wide to each side as geometry in the canvas
+/// `frame`, in one mood.
+pub(crate) fn lobe_layout(x: &Lobes, w: f64, m: &Mood, frame: &Frame) -> LLobes {
+    let (lobes, round) = lobes_in(x, w, m);
+    LLobes {
+        lobes: lobes
+            .iter()
+            .map(|&(at, v, len, wid)| frame.lens(at, v, len, wid, round))
+            .collect(),
+        creases: lobes
+            .iter()
+            .map(|&(at, v, len, _)| frame.segment(crease_of(at, v, len)))
+            .collect(),
+        crease_width: 1.4,
+    }
+}
+
+/// The lobes in one mood: shapes welded to the body, and the crease down the
+/// middle of each.
+pub(crate) fn lobe_shapes(c: &Creature, m: &Mood) -> (Vec<(PathD, Bx)>, Node) {
+    let x = c.lobes.as_ref().expect("only a rosette has lobes");
+    let (lobes, round) = lobes_in(x, c.b.w, m);
     let mut shapes = Vec::new();
     let mut creases = PathD::default();
     let mut bx = None;
-    let mut kept = frame.map(|_| LLobes {
-        lobes: Vec::new(),
-        creases: Vec::new(),
-        crease_width: 1.4,
-    });
-    for j in 0..x.n as usize {
-        let own = x.own[j];
-        let (len, wid) = (len * own.len, wid * own.wide);
-        let v0 = turned(x.dir(j), own.turn);
-        let mut v = v0;
-        if m.droop > 0.0 {
-            v = toward(
-                v,
-                DOWN,
-                m.droop * 0.45,
-                if v0[0] >= 0.0 { 1.0 } else { -1.0 },
-            );
-        }
-        let at = x.at[j];
+    for &(at, v, len, wid) in &lobes {
         let (zd, _, zb) = lens_parts(at, v, len, wid, round);
         shapes.push((zd, zb));
-        let crease = [
-            [at[0] + v[0] * len * 0.3, at[1] + v[1] * len * 0.3],
-            [at[0] + v[0] * len * 0.74, at[1] + v[1] * len * 0.74],
-        ];
-        creases.push_line(crease[0], crease[1]);
+        let [a, b] = crease_of(at, v, len);
+        creases.push_line(a, b);
         bx = join_box(bx, Some(zb));
-        if let (Some(fr), Some(kept)) = (frame, kept.as_mut()) {
-            kept.lobes.push(fr.lens(at, v, len, wid, round));
-            kept.creases.push(fr.segment(crease));
-        }
     }
     let crease = path_item(
         creases,
         bx.expect("a rosette has lobes"),
         Style::line(c.p.tone_down, 1.4, "sp-lobe-crease").round_cap(),
     );
-    (shapes, crease, kept)
+    (shapes, crease)
 }

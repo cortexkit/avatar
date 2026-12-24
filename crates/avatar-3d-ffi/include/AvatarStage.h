@@ -12,23 +12,20 @@ extern "C" {
  * The 3D stage: a scene of creatures keyed by the host's strings (an
  * agent's id, say), their motion and a clock, drawn with the GPU onto a
  * CAMetalLayer or read back as images. It draws six creature types, mixed
- * freely in one plaza: the small robots ("creature.small-robots" versions 1
- * to 4), the Wild creatures ("creature.wild" versions 3 to 5), the Wild++
- * creatures ("creature.wild-plus" versions 1 to 3), the Pixel critters
- * ("creature.pixel-critters" versions 1 to 3), the Sprouts
- * ("creature.sprouts" versions 1 to 3) and the Knitted toys
- * ("creature.knitted-toys" versions 1 to 3); version 2 of the robots, the
- * Wild++ creatures, the Pixel critters, the Sprouts and the Knitted toys
- * and version 4 of the Wild creatures are the same creature in the colours
+ * freely in one plaza: the small robots ("creature.small-robots"), the
+ * Wild++ creatures ("creature.wild-plus"), the Pixel critters
+ * ("creature.pixel-critters"), the Sprouts ("creature.sprouts") and the
+ * Knitted toys ("creature.knitted-toys"), each at versions 1 to 4, and the
+ * Wild creatures ("creature.wild") at versions 3 to 6, which stand for the
+ * same four steps. Version 2 (Wild 4) is the same creature in the colours
  * bit 0 of genome byte 16,002 picks: today's colours when it is 0, the TOG
- * colours when it is 1. Version 3 of those five types and version 5 of the
- * Wild creatures are the version before, drawing the Blocked mood as
- * worried waiting rather than anger. Version 4 of the robots shapes the
- * same robot's parts from more of its genome. Rows of any other type or
- * version are skipped and reported, so the host keeps drawing those
- * creatures in 2D. Only the app links this library; extensions
- * (notification and widget extensions) link only AvatarKit and its
- * AvatarCore, which draws avatars in 2D.
+ * colours when it is 1. Version 3 (Wild 5) is the version before, drawing
+ * the Blocked mood as worried waiting rather than anger. Version 4 (Wild 6)
+ * is the same creature with its parts shaped from more of its genome, and
+ * can be lopsided. Rows of any other type or version are skipped and
+ * reported, so the host keeps drawing those creatures in 2D. Only the app
+ * links this library; extensions (notification and widget extensions) link
+ * only AvatarKit and its AvatarCore, which draws avatars in 2D.
  *
  * THREADS
  *
@@ -255,12 +252,9 @@ extern "C" {
                                         * "creature.pixel-critters",
                                         * "creature.sprouts" and
                                         * "creature.knitted-toys" */
-#define AVATAR_SKIP_UNKNOWN_VERSION 2u /* not version 1 to 4 of the small
-                                        * robots, version 1, 2 or 3 of the
-                                        * Wild++ creatures, the Pixel
-                                        * critters, the Sprouts or the
-                                        * Knitted toys, or version 3, 4 or
-                                        * 5 of the Wild creatures */
+#define AVATAR_SKIP_UNKNOWN_VERSION 2u /* not version 3 to 6 of
+                                        * "creature.wild", nor version 1 to
+                                        * 4 of another of those types */
 #define AVATAR_SKIP_GENOME_LENGTH 3u   /* not 16,384 bytes */
 #define AVATAR_SKIP_DUPLICATE_KEY 4u   /* an earlier valid row has the key */
 
@@ -568,12 +562,11 @@ char *avatar_stage_last_error(void);
 
 /* Replaces the cast with count rows. Rows are checked in order for their
  * type, then version, then genome length; the accepted creatures are type
- * "creature.small-robots" versions 1 to 4, type "creature.wild" versions
- * 3 to 5, type "creature.wild-plus" versions 1 to 3, type
- * "creature.pixel-critters" versions 1 to 3, type "creature.sprouts"
- * versions 1 to 3 and type "creature.knitted-toys" versions 1 to 3, each
- * with a 16,384-byte genome. Wild versions 1 and 2 are skipped as unknown
- * versions. A row failing a check is skipped with that reason, and a valid
+ * "creature.wild" at versions 3 to 6 and types "creature.small-robots",
+ * "creature.wild-plus", "creature.pixel-critters", "creature.sprouts" and
+ * "creature.knitted-toys" at versions 1 to 4, each with a 16,384-byte
+ * genome. Wild versions 1 and 2 are skipped as unknown versions. A row
+ * failing a check is skipped with that reason, and a valid
  * row whose key already has a valid row earlier in the call is skipped as
  * a duplicate, whatever its type. The new cast is the first valid row of
  * each key, in the order

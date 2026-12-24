@@ -6,6 +6,7 @@ use avatar_3d::mesh::check;
 use avatar_3d::model::Skin;
 use avatar_3d::motion::FLOOR_GIVE;
 use avatar_3d::sprouts::{self, Depth, Source};
+use avatar_sprouts::layout::Version;
 
 use crate::support::{area, cases, models};
 
@@ -55,15 +56,18 @@ fn every_part_is_sound() {
     );
 }
 
-/// Every body, as inflated in canvas units, is mirror-exact about the
-/// layout's axis, and its weld discs and rosette lobes joined its outline.
+/// Every body, as inflated in canvas units and before any bend, is
+/// mirror-exact about the layout's axis, and its weld discs and rosette
+/// lobes joined its outline.
 #[test]
 fn every_body_is_mirror_exact() {
     let mut failures = Vec::new();
     for (case, model) in cases().iter().zip(models()) {
         let layout = case.layout();
         let body = sprouts::body_solid(&layout, &Depth::new(&case.genome)).expect("a body");
-        if let Err(e) = check::mirror_exact(&body.mesh, layout.axis_x()) {
+        // A grown rosette has lobes of different shapes on its two sides.
+        let uneven = case.version == Version::V4 && layout.body().lobes.is_some();
+        if let (false, Err(e)) = (uneven, check::mirror_exact(&body.mesh, layout.axis_x())) {
             failures.push(format!("{} body: {e}", case.label));
         }
         if !sprouts::extension(model).joined {

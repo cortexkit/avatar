@@ -7,7 +7,7 @@ use std::f64::consts::PI;
 
 use crate::anatomy::compose_anatomy;
 use crate::body::{compose_body, Body, Zone};
-use crate::coat::{close_mirrored, coat_genes, coat_half, wobble_half, Seg};
+use crate::coat::{close_mirrored, coat_genes, coat_half, wobble_half, Seg, Tuft};
 use crate::face::{build_face, out_k, Face, FaceInput};
 use crate::genes::{decode_wild, Reader, Wild};
 use crate::geom::{
@@ -57,6 +57,26 @@ pub struct Built {
     pub lopsided: Option<Lopsided>,
     /// How much its outline hid that before it was bent.
     pub hiding: Hiding,
+    /// The creature before it was bent, for one that is lopsided.
+    pub even: Option<Even>,
+    /// The right half of the bare skin the coat grows on, crown to base, and
+    /// the tufts of the coat on it, in frame units, before any bend.
+    pub skin: Vec<P>,
+    pub tufts: Vec<Tuft>,
+}
+
+/// The symmetric creature a lopsided one was bent from, so far as the 3D
+/// builds it. Everything else is the same on both.
+pub struct Even {
+    /// The parts in model space, in the order of the bent ones. Only their
+    /// geometry counts: what order they are drawn in and in which colours is
+    /// settled on the bent ones.
+    pub parts: Vec<Part>,
+    /// The closed body path in frame units.
+    pub body_start: P,
+    pub body_segs: Vec<Seg>,
+    /// What the bend is measured on, in frame units.
+    pub frame: Frame,
 }
 
 /// A face that sits low on its body is raised where the head has room.
@@ -195,12 +215,14 @@ pub fn finish(
         let share = |y: f64| (b.ground - y) / frame_m.h;
         Lopsided::read(g, share(eyes), share(foot), is_domed(&b.head))
     });
-    if let Some(l) = &lopsided {
-        for part in b.parts.iter_mut() {
+    let even_parts = lopsided.as_ref().map(|l| {
+        let bent = |part: &Part| {
             let way = if part.side == 0.0 { 0.4 } else { part.side };
-            *part = l.part(&frame_m, part, way);
-        }
-    }
+            l.part(&frame_m, part, way)
+        };
+        let bent = b.parts.iter().map(bent).collect();
+        std::mem::replace(&mut b.parts, bent)
+    });
     let bent_m: Vec<P> = match &lopsided {
         Some(l) => outline_m.iter().map(|&q| l.warp(&frame_m, q)).collect(),
         None => outline_m.clone(),
@@ -319,7 +341,8 @@ pub fn finish(
             role: z.role,
         })
         .collect();
-    let coat_segs = coat_half(&r, &g, &half_f, &depth, bbox[3]);
+    let mut tufts = Vec::new();
+    let coat_segs = coat_half(&r, &g, &half_f, &depth, bbox[3], &mut tufts);
     let body_segs = close_mirrored(half_f[0], &coat_segs, 120.0);
     let face = build_face(
         &r,
@@ -368,6 +391,8 @@ pub fn finish(
         coat_kind,
         body_start: half_f[0],
         body_segs,
+        skin: half_f,
+        tufts,
         face,
         temper,
         surface,
@@ -376,8 +401,9 @@ pub fn finish(
         spread,
         lopsided: None,
         hiding: Hiding::NONE,
+        even: None,
     };
-    if let Some(l) = lopsided {
+    if let (Some(l), Some(parts)) = (lopsided, even_parts) {
         built.hiding = Hiding::of(&built);
         let frame = Frame {
             axis: 120.0,
@@ -387,6 +413,12 @@ pub fn finish(
             head: frame_m.head * s,
             crown: frame_m.crown * s,
         };
+        built.even = Some(Even {
+            parts,
+            body_start: built.body_start,
+            body_segs: built.body_segs.clone(),
+            frame,
+        });
         l.apply(&frame, &mut built);
         let recipe = built.p.recipe;
         settle_front(&mut built.parts, &built.face, &temper, recipe);

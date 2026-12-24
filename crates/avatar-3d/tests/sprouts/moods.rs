@@ -890,11 +890,13 @@ fn blade(
         let (a, b) = (mid[0], mid[mid.len() - 1]);
         let d = [b[0] - a[0], b[1] - a[1]];
         let l = d[0].hyp(d[1]).max(1e-9);
-        let off = |p: [f64; 2]| ((p[0] - a[0]) * d[1] - (p[1] - a[1]) * d[0]).abs() / l;
+        let off = |p: [f64; 2]| ((p[0] - a[0]) * d[1] - (p[1] - a[1]) * d[0]) / l;
         right
             .iter()
             .zip(left)
-            .map(|(r, q)| off(*r) + off(*q))
+            // A blade may bend so far that both edges lie to one side of
+            // the chord.
+            .map(|(r, q)| (off(*r) - off(*q)).abs())
             .fold(0.0, f64::max)
     };
     let right: Vec<[f64; 2]> = rb

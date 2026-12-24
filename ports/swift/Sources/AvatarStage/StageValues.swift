@@ -90,12 +90,11 @@ extension StageError: CustomStringConvertible, LocalizedError {
 
 /// A creature the stage shows, as the host stores it: the agent record's
 /// genome, type and version, under the host's own key (such as the agent's
-/// id). The types drawn in 3D are `creature.small-robots` at versions 1 to
-/// 4, `creature.wild` at versions 3 to 5, `creature.wild-plus` at versions
-/// 1 to 3, `creature.pixel-critters` at versions 1 to 3,
-/// `creature.sprouts` at versions 1 to 3 and `creature.knitted-toys` at
-/// versions 1 to 3, each with a 16,384-byte genome; any other row is
-/// skipped and reported.
+/// id). The types drawn in 3D are `creature.wild` at versions 3 to 6, and
+/// `creature.small-robots`, `creature.wild-plus`,
+/// `creature.pixel-critters`, `creature.sprouts` and
+/// `creature.knitted-toys` at versions 1 to 4, each with a 16,384-byte
+/// genome; any other row is skipped and reported.
 public struct CreatureSpec: Equatable, Sendable {
     public var key: String
     public var genome: [UInt8]
@@ -211,9 +210,8 @@ public enum SkipReason: Equatable, Sendable {
     /// `creature.pixel-critters`, `creature.sprouts` and
     /// `creature.knitted-toys`.
     case unknownType
-    /// Not version 1 to 4 of the small robots, version 1, 2 or 3 of the
-    /// Wild++ creatures, the Pixel critters, the Sprouts or the Knitted
-    /// toys, or version 3, 4 or 5 of the Wild creatures.
+    /// Not version 3 to 6 of `creature.wild`, nor version 1 to 4 of another
+    /// of those types.
     case unknownVersion
     /// Not 16,384 bytes.
     case genomeLength

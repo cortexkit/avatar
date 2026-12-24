@@ -6,6 +6,7 @@ use avatar_sprouts::layout::{Layout, CANVAS};
 use avatar_svg::wild::layout::{Bounds, FaceCanvas};
 use avatar_svg::{Mood, RenderTree};
 
+use super::berry::is_berry;
 use crate::inflated::{self, Layers};
 use crate::model::{BuildOptions, Texture, TALK_OPENINGS};
 
@@ -82,7 +83,12 @@ impl Layers for SproutLayers<'_> {
         None
     }
 
+    /// The marks on the back. A grown berry has solid drupelets there in
+    /// place of the ones the drawing paints.
     fn hide(&self) -> Option<RenderTree> {
+        if is_berry(self.layout) {
+            return None;
+        }
         let pattern = self.layout.skin_pattern();
         (!pattern.primitives.is_empty()).then_some(pattern)
     }

@@ -1,7 +1,6 @@
 //! The layout against the 2D drawing it describes, over the committed
 //! corpus: every genome of `vectors/sprouts/corpus.tsv` at the version its
-//! row names, in every mood. The rows at version 4, which the layout does
-//! not describe, are left out.
+//! row names, in every mood.
 //!
 //! The 2D tree is the reference throughout. Its primitives are matched to
 //! what the layout gives by their labels and their points on the canvas, so
@@ -65,6 +64,7 @@ impl Row {
             Version::V1 => 1,
             Version::V2 => 2,
             Version::V3 => 3,
+            Version::V4 => 4,
         };
         format!("{} v{version}", self.id)
     }
@@ -74,6 +74,7 @@ impl Row {
             Version::V1 => render_tree(&self.genome, mood),
             Version::V2 => render_tree_v2(&self.genome, mood),
             Version::V3 => avatar_sprouts::render_tree_v3(&self.genome, mood),
+            Version::V4 => avatar_sprouts::render_tree_v4(&self.genome, mood),
         }
     }
 
@@ -88,7 +89,7 @@ fn corpus() -> Vec<Row> {
     let rows: Vec<Row> = text
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .filter_map(|line| {
+        .map(|line| {
             let fields: Vec<&str> = line.split('\t').collect();
             let [id, _moods, version] = fields[..] else {
                 panic!("corpus row is not project_id, moods and version: {line:?}")
@@ -97,21 +98,20 @@ fn corpus() -> Vec<Row> {
                 "1" => Version::V1,
                 "2" => Version::V2,
                 "3" => Version::V3,
-                // `Layout` describes versions 1 to 3 only.
-                "4" => return None,
+                "4" => Version::V4,
                 other => panic!("corpus version {other}"),
             };
-            Some(Row {
+            Row {
                 id: id.to_owned(),
                 version,
                 genome: read_genome(id),
-            })
+            }
         })
         .collect();
     assert_eq!(
         rows.len(),
-        48,
-        "twelve version 1 rows, 24 version 2 rows and twelve version 3 rows"
+        60,
+        "twelve rows at each of versions 1, 3 and 4, and 24 at version 2"
     );
     rows
 }
@@ -592,8 +592,10 @@ fn mouth_ink(tree: &RenderTree) -> f64 {
 }
 
 /// The corpus creatures whose mouth cannot open for talking, by row: a
-/// pumpkin whose face fills its body down to the bottom.
-const MUTE: [&str; 4] = [
+/// pumpkin whose face fills its body down to the bottom, up to version 3,
+/// and a grown sprout whose deep happy mouth leaves no room below it.
+const MUTE: [&str; 5] = [
+    "wild-port-0009 v4",
     "wild-port-0077 v1",
     "wild-port-0077 v2",
     "wild-port-0077 v3",
@@ -691,12 +693,14 @@ fn bands(tree: &RenderTree) -> Bands {
 }
 
 /// Checks every organ of `shoot` against the 2D `tree`, which draws the
-/// mood whose placement is `place`, and returns how many primitives of each
-/// counted label the shoot's organs draw.
+/// mood whose placement is `pose`, and counts how many primitives of each
+/// label the shoot's organs draw. `grown` is whether the creature is one
+/// whose organs have shapes and places of their own.
 fn check_organs(
     tree: &RenderTree,
     shoot: &Shoot,
     pose: &MoodPose,
+    grown: bool,
     what: &str,
     counts: &mut std::collections::BTreeMap<&'static str, usize>,
 ) {
@@ -706,10 +710,22 @@ fn check_organs(
     for (i, organ) in shoot.organs.iter().enumerate() {
         let what = format!("{what} organ {i} {:?}", organ.kind);
         if let Some(a) = organ.axis {
-            assert_eq!(
-                organ.base, shoot.axes[a].tube.points[organ.node],
-                "{what}: grows on its host's node"
-            );
+            let host = &shoot.axes[a].tube.points;
+            if grown && organ.node > 0 {
+                // A grown plant's organ may leave its stem a little before
+                // the node.
+                let (p, q) = (host[organ.node - 1], host[organ.node]);
+                let detour = distance(p, organ.base) + distance(organ.base, q);
+                assert!(
+                    detour - distance(p, q) < 1e-6,
+                    "{what}: grows on its host's stretch"
+                );
+            } else {
+                assert_eq!(
+                    organ.base, host[organ.node],
+                    "{what}: grows on its host's node"
+                );
+            }
         }
         let path = |label: &str, pts: &[Point]| -> usize {
             find_path(tree, |l| l == label, &placed(pts))
@@ -781,13 +797,22 @@ fn check_organs(
                     drawn.push(path("sp-petal", &spline_points(bell)));
                 }
                 if let Some(rose) = &flower.rose {
-                    drawn.push(disc("sp-petal", rose.ball.centre, rose.ball.radius));
+                    drawn.push(match &flower.rim {
+                        Some(rim) => path("sp-petal", &spline_points(rim)),
+                        None => disc("sp-petal", rose.ball.centre, rose.ball.radius),
+                    });
+                    assert_eq!(flower.rim.is_some(), grown, "{what}: a rose's own rim");
                     drawn.push(path("sp-petal-line", &spline_points(&rose.swirl)));
                 }
             }
             OrganShape::Fruit(fruit) => {
-                for berry in &fruit.berries {
-                    drawn.push(disc("sp-fruit-skin", berry.ball.centre, berry.ball.radius));
+                let rims = if grown { fruit.berries.len() } else { 0 };
+                assert_eq!(fruit.rims.len(), rims, "{what}: a rim for each berry");
+                for (k, berry) in fruit.berries.iter().enumerate() {
+                    drawn.push(match fruit.rims.get(k) {
+                        Some(rim) => path("sp-fruit-skin", &spline_points(rim)),
+                        None => disc("sp-fruit-skin", berry.ball.centre, berry.ball.radius),
+                    });
                     drawn.push(path("sp-fruit-stalk", &berry.stalk));
                     add("sp-fruit-skin", 1);
                 }
@@ -828,7 +853,7 @@ fn every_part_is_where_the_2d_draws_it() {
     each_row(|row| {
         let name = row.name();
         let layout = row.layout();
-        let body = layout.body();
+        let body = layout.drawn_body();
         assert_eq!(
             body.lobes,
             layout.lobes(Mood::Neutral),
@@ -894,7 +919,8 @@ fn every_part_is_where_the_2d_draws_it() {
                         b.body_line
                     );
                 }
-                check_organs(&tree, shoot, &pose, &what, &mut counts);
+                let grown = row.version == Version::V4;
+                check_organs(&tree, shoot, &pose, grown, &what, &mut counts);
                 for &h in &shoot.held {
                     let organ = &shoot.organs[h];
                     let own = shoot.axes.iter().position(|a| a.parent.is_none());
@@ -904,7 +930,13 @@ fn every_part_is_where_the_2d_draws_it() {
                         .points
                         .last()
                         .expect("tip");
-                    assert_eq!(organ.base, tip, "{what}: held organ {h}");
+                    if grown {
+                        // Worked out as a place along the last stretch.
+                        let off = distance(organ.base, tip);
+                        assert!(off < 1e-6, "{what}: held organ {h}: {off} off");
+                    } else {
+                        assert_eq!(organ.base, tip, "{what}: held organ {h}");
+                    }
                 }
             }
             for (label, n) in counts {
@@ -1096,4 +1128,64 @@ fn translucent_tog_cheeks_keep_their_colour_and_opacity() {
         }
     }
     assert!(blushing > 0, "the corpus has a TOG genome with a blush");
+}
+
+/// Random genomes of version 4: as they are, even, and as lopsided as a
+/// genome can make a sprout.
+fn grown_layouts(strength: Option<u8>) -> impl Iterator<Item = (u64, Layout)> {
+    (0..60).map(move |seed| {
+        let mut genome = Box::new(avatar_svg::wild::probe_genome(seed));
+        if let Some(byte) = strength {
+            // The two bytes that say how lopsided a sprout is.
+            genome[2048] = byte;
+            genome[2051] = byte;
+        }
+        (seed, Layout::from_genome(&genome, Version::V4))
+    })
+}
+
+/// The body a lopsided creature is bent from is its own mirror image, and
+/// the bend takes its outline onto the one the 2D draws. Its foot stays at
+/// its height.
+#[test]
+fn the_bend_takes_the_even_body_to_the_drawn_one() {
+    for (seed, layout) in grown_layouts(Some(255)) {
+        let bend = layout.bend().expect("a lopsided sprout has a bend");
+        let (even, drawn) = (layout.body(), layout.drawn_body());
+        let axis = layout.axis_x();
+        let mirrored = |p: Point| (2.0 * axis - p.0, p.1);
+        let points = spline_points(&even.outline);
+        for &p in &points {
+            assert!(near(&points, mirrored(p)), "seed {seed}: {p:?} on one side");
+        }
+        let outline = spline_points(&drawn.outline);
+        assert_eq!(points.len(), outline.len(), "seed {seed}");
+        for (&p, &q) in points.iter().zip(&outline) {
+            assert!(distance(bend.at(p), q) < 1e-9, "seed {seed}: {p:?}");
+        }
+        for d in &even.discs {
+            let twin = mirrored(d.centre);
+            assert!(
+                even.discs
+                    .iter()
+                    .any(|e| distance(e.centre, twin) < 1e-6 && (e.radius - d.radius).abs() < 1e-6),
+                "seed {seed}: a lump without its twin"
+            );
+        }
+        assert_eq!(even.discs.len(), drawn.discs.len(), "seed {seed}");
+        assert_eq!(even.curls.len(), drawn.curls.len(), "seed {seed}");
+        let foot = (axis, even.bottom);
+        assert!((bend.at(foot).1 - foot.1).abs() < 1e-9, "seed {seed}: foot");
+    }
+}
+
+/// A sprout at strength 0 is not bent: the body is the one the 2D draws, and
+/// its face stands on the axis.
+#[test]
+fn an_even_grown_sprout_has_no_bend() {
+    for (seed, layout) in grown_layouts(Some(0)) {
+        assert!(layout.bend().is_none(), "seed {seed}");
+        assert_eq!(layout.body(), layout.drawn_body(), "seed {seed}");
+        assert_eq!(layout.face_x(), layout.axis_x(), "seed {seed}");
+    }
 }
