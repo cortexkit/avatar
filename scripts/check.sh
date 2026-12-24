@@ -16,7 +16,8 @@
 # Python and git checks that sit beside them and the Rust half of the lab
 # comparison) run on the Linux build server, as one `ck motor run` job that
 # snapshots this working tree, uncommitted edits included, and runs this
-# script there with --linux. This machine runs the browser half of the lab
+# script there with --linux. A commit whose Linux half has already passed on
+# GitHub skips that job (scripts/github-linux-gate.sh). This machine runs the browser half of the lab
 # comparison, the TypeScript port, the freshness of the two committed
 # binaries (AvatarCore and AvatarStageCore) and, where Swift is installed,
 # the Swift suite. Each mode selects its own
@@ -280,6 +281,14 @@ linux_gates() {
   # starting; nothing ran, so retrying is safe, within what is left of
   # GATE_JOB_LIMIT. Any other non-zero exit fails the stage, including ck's
   # own codes for a lost or timed-out job and the 124 of the spent limit.
+  #
+  # When the same stages have already passed on the same sources on GitHub,
+  # as they have for a commit that went through a candidate/ branch, that
+  # run's output is used and nothing is sent to the build server.
+  if bash scripts/github-linux-gate.sh "$log_dir/linux.out"; then
+    cat "$log_dir/linux.out"
+    return 0
+  fi
   local attempt rc left deadline=$((SECONDS + GATE_JOB_LIMIT))
   for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
     left=$((deadline - SECONDS))

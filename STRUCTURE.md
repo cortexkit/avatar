@@ -76,7 +76,7 @@ Directory names are the short crate names. The library crates' package names car
 
 ## `scripts/`
 
-- `check.sh`: the gate. `test-check.py` tests its scheduling and its small leaf checks.
+- `check.sh`: the gate. `test-check.py` tests its scheduling and its small leaf checks. `github-linux-gate.sh` finds a GitHub run in which the gate's Linux half already passed on the same sources.
 - `check-home-paths.py`: the gate stage that refuses an absolute home-directory path in a tracked text file.
 - `drift-check.sh`, `const-drift.py`: the browser lab comparisons.
 - `build-xcframework.sh`, `xcframework-source-hash.sh`: build the embedded core and record what it was built from. `build-stage-xcframework.sh` builds `AvatarStageCore.xcframework` the same way, and also localizes its symbols, checks its exports, measures its size and links it with AvatarKit. `check-xcframework.sh` and `check-stage-xcframework.sh` are the gate's freshness checks; both use `xcframework-source-hash.sh` and `xcframework-artifact-hashes.sh`, which take the framework's package, build script, library and header as arguments. Where there is no Mac with Xcode to spare, `.github/workflows/candidate.yml` runs both builds, the Swift tests and the 3D tests on Metal on GitHub, and compares every pinned creature on macOS, Linux (ARM and Intel) and Windows: push the commit to a branch named `candidate/<name>`.

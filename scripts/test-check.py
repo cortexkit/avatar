@@ -327,6 +327,64 @@ class GateTests(unittest.TestCase):
         (self.root / path).write_text("preexisting edit\n")
         self.gate(write="playground tests", write_path=path)
 
+    def github_linux_gate(self, conclusion="success", change=(), commit=True, listed="HEAD"):
+        """Runs the real github-linux-gate.sh against a stub gh that knows one
+        run, on the commit `listed` names before the files in `change` are
+        written, and committed unless `commit` is false. Returns whether the
+        run was accepted, the script's words and the output it wrote."""
+        shutil.copyfile(SCRIPTS / "github-linux-gate.sh", self.root / "scripts/github-linux-gate.sh")
+        self.git("add", ".")
+        self.git("-c", "user.name=Gate Test", "-c", "user.email=gate@example.invalid",
+                 "commit", "-qm", "Candidate")
+        sha = self.git("rev-parse", listed).strip()
+        gh = self.root / ".scratch/gh"
+        gh.write_text(f"""#!/bin/sh
+case "$1 $2" in
+  "run list") echo "77 {sha}" ;;
+  "run view") echo "{conclusion}" ;;
+  "run download") while [ "$1" != --dir ]; do shift; done
+    printf 'rust-probe seed=1\\nall gates green\\n' > "$2/linux-gate.log" ;;
+esac
+""")
+        gh.chmod(0o755)
+        for path in change:
+            (self.root / path).write_text("changed after the run\n")
+        if change and commit:
+            self.git("add", ".")
+            self.git("-c", "user.name=Gate Test", "-c", "user.email=gate@example.invalid",
+                     "commit", "-qm", "After the run")
+        output = self.root / ".scratch/linux.out"
+        result = subprocess.run(
+            ["bash", "scripts/github-linux-gate.sh", str(output)], cwd=self.root, text=True,
+            env=dict(self.env, PATH=str(self.root / ".scratch") + os.pathsep + os.environ["PATH"]),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertIn(result.returncode, (0, 1), result.stdout)
+        self.assertEqual(output.exists(), result.returncode == 0, result.stdout)
+        return result.returncode == 0, result.stdout, output.read_text() if output.exists() else ""
+
+    def test_a_green_linux_half_from_github_is_used(self):
+        accepted, words, output = self.github_linux_gate()
+        self.assertTrue(accepted, words)
+        self.assertIn("rust-probe seed=1", output)
+
+    def test_the_libraries_committed_after_the_run_do_not_matter(self):
+        accepted, words, _ = self.github_linux_gate(change=(
+            "ports/swift/AvatarCore.artifact-hashes",
+            "ports/swift/AvatarStageCore.xcframework/ios-arm64/libavatar_3d_ffi.a"))
+        self.assertTrue(accepted, words)
+
+    def test_a_run_on_other_sources_is_refused(self):
+        self.assertFalse(self.github_linux_gate(change=("scripts/drift-check.sh",))[0])
+
+    def test_a_run_does_not_cover_uncommitted_edits(self):
+        self.assertFalse(self.github_linux_gate(change=("scripts/drift-check.sh",), commit=False)[0])
+
+    def test_a_failed_linux_half_is_refused(self):
+        self.assertFalse(self.github_linux_gate(conclusion="failure")[0])
+
+    def test_an_unfinished_linux_half_is_refused(self):
+        self.assertFalse(self.github_linux_gate(conclusion="")[0])
+
 
 class LeafCheckTests(unittest.TestCase):
     def setUp(self):

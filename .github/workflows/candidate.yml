@@ -140,6 +140,32 @@ jobs:
           done
           exit $failed
 
+  # The Linux half of the push gate. scripts/github-linux-gate.sh lets the
+  # gate use this job's output when the commit is pushed to master.
+  gate:
+    name: Linux gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Run it
+        run: |
+          set -o pipefail
+          # Outside the checkout: the gate fails when a file appears in it.
+          bash scripts/check.sh --linux 2>&1 | tee "$RUNNER_TEMP/linux-gate.log"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-gate
+          path: ${{ runner.temp }}/linux-gate.log
+          if-no-files-found: error
+          retention-days: 14
+
   browser:
     # playground/browser: the creatures as one script for a web page.
     name: Browser file
