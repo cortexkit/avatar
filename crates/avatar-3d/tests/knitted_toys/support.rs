@@ -254,11 +254,8 @@ impl<'a> Solid<'a> {
     }
 
     /// Whether `p` lies inside the mesh: the ray from it toward +z crosses
-    /// its triangles an odd number of times. The ray starts a hair to the side,
-    /// because one through an edge two triangles share would count both, and a
-    /// whole round of a part may lie at the height of a round of its host.
+    /// its triangles an odd number of times.
     pub fn contains(&self, p: [f64; 3]) -> bool {
-        let p = [p[0] + 1.3e-7, p[1] + 2.9e-7, p[2]];
         let (fx, fy) = ((p[0] - self.x0) / self.step, (p[1] - self.y0) / self.step);
         if fx < 0.0 || fy < 0.0 || fx >= self.nx as f64 || fy >= self.ny as f64 {
             return false;
@@ -369,9 +366,13 @@ const REACH: f64 = 0.5;
 /// surface.
 pub fn touches(part: &Mesh, host: &Mesh) -> bool {
     let solid = Solid::of(host, (0..host.triangles.len()).collect());
+    // A ray through an edge two triangles share counts both, and a whole round
+    // of a part may lie at the height of a round of its host: so each point is
+    // tried a hair to the side.
+    let aside = |p: &[f64; 3]| [p[0] + 1.3e-7, p[1] + 2.9e-7, p[2]];
     part.positions
         .iter()
-        .any(|p| solid.contains(*p) || solid.near(*p, REACH * SCALE))
+        .any(|p| solid.contains(aside(p)) || solid.near(*p, REACH * SCALE))
 }
 
 /// The median of `values`.
