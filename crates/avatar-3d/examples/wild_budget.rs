@@ -8,7 +8,7 @@
 //!
 //! The genomes are [`COUNT`] probe genomes, `avatar_svg::wild::probe_genome`
 //! of the seeds from 0. A build is what the stage does for a creature in the
-//! plaza, cold, on this one thread: [`wild::build_with`] with the options the
+//! plaza, from scratch, on this one thread: [`wild::build_with`] with the options the
 //! stage's builder passes for a plaza row (the textures of its first mood,
 //! neutral, at the stage's first edge, [`PLAZA_EDGE`]), then the box that
 //! holds its reach ([`Model::bound`]). A creature's time is the median of

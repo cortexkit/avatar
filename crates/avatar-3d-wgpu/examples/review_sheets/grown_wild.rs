@@ -13,9 +13,9 @@
 //!   pictures so that all three are as large, and `beside-lopsided` the same
 //!   for the most lopsided ones;
 //! - `close-N`, `close-lopsided-N` and `close-probe-N`: creature N, or the
-//!   creature of the tests' probe genome N, alone and large: its 2D drawing
-//!   and version 6 in 3D fitted to it, then from three quarters, the side,
-//!   the back and above; only drawn when `--only` names it.
+//!   one the tests build from seed N ([`probe_genome`]), alone and large: its
+//!   2D drawing and version 6 in 3D fitted to it, then from three quarters,
+//!   the side, the back and above; only drawn when `--only` names it.
 //!
 //! `--seed S` draws the same sheets of another seed's creatures. A TSV of
 //! each sheet's name lists its cells.
@@ -173,8 +173,10 @@ impl Creature {
             .limbs
             .iter()
             .map(|l| {
-                let tip = &layout.limbs()[..];
-                let forked = tip.iter().any(|t| t.pair == l.pair && !t.prongs.is_empty());
+                let drawn = layout.limbs();
+                let forked = drawn
+                    .iter()
+                    .any(|t| t.pair == l.pair && !t.prongs.is_empty());
                 format!("{:?}{}", l.kind, if forked { "/forked" } else { "" })
             })
             .collect();

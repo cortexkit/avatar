@@ -23,8 +23,9 @@ const LOPSIDED: [usize; 2] = [2048, 2051];
 /// The most triangles a creature may have.
 const MOST_TRIANGLES: usize = 12_000;
 
-/// The probe genome of seed `i` as lopsided as `strength` says, from 0,
-/// even, to 255, the most there is.
+/// Random genome `i` of this module ([`probe_genome`] makes it from a seed),
+/// made as lopsided as `strength` says, from 0, even, to 255, the most there
+/// is, or left as it is.
 fn genome(i: u64, strength: Option<u8>) -> Genome {
     let mut genome = Box::new(probe_genome(100_000 + i));
     if let Some(strength) = strength {
@@ -341,9 +342,9 @@ fn a_moving_creature_keeps_its_limbs_on() {
                 mesh
             };
             let body = posed(0);
-            for part in 1..model.parts.len() {
-                if !posed(part).positions.iter().any(|p| inside(*p, &body)) {
-                    out.push(format!("creature {i}, {what}: {}", model.parts[part].name));
+            for (k, part) in model.parts.iter().enumerate().skip(1) {
+                if !posed(k).positions.iter().any(|p| inside(*p, &body)) {
+                    out.push(format!("creature {i}, {what}: {}", part.name));
                 }
             }
         }

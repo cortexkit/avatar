@@ -22,13 +22,15 @@ use crate::mesh::{Mesh, MeshError};
 /// The grid cell a grown body is inflated on, in canvas units.
 const GROWN_CELL: f64 = 4.0;
 
-/// The most triangles a grown creature may have, and how many a body that
-/// gets larger cells for that is fitted to.
+/// The most triangles a grown creature may have.
 const MOST_TRIANGLES: usize = 12_000;
+
+/// The triangles a creature that would have more than that is given: the
+/// cells of its body are made as large as this number needs.
 const FITTED_TRIANGLES: usize = 11_800;
 
 /// The cell on which a body that may get too many triangles is inflated
-/// first, only to count them. It takes a quarter of the time or less.
+/// first, only to count them. It takes about a third of the time.
 const COARSE_CELL: f64 = 8.0;
 
 /// The share of the triangles a body may have above which [`estimated`],
@@ -51,8 +53,9 @@ const STRETCHES: usize = 8;
 /// The cosine of the sharpest turn a limb's stem may make at its start.
 const ELBOW: f64 = 0.4;
 
-/// The least width of the stub from such a start to the root, over the
-/// limb's: the drawing's gets narrower the squarer it meets the limb.
+/// The least width of the stub that joins such a start to the root, as a
+/// share of the limb's width there. The drawing's stub is the narrower, the
+/// nearer to a right angle it meets the limb.
 const SLIMMEST: f64 = 0.6;
 
 /// How deep inside the outline a limb's middle must lie somewhere, over its
