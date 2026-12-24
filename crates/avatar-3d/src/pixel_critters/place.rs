@@ -1352,7 +1352,8 @@ fn reconnect(span: &mut Span, host: &Span, others: &[&Span]) {
 /// host, else the eye mount whose mask holds it, else the part the face is
 /// drawn on) and makes each face host's footprint columns end at one plane,
 /// the host's frontmost front over them, cutting back whatever else
-/// reaches it there.
+/// reaches it there. On a grown critter the cells between them come to that
+/// plane too ([`plate`]).
 fn face_plane(plan: &Plan, spans: &mut [Span]) -> Vec<Option<usize>> {
     let hosts = plan.grid.face_hosts();
     let footprint = plan.grid.footprint();
@@ -1377,13 +1378,17 @@ fn face_plane(plan: &Plan, spans: &mut [Span]) -> Vec<Option<usize>> {
         let cells: Vec<usize> = (0..AREA)
             .filter(|&c| face_of[c] == Some(f) && spans[f].has(c))
             .collect();
-        let Some(plane) = cells.iter().map(|&c| spans[f].hi[c]).max() else {
+        let between = if plan.grown {
+            plate(plan, f, &cells)
+        } else {
+            Vec::new()
+        };
+        let front = |c: &usize| spans[f].hi[*c];
+        let Some(plane) = cells.iter().chain(&between).map(front).max() else {
             continue;
         };
-        if plan.grown {
-            for c in plate(plan, f, &cells) {
-                spans[f].hi[c] = spans[f].hi[c].max(plane);
-            }
+        for c in between {
+            spans[f].hi[c] = plane;
         }
         for &c in &cells {
             spans[f].hi[c] = plane;

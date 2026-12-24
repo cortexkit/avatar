@@ -219,8 +219,8 @@ fn a_grown_back_has_no_pits() {
 }
 
 /// A cell that shows the face's host between two cells of its face, in their
-/// row or in their column, comes at least as far forward as the face: no eye
-/// stands out of the head as a box.
+/// row or in their column, comes as far forward as the face and no further:
+/// no eye stands out of the head as a box or lies in one.
 #[test]
 fn a_grown_face_lies_on_one_flat_plate() {
     let mut between = 0;
@@ -242,10 +242,7 @@ fn a_grown_face_lies_on_one_flat_plate() {
             let in_column = (0..y).any(|a| on(x, a)) && (y + 1..24).any(|a| on(x, a));
             if in_row || in_column {
                 between += 1;
-                assert!(
-                    shape.front(x, y) >= Some(plane),
-                    "{label}: ({x}, {y}) lies behind the face"
-                );
+                assert_eq!(shape.front(x, y), Some(plane), "{label}: ({x}, {y})");
             }
         }
     }
