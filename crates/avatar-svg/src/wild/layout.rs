@@ -21,9 +21,10 @@ use std::fmt;
 
 use super::{
     belly, belly_and_blush, blush_ellipses, body_mask, bounds, creature_colors, face,
-    face_fade_mask, face_features, face_placement, hide_cells, hide_primitives, limb_fill, mood,
-    palette, render, ring_r_at, shape as wild, Creature, FaceInputs, FacePlacement, FaceStyle,
-    Generation, Scene, BLUSH_OPACITY, GENOME_LEN,
+    face_fade_mask, face_features, face_placement, ground_shadow_ellipse, hide_cells,
+    hide_primitives, limb_fill, mood, palette, render, ring_r_at, shape as wild, Creature,
+    FaceInputs, FacePlacement, FaceStyle, Generation, Scene, BLUSH_OPACITY, GENOME_LEN,
+    GROUND_SHADOW, OUTLINE_WIDTH,
 };
 use crate::tree::COORDS_PER_CANVAS_UNIT;
 use crate::{FillRule, Mood, Primitive, RenderTree, Rgb, TransformOp};
@@ -87,6 +88,25 @@ impl Fill {
             opacity: opacity * alpha,
         }
     }
+}
+
+/// The shadow a creature's neutral drawing lays on the ground: a level
+/// ellipse of one colour, in canvas units. The other creature types'
+/// layouts hand theirs out in this form too.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GroundShadow {
+    /// The ellipse's middle.
+    pub centre: (f64, f64),
+    /// Its radii across and down.
+    pub radii: (f64, f64),
+    /// Its colour.
+    pub colour: Rgb,
+    /// Its opacity: everywhere, or at its middle when it is `soft`.
+    pub opacity: f64,
+    /// Whether its opacity falls from the middle to nothing at the rim, in
+    /// proportion to the share of the radius, instead of ending at a hard
+    /// edge.
+    pub soft: bool,
 }
 
 /// How a creature's body and limbs make up its silhouette, as drawn.
@@ -588,6 +608,26 @@ impl Layout {
     /// The 2D drawing centres its ground shadow 4 units below it.
     pub fn ground_y(&self) -> f64 {
         self.ground_y
+    }
+
+    /// The width of the stroke round the body and round each layered limb,
+    /// in [`Colours::outline`], in canvas units. It is centred on the
+    /// outline, so half of it lies outside.
+    pub fn outline_width(&self) -> f64 {
+        OUTLINE_WIDTH
+    }
+
+    /// The shadow the drawing lays on the ground under the creature.
+    pub fn ground_shadow(&self) -> GroundShadow {
+        let [x, y, rx, ry] = ground_shadow_ellipse(AXIS_X, wild::bbox(&self.outline));
+        let (colour, opacity) = render::css_color(GROUND_SHADOW);
+        GroundShadow {
+            centre: (x, y),
+            radii: (rx, ry),
+            colour,
+            opacity,
+            soft: false,
+        }
     }
 
     /// How many talking openings [`Self::face_layer`] draws beyond the

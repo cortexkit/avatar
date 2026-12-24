@@ -711,6 +711,24 @@ fn layer(out: &mut Out, ctx: &Ctx, c: &Robot, which: Layer, m: &MoodSpec, pose: 
     }
 }
 
+/// How far below the ground the middle of the ground shadow lies, and half
+/// its height under a robot that stands on the ground, in robot units.
+pub(crate) const SHADOW_MIDDLE: f64 = 2.2;
+pub(crate) const SHADOW_RADIUS_Y: f64 = 5.4;
+
+/// The ground shadow's size, against one under a robot standing on the
+/// ground, and its opacity: smaller and fainter under a robot that is off
+/// the ground in `mood`.
+pub(crate) fn shadow_of(c: &Robot, mood: Mood) -> (f64, f64) {
+    let pose = &c.poses[mood_index(mood)];
+    let high = if c.gear.hover {
+        clamp((c.rise + pose.lift) / 60.0, 0.2, 1.0)
+    } else {
+        clamp(pose.lift / 30.0, 0.0, 0.4)
+    };
+    (1.0 - 0.32 * high, 0.15 - 0.05 * high)
+}
+
 /// One mood of the robot drawn `size` pixels wide, as the reference draws it.
 pub(crate) fn render(c: &Robot, mood: Mood, size: f64) -> RenderTree {
     let m = c.mood(mood);
@@ -720,19 +738,18 @@ pub(crate) fn render(c: &Robot, mood: Mood, size: f64) -> RenderTree {
     let g = &c.gear;
     let f = c.fit;
     let mut out = Out::new();
-    // The shadow is smaller and fainter under a robot that is off the ground.
-    let high = if g.hover {
-        clamp((c.rise + pose.lift) / 60.0, 0.2, 1.0)
-    } else {
-        clamp(pose.lift / 30.0, 0.0, 0.4)
-    };
-    let k = 1.0 - 0.32 * high;
+    let (k, opacity) = shadow_of(c, mood);
     out.put(
-        El::ellipse(f.x, f.y + 2.2 * f.s, g.foot * f.s * k, 5.4 * f.s * k)
-            .class("rb-shadow")
-            .fill(c.p.shadow)
-            .opacity(0.15 - 0.05 * high)
-            .ground_shadow(),
+        El::ellipse(
+            f.x,
+            f.y + SHADOW_MIDDLE * f.s,
+            g.foot * f.s * k,
+            SHADOW_RADIUS_Y * f.s * k,
+        )
+        .class("rb-shadow")
+        .fill(c.p.shadow)
+        .opacity(opacity)
+        .ground_shadow(),
     );
     out.group("rb-robot", &[Op::T(f.x, f.y), Op::S(f.s, f.s)], |out| {
         out.group("rb-back", &[], |out| {

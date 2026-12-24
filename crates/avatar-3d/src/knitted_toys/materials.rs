@@ -8,7 +8,8 @@
 //! the 2D's decrease for the round's half-width, and the 2D's column rule.
 //! Felt takes the felt finish ([`Finish::FELT`]), yarn shown as itself
 //! (a pompom, a stalk, a tuft) the yarn finish without stitches, and a
-//! button soft vinyl.
+//! button soft vinyl. Every border is in the colour the 2D strokes round
+//! the part: the yarn's deep tone, and felt's or a button's own edge.
 
 use avatar_knitted_toys::layout::{Construction, Knit, Material as ToyMaterial, Yarn as ToyYarn};
 use avatar_svg::Rgb;
@@ -100,25 +101,20 @@ impl Materials {
         match (material, knit) {
             (ToyMaterial::Knit(y), Some((k, rows))) => {
                 let m = Material::new("yarn", y.base, Finish::YARN, Emission::None)
-                    .with_yarn(yarn(k, &rows.radii, drift));
+                    .with_yarn(yarn(k, &rows.radii, drift))
+                    .with_ink(y.deep);
                 self.list.push(m);
                 self.list.len() - 1
             }
-            (ToyMaterial::Knit(y) | ToyMaterial::Strands(y), _) => self.shared(Material::new(
-                "strands",
-                y.base,
-                Finish::YARN,
-                Emission::None,
-            )),
-            (ToyMaterial::Felt { fill, .. }, _) => {
-                self.shared(Material::new("felt", *fill, Finish::FELT, Emission::None))
+            (ToyMaterial::Knit(y) | ToyMaterial::Strands(y), _) => self.shared(
+                Material::new("strands", y.base, Finish::YARN, Emission::None).with_ink(y.deep),
+            ),
+            (ToyMaterial::Felt { fill, edge, .. }, _) => self
+                .shared(Material::new("felt", *fill, Finish::FELT, Emission::None).with_ink(*edge)),
+            (ToyMaterial::Button { fill, edge }, _) => {
+                let vinyl = Finish::new("vinyl", BUTTON_GLOSS).expect("vinyl is a finish");
+                self.shared(Material::new("button", *fill, vinyl, Emission::None).with_ink(*edge))
             }
-            (ToyMaterial::Button { fill, .. }, _) => self.shared(Material::new(
-                "button",
-                *fill,
-                Finish::new("vinyl", BUTTON_GLOSS).expect("vinyl is a finish"),
-                Emission::None,
-            )),
             _ => self.shared(Material::new(
                 "felt",
                 Rgb { r: 0, g: 0, b: 0 },

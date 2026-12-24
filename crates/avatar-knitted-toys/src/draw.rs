@@ -110,9 +110,13 @@ fn runs_of(part: &Part) -> Vec<YarnRun> {
     out
 }
 
+/// The stroke round a knitted part at full size, in canvas units; a small
+/// drawing keeps it from falling much under a pixel.
+pub const RIM: f64 = 0.7;
+
 pub fn rim_width(c: &Ctx) -> f64 {
     max(
-        0.7 / c.g.fit.s,
+        RIM / c.g.fit.s,
         c.pxu * if c.detail == 2 { 0.65 } else { 0.85 },
     )
 }
@@ -711,6 +715,21 @@ pub fn toy_ops(fit: &crate::build::Fit) -> Vec<TransformOp> {
     ]
 }
 
+/// The ground shadow's colour, and its opacity at its middle: it fades to
+/// nothing at its rim ([`soft_shadow`]).
+pub const GROUND_SHADOW: (avatar_svg::Rgb, f64) = (rgb(0x3a2a20), 0.26);
+
+/// The ground shadow under a toy: the ellipse's middle, then its radii
+/// across and down, in toy units.
+pub fn shadow_ellipse(g: &Toy) -> (Pt, [f64; 2]) {
+    let bb = g.fit.bbox;
+    let gw = (bb[2] - bb[0]) * 0.36;
+    (
+        [(bb[0] + bb[2]) / 2.0, g.ground_y + 1.0],
+        [gw, max(gw * 0.12, 2.5)],
+    )
+}
+
 /// Draws one mood of a built toy at a size of `px` screen pixels.
 pub fn draw(g: &Toy, mood: usize, px: f64) -> Vec<Primitive> {
     draw_in(make_ctx(g, mood, px)).out.primitives
@@ -748,15 +767,11 @@ pub fn draw_in(mut c: Ctx<'_>) -> Ctx<'_> {
     let toy_ops = toy_ops(&fit);
     let nothing = |_: &mut Ctx| {};
     c.group(toy_ops, |c| {
-        let bb = fit.bbox;
-        let gw = (bb[2] - bb[0]) * 0.36;
+        let (centre, [rx, ry]) = shadow_ellipse(g);
+        let (colour, opacity) = GROUND_SHADOW;
         c.out.push_role(
-            ellipse(
-                [(bb[0] + bb[2]) / 2.0, g.ground_y + 1.0],
-                gw,
-                max(gw * 0.12, 2.5),
-            ),
-            Style::paint(soft_shadow(rgb(0x3a2a20), 0.26)),
+            ellipse(centre, rx, ry),
+            Style::paint(soft_shadow(colour, opacity)),
             None,
             "ground-shadow",
             Some(Role::GroundShadow),

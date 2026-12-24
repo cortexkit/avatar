@@ -10,7 +10,7 @@ use super::solids::{from_drawing, Affine, V3};
 use super::{fittings, gear, grown, hulls, limbs, rigging, skeleton, textures};
 use super::{GearInfo, RobotExtension, RobotPart, UNIT};
 use crate::mesh::Mesh;
-use crate::model::{BuildOptions, Model, Part, Skin, TextureContent, FACE};
+use crate::model::{BuildOptions, GroundShadow, Model, Part, Skin, TextureContent, FACE};
 
 /// How a new part follows the skeleton.
 pub(super) enum SkinSpec {
@@ -230,6 +230,8 @@ pub(super) fn robot(
         textures,
         motion,
     );
+    model.border = Some(UNIT * layout.line_width);
+    model.ground_shadow = Some(GroundShadow::new(layout.ground_shadow, UNIT, [0.0; 2]));
     model.robot = Some(RobotExtension {
         depth,
         parts: b.robot_parts,

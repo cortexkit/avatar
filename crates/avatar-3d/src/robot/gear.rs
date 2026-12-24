@@ -134,7 +134,7 @@ pub(super) fn build(b: &mut Builder) -> Vec<usize> {
                     rods(&pts, r)
                 };
                 let material = match &g.shape {
-                    GearShape::Hoses { mat, .. } => b.mats.named("hose", mat.base),
+                    GearShape::Hoses { mat, .. } => b.mats.named("hose", mat.base, Some(mat.line)),
                     _ => metal,
                 };
                 b.rigid(

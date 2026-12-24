@@ -36,18 +36,21 @@ pub(super) struct Materials {
 }
 
 impl Materials {
-    /// The materials of a body coloured `body`, finished as `finish`.
-    pub fn new(body: Rgb, finish: Finish) -> Self {
+    /// The materials of a body coloured `body`, finished as `finish`, with
+    /// the outline `ink` round it.
+    pub fn new(body: Rgb, finish: Finish, ink: Rgb) -> Self {
         Self {
             finish,
-            list: vec![Material::new("body", body, finish, Emission::None)],
+            list: vec![Material::new("body", body, finish, Emission::None).with_ink(ink)],
         }
     }
 
-    /// The index of a new material for a part coloured `colour`.
-    pub fn add(&mut self, colour: Rgb) -> usize {
-        self.list
-            .push(Material::new("part", colour, self.finish, Emission::None));
+    /// The index of a new material for a part coloured `colour`, with the
+    /// line `ink` the 2D strokes round it, if it strokes one.
+    pub fn add(&mut self, colour: Rgb, ink: Option<Rgb>) -> usize {
+        let mut material = Material::new("part", colour, self.finish, Emission::None);
+        material.ink = ink;
+        self.list.push(material);
         self.list.len() - 1
     }
 }

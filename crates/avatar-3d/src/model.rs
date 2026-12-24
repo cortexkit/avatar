@@ -91,6 +91,16 @@
 //! creature's knit detail size and the rows' size on screen allow
 //! ([`GROOVES_FROM`], [`STITCHES_FROM`]). Felt and embroidery thread are
 //! finishes ([`Finish::FELT`], [`Finish::THREAD`]).
+//!
+//! # The border and the ground shadow
+//!
+//! The 2D drawings stroke a dark border round every part and lay a flat
+//! ellipse on the ground. A model carries both as its builder reads them
+//! from the drawing's layout: the border's width ([`Model::border`]), its
+//! colour round each part ([`Material::ink`]) and the ellipse
+//! ([`Model::ground_shadow`]). A renderer draws the border outside the
+//! parts, one width all over the creature on screen whatever each part's
+//! distance, so that it reads as a drawn line.
 #![deny(missing_docs)]
 
 mod bound;
@@ -98,6 +108,7 @@ pub mod camera;
 mod digest;
 mod finish;
 pub mod fit;
+mod ground;
 mod picture;
 mod pixel;
 mod skin;
@@ -108,6 +119,7 @@ pub use camera::{
 };
 pub use digest::mesh_bytes;
 pub use finish::{Emission, Finish, Material, FINISHES};
+pub use ground::GroundShadow;
 pub(crate) use picture::PictureSource;
 pub use picture::{tree_ink, Picture};
 pub use pixel::{DirectionColours, DIRECTION_STEPS, FLOOR_ABOVE_OUTLINE, STEP_LINE};
@@ -174,6 +186,14 @@ pub struct Model {
     /// Mood postures, idle, reactions and status loops, for
     /// [`crate::motion::Actor`] to pose the model with.
     pub motion: Motion,
+    /// How wide the border round the creature's parts is, in model units:
+    /// the 2D drawing's stroke width, on the drawing's own scale. `None`
+    /// for a creature with no border, whose drawing has none to show round
+    /// a part or shows it in the parts themselves.
+    pub border: Option<f64>,
+    /// The shadow the 2D drawing lays on the ground; `None` for a creature
+    /// whose drawing has none.
+    pub ground_shadow: Option<GroundShadow>,
     /// What only a small robot has, keyed by part index where it belongs
     /// to parts; `None` for a creature of another type.
     pub robot: Option<RobotExtension>,
@@ -221,6 +241,8 @@ impl Model {
             grounded,
             textures,
             motion,
+            border: None,
+            ground_shadow: None,
             robot: None,
             wild: None,
             wild_plus: None,

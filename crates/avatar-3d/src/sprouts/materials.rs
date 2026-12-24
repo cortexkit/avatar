@@ -2,6 +2,7 @@
 //! soft-vinyl finish for the body and everything woody or fleshy, and
 //! softer finishes for leaves and petals.
 
+use avatar_sprouts::layout::Colours;
 use avatar_svg::Rgb;
 
 use crate::model::{Emission, Finish, Material};
@@ -51,32 +52,34 @@ pub fn finish(look: Look, gloss: f64) -> Finish {
 /// parts whatever colours the creature is drawn in.
 pub(super) struct Materials {
     gloss: f64,
+    colours: Colours,
     pub list: Vec<Material>,
 }
 
 impl Materials {
-    /// The materials of a body coloured `body` at `gloss`.
-    pub fn new(body: Rgb, gloss: f64) -> Self {
+    /// The materials of a body drawn in `colours` at `gloss`.
+    pub fn new(colours: &Colours, gloss: f64) -> Self {
+        let body = Material::new(
+            "body",
+            colours.body,
+            finish(Look::Vinyl, gloss),
+            Emission::None,
+        );
         Self {
             gloss,
-            list: vec![Material::new(
-                "body",
-                body,
-                finish(Look::Vinyl, gloss),
-                Emission::None,
-            )],
+            colours: *colours,
+            list: vec![body.with_ink(colours.outline)],
         }
     }
 
     /// The index of a new material for a part coloured `colour` with
-    /// `look`.
+    /// `look`, its border in the colour the 2D strokes round that fill.
     pub fn add(&mut self, colour: Rgb, look: Look) -> usize {
-        self.list.push(Material::new(
-            "part",
-            colour,
-            finish(look, self.gloss),
-            Emission::None,
-        ));
+        let finish = finish(look, self.gloss);
+        self.list.push(
+            Material::new("part", colour, finish, Emission::None)
+                .with_ink(self.colours.stroke_round(colour)),
+        );
         self.list.len() - 1
     }
 }

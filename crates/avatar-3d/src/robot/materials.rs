@@ -1,7 +1,7 @@
 //! The robots' materials: the 2D colours with the preset finishes, and the
 //! status colour table.
 
-use avatar_small_robots::layout::{MoodLayout, PaletteLayout, Status};
+use avatar_small_robots::layout::{Material as Paint, MoodLayout, PaletteLayout, Status};
 use avatar_small_robots::Rgb;
 
 use crate::model::{Emission, Finish, Material};
@@ -84,93 +84,118 @@ impl<'a> Materials<'a> {
         }
     }
 
-    fn add(&mut self, name: &'static str, base: Rgb, finish: &str, emission: Emission) -> usize {
+    fn add(
+        &mut self,
+        name: &'static str,
+        base: Rgb,
+        finish: &str,
+        emission: Emission,
+        ink: Option<Rgb>,
+    ) -> usize {
         if let Some(i) = self.list.iter().position(|m| m.name == name) {
             return i;
         }
-        self.list.push(Material::new(
-            name,
-            base,
-            Finish::new(finish, self.gloss).expect("finish names come from FINISHES"),
-            emission,
-        ));
+        let finish = Finish::new(finish, self.gloss).expect("finish names come from FINISHES");
+        let mut material = Material::new(name, base, finish, emission);
+        material.ink = ink;
+        self.list.push(material);
         self.list.len() - 1
+    }
+
+    /// Adds a material that gives no light, in the colour of the palette's
+    /// `paint`, with the line the 2D strokes round a piece of it.
+    fn plain(&mut self, name: &'static str, paint: Paint, finish: &str) -> usize {
+        self.add(name, paint.base, finish, Emission::None, Some(paint.line))
     }
 
     /// The body paint.
     pub fn paint(&mut self) -> usize {
-        self.add("paint", self.palette.paint.base, "paint", Emission::None)
+        self.plain("paint", self.palette.paint, "paint")
     }
 
     /// The limb and fitting metal, with the finish its kind selects.
     pub fn metal(&mut self) -> usize {
         let finish = metal_finish(self.palette.metal_kind);
-        self.add("metal", self.palette.metal.base, finish, Emission::None)
+        self.plain("metal", self.palette.metal, finish)
     }
 
     /// The metal's dark tone, which the 2D fills a track belt with.
     pub fn metal_dark(&mut self) -> usize {
         let finish = metal_finish(self.palette.metal_kind);
+        let metal = self.palette.metal;
         self.add(
             "metal-dark",
-            self.palette.metal.dark,
+            metal.dark,
             finish,
             Emission::None,
+            Some(metal.line),
         )
     }
 
-    /// Dark glass, unlit.
+    /// Dark glass, unlit. The 2D sets it in metal, whose line runs round
+    /// both.
     pub fn glass(&mut self) -> usize {
-        self.add("glass", self.palette.glass, "glass", Emission::None)
+        let line = self.palette.metal.line;
+        self.add(
+            "glass",
+            self.palette.glass,
+            "glass",
+            Emission::None,
+            Some(line),
+        )
     }
 
     /// The secondary paint.
     pub fn accent(&mut self) -> usize {
-        self.add("accent", self.palette.accent.base, "vinyl", Emission::None)
+        self.plain("accent", self.palette.accent, "vinyl")
     }
 
     /// Rubber.
     pub fn rubber(&mut self) -> usize {
-        self.add("rubber", self.palette.rubber.base, "rubber", Emission::None)
+        self.plain("rubber", self.palette.rubber, "rubber")
     }
 
     /// The magnet hand's red.
     pub fn magnet(&mut self) -> usize {
-        self.add("magnet", self.palette.magnet.base, "paint", Emission::None)
+        self.plain("magnet", self.palette.magnet, "paint")
     }
 
     /// The magnet hand's pole tips.
     pub fn magnet_tip(&mut self) -> usize {
+        self.plain("magnet-tip", self.palette.magnet_tip, "metal")
+    }
+
+    /// White grille and dial paint. The 2D strokes a dial with the metal's
+    /// line.
+    pub fn white(&mut self) -> usize {
+        let line = self.palette.metal.line;
         self.add(
-            "magnet-tip",
-            self.palette.magnet_tip.base,
-            "metal",
+            "white",
+            self.palette.white,
+            "paint",
             Emission::None,
+            Some(line),
         )
     }
 
-    /// White grille and dial paint.
-    pub fn white(&mut self) -> usize {
-        self.add("white", self.palette.white, "paint", Emission::None)
-    }
-
-    /// The hazard plate's yellow, the colour the 2D chest draws.
+    /// The hazard plate's yellow and its line, the colours the 2D chest
+    /// draws.
     pub fn hazard(&mut self) -> usize {
+        let rgb = |r, g, b| Rgb { r, g, b };
         self.add(
             "hazard",
-            Rgb {
-                r: 0xf6,
-                g: 0xc5,
-                b: 0x31,
-            },
+            rgb(0xf6, 0xc5, 0x31),
             "paint",
             Emission::None,
+            Some(rgb(0x2a, 0x26, 0x2d)),
         )
     }
 
     /// A material of another fitting's 2D colour: the arms' or the hose
-    /// legs'. Its finish follows the palette material it matches.
-    pub fn named(&mut self, name: &'static str, base: Rgb) -> usize {
+    /// legs', with the line the 2D strokes round it, or a gauge's needle,
+    /// which the 2D draws with no line round it. Its finish follows the
+    /// palette material it matches.
+    pub fn named(&mut self, name: &'static str, base: Rgb, line: Option<Rgb>) -> usize {
         let p = self.palette;
         let finish = if base == p.metal.base {
             metal_finish(p.metal_kind)
@@ -181,15 +206,16 @@ impl<'a> Materials<'a> {
         } else {
             "paint"
         };
-        self.add(name, base, finish, Emission::None)
+        self.add(name, base, finish, Emission::None, line)
     }
 
-    /// The jet flame, in the glow colour.
+    /// The jet flame, in the glow colour. The 2D draws no line round it.
     pub fn flame(&mut self) -> usize {
-        self.add("flame", self.palette.glow, "glow", Emission::Thrust)
+        self.add("flame", self.palette.glow, "glow", Emission::Thrust, None)
     }
 
-    /// A status-painted material of the given kind.
+    /// A status-painted material of the given kind. The 2D strokes every
+    /// light with the metal's line, whatever the light shows.
     pub fn light(&mut self, name: &'static str, kind: LightKind) -> usize {
         if let Some(i) = self.list.iter().position(|m| m.name == name) {
             return i;
@@ -212,7 +238,8 @@ impl<'a> Materials<'a> {
             _ => n.status,
         };
         let base = colours[status_index(status)][usize::from(n.lit)][usize::from(n.rays)];
-        let material = self.add(name, base, "glow", Emission::Status { light });
+        let line = Some(p.metal.line);
+        let material = self.add(name, base, "glow", Emission::Status { light }, line);
         self.lights.push(StatusLight {
             material,
             kind,

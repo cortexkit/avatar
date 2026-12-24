@@ -27,6 +27,10 @@ pub(crate) struct Ctx {
     pub(crate) mark_k: f64,
 }
 
+/// The outline of a hull at full size, in robot units; a small drawing
+/// keeps it about a pixel wide.
+pub(crate) const LINE_W: f64 = 2.2;
+
 impl Ctx {
     pub(crate) fn new(size: f64) -> Self {
         let px = size / 240.0;
@@ -35,7 +39,7 @@ impl Ctx {
             px,
             fine: size >= 96.0,
             shade: size >= 56.0,
-            line_w: clamp(1.05 / px, 2.2, 8.5),
+            line_w: clamp(1.05 / px, LINE_W, 8.5),
             face_w: clamp(1.3 / px, 3.2, 7.8),
             thin: 1.3 / px,
             mark_k: clamp(64.0 / size, 1.0, 1.5),

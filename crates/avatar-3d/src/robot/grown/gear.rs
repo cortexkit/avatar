@@ -467,7 +467,7 @@ fn leg(b: &mut Builder, i: usize, count: usize, s: &SupportLayout, g: &GrownLeg)
     if let Some(mesh) = hose {
         let material = match &shape {
             avatar_small_robots::layout::GearShape::Hoses { mat, .. } => {
-                b.mats.named("hose", mat.base)
+                b.mats.named("hose", mat.base, Some(mat.line))
             }
             _ => metal,
         };

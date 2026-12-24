@@ -56,10 +56,11 @@ use avatar_svg::wild::Scheme;
 use avatar_svg::{Mood, Primitive, RenderTree, Rgb};
 
 pub use crate::ink::Bounds;
+pub use avatar_svg::wild::layout::GroundShadow;
 
 use crate::build::{build, Toy};
 use crate::decode::{decode, decode_in};
-use crate::draw::{draw_in, make_ctx, toy_ops, BUTTON_IDS};
+use crate::draw::{draw_in, make_ctx, shadow_ellipse, toy_ops, BUTTON_IDS, GROUND_SHADOW, RIM};
 use crate::emit::m;
 use crate::face::{draw_eye, draw_features, draw_tear, Feature, TALK_STEPS};
 use crate::geom::{crossings, js_round, Pt};
@@ -1408,6 +1409,27 @@ impl Layout {
     /// point of its feet or legs.
     pub fn ground_y(&self) -> f64 {
         self.ground_y
+    }
+
+    /// The width of the stroke round a knitted part, in its yarn's deep
+    /// tone, in canvas units, as the drawing draws it at full size. It is
+    /// centred on the part's edge, so half of it lies outside.
+    pub fn rim_width(&self) -> f64 {
+        RIM
+    }
+
+    /// The soft shadow the drawing lays on the ground under the toy.
+    pub fn ground_shadow(&self) -> GroundShadow {
+        let place = Place::of(&self.toy.fit);
+        let (centre, [rx, ry]) = shadow_ellipse(&self.toy);
+        let (colour, opacity) = GROUND_SHADOW;
+        GroundShadow {
+            centre: place.at(centre),
+            radii: (place.len(rx), place.len(ry)),
+            colour,
+            opacity,
+            soft: true,
+        }
     }
 
     /// The stuffed pieces: the body, then a stacked toy's head.

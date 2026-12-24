@@ -17,6 +17,7 @@ mod tests;
 pub use crate::gear::{Limb as GearLimb, MultiLeg as GearMultiLeg, Shape as GearShape};
 pub use crate::grow::shapes::{Bolt, Disc, Spring, Stem, Turned};
 pub use crate::kit::{Material, Status};
+pub use avatar_svg::wild::layout::GroundShadow;
 pub use catalogue::*;
 pub use fittings::*;
 pub use grown::*;
@@ -24,12 +25,12 @@ pub use layers::{Layer, Region, LAYER_MARGIN};
 pub use palette::*;
 pub use support::*;
 
-use crate::draw::Out;
+use crate::draw::{Out, LINE_W};
 use crate::face_draw::{bezel_pts, mouth};
-use crate::geom::poly_sample;
+use crate::geom::{h2, poly_sample};
 use crate::hull::Hull;
 use crate::mood::mood_index;
-use crate::robot::Robot;
+use crate::robot::{shadow_of, Robot, SHADOW_MIDDLE, SHADOW_RADIUS_Y};
 use crate::{Creature, Mood, MouthKind, Tech, MOODS};
 
 const GRID: f64 = 100.0;
@@ -159,6 +160,19 @@ impl FaceLayout {
     }
 }
 
+/// The shadow of the neutral drawing, its opacity to the hundredth the
+/// drawing writes.
+fn ground_shadow(c: &Robot) -> GroundShadow {
+    let (size, opacity) = shadow_of(c, Mood::Neutral);
+    GroundShadow {
+        centre: (0.0, SHADOW_MIDDLE),
+        radii: (c.gear.foot * size, SHADOW_RADIUS_Y * size),
+        colour: c.p.shadow,
+        opacity: h2(opacity) as f64 / GRID,
+        soft: false,
+    }
+}
+
 /// The independently resolved, owned view of one decoded robot.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -199,6 +213,12 @@ pub struct Layout {
     /// before version 4, whose parts are drawn from their kinds and sizes
     /// alone.
     pub grown: Option<GrownLayout>,
+    /// The width of the outline round a hull drawn at full size, in the
+    /// hull's material's line colour. It is centred on the hull's outline.
+    pub line_width: f64,
+    /// The shadow the neutral drawing lays on the ground, in the ground
+    /// frame.
+    pub ground_shadow: GroundShadow,
     /// Resolved sRGB palette and status light colour table.
     pub palette: PaletteLayout,
     /// Resolved pose and carried mood fields, in [`MOODS`] order.
@@ -234,6 +254,8 @@ impl Layout {
             joints: BodyJoints::new(c),
             back: back(c),
             grown: GrownLayout::new(c),
+            line_width: LINE_W,
+            ground_shadow: ground_shadow(c),
             palette: PaletteLayout::new(&c.p),
             moods: MOODS.map(|m| MoodLayout::new(c, m)),
         }

@@ -647,7 +647,7 @@ pub(super) fn chest(b: &mut Builder) {
                 .palette
                 .status(avatar_small_robots::layout::Status::Err)
                 .status;
-            let material = b.mats.named("needle", red);
+            let material = b.mats.named("needle", red, None);
             put(
                 b,
                 "chest.needle".into(),

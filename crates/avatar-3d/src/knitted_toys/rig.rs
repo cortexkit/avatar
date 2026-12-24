@@ -24,7 +24,7 @@ use super::{
 };
 use crate::inflated::{self, overlaps, smoothstep, HandCandidate, HandSide};
 use crate::mesh::Mesh;
-use crate::model::{Bone, BuildOptions, Model, Part, Skin, FACE, ROW_SCALE};
+use crate::model::{Bone, BuildOptions, GroundShadow, Model, Part, Skin, FACE, ROW_SCALE};
 
 /// The most bones a toy has: the renderer's joint palette is a storage
 /// buffer, so this is a budget. Every toy is within it by construction: the
@@ -964,6 +964,12 @@ pub(super) fn build(
         textures,
         motion,
     );
+    model.border = Some(SCALE * layout.rim_width());
+    model.ground_shadow = Some(GroundShadow::new(
+        layout.ground_shadow(),
+        SCALE,
+        [space.axis, space.ground],
+    ));
     model.knitted_toys = Some(KnittedToysExtension {
         version: layout.version(),
         tog: layout.scheme() == Scheme::Tog,

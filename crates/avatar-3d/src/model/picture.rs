@@ -42,6 +42,10 @@ pub struct Picture {
     /// shadow, in drawing units, y down: left, top, right, bottom
     /// ([`tree_ink`]).
     pub ink: [f64; 4],
+    /// The ellipse of the drawing's ground shadow, in drawing units, y
+    /// down: its middle, then its radii across and down. `None` when the
+    /// drawing has none.
+    pub shadow: Option<[f64; 4]>,
     /// Model units per drawing unit.
     pub scale: f64,
     /// The drawing point at model x = 0, y = 0: on the creature's axis, on
@@ -59,6 +63,7 @@ impl Picture {
             canvas: f64::from(tree.canvas),
             pixel_grid: tree.pixel_grid,
             ink: tree_ink(tree)?,
+            shadow: tree_shadow(tree),
             scale,
             origin,
         })
@@ -143,6 +148,21 @@ pub fn tree_ink(tree: &RenderTree) -> Option<[f64; 4]> {
             .filter(|p| p.role != Some(Role::GroundShadow))
             .filter_map(primitive_ink),
     )
+}
+
+/// The ground shadow `tree` draws, an ellipse no transform turns, in canvas
+/// units, y down: its middle, then its radii across and down.
+fn tree_shadow(tree: &RenderTree) -> Option<[f64; 4]> {
+    let shadow = tree
+        .primitives
+        .iter()
+        .find(|p| p.role == Some(Role::GroundShadow))?;
+    let &Shape::Ellipse { cx, cy, rx, ry } = &shadow.shape else {
+        return None;
+    };
+    let map = Affine::of(shadow.transform.as_ref().map_or(&[][..], |t| &t.ops));
+    let [x, y] = map.apply([cx as f64, cy as f64]);
+    Some([x, y, map.a * rx as f64, map.d * ry as f64])
 }
 
 /// The box round what `primitive` paints, in canvas units.
@@ -771,6 +791,7 @@ mod tests {
             canvas: 24.0,
             pixel_grid: Some(24),
             ink: [0.0, 12.0, 24.0, 24.0],
+            shadow: None,
             scale: 1.0,
             origin: [12.0, 24.0],
         };

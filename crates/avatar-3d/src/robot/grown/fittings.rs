@@ -527,7 +527,7 @@ pub fn chest(b: &mut Builder) {
             let turn = b.layout.mood(Mood::Neutral).needle * 62.0 * std::f64::consts::PI / 180.0;
             let tip = add(centre, [0.8 * r * sin(turn), 0.8 * r * cos(turn), 0.0]);
             let red = b.layout.palette.status(Status::Err).status;
-            let material = b.mats.named("needle", red);
+            let material = b.mats.named("needle", red, None);
             let mesh = shapes::limb(&[centre, tip], &[0.9, 0.6], [LimbEnd::Round; 2]);
             put(
                 b,

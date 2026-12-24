@@ -698,6 +698,22 @@ pub(crate) fn limb_fill(c: &Creature, colors: &palette::Colors, ei: usize) -> St
     }
 }
 
+/// The width of the stroke round the body and round each layered limb, in
+/// canvas units; it is centred on their outlines.
+pub(crate) const OUTLINE_WIDTH: f64 = 1.5;
+
+/// The ground shadow under a body whose outline fills `bbox`, its middle at
+/// canvas x `cx`: the ellipse's middle, then its radii across and down.
+pub(crate) fn ground_shadow_ellipse(
+    cx: f64,
+    (min_x, _, max_x, max_y): (f64, f64, f64, f64),
+) -> [f64; 4] {
+    [cx, max_y + 4.0, (max_x - min_x) * 0.42, 6.0]
+}
+
+/// The ground shadow's colour and opacity, as CSS.
+pub(crate) const GROUND_SHADOW: &str = "rgba(40,30,50,0.14)";
+
 /// Draws `c` in mood `m` at `generation`, the middle of its canvas at (`cx`,
 /// `cy`). Version 6 draws the shapes [`grow::decode`] worked out; a creature
 /// decoded without them has none to draw, and version 6 then draws version
@@ -717,12 +733,13 @@ pub fn draw_full(
     let scene = Scene::new(c, cx, cy, generation);
     let outline = &scene.outline;
     let bbox = wild::bbox(outline);
-    let (min_x, min_y, max_x, max_y) = bbox;
+    let (_, min_y, _, max_y) = bbox;
     let h = max_y - min_y;
 
+    let [sx, sy, rx, ry] = ground_shadow_ellipse(cx, bbox);
     let mut shadow = render::filled(
-        render::ellipse(cx, max_y + 4.0, (max_x - min_x) * 0.42, 6.0),
-        "rgba(40,30,50,0.14)",
+        render::ellipse(sx, sy, rx, ry),
+        GROUND_SHADOW,
         1.0,
         None,
         "wild-shadow",
@@ -740,7 +757,7 @@ pub fn draw_full(
                 1.0,
                 Some(render::stroke(
                     &colors.outline,
-                    1.5,
+                    OUTLINE_WIDTH,
                     StrokeCap::Butt,
                     StrokeJoin::Round,
                 )),
@@ -756,7 +773,7 @@ pub fn draw_full(
         1.0,
         Some(render::stroke(
             &colors.outline,
-            1.5,
+            OUTLINE_WIDTH,
             StrokeCap::Butt,
             StrokeJoin::Miter,
         )),

@@ -44,12 +44,10 @@ pub fn finish(recipe: usize, gloss: f64) -> Finish {
 /// material (the body's for a welded limb).
 pub(super) fn materials(layout: &Layout, gloss: f64) -> (Vec<Material>, Vec<usize>) {
     let finish = finish(layout.recipe(), gloss);
-    let mut list = vec![Material::new(
-        "body",
-        layout.colours().body.color,
-        finish,
-        Emission::None,
-    )];
+    // The 2D strokes the body and every layered limb in one outline colour.
+    let ink = layout.colours().outline.color;
+    let material = |name, colour| Material::new(name, colour, finish, Emission::None).with_ink(ink);
+    let mut list = vec![material("body", layout.colours().body.color)];
     let name = if layout.topology() == Topology::LayeredAccent {
         "accent"
     } else {
@@ -65,7 +63,7 @@ pub(super) fn materials(layout: &Layout, gloss: f64) -> (Vec<Material>, Vec<usiz
         let index = match list.iter().skip(1).position(|m| m.base == colour) {
             Some(i) => i + 1,
             None => {
-                list.push(Material::new(name, colour, finish, Emission::None));
+                list.push(material(name, colour));
                 list.len() - 1
             }
         };

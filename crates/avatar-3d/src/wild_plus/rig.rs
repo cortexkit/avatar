@@ -14,7 +14,7 @@
 use avatar_small_robots::MOODS;
 use avatar_svg::wild::layout::Side as SvgSide;
 use avatar_svg::wild::{Scheme, GENOME_LEN};
-use avatar_wild_plus::layout::{AnatomyPart, DrawOrder, Side};
+use avatar_wild_plus::layout::{AnatomyPart, DrawOrder, Geometry, PartShape, Side};
 use avatar_wild_plus::Layout;
 
 use super::body;
@@ -23,7 +23,7 @@ use super::materials::{finish, Materials};
 use super::motion::{motion, posture, Rig, RigChain};
 use super::shapes::{self, shape_points, Built, Context};
 use super::{
-    ground, textures, to_model, turns, Shape, WildPlusError, WildPlusExtension, WildPlusPart,
+    ground, textures, to_model, turns, Shape, WildPlusError, WildPlusExtension, WildPlusPart, SCALE,
 };
 use crate::inflated::front::{back_of, Front};
 use crate::inflated::islands;
@@ -31,7 +31,17 @@ use crate::inflated::{
     self, faceless_face, front_z, smoothstep, tag_textured_front, HandCandidate, HandSide,
 };
 use crate::mesh::{Mesh, MeshError};
-use crate::model::{Bone, BuildOptions, Model, Part, Skin, FACE};
+use crate::model::{Bone, BuildOptions, GroundShadow, Model, Part, Skin, FACE};
+
+/// The line the 2D draws round `shape`: its own outline's colour, or the
+/// creature's `outline` for a filled shape without one. A line, which the 2D
+/// draws by its stroke alone, and a glow have none.
+fn line_round(shape: &PartShape, outline: avatar_svg::Rgb) -> Option<avatar_svg::Rgb> {
+    match shape.geometry {
+        Geometry::Line(_) | Geometry::Glow { .. } => None,
+        _ => Some(shape.outline.map_or(outline, |o| o.colour)),
+    }
+}
 
 /// The planted band's share of the rest height.
 const PLANT: f64 = 0.16;
@@ -638,7 +648,8 @@ pub(super) fn build(
 
     // Parts: the body, then each anatomy part's shapes, one part per
     // colour, then the eye it carries.
-    let mut materials = Materials::new(layout.colours().body, finish(genome, depth.gloss));
+    let outline = layout.colours().outline;
+    let mut materials = Materials::new(layout.colours().body, finish(genome, depth.gloss), outline);
     let mut parts = Vec::new();
     let mut part_of = Vec::new();
     let mut body_mesh = leaned(&shape.body.solid.mesh, lean, axis, cut);
@@ -687,7 +698,9 @@ pub(super) fn build(
             } else {
                 format!("{base}#{k}")
             };
-            parts.push(Part::new(name, materials.add(piece.colour), mesh, skin));
+            let ink = line_round(&part.shapes[piece.shape], outline);
+            let material = materials.add(piece.colour, ink);
+            parts.push(Part::new(name, material, mesh, skin));
             part_of.push(Some(b.layout));
             info.parts.push(parts.len() - 1);
         }
@@ -709,8 +722,13 @@ pub(super) fn build(
             let slot = if eye.centre[0] < axis { 2 } else { 3 };
             let colour = part.fill.unwrap_or(layout.colours().body);
             parts.push(
-                Part::new(format!("{base}.eye"), materials.add(colour), mesh, skin)
-                    .with_face_slot(slot),
+                Part::new(
+                    format!("{base}.eye"),
+                    materials.add(colour, Some(outline)),
+                    mesh,
+                    skin,
+                )
+                .with_face_slot(slot),
             );
             part_of.push(Some(b.layout));
             info.parts.push(parts.len() - 1);
@@ -845,6 +863,12 @@ pub(super) fn build(
         textures,
         motion,
     );
+    model.border = Some(SCALE * layout.outline_width());
+    model.ground_shadow = Some(GroundShadow::new(
+        layout.ground_shadow(),
+        SCALE,
+        [axis, layout.ground_y()],
+    ));
     model.wild_plus = Some(WildPlusExtension {
         version: layout.version(),
         tog: layout.scheme() == Scheme::Tog,

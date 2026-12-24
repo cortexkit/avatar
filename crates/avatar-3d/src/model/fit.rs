@@ -40,7 +40,7 @@ use avatar_small_robots::Mood;
 use avatar_svg::wild::math;
 
 use super::camera::{posed, Camera, FOV_Y};
-use super::{Model, Picture};
+use super::{GroundShadow, Model, Picture};
 use crate::motion::Actor;
 
 /// The view heights [`margins`] holds the reach within: from the grown
@@ -640,6 +640,9 @@ pub struct PictureFit {
     /// The silhouette of the reach box's corners and the extra points
     /// given.
     pub reach: Silhouette,
+    /// How far ahead of the bearing's origin the middle of the creature's
+    /// depth lies, where its ground shadow's middle does.
+    shadow_ahead: f64,
     /// [`margins`] of the reach, or `None` when they could not be fitted.
     pub margins: Option<Margins>,
 }
@@ -679,12 +682,64 @@ impl PictureFit {
         });
         let reach = Silhouette::new(&bearing, corners.chain(extra.iter().copied()));
         let margins = margins(&rest, &reach, &bearing, picture.ink_in_square(None));
+        let depths = model
+            .parts
+            .iter()
+            .flat_map(|p| p.mesh.positions.iter().map(|p| p[2]));
+        let (near, far) = depths.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), z| {
+            (lo.min(z), hi.max(z))
+        });
+        let [_, _, shadow_ahead] = bearing.local([origin[0], origin[1], 0.5 * (near + far)]);
         Some(Self {
             picture,
             bearing,
             rest,
             reach,
+            shadow_ahead,
             margins,
+        })
+    }
+
+    /// The ground shadow `drawn`, the model's ([`Model::ground_shadow`]),
+    /// placed and sized so that `fitted`, a camera this fit placed for a
+    /// picture in `square`, shows it exactly where the picture has it.
+    ///
+    /// A model's own shadow keeps its drawing's scale and its distance under
+    /// the feet. That is right on a floor, but a fitted camera shows it a
+    /// little off the picture's: the fit makes the 3D creature's height the
+    /// drawing's, whatever their proportions, and the shadow lies further
+    /// off than the feet's near edge. `None` when the drawing has no
+    /// shadow, or the camera looks from above or from the side, where the
+    /// picture's shadow doesn't tell where a disc on the floor lies.
+    pub fn ground_shadow(
+        &self,
+        drawn: GroundShadow,
+        fitted: &Fitted,
+        square: Square,
+    ) -> Option<GroundShadow> {
+        let [fx, fy, _] = self.bearing.forward;
+        let facing = fx.abs() < 1e-9 && fy.abs() < 1e-9;
+        let [x, y, rx, ry] = self.picture.shadow.filter(|_| facing)?;
+        // Frame units per drawing unit, and where the ellipse's middle lies
+        // in the frame: a creature shrunk to fit shrinks toward the point
+        // of the ground its picture stands on.
+        let unit = square.edge / self.picture.canvas * fitted.scale;
+        let share = |v: f64| square.edge / self.picture.canvas * v;
+        let middle = [square.x + share(x), square.y + share(y)];
+        let [mx, my] =
+            [0, 1].map(|k| fitted.ground[k] + (middle[k] - fitted.ground[k]) * fitted.scale);
+        // Model units per frame unit where the shadow lies.
+        let ahead = self.shadow_ahead + fitted.distance;
+        let back = ahead / fitted.focal;
+        let [cx, cy, _] = self.bearing.model([
+            (mx - 0.5 * fitted.width * (1.0 + fitted.shift[0])) * back,
+            (0.5 * fitted.height * (1.0 - fitted.shift[1]) - my) * back,
+            self.shadow_ahead,
+        ]);
+        Some(GroundShadow {
+            centre: [cx, cy],
+            radii: [rx * unit * back, ry * unit * back],
+            ..drawn
         })
     }
 

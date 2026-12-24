@@ -174,7 +174,8 @@ pub fn arms(b: &mut Builder, g: &GrownLayout) {
         let shell = if arm.material.base == b.layout.palette.metal.base {
             metal
         } else {
-            b.mats.named("arm", arm.material.base)
+            b.mats
+                .named("arm", arm.material.base, Some(arm.material.line))
         };
         arm_parts(
             b,

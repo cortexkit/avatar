@@ -62,7 +62,9 @@ pub(super) fn arms(b: &mut Builder) {
         let fore = b.bone(format!("forearm.{x}"), Some(upper), e);
         let wrist = b.bone(format!("wrist.{x}"), Some(fore), t);
         let grip = b.bone(format!("grip.{x}"), Some(wrist), t);
-        let material = b.mats.named("arm", arm.material.base);
+        let material = b
+            .mats
+            .named("arm", arm.material.base, Some(arm.material.line));
         let metal = b.mats.metal();
         let w = arm.width;
         let entry = ("arms", arm.kind);

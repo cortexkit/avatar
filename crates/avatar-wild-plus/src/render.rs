@@ -331,6 +331,18 @@ pub(crate) fn face_group(face: &mut FaceOut) -> Vec<Primitive> {
     group
 }
 
+/// The opacity of the ground shadow.
+pub(crate) const SHADOW_OPACITY: f64 = 0.14;
+
+/// The ground shadow under `c` before the outer group's shift: the
+/// ellipse's middle, then its radii across and down. It lies under the
+/// body, as wide as a share of the silhouette, and is a little smaller in a
+/// mood that lifts the creature off the ground.
+pub(crate) fn shadow_ellipse(c: &Built, lifted: bool) -> [f64; 4] {
+    let r = max(16.0, (c.bbox[2] - c.bbox[0]) * 0.42) * (if lifted { 0.93 } else { 1.0 });
+    [120.0, c.ground_y + 3.0, r, 6.0]
+}
+
 /// The whole drawing of a built creature in one mood.
 pub fn render(c: &Built, mood: Mood) -> RenderTree {
     let pal = &c.p;
@@ -404,13 +416,11 @@ pub fn render(c: &Built, mood: Mood) -> RenderTree {
     );
     let face_group = face_group(&mut face);
 
-    // The shadow lies under the body, as wide as a share of the silhouette.
-    let shadow_r =
-        max(16.0, (c.bbox[2] - c.bbox[0]) * 0.42) * (if sp.lift != 0.0 { 0.93 } else { 1.0 });
+    let [sx, sy, rx, ry] = shadow_ellipse(c, sp.lift != 0.0);
     let mut shadow = filled(
-        ellipse(lit(120.0), q1(gy + 3.0), q1(shadow_r), lit(6.0)),
+        ellipse(lit(sx), q1(sy), q1(rx), lit(ry)),
         pal.shadow,
-        Some(0.14),
+        Some(SHADOW_OPACITY),
         "wp-shadow",
     );
     shadow.role = Some(Role::GroundShadow);

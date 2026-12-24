@@ -160,6 +160,12 @@ pub struct Material {
     /// part's material then has a yarn, whose own plain colour is
     /// [`Self::base`].
     pub yarn: Option<Yarn>,
+    /// The sRGB colour of the border round its parts: the colour the 2D
+    /// drawing strokes round them, which no pose, glow or light changes.
+    /// `None` for what the drawing gives no stroke of its own, such as a
+    /// flame, and for a material drawn with the pixel finish, whose outline
+    /// is in its voxels already.
+    pub ink: Option<Rgb>,
 }
 
 impl Material {
@@ -173,6 +179,15 @@ impl Material {
             emission,
             directions: None,
             yarn: None,
+            ink: None,
+        }
+    }
+
+    /// This material with a border in `ink` round its parts.
+    pub fn with_ink(self, ink: Rgb) -> Self {
+        Self {
+            ink: Some(ink),
+            ..self
         }
     }
 

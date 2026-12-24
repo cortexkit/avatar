@@ -72,7 +72,7 @@ use avatar_svg::wild::tog::TogColour;
 use avatar_svg::wild::Scheme;
 use avatar_svg::{Mood as Mood2d, Primitive, RenderTree, Rgb, TransformOp};
 
-pub use avatar_svg::wild::layout::Bounds;
+pub use avatar_svg::wild::layout::{Bounds, GroundShadow};
 
 use self::shapes::{dir, Frame};
 pub use self::shapes::{
@@ -89,7 +89,7 @@ use crate::maths::{r3, rot, DEG};
 use crate::mood::{mood_of, Version as Drawn, BLOCKED, MOODS, NEUTRAL, WAITING};
 use crate::organs::lobe_parts;
 use crate::reader::GENOME_LEN;
-use crate::render::{draw_nodes, draw_skin, posed_ops};
+use crate::render::{draw_nodes, draw_skin, posed_ops, shadow_ellipse, SHADOW_OPACITY, WEIGHT};
 use crate::roots::leg_parts;
 use crate::skin::coat_parts;
 
@@ -208,6 +208,25 @@ pub struct Colours {
     /// The blush on the cheeks, and its opacity at rest.
     pub blush: Rgb,
     pub blush_opacity: f64,
+}
+
+impl Colours {
+    /// The colour the drawing strokes round a shape filled with `fill`:
+    /// a leaf, a petal, a flower's centre and a fruit have a darker tone of
+    /// their own, and everything else the creature's [`Self::outline`].
+    pub fn stroke_round(&self, fill: Rgb) -> Rgb {
+        if fill == self.body {
+            self.outline
+        } else if fill == self.leaf {
+            self.leaf_dark
+        } else if fill == self.petal || fill == self.flower_centre {
+            self.petal_dark
+        } else if fill == self.fruit {
+            self.fruit_dark
+        } else {
+            self.outline
+        }
+    }
 }
 
 /// The position of `mood` in the moods' table.
@@ -366,6 +385,26 @@ impl Layout {
             scale: self.c.fit.s,
             x: self.c.fit.x,
             y: self.c.fit.y,
+        }
+    }
+
+    /// How much of the outline shows round a mass of the body, a stem or a
+    /// root, in canvas units: the drawing strokes each at twice this width
+    /// and then fills it, which covers the inner half.
+    pub fn outline_width(&self) -> f64 {
+        WEIGHT
+    }
+
+    /// The shadow the neutral drawing lays on the ground under the feet.
+    pub fn ground_shadow(&self) -> GroundShadow {
+        let scale = self.ground.scale;
+        let [x, y, rx, ry] = shadow_ellipse(self.c.poses[NEUTRAL].feet, 1.0 / scale);
+        GroundShadow {
+            centre: self.ground.point([x, y]),
+            radii: (self.ground.len(rx), self.ground.len(ry)),
+            colour: self.c.p.shadow,
+            opacity: SHADOW_OPACITY,
+            soft: false,
         }
     }
 

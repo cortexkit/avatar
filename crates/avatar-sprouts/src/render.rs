@@ -14,7 +14,22 @@ use crate::palette::{rgb, WHITE};
 
 /// The outline every mass of overlapping shapes gets, in units of the
 /// 240-unit frame: each shape is stroked at twice this, then filled.
-const WEIGHT: f64 = 1.7;
+pub(crate) const WEIGHT: f64 = 1.7;
+
+/// The opacity of the ground shadow.
+pub(crate) const SHADOW_OPACITY: f64 = 0.14;
+
+/// The ground shadow of a creature whose feet fill `feet` in one mood: the
+/// ellipse's middle, then its radii across and down, in the creature's own
+/// units, of which a unit of the 240 frame takes `px`.
+pub(crate) fn shadow_ellipse(feet: [f64; 4], px: f64) -> [f64; 4] {
+    [
+        (feet[0] + feet[2]) / 2.0,
+        1.5 * px,
+        (feet[2] - feet[0]) / 2.0 + 9.0,
+        5.5 * px,
+    ]
+}
 
 /// An opacity rounded to two decimals, as the reference writes it, as a Q32
 /// fixed-point value (the render tree's fraction type).
@@ -293,19 +308,19 @@ pub(crate) fn render(c: &Creature, index: usize) -> RenderTree {
     let posed = posed_ops(c, index);
 
     // The ground shadow, under the feet.
-    let feet = pose.feet;
+    let [cx, cy, rx, ry] = shadow_ellipse(pose.feet, painter.px);
     let mut shadow = primitive(
         Shape::Ellipse {
-            cx: tenths((feet[0] + feet[2]) / 2.0),
-            cy: hundredths(1.5 * painter.px),
-            rx: tenths((feet[2] - feet[0]) / 2.0 + 9.0),
-            ry: hundredths(5.5 * painter.px),
+            cx: tenths(cx),
+            cy: hundredths(cy),
+            rx: tenths(rx),
+            ry: hundredths(ry),
         },
         &creature,
         Paint::Solid { color: p.shadow },
         "sp-shadow",
     );
-    shadow.opacity = Some(opacity(0.14));
+    shadow.opacity = Some(opacity(SHADOW_OPACITY));
     shadow.role = Some(Role::GroundShadow);
     painter.out.push(shadow);
 

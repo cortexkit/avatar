@@ -54,7 +54,7 @@ use avatar_svg::wild::render::prepend_transform;
 use avatar_svg::wild::{math, Scheme, GENOME_LEN};
 use avatar_svg::{Mood, Primitive, RenderTree, Rgb, TransformOp};
 
-pub use avatar_svg::wild::layout::Bounds;
+pub use avatar_svg::wild::layout::{Bounds, GroundShadow};
 
 use crate::coat::Seg;
 use crate::creature::Built;
@@ -64,7 +64,9 @@ use crate::geom::{max, Sdf};
 use crate::ink::{ink_bounds, union};
 use crate::mood::{mood_turn, spec_at, way_for, Version, MOODS};
 use crate::parts::{Part, Shape as LShape};
-use crate::render::{body_shape, face_group, outer_ops, surface_prims, with_ops};
+use crate::render::{
+    body_shape, face_group, outer_ops, shadow_ellipse, surface_prims, with_ops, SHADOW_OPACITY,
+};
 use crate::PLANS;
 
 /// The edge of the square canvas every creature is drawn on, in canvas
@@ -844,6 +846,19 @@ impl Layout {
     /// The width of the body's outline stroke, in canvas units.
     pub fn outline_width(&self) -> f64 {
         self.outline_width
+    }
+
+    /// The shadow the neutral drawing lays on the ground under the creature.
+    pub fn ground_shadow(&self) -> GroundShadow {
+        let [x, y, rx, ry] = shadow_ellipse(&self.built, false);
+        let written = |v: f64| q1(v) as f64 / UNIT;
+        GroundShadow {
+            centre: (written(x) + self.shift, written(y)),
+            radii: (written(rx), written(ry)),
+            colour: self.built.p.shadow,
+            opacity: SHADOW_OPACITY,
+            soft: false,
+        }
     }
 
     /// The body plan's masses, in the order they were welded, each mass of

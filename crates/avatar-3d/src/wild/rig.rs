@@ -20,10 +20,10 @@ use avatar_svg::wild::{math, Generation, Layout, GENOME_LEN};
 use super::body::Tube;
 use super::depth::Depth;
 use super::motion::{hand_candidates, motion, Rig, RigLimb, RigLobe, TrunkBones, HANDS};
-use super::{materials, textures, Lobe, WildError, WildExtension, WildLimb, AXIS};
+use super::{materials, textures, Lobe, WildError, WildExtension, WildLimb, AXIS, SCALE};
 use crate::inflated::{self, faceless_face, front_z, smoothstep, tag_textured_front, Edges};
 use crate::mesh::Mesh;
-use crate::model::{Bone, BuildOptions, Model, Part, Skin, FACE};
+use crate::model::{Bone, BuildOptions, GroundShadow, Model, Part, Skin, FACE};
 
 /// The planted band's share of the rest height.
 const PLANT: f64 = 0.16;
@@ -475,6 +475,12 @@ pub(super) fn build(
     let motion = motion(&rig);
     let grounded = vec![0];
     let mut model = Model::new(parts, materials, bones, anchors, grounded, textures, motion);
+    model.border = Some(SCALE * layout.outline_width());
+    model.ground_shadow = Some(GroundShadow::new(
+        layout.ground_shadow(),
+        SCALE,
+        [AXIS, layout.ground_y()],
+    ));
     model.wild = Some(WildExtension {
         generation: layout.generation(),
         topology: layout.topology(),

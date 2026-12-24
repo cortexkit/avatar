@@ -25,11 +25,11 @@ use super::solids::{joined, Density};
 use super::textures::{self, face_canvas};
 use super::{
     to_model, Source, SproutAxis, SproutCoatSite, SproutHand, SproutOrgan, SproutRoot, SproutShoot,
-    SproutsError, SproutsExtension,
+    SproutsError, SproutsExtension, SCALE,
 };
 use crate::inflated::{self, faceless_face, front_z, smoothstep, HandCandidate, HandSide};
 use crate::mesh::Mesh;
-use crate::model::{Bone, BuildOptions, Model, Part, Skin, FACE};
+use crate::model::{Bone, BuildOptions, GroundShadow, Model, Part, Skin, FACE};
 
 /// The most bones a Sprout has: the renderer's joint palette is a storage
 /// buffer, so this is a budget every genome is built within.
@@ -566,7 +566,7 @@ pub(super) fn build(
         Skin::blended(&model.positions, &pulls)
     };
 
-    let mut materials = Materials::new(layout.colours().body, depth.gloss);
+    let mut materials = Materials::new(layout.colours(), depth.gloss);
     let mut parts = Vec::new();
     let mut sources = Vec::new();
     let mut body_mesh = to_model_mesh(&body.solid.mesh);
@@ -894,6 +894,12 @@ pub(super) fn build(
         textures,
         motion,
     );
+    model.border = Some(SCALE * layout.outline_width());
+    model.ground_shadow = Some(GroundShadow::new(
+        layout.ground_shadow(),
+        SCALE,
+        [axis, ground],
+    ));
     model.sprouts = Some(SproutsExtension {
         version: layout.version(),
         tog: layout.scheme() == Scheme::Tog,
