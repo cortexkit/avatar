@@ -20,7 +20,7 @@ use crate::draw::{
 use crate::grow::genes::LOPSIDED;
 use crate::ink::{ink_bounds, union, Affine};
 use crate::layout::{
-    AnatomyPart, Bounds, DrawOrder, Geometry, Layout, MassKind, OutlineStep, PartBend, Side,
+    AnatomyPart, Bounds, DrawOrder, Geometry, Layout, MassKind, OutlineStep, PartBend, Run, Side,
 };
 use crate::mood::{Version, MOODS};
 use crate::parts::{Part, Shape as PartShape};
@@ -1005,4 +1005,55 @@ fn a_version_4_layout_describes_an_even_creature() {
             }
         }
     }
+}
+
+/// The outline of a polygon that is said to run as a limb does goes down one
+/// side of it and back up the other: the line from each point to the one
+/// across from it lies square to the limb's middle line, about, and its
+/// middle line is longer than a ball's would be.
+#[test]
+fn a_limbs_outline_runs_down_one_side_and_up_the_other() {
+    let mut limbs = 0;
+    for seed in 0..200 {
+        let (layout, _) = version_4(seed, 0);
+        for part in layout.parts() {
+            for shape in &part.shapes {
+                let rings: Vec<&Vec<(f64, f64)>> = match &shape.geometry {
+                    Geometry::Polygon(ring) => vec![ring],
+                    Geometry::Polygons(rings) => rings.iter().collect(),
+                    _ => Vec::new(),
+                };
+                assert_eq!(rings.len(), shape.runs.len());
+                for (ring, run) in rings.iter().zip(&shape.runs) {
+                    if !matches!(run, Run::Limb { .. }) {
+                        continue;
+                    }
+                    limbs += 1;
+                    let n = ring.len();
+                    let across: Vec<_> = (0..n / 2)
+                        .map(|i| {
+                            let (a, b) = (ring[i], ring[n - 1 - i]);
+                            let middle = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+                            (middle, (b.0 - a.0, b.1 - a.1))
+                        })
+                        .collect();
+                    // How far the lines across lean along the limb, each
+                    // counted by how far the limb goes on from there.
+                    let (mut lean, mut length) = (0.0, 0.0);
+                    for w in across.windows(2) {
+                        let (d, c) = ((w[1].0 .0 - w[0].0 .0, w[1].0 .1 - w[0].0 .1), w[0].1);
+                        let long = |v: (f64, f64)| (v.0 * v.0 + v.1 * v.1).sqrt();
+                        let (l, m) = (long(d), long(c));
+                        if m > 1.0 {
+                            lean += ((d.0 * c.0 + d.1 * c.1) / m).abs();
+                            length += l;
+                        }
+                    }
+                    let at = format!("seed {seed}, {} {}", part.name, shape.piece);
+                    assert!(lean <= 0.45 * length, "{at}: {lean} of {length}");
+                }
+            }
+        }
+    }
+    assert!(limbs > 1000, "{limbs} limbs");
 }

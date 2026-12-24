@@ -1,0 +1,60 @@
+//! The solids of a creature whose shapes grew from its genome, as version 4
+//! draws them.
+//!
+//! The body is inflated from its outline as the earlier versions' are, and
+//! the parts are placed as theirs are. But a grown creature has thinner
+//! necks, thinner tips and pieces of every shape, and the earlier versions
+//! must stay what they are, so what that needs is here and not in the code
+//! they share:
+//!
+//! - the body is inflated on a grid as fine as the triangles the parts leave
+//!   allow, and its thin stretches are widened to what that grid can hold
+//!   ([`body`]);
+//! - each piece of a part is made from the points of its own outline
+//!   ([`solids`]), and laid on what it is drawn on ([`lay`]).
+
+mod body;
+mod lay;
+mod solids;
+
+pub(super) use body::{body, Inside};
+pub(super) use lay::{lay, triangles};
+
+use avatar_svg::Rgb;
+
+use super::shapes::{contact_shift, move_deep, Context};
+use crate::mesh::Solid;
+
+/// How deep the body must be at a place for a part behind it to be hidden
+/// there, in canvas units. Nearer to its outline the body is thinner than
+/// any part, and a part that leaves the body there has to pass through it.
+const HIDES: f64 = 2.5;
+
+/// How far behind the body's front a part must stay where the body hides it.
+const BEHIND_FRONT: f64 = 0.6;
+
+/// The ball of an eye of radius `r` about `centre`, `ratio` times as deep as
+/// it is wide.
+pub(super) fn ball(centre: [f64; 2], r: f64, ratio: f64) -> Option<Solid> {
+    solids::ball(centre, r, solids::Deep::Times(ratio))
+}
+
+/// Moves the solids of a part drawn behind the body back until none comes
+/// out through the front of the body, but not so far that the part leaves
+/// the body. Returns how far they moved, 0 or below.
+pub(super) fn set_back(cx: &Context, built: &mut [(usize, Rgb, Solid)]) -> f64 {
+    let points = built.iter().flat_map(|b| &b.2.mesh.positions);
+    let out = points
+        .filter_map(|p| {
+            let front = cx.body.at([p[0], p[1]]).filter(|z| *z > HIDES)?;
+            Some(p[2] - (front - BEHIND_FRONT))
+        })
+        .fold(0.0, f64::max);
+    if out == 0.0 {
+        return 0.0;
+    }
+    move_deep(built, -out);
+    let back = contact_shift(cx, built.iter().map(|b| &b.2.mesh)).unwrap_or(0.0);
+    move_deep(built, back);
+    back - out
+}

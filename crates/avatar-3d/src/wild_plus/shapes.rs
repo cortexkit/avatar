@@ -67,9 +67,10 @@
 use avatar_svg::wild::math;
 use avatar_svg::Rgb;
 use avatar_wild_plus::layout::{AnatomyPart, DrawOrder, Geometry, PartShape};
-use avatar_wild_plus::Layout;
+use avatar_wild_plus::{Layout, Version};
 
 use super::depth::Depth;
+use super::grown;
 use crate::inflated::front::Front;
 use crate::inflated::{clip_floor, tilt};
 use crate::mesh::{
@@ -267,7 +268,7 @@ fn over(under: Rgb, c: Rgb, a: f64) -> Rgb {
 }
 
 /// A shape's colour; see [`Piece::colour`].
-fn colour_of(part: &AnatomyPart, shape: &PartShape, fallback: Rgb) -> Rgb {
+pub(super) fn colour_of(part: &AnatomyPart, shape: &PartShape, fallback: Rgb) -> Rgb {
     let own = match shape.geometry {
         Geometry::Line(_) => shape.outline.map(|o| o.colour),
         _ => shape.fill,
@@ -715,7 +716,7 @@ pub const MAX_SLOPE: f64 = 1.5;
 /// The plane a shape is laid in, through `centre` at depth `z`, rising
 /// `slope` along the unit direction `slope_dir` in the plane of the canvas.
 #[derive(Clone, Copy, Debug)]
-struct Plane {
+pub(super) struct Plane {
     centre: [f64; 2],
     z: f64,
     slope: f64,
@@ -740,13 +741,33 @@ impl Plane {
         (1.0 + self.slope * self.slope).sqrt()
     }
 
+    /// Where the point `q` of a shape goes when the shape is stretched along
+    /// the slope about the plane's centre, so that turned into the plane it
+    /// spans its 2D shape seen from the front.
+    pub fn along(&self, q: [f64; 2]) -> [f64; 2] {
+        let along = (q[0] - self.centre[0]) * self.slope_dir[0]
+            + (q[1] - self.centre[1]) * self.slope_dir[1];
+        let extra = along * (self.stretch() - 1.0);
+        [
+            q[0] + self.slope_dir[0] * extra,
+            q[1] + self.slope_dir[1] * extra,
+        ]
+    }
+
+    /// How deep the plane lies at the point `p` of the canvas.
+    pub fn height(&self, p: [f64; 2]) -> f64 {
+        let along = (p[0] - self.centre[0]) * self.slope_dir[0]
+            + (p[1] - self.centre[1]) * self.slope_dir[1];
+        self.z + self.slope * along
+    }
+
     /// Turns a flat solid built about z = 0 rigidly into the plane, about
     /// the line through its centre across the slope, and moves it
     /// `forward` further toward the viewer. A point `along` units along
     /// the slope and z deep moves to `along·cos − z·sin` along it and
     /// `along·sin + z·cos` deep, its normal turning with it, and its
     /// projection coordinates follow it.
-    fn turn(&self, mesh: &mut Mesh, forward: f64) {
+    pub fn turn(&self, mesh: &mut Mesh, forward: f64) {
         let k = self.stretch();
         let (s, c) = (self.slope / k, 1.0 / k);
         let [ux, uy] = self.slope_dir;
@@ -783,7 +804,7 @@ fn middle(points: &[[f64; 2]]) -> [f64; 2] {
 /// heights at the points, its slope at most [`MAX_SLOPE`], raised until no
 /// point lies below the surface. With `level` the plane rises only across
 /// the canvas, so a shape standing on the floor keeps its base level.
-fn fit(points: &[[f64; 2]], height: &dyn Fn([f64; 2]) -> f64, level: bool) -> Plane {
+pub(super) fn fit(points: &[[f64; 2]], height: &dyn Fn([f64; 2]) -> f64, level: bool) -> Plane {
     let centre = middle(points);
     let heights: Vec<f64> = points.iter().map(|&p| height(p)).collect();
     let n = points.len() as f64;
@@ -845,7 +866,7 @@ fn fit(points: &[[f64; 2]], height: &dyn Fn([f64; 2]) -> f64, level: bool) -> Pl
 /// corner (an outline's rim may be meshed a cell inside its corners, so
 /// its inside is sampled too), a path's points, and a disc's centre and
 /// eight points round its rim.
-fn samples(shape: &PartShape) -> Vec<(f64, f64)> {
+pub(super) fn samples(shape: &PartShape) -> Vec<(f64, f64)> {
     let with_inside = |corners: Vec<(f64, f64)>| {
         let n = corners.len() as f64;
         let c = corners
@@ -898,7 +919,10 @@ pub const CONTACT: f64 = 0.5;
 /// body: [`CONTACT`] inside its surface where it is deep enough, else to
 /// its middle; 0 when a vertex lies there already, and `None` when no
 /// vertex lies over the body.
-fn contact_shift<'a>(cx: &Context, meshes: impl Iterator<Item = &'a Mesh>) -> Option<f64> {
+pub(super) fn contact_shift<'a>(
+    cx: &Context,
+    meshes: impl Iterator<Item = &'a Mesh>,
+) -> Option<f64> {
     let mut best: Option<f64> = None;
     for p in meshes.flat_map(|m| m.positions.iter()) {
         let q = [p[0], p[1]];
@@ -924,6 +948,15 @@ fn contact_shift<'a>(cx: &Context, meshes: impl Iterator<Item = &'a Mesh>) -> Op
         }
     }
     best
+}
+
+/// Moves every solid of `built` by `z` toward the viewer.
+pub(super) fn move_deep(built: &mut [(usize, Rgb, Solid)], z: f64) {
+    for (_, _, solid) in built {
+        for p in &mut solid.mesh.positions {
+            p[2] = (p[2] + z) + 0.0;
+        }
+    }
 }
 
 /// The radius of the stem that joins a part lying wholly off the body to
@@ -977,42 +1010,23 @@ fn tilt_point(p: [f64; 3], root: [f64; 2], d: [f64; 2], angle: f64, root_z: f64)
     ]
 }
 
-/// Builds one part, in the plane of the canvas as drawn; see the module
+/// The shapes of a part as they are laid on each other: each one's index,
+/// colour and solid, and how deep each point of the part's spine lies.
+type LaidShapes = (Vec<(usize, Rgb, Solid)>, Vec<f64>);
+
+/// Builds the shapes of one part, whose points `at` places in the part's own
+/// plane, and lays each on what it is drawn on; see the module
 /// documentation.
-fn build_one(cx: &Context, index: usize) -> Result<Built, MeshError> {
-    let layout = cx.layout;
-    let part = &layout.parts()[index];
-    let spine = spine_of(part);
-    let d = direction(&spine);
-    let root = spine[0];
-    let tilted = matches!(part.order, DrawOrder::Behind | DrawOrder::Back);
-    // The part's lowest point decides whether it may tilt: one the creature
-    // stands on is never tilted, from its 2D shapes alone.
-    let mut points = Vec::new();
-    for shape in &part.shapes {
-        shape_points(shape, &mut points);
-    }
-    let lowest = points
-        .iter()
-        .map(|p| p[1])
-        .fold(f64::NEG_INFINITY, f64::max);
-    let angle = if tilted && lowest < cx.cut - NO_TILT * cx.height {
-        cx.depth.tilt(part.pair) * std::f64::consts::PI / 180.0
-    } else {
-        0.0
-    };
-    // A tilted part is stretched along its length by 1/cos of the tilt, so
-    // that seen from the front it spans its 2D shapes.
-    let stretch = 1.0 / math::cos(angle);
-    let at = |p: (f64, f64)| -> [f64; 2] {
-        let along = (p.0 - root[0]) * d[0] + (p.1 - root[1]) * d[1];
-        let extra = along * (stretch - 1.0);
-        [p.0 + d[0] * extra, p.1 + d[1] * extra]
-    };
-    let fallback = layout.colours().body;
+fn lay(
+    cx: &Context,
+    part: &AnatomyPart,
+    spine: &[[f64; 2]],
+    at: &dyn Fn((f64, f64)) -> [f64; 2],
+) -> LaidShapes {
+    let fallback = cx.layout.colours().body;
     // The base each shape is laid on: z = 0 of the part's frame for a part
     // drawn behind the body, else the body's front lifted by LIFT.
-    let on_body = !tilted;
+    let on_body = !matches!(part.order, DrawOrder::Behind | DrawOrder::Back);
     let base = |p: [f64; 2]| {
         if on_body {
             cx.body_at(p) + LIFT
@@ -1077,21 +1091,11 @@ fn build_one(cx: &Context, index: usize) -> Result<Built, MeshError> {
         } else {
             Plane::flat(&points)
         };
-        // The shape is stretched along the plane's slope about its centre
-        // before it is built, so that turned into the plane it spans its
-        // 2D shape seen from the front.
-        let stretch = plane.stretch();
-        let along_plane = |q: [f64; 2]| -> [f64; 2] {
-            let along = (q[0] - plane.centre[0]) * plane.slope_dir[0]
-                + (q[1] - plane.centre[1]) * plane.slope_dir[1];
-            let extra = along * (stretch - 1.0);
-            [
-                q[0] + plane.slope_dir[0] * extra,
-                q[1] + plane.slope_dir[1] * extra,
-            ]
-        };
-        let at_plane = |p: (f64, f64)| along_plane(at(p));
-        let lead = lead.map(along_plane);
+        // The shape is stretched along the plane's slope before it is
+        // built, so that turned into the plane it spans its 2D shape seen
+        // from the front.
+        let at_plane = |p: (f64, f64)| plane.along(at(p));
+        let lead = lead.map(|p| plane.along(p));
         let Some(mut solid) = shape_solid(part, shape, cx.depth, cx.cut, &at_plane, lead) else {
             continue;
         };
@@ -1174,6 +1178,59 @@ fn build_one(cx: &Context, index: usize) -> Result<Built, MeshError> {
         front.add(&solid.mesh);
         built.push((k, colour_of(part, shape, fallback), solid));
     }
+    // The spine lies on the first shape's plane: the body's front for a part
+    // laid on it.
+    let spine_z = spine
+        .iter()
+        .map(|&p| {
+            if on_body {
+                cx.body_at(at((p[0], p[1]))) + LIFT + forward.unwrap_or(0.0)
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    (built, spine_z)
+}
+
+/// Builds one part, in the plane of the canvas as drawn; see the module
+/// documentation.
+fn build_one(cx: &Context, index: usize) -> Result<Built, MeshError> {
+    let layout = cx.layout;
+    let part = &layout.parts()[index];
+    let spine = spine_of(part);
+    let d = direction(&spine);
+    let root = spine[0];
+    let tilted = matches!(part.order, DrawOrder::Behind | DrawOrder::Back);
+    // The part's lowest point decides whether it may tilt: one the creature
+    // stands on is never tilted, from its 2D shapes alone.
+    let mut points = Vec::new();
+    for shape in &part.shapes {
+        shape_points(shape, &mut points);
+    }
+    let lowest = points
+        .iter()
+        .map(|p| p[1])
+        .fold(f64::NEG_INFINITY, f64::max);
+    let angle = if tilted && lowest < cx.cut - NO_TILT * cx.height {
+        cx.depth.tilt(part.pair) * std::f64::consts::PI / 180.0
+    } else {
+        0.0
+    };
+    // A tilted part is stretched along its length by 1/cos of the tilt, so
+    // that seen from the front it spans its 2D shapes.
+    let stretch = 1.0 / math::cos(angle);
+    let at = |p: (f64, f64)| -> [f64; 2] {
+        let along = (p.0 - root[0]) * d[0] + (p.1 - root[1]) * d[1];
+        let extra = along * (stretch - 1.0);
+        [p.0 + d[0] * extra, p.1 + d[1] * extra]
+    };
+    let (built, spine_z) = if layout.version() == Version::V4 {
+        let laid = grown::lay(cx, part, &spine, &at);
+        (laid.built, laid.spine_z)
+    } else {
+        lay(cx, part, &spine, &at)
+    };
     // A part drawn behind the body is set behind its middle, its root
     // tucked inside the body, and tilted about its root.
     let (front_ext, back_ext) = built
@@ -1204,11 +1261,7 @@ fn build_one(cx: &Context, index: usize) -> Result<Built, MeshError> {
         }
         match contact_shift(cx, built.iter().map(|b| &b.2.mesh)) {
             Some(shift) => {
-                for (_, _, solid) in &mut built {
-                    for p in &mut solid.mesh.positions {
-                        p[2] = (p[2] + shift) + 0.0;
-                    }
-                }
+                move_deep(&mut built, shift);
                 root_z + shift
             }
             // A part lying wholly off the body's mesh, rooted where the
@@ -1231,6 +1284,11 @@ fn build_one(cx: &Context, index: usize) -> Result<Built, MeshError> {
     } else {
         root_z
     };
+    let root_z = if tilted && layout.version() == Version::V4 {
+        root_z + grown::set_back(cx, &mut built)
+    } else {
+        root_z
+    };
     let place = |p: [f64; 3]| -> [f64; 3] {
         if tilted {
             tilt_point(p, root, d, angle, root_z)
@@ -1238,17 +1296,12 @@ fn build_one(cx: &Context, index: usize) -> Result<Built, MeshError> {
             p
         }
     };
-    // The spine in 3D: on the first shape's plane, the body's front for a
-    // part laid on it.
+    // The spine in 3D.
     let spine3: Vec<[f64; 3]> = spine
         .iter()
-        .map(|&p| {
+        .zip(spine_z)
+        .map(|(&p, z)| {
             let q = at((p[0], p[1]));
-            let z = if on_body {
-                cx.body_at(q) + LIFT + forward.unwrap_or(0.0)
-            } else {
-                0.0
-            };
             place([q[0], q[1], z])
         })
         .collect();
@@ -1268,7 +1321,12 @@ fn build_one(cx: &Context, index: usize) -> Result<Built, MeshError> {
         let eye = layout.stalk_eyes()[e];
         let centre = at(eye.centre);
         let middle = place([centre[0], centre[1], 0.0]);
-        let mut solid = ball([middle[0], middle[1]], eye.radius, EYE_DEPTH)?;
+        let centre = [middle[0], middle[1]];
+        let mut solid = if layout.version() == Version::V4 {
+            grown::ball(centre, eye.radius, EYE_DEPTH)?
+        } else {
+            ball(centre, eye.radius, EYE_DEPTH)?
+        };
         for p in &mut solid.mesh.positions {
             p[2] = (p[2] + middle[2]) + 0.0;
         }

@@ -109,9 +109,11 @@
 //! rule (`wild_plus/motion.rs`).
 #![deny(missing_docs)]
 
+mod bent;
 mod body;
 mod depth;
 mod ground;
+mod grown;
 mod materials;
 mod motion;
 mod rig;
@@ -294,8 +296,9 @@ pub fn build_with(
         let tree = match version {
             Version::V1 => avatar_wild_plus::render_tree(&genome, Mood::Neutral, None),
             Version::V2 => avatar_wild_plus::render_tree_v2(&genome, Mood::Neutral, None),
-            // Version 3, the one other version the 3D type draws.
-            _ => avatar_wild_plus::render_tree_v3(&genome, Mood::Neutral, None),
+            Version::V3 => avatar_wild_plus::render_tree_v3(&genome, Mood::Neutral, None),
+            // Version 4, the one other version there is.
+            _ => avatar_wild_plus::render_tree_v4(&genome, Mood::Neutral, None),
         };
         Picture::from_tree(&tree, SCALE, [axis, cut])
     })))

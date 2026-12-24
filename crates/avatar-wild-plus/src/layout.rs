@@ -67,6 +67,8 @@ use avatar_svg::{Mood, Primitive, RenderTree, Rgb, TransformOp};
 
 pub use avatar_svg::wild::layout::Bounds;
 
+pub use crate::parts::Run;
+
 use crate::coat::Seg;
 use crate::creature::{Built, Even};
 use crate::draw::{n2, q1, q2};
@@ -347,6 +349,10 @@ pub struct PartShape {
     /// "glow" and so on.
     pub piece: &'static str,
     pub geometry: Geometry,
+    /// How the outline of each polygon runs, one for each of a
+    /// [`Geometry::Polygon`] or [`Geometry::Polygons`], for building it as a
+    /// solid; empty for any other geometry.
+    pub runs: Vec<Run>,
     /// The fill; none for a [`Geometry::Line`].
     pub fill: Option<Rgb>,
     pub outline: Option<OutlineStroke>,
@@ -495,9 +501,13 @@ impl Bend {
         // The bend moves neighbouring points nearly alike, so going back by
         // what it moves the last guess comes much nearer each time.
         let mut q = p;
-        for _ in 0..24 {
+        for _ in 0..100 {
             let r = self.at(q);
-            q = (q.0 + p.0 - r.0, q.1 + p.1 - r.1);
+            let off = (p.0 - r.0, p.1 - r.1);
+            q = (q.0 + off.0, q.1 + off.1);
+            if off.0.abs() + off.1.abs() < 1e-9 {
+                break;
+            }
         }
         q
     }
@@ -1051,6 +1061,12 @@ impl Layout {
         self.face_canvas
     }
 
+    /// The upright line the face is drawn about: the axis, or on a lopsided
+    /// creature the line its eyes are moved to.
+    pub fn face_x(&self) -> f64 {
+        self.built.face.p.fx + self.shift
+    }
+
     /// The part of the even creature's skin that the face canvas lies on:
     /// the canvas itself, or on a lopsided creature the box round the places
     /// the bend takes onto it. `None` without a face.
@@ -1256,9 +1272,16 @@ fn part_shapes(
                 1.0,
             ),
         };
+        let polygons = match &geometry {
+            Geometry::Polygon(_) => 1,
+            Geometry::Polygons(rings) => rings.len(),
+            _ => 0,
+        };
+        let run = |i| l.runs.get(i).copied().unwrap_or(Run::Free);
         shapes.push(PartShape {
             piece: l.cls,
             geometry,
+            runs: (0..polygons).map(run).collect(),
             fill,
             outline,
             opacity,

@@ -41,7 +41,7 @@ pub(super) fn stalk_eyes(layout: &Layout) -> Vec<(usize, FaceCanvas)> {
         .stalk_eyes()
         .iter()
         .enumerate()
-        .map(|(i, e)| (i, eye_canvas(e.centre, e.radius), e.centre.0))
+        .map(|(i, e)| (i, eye_canvas(e.drawn, e.radius), e.centre.0))
         .collect();
     eyes.sort_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
     eyes.into_iter().map(|(i, c, _)| (i, c)).collect()
