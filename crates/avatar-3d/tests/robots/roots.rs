@@ -24,16 +24,13 @@ const LEG_INK: f64 = 1.2;
 const SLACK: f64 = 0.25;
 
 /// The legs whose tops still show a little, by robot and bone, and how far
-/// at most, in robot units. The first four hang so near the edge of a round
-/// hull that it is hardly deeper there than the leg is thick. The fifth is
-/// that deep only at rest. The last is a hose, which doesn't follow its hull.
-const LEFT: [(u64, &str, f64); 6] = [
+/// at most, in robot units: they hang so near the edge of a round hull that
+/// it is hardly deeper there than the leg is thick.
+const LEFT: [(u64, &str, f64); 4] = [
     (494, "leg.L2", 0.8),
     (586, "leg.R3", 0.8),
     (1137, "leg.R2", 0.8),
     (1256, "leg.L3", 0.8),
-    (1108, "leg.L3", 2.5),
-    (233, "leg.R2", 6.2),
 ];
 
 fn sub(a: V3, b: V3) -> V3 {
@@ -238,14 +235,13 @@ fn legs_that_follow_the_hull_leave_their_feet_where_they_stand() {
         let mut stiff = model.clone();
         let mut followed = 0;
         for part in &mut stiff.parts {
-            let Some(leg) = part.name.strip_suffix(".shell").or(Some(&part.name)) else {
+            let leg = part.name.strip_suffix(".shell").unwrap_or(&part.name);
+            if !leg.starts_with("leg.") || !matches!(part.skin, Skin::Skinned { .. }) {
                 continue;
-            };
-            let bone = model.bones.iter().position(|b| b.name == leg);
-            if let (Some(bone), Skin::Skinned { .. }) = (bone, &part.skin) {
-                part.skin = Skin::Rigid { bone };
-                followed += 1;
             }
+            let bone = model.bone(leg).expect("a leg has a bone of its own");
+            part.skin = Skin::Rigid { bone };
+            followed += 1;
         }
         assert!(followed >= 4, "robot {i} has {followed} legs that follow");
         let feet: Vec<usize> = (0..model.bones.len())

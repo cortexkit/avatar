@@ -50,20 +50,18 @@ pub fn span(mesh: &Mesh, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
     found
 }
 
-/// How far back and how far forward a mesh reaches where it is cut at `x`
-/// from front to back, at each of `heights` or anywhere above it, all in
-/// model space; `None` beside the mesh, over it and below it.
-fn span_over<const N: usize>(mesh: &Mesh, x: f64, heights: [f64; N]) -> [Option<[f64; 2]>; N] {
+/// [`span`] at `x` and each of `heights`, for the work of one.
+fn spans<const N: usize>(mesh: &Mesh, x: f64, heights: [f64; N]) -> [Option<[f64; 2]>; N] {
     // A hair off the middle, where many vertices lie.
     let x = x + 1.3e-7;
-    let mut found = [None; N];
-    let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+    let mut found: [Option<[f64; 2]>; N] = [None; N];
     for t in &mesh.triangles {
         let [a, b, c] = t.map(|v| mesh.positions[v as usize]);
         if (a[0] < x) == (b[0] < x) && (b[0] < x) == (c[0] < x) {
             continue;
         }
-        // The two sides of the triangle the cut goes through.
+        // Where the cut from front to back at `x` goes through two of the
+        // triangle's sides: a height and a depth each.
         let mut cut = [[0.0; 2]; 2];
         let mut n = 0;
         for (p, q) in [(a, b), (b, c), (c, a)] {
@@ -73,37 +71,20 @@ fn span_over<const N: usize>(mesh: &Mesh, x: f64, heights: [f64; N]) -> [Option<
                 n += 1;
             }
         }
-        let [p, q] = if cut[0][0] < cut[1][0] {
-            cut
-        } else {
-            [cut[1], cut[0]]
-        };
-        (low, high) = (low.min(p[0]), high.max(q[0]));
+        let [p, q] = cut;
         for (&y, found) in heights.iter().zip(&mut found) {
-            if q[0] < y {
-                continue;
+            if (p[0] < y) != (q[0] < y) {
+                let z = p[1] + (y - p[0]) / (q[0] - p[0]) * (q[1] - p[1]);
+                *found = Some(found.map_or([z; 2], |[lo, hi]| [lo.min(z), hi.max(z)]));
             }
-            // What of the cut is at least that high.
-            let from = if p[0] < y {
-                p[1] + (y - p[0]) / (q[0] - p[0]) * (q[1] - p[1])
-            } else {
-                p[1]
-            };
-            let [lo, hi] = found.unwrap_or([f64::INFINITY, f64::NEG_INFINITY]);
-            *found = Some([lo.min(from).min(q[1]), hi.max(from).max(q[1])]);
-        }
-    }
-    for (y, found) in heights.iter().zip(&mut found) {
-        if *y < low || *y > high {
-            *found = None;
         }
     }
     found
 }
 
 /// How far back and how far forward the middle of a ball of `radius` at the
-/// place `[x, y]` of robot space may be, seen from the front, for the ball
-/// to be inside a hull or under its floor wherever a hull hides it: the
+/// place `[x, y]` of robot space may be, seen from the front, for the upper
+/// half of the ball to be inside a hull wherever the hull hides it: the
 /// least and the greatest depth, the first above the second where the hull
 /// is too thin. `None` where no hull hides any of it.
 pub fn room(b: &Builder, [x, y]: [f64; 2], radius: f64) -> Option<[f64; 2]> {
@@ -114,8 +95,7 @@ pub fn room(b: &Builder, [x, y]: [f64; 2], radius: f64) -> Option<[f64; 2]> {
         -0.98, -0.92, -0.84, -0.7, -0.4, 0.0, 0.4, 0.7, 0.84, 0.92, 0.98,
     ];
     /// The places looked at from the top of each cut down to its middle:
-    /// their heights and depths, as shares of the cut's radius. Below, the
-    /// ball is no wider and what is over it no less.
+    /// their heights and depths, as shares of the cut's radius.
     const UP: [[f64; 2]; 4] = [[1.0, 0.0], [0.87, 0.5], [0.5, 0.87], [0.0, 1.0]];
     let radius = radius + ROOM;
     let hulls = b.parts.iter().filter(|p| HULLS.contains(&&*p.name));
@@ -124,7 +104,7 @@ pub fn room(b: &Builder, [x, y]: [f64; 2], radius: f64) -> Option<[f64; 2]> {
         for cut in CUTS {
             let r = radius * (1.0 - cut * cut).sqrt();
             let heights = UP.map(|[up, _]| (y + up * r) * UNIT);
-            let spans = span_over(&hull.mesh, (x + cut * radius) * UNIT, heights);
+            let spans = spans(&hull.mesh, (x + cut * radius) * UNIT, heights);
             for (span, [_, deep]) in spans.iter().zip(UP) {
                 let Some([back, front]) = span else { continue };
                 let [lo, hi] = room.unwrap_or([f64::NEG_INFINITY, f64::INFINITY]);
