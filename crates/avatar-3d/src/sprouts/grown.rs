@@ -10,19 +10,19 @@
 use avatar_sprouts::layout::{Bend, Disc, Layout, Lens};
 use avatar_svg::wild::layout::Bounds;
 
+use super::berry::is_berry;
 use super::body::{convex_floor, lens_polygon, ring_of, Body, BAND_CELLS, CELL};
 use super::depth::Depth;
-use super::round::knob;
-use super::solids::{clip, degenerate, grown};
+use super::solids::{degenerate, grown};
 use super::union::{union, wound};
 use super::INK;
 use crate::inflated::{inflate_body, inflate_uneven, islands, BodySpec, Silhouette};
-use crate::mesh::{check, MeshError, Solid};
+use crate::mesh::{check, MeshError};
 use crate::wild::grown::thickened;
 
 /// Points each curve of a grown outline is traced with. It has twice as many
 /// curves as an earlier version's, so half as many points on each.
-const OUTLINE_POINTS: usize = 3;
+pub(super) const OUTLINE_POINTS: usize = 3;
 
 /// How many triangles a grown body is meshed with, about, and the fewest it
 /// makes do with on a creature whose plant takes most of the budget. A larger
@@ -36,50 +36,6 @@ pub(super) const LEAST_TRIANGLES: usize = 2800;
 /// four in five, and never less than three quarters of it.
 const AREA_TRIANGLES: f64 = 7.3;
 const RIM_TRIANGLES: f64 = 19.5;
-
-/// Whether the discs welded to the body are a berry's drupelets: too small
-/// and too close together for the grid, which would leave a smooth edge.
-/// Each is a solid of its own.
-fn has_drupelets(layout: &Layout) -> bool {
-    layout.body().kind == "berry"
-}
-
-/// A berry's drupelets as drawn: a round knob each, facing away from the
-/// body, a little deeper than wide, so that they show from the side too.
-pub(super) fn drupelets(layout: &Layout, ground: f64) -> Vec<Solid> {
-    const DEEP: f64 = 1.5;
-    if !has_drupelets(layout) {
-        return Vec::new();
-    }
-    let ring = wound(&ring_of(&layout.drawn_body().outline, OUTLINE_POINTS));
-    let discs = &layout.drawn_body().discs;
-    let knobs = discs.iter().filter_map(|d| {
-        let c = [d.centre.0, d.centre.1];
-        knob(c, outward(&ring, c), d.radius + INK, DEEP)
-    });
-    knobs.filter_map(|k| clip(&k, ground)).collect()
-}
-
-/// The outward normal of the closed `ring`, wound with a positive signed
-/// area, at the edge nearest to `p`.
-fn outward(ring: &[[f64; 2]], p: [f64; 2]) -> [f64; 2] {
-    let mut best = (f64::INFINITY, [0.0, -1.0]);
-    for (i, a) in ring.iter().enumerate() {
-        let b = ring[(i + 1) % ring.len()];
-        let d = [b[0] - a[0], b[1] - a[1]];
-        let l = (d[0] * d[0] + d[1] * d[1]).sqrt();
-        if l == 0.0 {
-            continue;
-        }
-        let t = (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / (l * l)).clamp(0.0, 1.0);
-        let off = [p[0] - a[0] - t * d[0], p[1] - a[1] - t * d[1]];
-        let far = off[0] * off[0] + off[1] * off[1];
-        if far < best.0 {
-            best = (far, [d[1] / l, -d[0] / l]);
-        }
-    }
-    best.1
-}
 
 /// How much longer than drawn, in canvas units, a lobe is inflated, how
 /// blunt at the least, and with how many points along each side.
@@ -106,7 +62,7 @@ pub(super) fn body(
     // the axis, before any bend.
     let whole = layout.body().lobes.is_some();
     let rings = rings(layout, &trunk, whole);
-    let (outline, joined) = if has_drupelets(layout) {
+    let (outline, joined) = if is_berry(layout) {
         (trunk.clone(), true)
     } else {
         union(&rings).map_or((trunk.clone(), false), |ring| (ring, true))
@@ -335,7 +291,7 @@ impl<'a> Lopside<'a> {
         let (even, drawn) = (layout.body(), layout.drawn_body());
         let discs = even.discs.iter().zip(&drawn.discs);
         // A berry's drupelets are built where they are drawn.
-        let discs = discs.filter(|_| !has_drupelets(layout));
+        let discs = discs.filter(|_| !is_berry(layout));
         let lobes = |b: &'a avatar_sprouts::layout::Body| b.lobes.iter().flat_map(|l| &l.lobes);
         let lumps = discs
             .map(|(e, d)| Lump::disc(e, d))

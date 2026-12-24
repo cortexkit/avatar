@@ -234,33 +234,52 @@ pub(super) fn rooted(spine: &[[f64; 2]], half_widths: &[f64]) -> (Vec<[f64; 2]>,
     (points, widths)
 }
 
-/// A round knob on the rim of a body: the part of a ball of `radius` round
-/// `centre` that faces `out`, a unit direction, with a shallow end inside
-/// the body. It is `deep` times as deep as it is wide.
-pub(super) fn knob(centre: [f64; 2], out: [f64; 2], radius: f64, deep: f64) -> Option<Solid> {
-    /// Points round the knob, and rings from its top to where it is widest.
-    const ROUND: usize = 10;
-    const RINGS: usize = 4;
-    let at = |far: f64, side: f64, z: f64| {
+/// A round knob on a body: the half of a ball of `radius` round `centre`
+/// that faces `out`, a unit direction, with a shallow end inside the body.
+/// It has `round` points round it and `rings` rings from its top to where it
+/// is widest.
+pub(super) fn knob(
+    centre: [f64; 3],
+    out: [f64; 3],
+    radius: f64,
+    round: usize,
+    rings: usize,
+) -> Option<Solid> {
+    let unit = |v: [f64; 3]| {
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        v.map(|x| x / l)
+    };
+    let cross = |a: [f64; 3], b: [f64; 3]| {
         [
-            centre[0] + radius * (out[0] * far - out[1] * side),
-            centre[1] + radius * (out[1] * far + out[0] * side),
-            deep * radius * z,
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
         ]
     };
-    let rings: Vec<Vec<[f64; 3]>> = (1..=RINGS)
+    // Two directions across it, the first level.
+    let level = if out[1].abs() < 0.9 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    let side = unit(cross(level, out));
+    let up = cross(out, side);
+    let at = |far: f64, a: f64, b: f64| {
+        [0, 1, 2].map(|k| centre[k] + radius * (far * out[k] + a * side[k] + b * up[k]))
+    };
+    let all: Vec<Vec<[f64; 3]>> = (1..=rings)
         .map(|r| {
-            let a = std::f64::consts::FRAC_PI_2 * r as f64 / RINGS as f64;
+            let a = std::f64::consts::FRAC_PI_2 * r as f64 / rings as f64;
             let (s, c) = (math::sin(a), math::cos(a));
-            (0..ROUND)
+            (0..round)
                 .map(|k| {
-                    let b = 2.0 * std::f64::consts::PI * k as f64 / ROUND as f64;
+                    let b = 2.0 * std::f64::consts::PI * k as f64 / round as f64;
                     at(c, s * math::cos(b), s * math::sin(b))
                 })
                 .collect()
         })
         .collect();
-    skin(at(1.0, 0.0, 0.0), &rings, at(-0.5, 0.0, 0.0))
+    skin(at(1.0, 0.0, 0.0), &all, at(-0.5, 0.0, 0.0))
 }
 
 /// A soft ball round `centre` whose widest ring, seen from the front, is the

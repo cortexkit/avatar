@@ -12,10 +12,11 @@ use avatar_sprouts::GENOME_LEN;
 use avatar_svg::wild::Scheme;
 use avatar_svg::Mood;
 
+use super::berry::{self, is_berry, Drupelets};
 use super::body;
 use super::coat;
 use super::depth::Depth;
-use super::grown::{drupelets, Lopside, LEAST_TRIANGLES};
+use super::grown::{Lopside, LEAST_TRIANGLES};
 use super::hands::{self, HandKind, Pick};
 use super::materials::{Look, Materials};
 use super::moods;
@@ -31,7 +32,7 @@ use super::{
 use crate::inflated::{
     self, faceless_face, front_z, mend, smoothstep, Bend, HandCandidate, HandSide,
 };
-use crate::mesh::Mesh;
+use crate::mesh::{Mesh, Solid};
 use crate::model::{Bone, BuildOptions, Model, Part, Skin, FACE};
 
 /// The most bones a Sprout has: the renderer's joint palette is a storage
@@ -343,20 +344,44 @@ pub(super) fn build(
     let hand_plan = hands::plan(layout, lopside.as_ref(), &rest_shoots);
     // The shoots, curls, roots and coat, meshed again more coarsely while
     // the creature is over the triangle cap. A grown creature's body is made
-    // last, to fit in what they leave.
+    // last, to fit in what they leave, except a berry's, as its drupelets need
+    // it.
     let body_in = |room| body::body(layout, &depth, ground, canvas.map(|c| c.bounds()), room);
-    let first = (!grown).then(|| body_in(TRIANGLE_CAP)).transpose()?;
-    let knobs = if grown {
-        drupelets(layout, ground)
+    let berry = is_berry(layout);
+    let first = if berry {
+        Some(body_in(berry::TRIANGLES)?)
     } else {
-        Vec::new()
+        (!grown).then(|| body_in(TRIANGLE_CAP)).transpose()?
     };
-    let knob_triangles: usize = knobs.iter().map(|k| k.mesh.triangles.len()).sum();
-    let body_triangles = first
-        .as_ref()
-        .map_or(LEAST_TRIANGLES + knob_triangles, |b| {
-            b.solid.mesh.triangles.len()
-        });
+    // The body where the drawing has it.
+    let bent = |body: &Mesh| {
+        let mut out = match &lopside {
+            Some(_) => Bend::new(&drawn, 1.0).mesh(body),
+            None => body.clone(),
+        };
+        if grown {
+            mend(&mut out);
+            // A lump the bend moves down still stands on the floor.
+            for p in &mut out.positions {
+                p[1] = p[1].min(ground);
+            }
+        }
+        out
+    };
+    // A berry's drupelets lie on its finished body.
+    let drupelets = match &first {
+        Some(body) if berry => Some(Drupelets::new(layout, &bent(&body.solid.mesh))),
+        _ => None,
+    };
+    let knobs_in = |room: usize| {
+        let solids = drupelets.as_ref().map(|d| d.solids(room, ground));
+        solids.unwrap_or_default()
+    };
+    let count = |knobs: &[Solid]| -> usize { knobs.iter().map(|k| k.mesh.triangles.len()).sum() };
+    let mut knobs = knobs_in(Drupelets::TRIANGLES);
+    let body_triangles = first.as_ref().map_or(LEAST_TRIANGLES, |b| {
+        b.solid.mesh.triangles.len() + count(&knobs)
+    });
     let mut density = Density::finest(grown);
     let (plan, shoot_reqs, coat_reqs, room) = loop {
         let mut plan = Plan::default();
@@ -384,8 +409,10 @@ pub(super) fn build(
         match density.coarser() {
             Some(coarser) if triangles > TRIANGLE_CAP => density = coarser,
             _ => {
-                let plant = triangles - body_triangles + knob_triangles;
-                let room = TRIANGLE_CAP.saturating_sub(plant);
+                let room = TRIANGLE_CAP.saturating_sub(triangles - body_triangles);
+                if let Some(b) = first.as_ref().filter(|_| triangles > TRIANGLE_CAP) {
+                    knobs = knobs_in(room.saturating_sub(b.solid.mesh.triangles.len()));
+                }
                 break (plan, shoot_reqs, coat_reqs, room.max(LEAST_TRIANGLES));
             }
         }
@@ -394,17 +421,7 @@ pub(super) fn build(
         Some(body) => body,
         None => body_in(room)?,
     };
-    let mut drawn_body = match &lopside {
-        Some(_) => Bend::new(&drawn, 1.0).mesh(&body.solid.mesh),
-        None => body.solid.mesh.clone(),
-    };
-    if grown {
-        mend(&mut drawn_body);
-        // A lump the bend moves down still stands on the floor.
-        for p in &mut drawn_body.positions {
-            p[1] = p[1].min(ground);
-        }
-    }
+    let mut drawn_body = bent(&body.solid.mesh);
     let mut body_heights: Vec<f64> = body.solid.mesh.positions.iter().map(|p| p[1]).collect();
     let trunk_only = drawn_body.clone();
     if !knobs.is_empty() {
@@ -641,7 +658,7 @@ pub(super) fn build(
         } else {
             format!("{stem}#{before}")
         };
-        let solids: Vec<crate::mesh::Solid> = members
+        let solids: Vec<Solid> = members
             .iter()
             .map(|&i| plan.pieces[i].solid.clone())
             .collect();
@@ -975,9 +992,9 @@ pub(super) fn build(
 
 /// The meshes `meshes` as one, each keeping its own vertices.
 fn all_of(meshes: Vec<Mesh>) -> Mesh {
-    let solids: Vec<crate::mesh::Solid> = meshes
+    let solids: Vec<Solid> = meshes
         .into_iter()
-        .map(|mesh| crate::mesh::Solid {
+        .map(|mesh| Solid {
             rough: vec![false; mesh.positions.len()],
             mesh,
         })

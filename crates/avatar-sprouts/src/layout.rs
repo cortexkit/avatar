@@ -366,7 +366,10 @@ impl Layout {
             face_box: None,
             c: Arc::new(c),
         };
-        layout.face_box = layout.measure_face_box();
+        let marks = layout.measure_face_marks();
+        layout.face_box = marks
+            .into_iter()
+            .fold(None, |all, b| bounds::union(all, Some(b)));
         layout
     }
 
@@ -657,14 +660,28 @@ impl Layout {
 
     /// The box every face drawing lies in, over every mood of this version,
     /// every talking opening and both blink states, and up to version 3 also
-    /// over version 1's and 2's moods (version 3's box holds version 2's): each primitive's control
-    /// points, grown by its stroke's reach (half its width, four times that
-    /// at a miter join). `None` for a face that draws nothing.
+    /// over version 1's and 2's moods (version 3's box holds version 2's):
+    /// each primitive's control points, grown by its stroke's reach (half its
+    /// width, four times that at a miter join). `None` for a face that draws
+    /// nothing.
     pub fn face_box(&self) -> Option<Bounds> {
         self.face_box
     }
 
-    fn measure_face_box(&self) -> Option<Bounds> {
+    /// The box of each thing drawn on the front of the face: every primitive
+    /// [`Self::face_box`] holds, one by one, and every cheek in every mood.
+    pub fn face_marks(&self) -> Vec<Bounds> {
+        let c = &*self.c;
+        let cheeks = c.poses.iter().flat_map(|pose| {
+            let cheeks = face_groups(c, &pose.mood, FaceDraw::default()).cheeks;
+            draw_nodes(c, &cheeks.into_iter().collect::<Vec<_>>(), &self.rest_ops)
+        });
+        let mut marks = self.measure_face_marks();
+        marks.extend(cheeks.filter_map(|p| bounds::ink_bounds(&p)));
+        marks
+    }
+
+    fn measure_face_marks(&self) -> Vec<Bounds> {
         let c = &*self.c;
         let mut moods: Vec<crate::mood::Mood> = (0..MOODS.len()).map(|i| c.poses[i].mood).collect();
         let mood_at =
@@ -681,18 +698,17 @@ impl Layout {
             }
             Version::V4 => {}
         }
-        let mut all: Option<Bounds> = None;
+        let mut marks = Vec::new();
         for m in &moods {
             for opening in 0..=self.talking_steps() {
                 for blinking in [false, true] {
                     let nodes = face_nodes(c, m, opening, blinking);
-                    for p in draw_nodes(c, &nodes, &self.rest_ops) {
-                        all = bounds::union(all, bounds::ink_bounds(&p));
-                    }
+                    let drawn = draw_nodes(c, &nodes, &self.rest_ops);
+                    marks.extend(drawn.iter().filter_map(bounds::ink_bounds));
                 }
             }
         }
-        all
+        marks
     }
 }
 

@@ -11,11 +11,10 @@ use super::materials::Look;
 use super::organs::{organ, OrganContext};
 use super::plan::{Class, Parent, Piece, Plan, Weights};
 use super::round::rooted;
-use super::solids::{
-    ball, ball_of, clip, clip_leg, joined, shift_z, sound, tube, z_range, Density,
-};
+use super::solids::{ball, ball_of, clip, clip_leg, joined, shift_z, tube, z_range, Density};
 use super::{Source, GAP, INK};
-use crate::mesh::Solid;
+use crate::inflated::thin_spine;
+use crate::mesh::{check, Solid};
 
 /// Where an axis's bones lie along it, as shares of its length: one bone
 /// on an axis shorter than [`SHORT_AXIS`], two on one shorter than
@@ -405,15 +404,22 @@ pub(super) fn roots(cx: &Ctx, plan: &mut Plan, roots: &[Root]) {
                 clip(&s, cx.ground)
             }
         };
+        let whole =
+            |s: &Solid| check::watertight(&s.mesh).is_ok() && check::outward(&s.mesh).is_ok();
         let mut placed_leg = leg.as_ref().and_then(place);
-        if cx.density.grown() && placed_leg.as_ref().is_some_and(|s| !sound(&s.mesh)) {
+        if cx.density.grown() && placed_leg.as_ref().is_some_and(|s| !whole(s)) {
             // A leg wider than it is long may lie along the floor and be cut
-            // along a line that crosses itself wherever the cut is. Without
-            // its bend, which is hardly seen there, it can't be.
-            let ends = |v: &[f64]| [v[0], v[v.len() - 1]];
-            let line = [spine[0], spine[spine.len() - 1]];
-            let straight = rooted_tube(cx, &line, &ends(&half), thickness);
-            placed_leg = straight.as_ref().and_then(place).or(placed_leg);
+            // along a line that crosses itself wherever the cut is. With the
+            // inside of its bends held back it seldom is, and never without
+            // any bend.
+            let held = thin_spine(&spine, &half, 0.0, 1);
+            let ends = |v: &[f64]| vec![v[0], v[v.len() - 1]];
+            let straight = (vec![spine[0], spine[spine.len() - 1]], ends(&half));
+            let instead = [held, straight].into_iter().find_map(|(line, half)| {
+                let leg = place(&rooted_tube(cx, &line, &half, thickness)?)?;
+                whole(&leg).then_some(leg)
+            });
+            placed_leg = instead.or(placed_leg);
         }
         if let Some(solid) = placed_leg {
             plan.pieces.push(Piece {

@@ -111,6 +111,7 @@
 //! (`sprouts/motion.rs`).
 #![deny(missing_docs)]
 
+mod berry;
 mod body;
 mod coat;
 mod depth;
