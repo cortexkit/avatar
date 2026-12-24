@@ -164,7 +164,7 @@ impl Creature {
             .limbs
             .iter()
             .map(|l| {
-                let tip = &layout.limbs()[..];
+                let tip = layout.limbs();
                 let forked = tip.iter().any(|t| t.pair == l.pair && !t.prongs.is_empty());
                 format!("{:?}{}", l.kind, if forked { "/forked" } else { "" })
             })
