@@ -47,6 +47,10 @@ xcrun --sdk iphoneos --show-sdk-path
 xcrun --sdk iphonesimulator --show-sdk-path
 
 targets=(aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin)
+# The version both libraries are built with, whatever this machine's default
+# is. Changing it changes their source hashes.
+RUSTUP_TOOLCHAIN=$(cat scripts/apple-libraries-rust-version)
+export RUSTUP_TOOLCHAIN
 installed=$(rustup target list --installed)
 for target in "${targets[@]}"; do
     if [[ $'\n'"$installed"$'\n' != *$'\n'"$target"$'\n'* ]]; then

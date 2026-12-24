@@ -18,7 +18,9 @@
 # Inputs: every file of every crate the core links (source, manifests, C
 # headers, and any data file a crate embeds with include_str! or
 # include_bytes!), the workspace manifest and lockfile, the build script, and
-# the compiler version. File CONTENT is hashed rather than git object ids, so
+# the compiler version the build scripts use, read from
+# apple-libraries-rust-version, so the hash is the same whatever Rust the
+# machine that checks it has. File CONTENT is hashed rather than git object ids, so
 # an uncommitted edit counts too.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -71,7 +73,7 @@ for name in sorted(os.path.relpath(path, root) for path in linked):
 [[ -n $linked_crates ]] || { echo "No linked crates found" >&2; exit 1; }
 
 {
-  rustc --version
+  cat scripts/apple-libraries-rust-version
   while IFS= read -r crate; do
     find "$crate" -type d -name target -prune -o -type f -print
   done <<< "$linked_crates" | LC_ALL=C sort -u | while IFS= read -r file; do
