@@ -1,12 +1,12 @@
 //! The 3D stage: a scene of creatures keyed by the caller's strings (an
 //! agent's id, say), their motion, and a clock, drawn through a renderer.
 //! It draws six creature types, mixed freely in one plaza: the small
-//! robots ([`SMALL_ROBOTS`] versions 1 to 4), the Wild creatures ([`WILD`]
-//! versions 3 to 6), the Wild++ creatures ([`WILD_PLUS`] versions 1 to 4),
-//! the Pixel critters ([`PIXEL_CRITTERS`] versions 1 to 4), the Sprouts
-//! ([`SPROUTS`] versions 1 to 4) and the Knitted toys ([`KNITTED_TOYS`]
-//! versions 1 to 3). Rows of any other type or version are skipped and
-//! reported, so the host keeps drawing those creatures in 2D.
+//! robots ([`SMALL_ROBOTS`]), the Wild creatures ([`WILD`]), the Wild++
+//! creatures ([`WILD_PLUS`]), the Pixel critters ([`PIXEL_CRITTERS`]), the
+//! Sprouts ([`SPROUTS`]) and the Knitted toys ([`KNITTED_TOYS`]), Wild at
+//! versions 3 to 6 and every other type at versions 1 to 4. Rows of any
+//! other type or version are skipped and reported, so the host keeps
+//! drawing those creatures in 2D.
 //!
 //! [`Stage`] is the whole interface a host uses. Its scene core decides on
 //! the CPU everything a frame shows: the cast and each key's builds, the
