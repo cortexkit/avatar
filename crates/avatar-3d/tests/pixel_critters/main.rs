@@ -1,6 +1,7 @@
 //! Pixel critters in 3D: the builder against the grid it is built from,
 //! over the corpus rows (`vectors/pixel-critters/corpus.tsv`) and probe
-//! genomes at version 1 and at version 2 in both colour schemes.
+//! genomes at version 1, at version 2 in both colour schemes and at version
+//! 4, whose parts are grown cell by cell, some as lopsided as it draws them.
 
 /// The pinned rest models' cases and digests, shared with the
 /// `pixel_critters_pins` example that writes the pins.
@@ -15,6 +16,7 @@ mod caps;
 mod colours;
 mod contact;
 mod depth_bytes;
+mod grown;
 mod motion;
 mod pins;
 mod report;

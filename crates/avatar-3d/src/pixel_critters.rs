@@ -1,7 +1,7 @@
 //! Pixel critters in 3D: the shipped 2D type `creature.pixel-critters`
 //! built as a crisp voxel toy whose front view is its sprite, from the grid
 //! view of the row's own version and colour scheme
-//! ([`avatar_pixel_critters::Creature::grid`]), at versions 1 to 3.
+//! ([`avatar_pixel_critters::Creature::grid`]), at versions 1 to 4.
 //!
 //! A 3D Pixel critter is the same individual as its 2D sprite: its cells,
 //! parts, colours and faces all come from the grid, and the 3D adds only
@@ -14,6 +14,11 @@
 //! The face footprint covers every mood's face, so the new Blocked face can
 //! change it, and with it the depth of the face host's front columns and
 //! the joint caps next to them.
+//! Version 4 is version 3's critter grown: its outline and its parts are
+//! drawn cell by cell from the genome, and it may lean or swell to one side.
+//! Its grid holds all of that, so the 3D needs no bend of its own; what
+//! grown parts ask of the depth rules is stated in
+//! `pixel_critters/place.rs`.
 //!
 //! # Space and units
 //!
@@ -69,8 +74,9 @@
 //! # Bones and anchors
 //!
 //! `root` and `body` lie on the floor under the axis, and `head` one voxel
-//! above the head's lowest row at its middle depth; on a critter of one
-//! lobe `head` lies at `body`'s joint and binds nothing, the mass, its face
+//! above the head's lowest row at its middle depth, over the axis or at
+//! version 4, whose head may sit to one side, over the middle of that row;
+//! on a critter of one lobe `head` lies at `body`'s joint and binds nothing, the mass, its face
 //! and its eye mounts riding `body`. Each moving part (ears, horns,
 //! antlers, antennae, arms, wings, feet, legs, tentacles and the tail) has
 //! a bone of its own at its hinge, `<kind>.<n>.<L|R>`, or `<kind>.<n>` for
@@ -97,6 +103,7 @@ mod bridge;
 mod caps;
 mod depth;
 mod faces;
+mod grown;
 mod math;
 mod motion;
 mod place;
@@ -112,7 +119,7 @@ pub use rig::{HandKind, HANDS};
 pub use textures::{CANVAS_CELLS, TALK_STEP};
 
 use avatar_pixel_critters::{
-    decode, decode_v2, decode_v3, Creature, Grid, PartKind, Side, GENOME_LEN,
+    decode, decode_v2, decode_v3, decode_v4, Creature, Grid, PartKind, Side, GENOME_LEN,
 };
 use avatar_svg::wild::Scheme;
 use avatar_svg::Mood;
@@ -132,6 +139,23 @@ pub enum Version {
     /// Version 3: version 2's critter, with Blocked drawn as worried
     /// waiting rather than anger: its face and its pose.
     V3,
+    /// Version 4: version 3's critter with its outline and every part grown
+    /// from the genome, and with one side of its body unlike the other where
+    /// the genome says so.
+    V4,
+}
+
+impl Version {
+    /// Whether Blocked is worried waiting rather than anger.
+    pub fn blocked_waits(self) -> bool {
+        matches!(self, Version::V3 | Version::V4)
+    }
+
+    /// Whether the critter's parts are grown cell by cell from the genome
+    /// rather than drawn from their kind and a few numbers.
+    pub fn grown(self) -> bool {
+        self == Version::V4
+    }
 }
 
 /// The creature `genome` describes at `version`.
@@ -140,6 +164,7 @@ pub fn creature(genome: &[u8; GENOME_LEN], version: Version) -> Creature {
         Version::V1 => decode(genome),
         Version::V2 => decode_v2(genome),
         Version::V3 => decode_v3(genome),
+        Version::V4 => decode_v4(genome),
     }
 }
 
@@ -149,8 +174,8 @@ pub fn creature(genome: &[u8; GENOME_LEN], version: Version) -> Creature {
 pub struct PixelCrittersExtension {
     /// The version the critter is drawn at.
     pub version: Version,
-    /// Whether it is drawn in the TOG colours (version 2 or 3 with bit 0 of
-    /// byte 16,002 set).
+    /// Whether it is drawn in the TOG colours (any version but 1 with bit 0
+    /// of byte 16,002 set).
     pub tog: bool,
     /// Whether its body is one lobe, which carries the face.
     pub one_lobe: bool,
@@ -278,11 +303,11 @@ pub struct Shape {
 }
 
 impl Shape {
-    /// The shape of `creature`, whose stored genome (for its depth bytes)
-    /// is `genome`.
-    pub fn new(creature: &Creature, genome: &[u8; GENOME_LEN]) -> Self {
+    /// The shape of `creature`, read at `version` from the stored genome
+    /// `genome`, which also gives the depth bytes.
+    pub fn new(creature: &Creature, genome: &[u8; GENOME_LEN], version: Version) -> Self {
         let grid = creature.grid();
-        let plan = place::Plan::new(creature, &grid);
+        let plan = place::Plan::new(creature, &grid, version.grown());
         let depth = Depth::new(genome, plan.has);
         let placed = place::place(&plan, &depth);
         let mut occ = place::rasterize(&plan, &placed.spans);
@@ -301,7 +326,7 @@ impl Shape {
             // A part turns with whatever hangs on it, such as an antenna's
             // knob or the tuft at a tail's end.
             let follows = |p: usize| p == i || (!moving[p] && plan.host[p] == Some(i));
-            hinges[i] = Some(caps::hinge(&occ, i, host, &follows));
+            hinges[i] = Some(caps::hinge(&occ, i, host, &follows, plan.grown));
             if bridged.detached[i] {
                 continue;
             }
@@ -364,7 +389,7 @@ impl Shape {
 /// The voxels and unmerged surface of the critter a stored genome describes
 /// at `version`.
 pub fn shape(genome: &[u8; GENOME_LEN], version: Version) -> Shape {
-    Shape::new(&creature(genome, version), genome)
+    Shape::new(&creature(genome, version), genome, version)
 }
 
 /// Builds the Pixel critter a stored genome describes at `version`, with
@@ -383,7 +408,7 @@ pub fn build(genome: &[u8; GENOME_LEN], version: Version) -> Model {
 pub fn build_with(genome: &[u8; GENOME_LEN], version: Version, options: BuildOptions) -> Model {
     check_texture_px(options.texture_px);
     let creature = creature(genome, version);
-    let shape = Shape::new(&creature, genome);
+    let shape = Shape::new(&creature, genome, version);
     let tog = version != Version::V1 && Scheme::of_genome(genome) == Scheme::Tog;
     let model = rig::build(
         &shape,

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use avatar_3d::pixel_critters::{self, extension, Version};
 use avatar_pixel_critters::{
-    render_tree, render_tree_v2, render_tree_v3, CellRole, PartKind, Side,
+    render_tree, render_tree_v2, render_tree_v3, render_tree_v4, CellRole, PartKind, Side,
 };
 use avatar_svg::Mood;
 
@@ -80,6 +80,7 @@ fn tree_names(case: &crate::support::Case) -> Vec<String> {
         Version::V1 => render_tree(&case.genome, Mood::Neutral),
         Version::V2 => render_tree_v2(&case.genome, Mood::Neutral),
         Version::V3 => render_tree_v3(&case.genome, Mood::Neutral),
+        Version::V4 => render_tree_v4(&case.genome, Mood::Neutral),
     };
     let mut names: Vec<String> = tree
         .primitives
