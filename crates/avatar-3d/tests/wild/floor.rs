@@ -16,14 +16,14 @@ const FLOOR: f64 = 0.002;
 
 /// One vertex ready to pose: its bones, weights and position relative to
 /// each bone's joint.
-struct Vertex {
+pub struct Vertex {
     pulls: Vec<(usize, f64, [f64; 3])>,
     /// Whether it rests on the base cut, at height 0.
     base: bool,
 }
 
 /// Every vertex of every part, each rest position and skin once.
-fn vertices(model: &Model) -> Vec<Vertex> {
+pub fn vertices(model: &Model) -> Vec<Vertex> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for part in &model.parts {
@@ -73,7 +73,7 @@ fn height(pose: &Pose, v: &Vertex) -> f64 {
 }
 
 /// Checks the floor rule in one pose.
-fn check(model: &Model, vertices: &[Vertex], pose: &Pose, label: &str) {
+pub fn check(model: &Model, vertices: &[Vertex], pose: &Pose, label: &str) {
     let root = model.bone("root").expect("a root bone");
     let resting = pose.bones[root][13] == 0.0;
     for v in vertices {
