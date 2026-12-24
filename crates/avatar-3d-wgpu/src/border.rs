@@ -59,6 +59,10 @@ pub struct Push {
     /// between the two and leave a hairline beside the arm. Drawn half a
     /// thickness nearer where the copy faces away, the whole strip lies as
     /// deep as the arm's middle, and shows whole or not at all.
+    ///
+    /// 0 on an open solid, such as a cup: there the viewer sees the far wall
+    /// from inside, and a copy brought nearer would come out in front of it
+    /// and fill the cup.
     pub half: f64,
 }
 
@@ -120,7 +124,15 @@ pub fn pushes(mesh: &Mesh, border: f64) -> Vec<Push> {
             }
         }
     }
-    let halves = halves(&at, &ways, THICKEST * border);
+    let mut halves = halves(&at, &ways, THICKEST * border);
+    let corners = mesh.triangles.iter().zip(&faces);
+    let corners = corners.filter(|(_, n)| n.is_some());
+    let corners = corners.map(|(t, _)| t.map(|v| place[v as usize]));
+    for (half, open) in halves.iter_mut().zip(open_pieces(at.len(), corners)) {
+        if open {
+            *half = 0.0;
+        }
+    }
     place
         .iter()
         .zip(&mesh.normals)
@@ -186,6 +198,43 @@ fn halves(at: &[V3], ways: &[Option<V3>], most: f64) -> Vec<f64> {
         out[i] = 0.5 * nearest;
     }
     out
+}
+
+/// Which of `places` places lie on a connected piece of the surface
+/// `triangles` that has a hole: an edge no other triangle runs along the
+/// other way.
+fn open_pieces(places: usize, triangles: impl Iterator<Item = [usize; 3]>) -> Vec<bool> {
+    let mut piece: Vec<usize> = (0..places).collect();
+    fn root(piece: &mut [usize], mut i: usize) -> usize {
+        while piece[i] != i {
+            piece[i] = piece[piece[i]];
+            i = piece[i];
+        }
+        i
+    }
+    // How many more triangles run along an edge from its lower place to its
+    // higher than back.
+    let mut edges: HashMap<(usize, usize), i32> = HashMap::new();
+    for t in triangles {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            *edges.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
+            let (a, b) = (root(&mut piece, a), root(&mut piece, b));
+            piece[a] = b;
+        }
+    }
+    let mut open = vec![false; places];
+    for (&(a, _), &more) in &edges {
+        if more != 0 {
+            let r = root(&mut piece, a);
+            open[r] = true;
+        }
+    }
+    (0..places)
+        .map(|i| {
+            let r = root(&mut piece, i);
+            open[r]
+        })
+        .collect()
 }
 
 /// A [`Push`] as the vertex buffer holds it for a border `border` model
@@ -289,6 +338,30 @@ mod tests {
         for push in pushes(&cube(), 0.05) {
             assert!((push.half - THICKEST * 0.05).abs() < 1e-9, "{push:?}");
         }
+    }
+
+    /// A cube without its top is a cup, whose border stays behind its walls,
+    /// while a closed cube in the same part keeps its middle's depth.
+    #[test]
+    fn an_open_piece_carries_no_thickness() {
+        let mut mesh = cube();
+        let lid = |t: &[u32; 3]| t.iter().all(|&i| mesh.positions[i as usize][1] > 0.0);
+        let cup: Vec<[u32; 3]> = mesh.triangles.iter().copied().filter(|t| !lid(t)).collect();
+        assert_eq!(cup.len(), 10);
+        let whole = cube();
+        let first = mesh.positions.len() as u32;
+        mesh.triangles = cup;
+        mesh.triangles
+            .extend(whole.triangles.iter().map(|t| t.map(|i| i + first)));
+        let aside = whole.positions.iter().map(|p| add(*p, [5.0, 0.0, 0.0]));
+        mesh.positions.extend(aside);
+        mesh.normals.extend(&whole.normals);
+        let pushes = pushes(&mesh, 0.05);
+        let (cup, cube) = pushes.split_at(first as usize);
+        // The lid's own four vertices have no triangle left, but lie at
+        // places the walls share.
+        assert!(cup.iter().all(|p| p.half == 0.0), "{cup:?}");
+        assert!(cube.iter().all(|p| p.half > 0.0), "{cube:?}");
     }
 
     #[test]

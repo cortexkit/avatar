@@ -310,11 +310,16 @@ pub fn mirrors(skin: &M4) -> bool {
     a(0, 0) * minor(1, 2) - a(0, 1) * minor(0, 2) + a(0, 2) * minor(0, 1) < 0.0
 }
 
+/// The least width of a creature's border, in pixels. Thinner, it shimmers
+/// while the creature moves; a full pixel closes the gaps between thin
+/// legs on a creature 48 pixels across.
+pub const LEAST_BORDER_PX: f64 = 0.7;
+
 /// How far a creature's border reaches out from its parts, in model units
 /// for each unit of distance ahead of the camera, in a frame `height`
 /// pixels tall: `border` model units ([`Model::border`]) at the distance
-/// of `middle`, the creature's middle in the scene, but at least one
-/// pixel. Taken in proportion to each point's own distance, the border has
+/// of `middle`, the creature's middle in the scene, but at least
+/// [`LEAST_BORDER_PX`]. Taken in proportion to each point's own distance, the border has
 /// one width in pixels all over the creature.
 pub fn border_reach(border: f64, middle: V3, view: &View, height: u32) -> f64 {
     let [_, _, forward] = view.basis();
@@ -322,10 +327,11 @@ pub fn border_reach(border: f64, middle: V3, view: &View, height: u32) -> f64 {
         .map(|k| (middle[k] - view.eye[k]) * forward[k])
         .sum::<f64>();
     let pixel = 2.0 * view.projector().tan_half_fov() / f64::from(height.max(1));
+    let least = LEAST_BORDER_PX * pixel;
     if ahead > 0.0 {
-        (border / ahead).max(pixel)
+        (border / ahead).max(least)
     } else {
-        pixel
+        least
     }
 }
 

@@ -11,8 +11,9 @@
 //!   above; and waving, turned;
 //! - `<type>-moods`: three of the creatures in the seven moods in `MOODS`
 //!   order, fitted to their drawings;
-//! - `<type>-close`: two of the creatures, straight on, turned and from behind, as
-//!   large as a phone's page shows them, 864 px to the drawing's square;
+//! - `<type>-close`: two of the creatures, straight on, turned and from
+//!   behind, as large as a phone's page shows them, 864 px to the drawing's
+//!   square;
 //! - `dark`: one creature of each type on a dark page: the drawing, the
 //!   fitted creature, turned, from behind and waving;
 //! - `plaza` and `plaza-dark`: 42 creatures of all six types on one floor;

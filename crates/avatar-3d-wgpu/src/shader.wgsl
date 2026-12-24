@@ -58,9 +58,9 @@
 // each part, is the creature drawn a second time, every vertex moved
 // outward and only the triangles that face away from the viewer kept, in
 // each part's one flat colour. The copy counts as deep as the part's
-// middle, so what shows of it is what sticks out past the part's edge. The line has one
-// width in pixels all over the creature, so it reads as ink and not as a
-// tube round the part.
+// middle, so what shows of it is what sticks out past the part's edge.
+// The line has one width in pixels all over the creature, so it reads as
+// ink and not as a tube round the part.
 //
 // The ground shadow is the drawing's ellipse as a disc on the floor. The
 // 2D mixes it with the page in sRGB, and blending here mixes in linear
@@ -73,6 +73,8 @@ const KEY = vec3<f32>(0.36, 0.5, 0.79);
 const FILL = vec3<f32>(-0.7, 0.1, 0.5);
 // How far the key light wraps round the shadow side.
 const WRAP: f32 = 0.45;
+// How much each channel of a colour counts toward how light it looks.
+const LUMINANCE = vec3<f32>(0.3, 0.59, 0.11);
 // The rest normal z over which a projected texture fades out.
 const FADE = vec2<f32>(0.12, 0.42);
 
@@ -565,9 +567,9 @@ fn knit_surface(
 }
 
 // A shaded fragment: `paint` with its material's shaded layer over it,
-// lit by the shading model with the normal `n`, its dark tone `paint`'s
-// times `dark_ratio` (both after the layer), the light kept scaled by
-// `cavity`, and the face, unlit, over everything.
+// lit by the shading model with the normal `n`, the light kept scaled by
+// `cavity`, and the face, unlit, over everything. The paint's dark tone is
+// `paint` times `dark_ratio`, channel by channel.
 fn shade(
     in: VertexOut,
     m: Material,
@@ -599,11 +601,19 @@ fn shade(
     if (through != 0u) {
         over += layer_sample(through - 1u, in.projection, dx, dy) * (1.0 - layer_fade);
     }
-    base = over.rgb + base * (1.0 - over.a);
+    let under = 1.0 - over.a;
+    base = over.rgb + base * under;
 
     let v = normalize(-in.view_position);
     let key = normalize(KEY);
-    let dark = base * dark_ratio;
+    // The paint's ratio belongs to the paint alone. Where a saturated paint
+    // has next to nothing in a channel, its dark tone has many times as
+    // much there, and that ratio would turn a pink belly on a red body lime
+    // in the shade. So the layer loses the same share of all its light as
+    // the paint does, which keeps its hue, and never gains any.
+    let paint_dark = paint * dark_ratio;
+    let dimmed = min(dot(paint_dark, LUMINANCE) / max(dot(paint, LUMINANCE), 1e-4), 1.0);
+    let dark = over.rgb * dimmed + paint_dark * under;
     var d = clamp((dot(n, key) + WRAP) / (1.0 + WRAP), 0.0, 1.0);
     d = d * d * (3.0 - 2.0 * d);
     var col = mix(dark, base, min(d / 0.86, 1.0)) + base * 0.03 * max(d - 0.9, 0.0) / 0.1;
@@ -618,7 +628,7 @@ fn shade(
     var highlight = pow(max(dot(n, h), 1e-6), m.finish.y) * m.finish.x * (0.35 + 0.65 * d);
     // A white highlight washes out dark paint, so it is held back on dark
     // colours, though not on metal.
-    let luminance = dot(base, vec3<f32>(0.3, 0.59, 0.11));
+    let luminance = dot(base, LUMINANCE);
     highlight *= mix(mix(0.3, 1.0, sqrt(clamp(luminance, 0.0, 1.0))), 1.0, m.finish.w);
     col += mix(vec3<f32>(1.0), base * 1.6, m.finish.w) * highlight;
 
