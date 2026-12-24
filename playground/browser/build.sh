@@ -21,7 +21,7 @@ import base64, gzip, json, pathlib, sys
 bound = pathlib.Path(sys.argv[1])
 worker = (bound / "avatar_browser.js").read_text() + pathlib.Path("src/worker.js").read_text()
 module = (bound / "avatar_browser_bg.wasm").read_bytes()
-# mtime=0, so the same sources give the same file.
+# Without a time stamp in the archive, the same sources give the same file.
 packed = gzip.compress(module, 9, mtime=0)
 page = pathlib.Path("src/page.js").read_text()
 # "<\/" so that a page can carry the script inline.
