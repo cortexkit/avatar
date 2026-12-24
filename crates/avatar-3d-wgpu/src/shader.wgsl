@@ -26,13 +26,8 @@
 //
 // A part a builder draws with the pixel finish is not lit at all. Each
 // face takes its material's flat colour for the direction it faced at
-// rest, whatever the pose turns it to; its textures are read
-// nearest-neighbour, so texels keep their square edges; and a line in the
-// outline colour, a set width in voxels, runs along each of its quad's
-// edges that the builder marks as a step between faces of different
-// directions. Each vertex carries its distance in voxels from its quad's
-// four edges, so the interpolated distances say how far a fragment lies
-// from each edge.
+// rest, whatever the pose turns it to, and its textures are read
+// nearest-neighbour, so texels keep their square edges.
 //
 // A knitted part (its vertices carry knit coordinates) is shaded as any
 // other, but its colour is each row's plain yarn colour from its
@@ -85,11 +80,9 @@ const FLAG_FACING_FRONT: u32 = 2u;
 const FLAG_BACK_LAYER: u32 = 4u;
 // The vertex is drawn with the pixel finish. Its flags then hold its rest
 // direction's index (front, top, right, left, back, underside) in three
-// bits from DIRECTION_SHIFT, and in four bits from STEPS_SHIFT which of
-// its quad's edges are steps, in the order of its edge distances.
+// bits from DIRECTION_SHIFT.
 const FLAG_PIXEL: u32 = 8u;
 const DIRECTION_SHIFT: u32 = 4u;
-const STEPS_SHIFT: u32 = 8u;
 const NO_TEXTURE: u32 = 0xffffffffu;
 // The vertex is knitted: it carries knit coordinates, and its material a
 // yarn in `yarns`.
@@ -169,8 +162,6 @@ struct PixelColours {
     // Linear colour for each rest direction: front, top, right, left, back,
     // underside.
     faces: array<vec4<f32>, 6>,
-    // The step lines' linear colour, and in w their width in voxels.
-    line: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -209,12 +200,9 @@ struct VertexIn {
     // Material, flags, face slot (0 for none) and the shaded layer drawn
     // like the paint (marks or a chest drawing), or NO_TEXTURE.
     @location(5) info: vec4<u32>,
-    // On a pixel-finish vertex, its distance in voxels from each of its
-    // quad's four edges; zeros elsewhere.
-    @location(6) edges: vec4<u32>,
     // On a knitted vertex, its angle round its round in turns, its row and
     // its round's perimeter in rows; zeros elsewhere.
-    @location(7) knit: vec3<f32>,
+    @location(6) knit: vec3<f32>,
 };
 
 struct VertexOut {
@@ -225,10 +213,8 @@ struct VertexOut {
     @location(3) @interpolate(flat) info: vec4<u32>,
     // The rest normal's z, which projected textures fade by.
     @location(4) rest_nz: f32,
-    // The distances in voxels from the quad's four edges.
-    @location(5) edges: vec4<f32>,
     // The place in the knitting.
-    @location(6) knit: vec3<f32>,
+    @location(5) knit: vec3<f32>,
 };
 
 @vertex
@@ -251,7 +237,6 @@ fn vs_robot(v: VertexIn) -> VertexOut {
     out.projection = v.projection;
     out.info = v.info;
     out.rest_nz = v.normal.z;
-    out.edges = vec4<f32>(v.edges);
     out.knit = v.knit;
     return out;
 }
@@ -280,32 +265,11 @@ fn texel_sample(index: u32, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<
     return textureSampleGrad(layers, texel_sampler, uv, layer, dx / b.z, dy / b.z);
 }
 
-// The distance in voxels to the nearest of a quad's edges that `steps`
-// marks, or a distance past any line's width when none is marked.
-fn step_distance(edges: vec4<f32>, steps: u32) -> f32 {
-    var d = 1e30;
-    if ((steps & 1u) != 0u) {
-        d = min(d, edges.x);
-    }
-    if ((steps & 2u) != 0u) {
-        d = min(d, edges.y);
-    }
-    if ((steps & 4u) != 0u) {
-        d = min(d, edges.z);
-    }
-    if ((steps & 8u) != 0u) {
-        d = min(d, edges.w);
-    }
-    return d;
-}
-
 // A pixel-finish fragment's colour: the flat colour of its rest direction,
-// the shaded layer and then the face over it, unlit, and the step line
-// over everything.
+// the shaded layer and then the face over it, unlit.
 fn pixel_finish(in: VertexOut, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
     let flags = in.info.y;
-    let material = in.info.x;
-    var col = pixel_colours[material].faces[(flags >> DIRECTION_SHIFT) & 7u].rgb;
+    var col = pixel_colours[in.info.x].faces[(flags >> DIRECTION_SHIFT) & 7u].rgb;
     let fade = smoothstep(FADE.x, FADE.y, in.rest_nz);
     if (in.info.w != NO_TEXTURE) {
         var layer_fade = fade;
@@ -322,10 +286,6 @@ fn pixel_finish(in: VertexOut, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
             let t = texel_sample(u32(face), in.projection, dx, dy) * fade;
             col = t.rgb + col * (1.0 - t.a);
         }
-    }
-    let line = pixel_colours[material].line;
-    if (step_distance(in.edges, (flags >> STEPS_SHIFT) & 15u) < line.w) {
-        col = line.rgb;
     }
     return col;
 }
@@ -682,7 +642,7 @@ struct BorderIn {
     // The way outward for a border one unit wide, as shares of
     // FARTHEST_PUSH, and half the part's thickness there, as a share of the
     // creature's `sizes.z`.
-    @location(8) push: vec4<f32>,
+    @location(7) push: vec4<f32>,
 };
 
 struct BorderOut {

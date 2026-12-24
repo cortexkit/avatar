@@ -291,9 +291,9 @@ pub fn rig_bytes(model: &Model) -> Vec<u8> {
 /// red, green and blue bytes, its finish's name and its specular,
 /// shininess, edge, metal and dark values, then its flat colours: one byte
 /// 1 followed by the red, green and blue bytes of each direction's colour
-/// in the order of [`avatar_3d::mesh::Direction::ALL`] and of the step
-/// lines' colour, or one byte 0 for a material without them. Encoded as in
-/// [`rig_bytes`]. A Pixel critter material gives no light.
+/// in the order of [`avatar_3d::mesh::Direction::ALL`], or one byte 0 for a
+/// material without them. Encoded as in [`rig_bytes`]. A Pixel critter
+/// material gives no light.
 pub fn material_bytes(model: &Model) -> Vec<u8> {
     let mut out = Vec::new();
     for material in &model.materials {
@@ -312,7 +312,7 @@ pub fn material_bytes(model: &Model) -> Vec<u8> {
         match &material.directions {
             Some(set) => {
                 out.push(1);
-                for c in set.colours.iter().chain([&set.outline]) {
+                for c in &set.colours {
                     out.extend_from_slice(&[c.r, c.g, c.b]);
                 }
             }

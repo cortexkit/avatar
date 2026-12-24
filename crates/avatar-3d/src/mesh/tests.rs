@@ -822,14 +822,8 @@ fn canonical_bytes_add_the_pixel_finish_only_when_present() {
     };
     let without = mesh.canonical_bytes().unwrap();
     assert_eq!(without.len(), 3 * 8 * 8 + 3 * 4 + 4);
-    let corner = |at: [u32; 2]| QuadCorner {
-        direction: Direction::Back,
-        at,
-        extent: [2, 1],
-        steps: [false, true, true, false],
-    };
     let with = Mesh {
-        pixel_finish: Some(vec![corner([0, 0]), corner([2, 0]), corner([0, 1])]),
+        pixel_finish: Some(vec![Direction::Back, Direction::Front, Direction::Top]),
         ..mesh
     }
     .canonical_bytes()
@@ -839,14 +833,7 @@ fn canonical_bytes_add_the_pixel_finish_only_when_present() {
         .chunks(4)
         .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
         .collect();
-    assert_eq!(
-        words,
-        [
-            4, 0, 0, 2, 1, 0b0110, //
-            4, 2, 0, 2, 1, 0b0110, //
-            4, 0, 1, 2, 1, 0b0110,
-        ]
-    );
+    assert_eq!(words, [4, 0, 1], "each direction's index");
 }
 
 /// Knit coordinates add their bytes after everything else, the pixel

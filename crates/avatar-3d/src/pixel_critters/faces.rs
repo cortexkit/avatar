@@ -23,15 +23,24 @@
 //! Greedy meshing merges unit faces into quads only within one anatomical
 //! part (or one face host's face), one front slot, one surface slot, one
 //! rest direction and one plane, never by colour value, caps apart from the
-//! rest. A quad's four edges are each a step along their whole length or
-//! nowhere ([`crate::mesh::QuadCorner`]): merging stops wherever a
-//! border's step status would change.
+//! rest.
+//!
+//! Every quad has a vertex wherever another quad of the critter has a
+//! corner on its border, whatever that quad's part, slots or direction, so
+//! each part's quads together stay a closed surface whose triangles meet
+//! edge to edge at the very same positions. A corner lying on another
+//! quad's edge between two of its vertices would leave a crack there: once
+//! a pose and the camera have moved both, rounding puts the corner and the
+//! edge a hair apart, and a pixel between them shows whatever lies behind.
+//! Two parts that touch only along an edge, as two diagonal voxels do, need
+//! this of each other too: from some views one ends on screen exactly where
+//! the other begins.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use avatar_pixel_critters::{Grid, GridPart, Level, Ramp, Slot};
 
-use crate::mesh::{Direction, Mesh, QuadCorner};
+use crate::mesh::{Direction, Mesh};
 
 use super::voxels::{cell, step, xy, Occupancy, AREA};
 
@@ -67,18 +76,6 @@ pub fn outward(direction: Direction) -> [i32; 3] {
         Direction::Left => [-1, 0, 0],
         Direction::Top => [0, -1, 0],
         Direction::Underside => [0, 1, 0],
-    }
-}
-
-/// The voxel-space steps along a face's in-plane axes u and v, which run
-/// along model axes: x and y for a front or back face, x and z for a top or
-/// underside, z and y for a side.
-fn in_plane(direction: Direction) -> [[i32; 3]; 2] {
-    let (x, y, z) = ([1, 0, 0], [0, -1, 0], [0, 0, 1]);
-    match direction {
-        Direction::Front | Direction::Back => [x, y],
-        Direction::Top | Direction::Underside => [x, z],
-        Direction::Right | Direction::Left => [z, y],
     }
 }
 
@@ -176,31 +173,11 @@ impl Surface<'_> {
             face: frontmost && self.face_of[c] == Some(a),
         }
     }
-
-    /// Whether each edge of `f` is a step, in the order of
-    /// [`QuadCorner::steps`]. A face the critter shows at rest meets
-    /// another it shows in the same plane facing the same way, whichever
-    /// part that belongs to, at no step; a face hidden at rest (against
-    /// another part, or of a cap) is judged within its own part's solid.
-    pub fn steps(&self, f: &UnitFace) -> [bool; 4] {
-        let out = outward(f.direction);
-        let shown = !f.cap && self.occ.get(step(f.voxel, out)).is_none();
-        let [u, v] = in_plane(f.direction);
-        let neg = |s: [i32; 3]| s.map(|a| -a);
-        [neg(u), u, neg(v), v].map(|t| {
-            let n = step(f.voxel, t);
-            let flush = if shown {
-                self.occ.get(n).is_some() && self.occ.get(step(n, out)).is_none()
-            } else {
-                self.holds(f.part, n) && !self.holds(f.part, step(n, out))
-            };
-            !flush
-        })
-    }
 }
 
 /// One merged quad: its direction, its plane and its extent in model-grid
-/// units, and which of its edges are steps.
+/// units. Its in-plane axes u and v run along model axes: x and y for a
+/// front or back face, x and z for a top or underside, z and y for a side.
 #[derive(Clone, Copy, Debug)]
 struct Quad {
     direction: Direction,
@@ -208,7 +185,53 @@ struct Quad {
     w: i32,
     u: [i32; 2],
     v: [i32; 2],
-    steps: [bool; 4],
+}
+
+/// The corners of all quads of a critter, in model-grid units.
+type Corners = HashSet<[i32; 3]>;
+
+impl Quad {
+    /// Its four corners, in model-grid units.
+    fn corners(&self) -> [[i32; 3]; 4] {
+        [(0, 0), (1, 0), (1, 1), (0, 1)]
+            .map(|(du, dv)| point(self.direction, self.u[du], self.v[dv], self.w))
+    }
+
+    /// The points round its border that are among `corners`, its own four
+    /// included, each as (u, v): from its low corner along u, then along v,
+    /// and back.
+    fn border(&self, corners: &Corners) -> Vec<[i32; 2]> {
+        let ([u0, u1], [v0, v1]) = (self.u, self.v);
+        let low = (u0..u1).map(|u| [u, v0]);
+        let right = (v0..v1).map(|v| [u1, v]);
+        let high = (u0 + 1..=u1).rev().map(|u| [u, v1]);
+        let left = (v0 + 1..=v1).rev().map(|v| [u0, v]);
+        low.chain(right)
+            .chain(high)
+            .chain(left)
+            .filter(|&[u, v]| corners.contains(&point(self.direction, u, v, self.w)))
+            .collect()
+    }
+
+    /// Triangles that cover it with its `border` points for vertices, by
+    /// their indices, wound as the points run. None has all three corners on
+    /// one side, where they would enclose no area. The points on the two
+    /// sides that meet at point 0 each make a fan from the nearest point off
+    /// their side, and the points between those two fans a fan from point 0.
+    /// Four points give the triangles (0, 1, 2) and (0, 2, 3).
+    fn triangles(&self, border: &[[i32; 2]]) -> Vec<[usize; 3]> {
+        let index = |corner: [i32; 2]| {
+            let found = border.iter().position(|p| *p == corner);
+            found.expect("a quad's own corners lie on its border")
+        };
+        let second = index([self.u[1], self.v[0]]);
+        let fourth = index([self.u[0], self.v[1]]);
+        let (after, before) = (second + 1, fourth - 1);
+        let first_side = (0..second).map(|i| [i, i + 1, after]);
+        let far_sides = (after..before).map(|i| [0, i, i + 1]);
+        let last_side = (fourth..border.len()).map(|i| [(i + 1) % border.len(), before, i]);
+        first_side.chain(far_sides).chain(last_side).collect()
+    }
 }
 
 /// Where merged quads go: an anatomical part's pair of slots, or a face
@@ -273,17 +296,21 @@ fn point(direction: Direction, u: i32, v: i32, w: i32) -> [i32; 3] {
 
 /// Unit faces grouped for merging by where they go, their direction,
 /// whether they bound a cap and their plane, each as its place (v, u) in
-/// the plane and its index among the faces.
-type Groups = BTreeMap<(Target, usize, bool, i32), Vec<(i32, i32, usize)>>;
+/// the plane.
+type Groups = BTreeMap<(Target, usize, bool, i32), Vec<(i32, i32)>>;
 
 /// Merges `faces` and builds the model parts' meshes: each anatomical
 /// part's pairs of slots in the order they first appear among its faces,
 /// then the face, when any face lies on the footprint.
+///
+/// Within a group, the first unmerged face in order of v, then u, starts a
+/// quad, which grows along u for as long as unmerged faces lie side by
+/// side, then along v for as long as the whole next row is unmerged.
 pub(super) fn merge(surface: &Surface, faces: &[UnitFace], frame: &Frame) -> Vec<Merged> {
     let mut groups: Groups = BTreeMap::new();
     let mut pairs: Vec<(usize, Slot, Ramp)> = Vec::new();
     let mut face_hosts: Vec<usize> = Vec::new();
-    for (i, f) in faces.iter().enumerate() {
+    for f in faces {
         let target = if f.face {
             if !face_hosts.contains(&f.part) {
                 face_hosts.push(f.part);
@@ -303,80 +330,40 @@ pub(super) fn merge(surface: &Surface, faces: &[UnitFace], frame: &Frame) -> Vec
         groups
             .entry((target, f.direction.index(), f.cap, w))
             .or_default()
-            .push((v, u, i));
+            .push((v, u));
     }
     let mut quads: HashMap<Target, Vec<Quad>> = HashMap::new();
     for ((target, d, _, w), mut cells) in groups {
         cells.sort_unstable();
         let direction = Direction::ALL[d];
-        let at: HashMap<(i32, i32), usize> = cells
-            .iter()
-            .enumerate()
-            .map(|(k, &(v, u, _))| ((u, v), k))
-            .collect();
-        let steps: Vec<[bool; 4]> = cells
-            .iter()
-            .map(|&(_, _, i)| surface.steps(&faces[i]))
-            .collect();
-        let mut used = vec![false; cells.len()];
-        let free = |u: i32, v: i32, used: &[bool]| at.get(&(u, v)).copied().filter(|&k| !used[k]);
-        for k in 0..cells.len() {
-            if used[k] {
+        let mut unmerged: HashSet<(i32, i32)> = cells.iter().copied().collect();
+        for (v0, u0) in cells {
+            if !unmerged.contains(&(v0, u0)) {
                 continue;
             }
-            let (v0, u0, _) = cells[k];
-            let s = steps[k];
-            let mut u1 = u0;
-            while let Some(n) = free(u1 + 1, v0, &used) {
-                let last = steps[at[&(u1, v0)]];
-                if steps[n][2] != s[2] || steps[n][3] != s[3] || last[1] || steps[n][0] {
-                    break;
-                }
+            let mut u1 = u0 + 1;
+            while unmerged.contains(&(v0, u1)) {
                 u1 += 1;
             }
-            let (ul, uh) = (s[0], steps[at[&(u1, v0)]][1]);
-            let mut vh = s[3];
-            let mut v1 = v0;
-            'rows: loop {
-                let row = v1 + 1;
-                let mut top: Option<bool> = None;
-                for u in u0..=u1 {
-                    let Some(n) = free(u, row, &used) else {
-                        break 'rows;
-                    };
-                    let below = steps[at[&(u, v1)]];
-                    let t = steps[n];
-                    if t[2] || below[3] {
-                        break 'rows;
-                    }
-                    if (u == u0 && t[0] != ul) || (u == u1 && t[1] != uh) {
-                        break 'rows;
-                    }
-                    if u > u0 && (t[0] || steps[at[&(u - 1, row)]][1]) {
-                        break 'rows;
-                    }
-                    if top.is_some_and(|h| h != t[3]) {
-                        break 'rows;
-                    }
-                    top = Some(t[3]);
-                }
-                v1 = row;
-                vh = top.unwrap_or(vh);
+            let mut v1 = v0 + 1;
+            while (u0..u1).all(|u| unmerged.contains(&(v1, u))) {
+                v1 += 1;
             }
-            for v in v0..=v1 {
-                for u in u0..=u1 {
-                    used[at[&(u, v)]] = true;
+            for v in v0..v1 {
+                for u in u0..u1 {
+                    unmerged.remove(&(v, u));
                 }
             }
             quads.entry(target).or_default().push(Quad {
                 direction,
                 w,
-                u: [u0, u1 + 1],
-                v: [v0, v1 + 1],
-                steps: [ul, uh, s[2], vh],
+                u: [u0, u1],
+                v: [v0, v1],
             });
         }
     }
+    let corners: &Corners = &quads.values().flatten().flat_map(Quad::corners).collect();
+    let bordered = |target: Target| quads[&target].iter().map(move |q| (q, q.border(corners)));
     let mut out = Vec::new();
     for (part, front, surf) in pairs {
         let target = Target::Part {
@@ -388,43 +375,48 @@ pub(super) fn merge(surface: &Surface, faces: &[UnitFace], frame: &Frame) -> Vec
             part: Some(part),
             front,
             surface: surf,
-            mesh: mesh(&quads[&target], frame, false),
+            mesh: mesh(bordered(target), frame, false),
         });
     }
     if !face_hosts.is_empty() {
-        let all: Vec<Quad> = face_hosts
+        let all = face_hosts
             .iter()
-            .flat_map(|&host| quads[&Target::Face { host }].iter().copied())
-            .collect();
+            .flat_map(|&host| bordered(Target::Face { host }));
         let host = &surface.grid.parts()[surface.grid.face_host()];
         out.push(Merged {
             part: None,
             front: base(host.ramp),
             surface: host.ramp,
-            mesh: mesh(&all, frame, true),
+            mesh: mesh(all, frame, true),
         });
     }
     out
 }
 
-/// The mesh of `quads`: four vertices and two triangles each, wound
-/// counter-clockwise seen from outside, with the pixel finish's data.
-fn mesh(quads: &[Quad], frame: &Frame, textured: bool) -> Mesh {
+/// The mesh of `quads`, each with the points round its border
+/// ([`Quad::border`]): a vertex at each point, none shared between quads,
+/// and triangles wound counter-clockwise seen from outside, with the pixel
+/// finish's data.
+fn mesh<'a>(
+    quads: impl Iterator<Item = (&'a Quad, Vec<[i32; 2]>)>,
+    frame: &Frame,
+    textured: bool,
+) -> Mesh {
     let mut out = Mesh {
-        positions: Vec::with_capacity(4 * quads.len()),
-        normals: Vec::with_capacity(4 * quads.len()),
-        projection: Vec::with_capacity(4 * quads.len()),
-        triangles: Vec::with_capacity(2 * quads.len()),
-        textured_front: Vec::with_capacity(2 * quads.len()),
-        pixel_finish: Some(Vec::with_capacity(4 * quads.len())),
+        positions: Vec::new(),
+        normals: Vec::new(),
+        projection: Vec::new(),
+        triangles: Vec::new(),
+        textured_front: Vec::new(),
+        pixel_finish: Some(Vec::new()),
         knit: None,
     };
-    let corners = out.pixel_finish.as_mut().expect("set above");
-    for q in quads {
-        let base = out.positions.len() as u32;
-        let extent = [(q.u[1] - q.u[0]) as u32, (q.v[1] - q.v[0]) as u32];
-        for (du, dv) in [(0, 0), (1, 0), (1, 1), (0, 1)] {
-            let (u, v) = (q.u[du], q.v[dv]);
+    let directions = out.pixel_finish.as_mut().expect("set above");
+    for (q, border) in quads {
+        let base = out.positions.len();
+        for &[u, v] in &border {
+            // One expression of the grid point alone, so quads that share a
+            // point have it at the same position, bit for bit.
             let [x, y, z] = point(q.direction, u, v, q.w);
             out.positions.push([
                 frame.voxel * (f64::from(x) - frame.axis) + 0.0,
@@ -434,12 +426,7 @@ fn mesh(quads: &[Quad], frame: &Frame, textured: bool) -> Mesh {
             out.normals.push(q.direction.normal());
             out.projection
                 .push([f64::from(x), f64::from(frame.bottom - y)]);
-            corners.push(QuadCorner {
-                direction: q.direction,
-                at: [(u - q.u[0]) as u32, (v - q.v[0]) as u32],
-                extent,
-                steps: q.steps,
-            });
+            directions.push(q.direction);
         }
         // The in-plane axes turn counter-clockwise about the normal for a
         // front, an underside and a left face, and clockwise for the rest.
@@ -447,15 +434,12 @@ fn mesh(quads: &[Quad], frame: &Frame, textured: bool) -> Mesh {
             q.direction,
             Direction::Front | Direction::Underside | Direction::Left
         );
-        if forward {
-            out.triangles.push([base, base + 1, base + 2]);
-            out.triangles.push([base, base + 2, base + 3]);
-        } else {
-            out.triangles.push([base, base + 2, base + 1]);
-            out.triangles.push([base, base + 3, base + 2]);
+        for triangle in q.triangles(&border) {
+            let [a, b, c] = triangle.map(|i| (base + i) as u32);
+            out.triangles
+                .push(if forward { [a, b, c] } else { [a, c, b] });
+            out.textured_front.push(textured);
         }
-        out.textured_front.push(textured);
-        out.textured_front.push(textured);
     }
     out
 }

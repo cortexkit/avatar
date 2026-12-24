@@ -293,45 +293,43 @@ fn front_view(label: &str, model: &Model) -> Vec<Option<Rgb>> {
             }
     });
     let mut hits: Vec<Vec<Hit>> = vec![Vec::new(); 576];
-    for (p, part) in model.parts.iter().enumerate() {
-        let mesh = &part.mesh;
-        let corners = mesh.pixel_finish.as_ref().expect("the pixel finish");
-        for first in (0..mesh.positions.len()).step_by(4) {
-            if corners[first].direction != Direction::Front {
-                continue;
-            }
-            let pr: Vec<[f64; 2]> = (0..4).map(|k| mesh.projection[first + k]).collect();
-            let (x0, x1) = (
-                pr.iter().map(|q| q[0]).fold(f64::MAX, f64::min),
-                pr.iter().map(|q| q[0]).fold(f64::MIN, f64::max),
-            );
-            let (y0, y1) = (
-                pr.iter().map(|q| q[1]).fold(f64::MAX, f64::min),
-                pr.iter().map(|q| q[1]).fold(f64::MIN, f64::max),
-            );
-            let z = mesh.positions[first][2];
-            for y in y0 as usize..y1 as usize {
-                for x in x0 as usize..x1 as usize {
-                    let colour = if Some(p) == ext.face {
-                        let t = texture.expect("a face has textures");
-                        let pixels = t.pixels.as_ref().expect("the neutral face is drawn");
-                        let k = (t.px / 32) as usize;
-                        let at = 4 * ((y * k + k / 2) * t.px as usize + x * k + k / 2);
-                        (pixels[at + 3] == 255).then(|| Rgb {
-                            r: pixels[at],
-                            g: pixels[at + 1],
-                            b: pixels[at + 2],
-                        })
-                    } else {
-                        Some(
-                            model.materials[part.material]
-                                .directions
-                                .expect("pixel colours")
-                                .colour(Direction::Front),
-                        )
-                    };
-                    hits[y * 24 + x].push((z, p, first, colour));
-                }
+    for quad in quads(model) {
+        if quad.direction != Direction::Front {
+            continue;
+        }
+        let (p, first) = (quad.part, quad.vertices.start);
+        let (part, mesh) = (&model.parts[p], &model.parts[p].mesh);
+        let pr = &mesh.projection[quad.vertices];
+        let (x0, x1) = (
+            pr.iter().map(|q| q[0]).fold(f64::MAX, f64::min),
+            pr.iter().map(|q| q[0]).fold(f64::MIN, f64::max),
+        );
+        let (y0, y1) = (
+            pr.iter().map(|q| q[1]).fold(f64::MAX, f64::min),
+            pr.iter().map(|q| q[1]).fold(f64::MIN, f64::max),
+        );
+        let z = mesh.positions[first][2];
+        for y in y0 as usize..y1 as usize {
+            for x in x0 as usize..x1 as usize {
+                let colour = if Some(p) == ext.face {
+                    let t = texture.expect("a face has textures");
+                    let pixels = t.pixels.as_ref().expect("the neutral face is drawn");
+                    let k = (t.px / 32) as usize;
+                    let at = 4 * ((y * k + k / 2) * t.px as usize + x * k + k / 2);
+                    (pixels[at + 3] == 255).then(|| Rgb {
+                        r: pixels[at],
+                        g: pixels[at + 1],
+                        b: pixels[at + 2],
+                    })
+                } else {
+                    Some(
+                        model.materials[part.material]
+                            .directions
+                            .expect("pixel colours")
+                            .colour(Direction::Front),
+                    )
+                };
+                hits[y * 24 + x].push((z, p, first, colour));
             }
         }
     }

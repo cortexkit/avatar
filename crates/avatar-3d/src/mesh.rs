@@ -24,7 +24,7 @@
 //! each triangle whose outward face normal has z > 0.
 //!
 //! A mesh of flat, axis-aligned quads may also carry the pixel finish's
-//! per-vertex data ([`Mesh::pixel_finish`], [`QuadCorner`]), and a mesh of
+//! per-vertex data ([`Mesh::pixel_finish`], [`Direction`]), and a mesh of
 //! a knitted part the knit finish's ([`Mesh::knit`], [`KnitCoord`]). No
 //! solid this module builds carries either.
 //!
@@ -61,7 +61,7 @@ pub use inflate::{inflate, DepthScale, Inflation, Solid};
 pub use knit::KnitCoord;
 pub use mirror::mirror_pair;
 pub use outline::Outline;
-pub use quad::{Direction, QuadCorner};
+pub use quad::Direction;
 pub use region::Region;
 pub use revolve::{capsule, cylinder, dome, lathe, sphere, torus};
 pub use spine::{spine_tube, SpineTube, ROOT_DOME, TIP_LENGTH, TIP_POINT};
@@ -100,10 +100,11 @@ pub struct Mesh {
     pub triangles: Vec<[u32; 3]>,
     /// Whether each triangle belongs to the textured front surface.
     pub textured_front: Vec<bool>,
-    /// The pixel finish's data, one entry per vertex, on a mesh of flat
-    /// quads that a renderer draws with the pixel finish; `None` on every
-    /// other mesh.
-    pub pixel_finish: Option<Vec<QuadCorner>>,
+    /// The pixel finish's data, on a mesh of flat quads that a renderer
+    /// draws with the pixel finish: for each vertex, the way its quad faced
+    /// at rest, the same at all of a quad's vertices. `None` on every other
+    /// mesh.
+    pub pixel_finish: Option<Vec<Direction>>,
     /// The knit finish's data, one entry per vertex, on the mesh of a
     /// knitted part, whose material then has a yarn
     /// ([`crate::model::Material::yarn`]); `None` on every other mesh.
@@ -115,9 +116,8 @@ impl Mesh {
     /// projection coordinates as f64 little-endian with -0.0 written as +0.0,
     /// then the triangle indices and one textured-front flag per triangle as
     /// u32 little-endian. A mesh with the pixel finish's data then gives, for
-    /// each vertex, its direction's index in [`Direction::ALL`], its `at`,
-    /// its `extent` and its steps as bits ([`QuadCorner::step_bits`]), each a
-    /// u32 little-endian; a mesh without it adds nothing. A mesh with knit
+    /// each vertex, its direction's index in [`Direction::ALL`] as a u32
+    /// little-endian; a mesh without it adds nothing. A mesh with knit
     /// coordinates then gives, for each vertex, its angle, row and perimeter
     /// ([`KnitCoord::values`]) as f64 little-endian with -0.0 written as
     /// +0.0; a mesh without them adds nothing. A non-finite value is an
@@ -143,19 +143,8 @@ impl Mesh {
         for front in &self.textured_front {
             out.extend_from_slice(&u32::from(*front).to_le_bytes());
         }
-        for corner in self.pixel_finish.iter().flatten() {
-            let [u, v] = corner.at;
-            let [w, h] = corner.extent;
-            for value in [
-                corner.direction.index() as u32,
-                u,
-                v,
-                w,
-                h,
-                corner.step_bits(),
-            ] {
-                out.extend_from_slice(&value.to_le_bytes());
-            }
+        for direction in self.pixel_finish.iter().flatten() {
+            out.extend_from_slice(&(direction.index() as u32).to_le_bytes());
         }
         for value in self.knit.iter().flatten().flat_map(KnitCoord::values) {
             if !value.is_finite() {
