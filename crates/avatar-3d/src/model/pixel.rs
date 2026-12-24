@@ -1,7 +1,7 @@
 //! The pixel finish's colours: a flat colour for each direction a face
 //! faced at rest, the front's given and the others stepped along a colour
-//! ramp from the material's surface colour, and the outline colour its
-//! step lines take.
+//! ramp from the material's surface colour, the darker ones held above the
+//! lightness of the creature's outline colour.
 //!
 //! The steps are a port of `rampShade` in the Pixel critters 3D prototype
 //! (`voxels.js`), with its constants, and of the colour conversions it
@@ -18,10 +18,6 @@ use avatar_svg::wild::math;
 
 use crate::mesh::Direction;
 
-/// The width of the pixel finish's step lines, in voxels. Each face that
-/// meets a step edge draws a line this wide along it, on its own side.
-pub const STEP_LINE: f64 = 0.125;
-
 /// How many steps of the colour ramp each direction's colour lies from the
 /// surface colour, in the order of [`Direction::ALL`]: lighter for a
 /// positive count, darker for a negative one. The top is half a step
@@ -32,20 +28,17 @@ pub const STEP_LINE: f64 = 0.125;
 pub const DIRECTION_STEPS: [f64; 6] = [0.0, 0.5, -1.0, -0.6, -1.3, -1.8];
 
 /// How far above the outline colour's OKLab lightness the darkest stepped
-/// colour stays, so the outline still shows against the sides and back of
-/// a dark creature.
+/// colour stays, so the drawing's own outline pixels still show against
+/// the sides and back of a dark creature.
 pub const FLOOR_ABOVE_OUTLINE: f64 = 0.1;
 
 /// A material's flat colours under the pixel finish: one for each
-/// direction a face faced at rest, and the outline colour of its step
-/// lines.
+/// direction a face faced at rest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DirectionColours {
     /// Each direction's sRGB colour, in the order of [`Direction::ALL`].
     pub colours: [Rgb; 6],
-    /// The sRGB colour of the step lines: the creature's outline colour.
-    pub outline: Rgb,
 }
 
 impl DirectionColours {
@@ -55,13 +48,13 @@ impl DirectionColours {
     /// along the colour ramp (in OKLCH, a step down loses 0.12 of
     /// lightness, gains chroma and turns toward violet; a step up gains
     /// 0.08, loses chroma and turns toward yellow), never darker than
-    /// [`FLOOR_ABOVE_OUTLINE`] above `outline`'s lightness. The step lines
-    /// take `outline`.
+    /// [`FLOOR_ABOVE_OUTLINE`] above the lightness of `outline`, the
+    /// creature's outline colour.
     pub fn stepped(front: Rgb, surface: Rgb, outline: Rgb) -> Self {
         let floor = oklch(outline)[0] + FLOOR_ABOVE_OUTLINE;
         let mut colours = DIRECTION_STEPS.map(|steps| ramp_step(surface, steps, floor));
         colours[Direction::Front.index()] = front;
-        Self { colours, outline }
+        Self { colours }
     }
 
     /// The colour of faces that faced `direction` at rest.
@@ -289,7 +282,6 @@ mod tests {
         for (surface, outline, want) in LEAD {
             let set = DirectionColours::stepped(front, hex(surface), hex(outline));
             assert_eq!(set.colour(Direction::Front), front);
-            assert_eq!(set.outline, hex(outline));
             let got = [
                 Direction::Top,
                 Direction::Right,

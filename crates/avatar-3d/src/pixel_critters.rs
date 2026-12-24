@@ -58,10 +58,9 @@
 //! marking's ramp, the back and sides included. Each part's material has
 //! the pixel finish's colours ([`crate::model::DirectionColours`]): the
 //! front slot's colour in front and the other five directions stepped from
-//! the surface slot's colour, with the critter's dark outline colour for
-//! the step lines. Greedy meshing merges unit faces only within one part,
-//! one pair of slots and one rest direction, and every part is drawn with
-//! the pixel finish.
+//! the surface slot's colour. Greedy meshing merges unit faces only within
+//! one part, one pair of slots and one rest direction, and every part is
+//! drawn with the pixel finish.
 //!
 //! # Face
 //!

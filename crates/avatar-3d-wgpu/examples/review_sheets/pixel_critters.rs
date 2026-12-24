@@ -45,7 +45,8 @@
 //!   whose arm keeps its joint cap, zoomed on the arm's hinge at rest and
 //!   raised, from the three-quarter view, the plaza and the side, then the
 //!   arm alone at rest, its joint cap showing, from the three-quarter view
-//!   and from behind and above: where step lines and the cap's faces meet;
+//!   and from behind and above: the cap's faces, each direction in its own
+//!   colour;
 //! - `pixel-critters-anatomy`: the first probe critter with wings and a
 //!   tail, and the first whose sprite has crab legs (thin legs drawn as
 //!   lines), from the three-quarter view, the side, the back and behind

@@ -7,7 +7,6 @@
 
 use avatar_3d::model::{
     talk_opening, talk_slot, Columns, Emission, GroundShadow, Material, Model, TextureContent,
-    STEP_LINE,
 };
 use avatar_3d::motion::math::{add, m_apply, m_mul, scale, M4, V3};
 use avatar_3d::motion::{Actor, Pose};
@@ -199,22 +198,19 @@ pub fn ink_lanes(robot: &Model) -> Vec<[f64; 4]> {
 }
 
 /// The number of values [`pixel_lanes`] gives for one material.
-pub const PIXEL_LANES: usize = 28;
+pub const PIXEL_LANES: usize = 24;
 
 /// A material's colours under the pixel finish as the renderer uploads
 /// them, in the order the shader reads them: each direction's linear
-/// colour and a 0, in the order of [`avatar_3d::mesh::Direction::ALL`],
-/// then the outline's linear colour and the step lines' width in voxels,
-/// [`STEP_LINE`]. All zeros for a material without per-direction colours.
-/// They do not change with the pose: the pixel finish has no lighting or
-/// glow.
+/// colour and a 0, in the order of [`avatar_3d::mesh::Direction::ALL`]. All
+/// zeros for a material without per-direction colours. They do not change
+/// with the pose: the pixel finish has no lighting or glow.
 pub fn pixel_lanes(material: &Material) -> [f64; PIXEL_LANES] {
     let mut out = [0.0; PIXEL_LANES];
     if let Some(set) = &material.directions {
-        for (k, colour) in set.colours.iter().chain([&set.outline]).enumerate() {
+        for (k, colour) in set.colours.iter().enumerate() {
             out[4 * k..4 * k + 3].copy_from_slice(&linear(*colour));
         }
-        out[PIXEL_LANES - 1] = STEP_LINE;
     }
     out
 }
@@ -615,9 +611,8 @@ mod tests {
     }
 
     /// A material's pixel-finish colours reach the renderer as each
-    /// direction's linear colour in the order of the directions, then the
-    /// outline's with the step lines' width; a material without them gives
-    /// zeros.
+    /// direction's linear colour in the order of the directions; a material
+    /// without them gives zeros.
     #[test]
     fn the_pixel_colours_are_uploaded_in_direction_order() {
         use avatar_3d::mesh::Direction;
@@ -635,8 +630,6 @@ mod tests {
             assert_eq!(lanes[4 * k + 3], 0.0);
         }
         assert_eq!(lanes[..3], linear(front));
-        assert_eq!(lanes[24..27], linear(outline));
-        assert_eq!(lanes[27], STEP_LINE);
     }
 
     /// The yarns reach the renderer as documented: a header per material,

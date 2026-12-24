@@ -12,7 +12,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 
-use avatar_3d::mesh::{KnitCoord, QuadCorner};
+use avatar_3d::mesh::KnitCoord;
 use avatar_3d::model::{facing, texture_slots, Facing, GroundShadow, Model, Skin, TextureSurface};
 use avatar_3d::motion::Pose;
 use avatar_small_robots::Rgb;
@@ -450,7 +450,7 @@ fn grow(
 }
 
 /// One vertex as the robot pipeline reads it.
-const VERTEX_BYTES: u64 = 108;
+const VERTEX_BYTES: u64 = 100;
 /// One shadow instance: the disc's middle and its two spans, its colour and
 /// opacity, how its edge runs and how far past the rim it is drawn.
 const SHADOW_BYTES: u64 = 60;
@@ -459,7 +459,7 @@ const SHADOW_BYTES: u64 = 60;
 const FRAME_BYTES: u64 = 144;
 /// The byte of a vertex at which the way it moves outward for the border
 /// starts: after the last attribute the creature itself is drawn with.
-const PUSH_OFFSET: u64 = 100;
+const PUSH_OFFSET: u64 = 92;
 /// The no-texture marker of a vertex's shaded-layer slot.
 const NO_TEXTURE: u32 = u32::MAX;
 /// A vertex flag: its triangle is tagged textured front.
@@ -471,14 +471,11 @@ const FLAG_FACING_FRONT: u32 = 2;
 /// it by the rest normal's −z.
 const FLAG_BACK_LAYER: u32 = 4;
 /// A vertex flag: its part is drawn with the pixel finish, and the flags
-/// also hold its quad's rest direction and step edges.
+/// also hold its quad's rest direction.
 const FLAG_PIXEL: u32 = 8;
 /// Where a pixel-finish vertex's flags hold its rest direction's index
 /// ([`avatar_3d::mesh::Direction::index`]), in three bits.
 const DIRECTION_SHIFT: u32 = 4;
-/// Where a pixel-finish vertex's flags hold its quad's step edges
-/// ([`avatar_3d::mesh::QuadCorner::step_bits`]), in four bits.
-const STEPS_SHIFT: u32 = 8;
 /// A vertex flag: its part is knitted, and the vertex carries its knit
 /// coordinates.
 const FLAG_KNIT: u32 = 1 << 12;
@@ -912,8 +909,7 @@ impl Renderer {
             3 => Uint32x4,
             4 => Float32x4,
             5 => Uint32x4,
-            6 => Uint16x4,
-            7 => Float32x3,
+            6 => Float32x3,
         ];
         // The border reads the same buffer: the position, the joints and
         // their weights, the material and, last, the way outward.
@@ -925,7 +921,7 @@ impl Renderer {
             wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Snorm16x4,
                 offset: PUSH_OFFSET,
-                shader_location: 8,
+                shader_location: 7,
             },
         ];
         let shadow_attributes = wgpu::vertex_attr_array![
@@ -2137,9 +2133,9 @@ impl Renderer {
 }
 
 /// The most values any of the renderer's shaders passes from its vertex
-/// stage to its fragment stage: the robot shader's seven locations
+/// stage to its fragment stage: the robot shader's six locations
 /// (`VertexOut` in `shader.wgsl`).
-const INTER_STAGE_VARIABLES: u32 = 7;
+const INTER_STAGE_VARIABLES: u32 = 6;
 
 /// The limits the renderer asks the adapter's device for: WebGPU's
 /// defaults, except that the inter-stage shader variables are lowered to
@@ -2199,11 +2195,8 @@ fn watch(device: &wgpu::Device, lost: &Arc<Lost>) {
 /// triangle's flags and layer hold over its whole surface.
 ///
 /// A vertex of a part drawn with the pixel finish
-/// ([`avatar_3d::mesh::Mesh::pixel_finish`]) also has the pixel flag, its
-/// quad's rest direction and step edges in its flags, and last its
-/// distance in voxels from each of its quad's four edges as u16
-/// ([`avatar_3d::mesh::QuadCorner::edge_distances`]), which every other
-/// vertex has as zeros.
+/// ([`avatar_3d::mesh::Mesh::pixel_finish`]) also has the pixel flag and its
+/// quad's rest direction in its flags.
 ///
 /// A vertex of a knitted part ([`avatar_3d::mesh::Mesh::knit`]) also has
 /// the knit flag, and last its angle, row and perimeter in f32, which
@@ -2220,9 +2213,8 @@ fn watch(device: &wgpu::Device, lost: &Arc<Lost>) {
 ///
 /// # Panics
 ///
-/// When a part's pixel-finish data does not have one entry per vertex, a
-/// corner lies beyond its quad or a quad is wider than u16 counts, or the
-/// part's material has no per-direction colours; when a part's knit
+/// When a part's pixel-finish data does not have one entry per vertex or
+/// its material has no per-direction colours; when a part's knit
 /// coordinates do not have one entry per vertex or its material has no
 /// yarn; or when a part is both knitted and drawn with the pixel finish.
 pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
@@ -2233,9 +2225,9 @@ pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
         let mesh = &part.mesh;
         let slot = part.face_slot;
         let pixel = mesh.pixel_finish.as_deref();
-        if let Some(corners) = pixel {
+        if let Some(directions) = pixel {
             assert_eq!(
-                corners.len(),
+                directions.len(),
                 mesh.positions.len(),
                 "part {}: the pixel finish's data has one entry per vertex",
                 part.name
@@ -2310,9 +2302,12 @@ pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
             let shaded = layer.map_or(NO_TEXTURE, |(i, _)| *i);
             let on = knit.map_or([false; 3], |coords| across_the_start(coords, *tri));
             for (&v, on) in tri.iter().zip(on) {
-                let (flags, edges) = match pixel {
-                    Some(corners) => pixel_vertex(&corners[v as usize], flags, &part.name),
-                    None => (flags, [0; 4]),
+                let flags = match pixel {
+                    Some(directions) => {
+                        let direction = directions[v as usize].index() as u32;
+                        flags | FLAG_PIXEL | direction << DIRECTION_SHIFT
+                    }
+                    None => flags,
                 };
                 let flags = if knit.is_some() {
                     flags | FLAG_KNIT
@@ -2355,9 +2350,6 @@ pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
                 for i in [part.material as u32, flags, slot, shaded] {
                     vertices.extend_from_slice(&i.to_le_bytes());
                 }
-                for d in edges {
-                    vertices.extend_from_slice(&d.to_le_bytes());
-                }
                 let place = knit.map_or([0.0; 3], |coords| {
                     let k = coords[v];
                     [k.angle + if on { 1.0 } else { 0.0 }, k.row, k.perimeter]
@@ -2388,24 +2380,6 @@ fn across_the_start(coords: &[KnitCoord], tri: [u32; 3]) -> [bool; 3] {
     } else {
         [false; 3]
     }
-}
-
-/// A pixel-finish vertex's flags, its triangle's `flags` with the pixel
-/// flag, its rest direction and its quad's step edges added, and its
-/// distances from its quad's edges.
-fn pixel_vertex(corner: &QuadCorner, flags: u32, part: &str) -> (u32, [u16; 4]) {
-    let edges = corner
-        .edge_distances()
-        .unwrap_or_else(|| panic!("part {part}: a corner lies beyond its quad: {corner:?}"))
-        .map(|d| {
-            u16::try_from(d)
-                .unwrap_or_else(|_| panic!("part {part}: a quad wider than u16 counts: {corner:?}"))
-        });
-    let flags = flags
-        | FLAG_PIXEL
-        | (corner.direction.index() as u32) << DIRECTION_SHIFT
-        | corner.step_bits() << STEPS_SHIFT;
-    (flags, edges)
 }
 
 /// Each material's colours under the pixel finish as the shader's
@@ -2703,17 +2677,18 @@ mod tests {
     /// A robot with its first part replaced by one quad facing up, three
     /// voxels by one, drawn with the pixel finish when `colours` is on.
     fn with_a_pixel_quad(colours: bool) -> Model {
-        use avatar_3d::mesh::{Direction, Mesh, QuadCorner};
+        use avatar_3d::mesh::{Direction, Mesh};
         use avatar_3d::model::{BuildOptions, DirectionColours};
         use avatar_small_robots::GENOME_LEN;
 
         let mut model = avatar_3d::robot::build_with(&[7; GENOME_LEN], BuildOptions::untextured());
         model.textures.clear();
-        let at = [[0, 0], [3, 0], [3, 1], [0, 1]];
-        let positions: Vec<[f64; 3]> = at
-            .iter()
-            .map(|[u, v]| [f64::from(*u), 1.0, f64::from(*v)])
-            .collect();
+        let positions = vec![
+            [0.0, 1.0, 0.0],
+            [3.0, 1.0, 0.0],
+            [3.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0],
+        ];
         model.parts[0].mesh = Mesh {
             projection: positions.iter().map(|p| [p[0], p[1]]).collect(),
             positions,
@@ -2721,15 +2696,7 @@ mod tests {
             // x × z points down, so the winding is reversed to face up.
             triangles: vec![[0, 2, 1], [0, 3, 2]],
             textured_front: vec![false; 2],
-            pixel_finish: Some(
-                at.map(|at| QuadCorner {
-                    direction: Direction::Top,
-                    at,
-                    extent: [3, 1],
-                    steps: [true, false, false, true],
-                })
-                .to_vec(),
-            ),
+            pixel_finish: Some(vec![Direction::Top; 4]),
             knit: None,
         };
         let material = &mut model.materials[model.parts[0].material];
@@ -2745,38 +2712,25 @@ mod tests {
         model
     }
 
-    /// A pixel-finish vertex carries the pixel flag, its rest direction
-    /// and its quad's steps in its flags, and its distances from the quad's
-    /// four edges after them; every other vertex carries none of it.
+    /// A pixel-finish vertex carries the pixel flag and its rest direction
+    /// in its flags; every other vertex carries neither.
     #[test]
-    fn a_pixel_finish_vertex_carries_its_direction_steps_and_edge_distances() {
+    fn a_pixel_finish_vertex_carries_its_direction() {
         let model = with_a_pixel_quad(true);
         let (vertices, indices) = vertex_data(&model);
-        let lane = |v: &[u8], at: usize| u32::from_le_bytes(v[at..at + 4].try_into().unwrap());
-        let edges = |v: &[u8]| {
-            [0, 1, 2, 3].map(|k| u16::from_le_bytes(v[80 + 2 * k..82 + 2 * k].try_into().unwrap()))
+        let flags = |i: u32| {
+            let at = i as usize * VERTEX_BYTES as usize + 68;
+            u32::from_le_bytes(vertices[at..at + 4].try_into().unwrap())
         };
-        let vertex =
-            |i: u32| &vertices[i as usize * VERTEX_BYTES as usize..][..VERTEX_BYTES as usize];
         // The quad's two triangles come first.
         for &i in &indices[..6] {
-            let v = vertex(i);
-            let flags = lane(v, 68);
-            let x = f32::from_le_bytes(v[0..4].try_into().unwrap());
-            let z = f32::from_le_bytes(v[8..12].try_into().unwrap());
-            assert_eq!(flags & FLAG_PIXEL, FLAG_PIXEL);
-            assert_eq!(flags >> DIRECTION_SHIFT & 7, 1, "the top's index");
-            assert_eq!(flags >> STEPS_SHIFT & 15, 0b1001);
-            let (u, v_) = (x as u16, z as u16);
-            assert_eq!(edges(v), [u, 3 - u, v_, 1 - v_], "vertex at ({x}, {z})");
+            assert_eq!(flags(i), FLAG_PIXEL | 1 << DIRECTION_SHIFT, "the top's");
         }
         for &i in &indices[6..] {
-            let v = vertex(i);
             assert_eq!(
-                lane(v, 68) & !(FLAG_TEXTURED_FRONT | FLAG_FACING_FRONT | FLAG_BACK_LAYER),
+                flags(i) & !(FLAG_TEXTURED_FRONT | FLAG_FACING_FRONT | FLAG_BACK_LAYER),
                 0
             );
-            assert_eq!(edges(v), [0; 4]);
         }
     }
 
@@ -2861,7 +2815,7 @@ mod tests {
             |i: u32| &vertices[i as usize * VERTEX_BYTES as usize..][..VERTEX_BYTES as usize];
         let flags = |v: &[u8]| u32::from_le_bytes(v[68..72].try_into().unwrap());
         let knit = |v: &[u8]| {
-            [0, 1, 2].map(|k| f32::from_le_bytes(v[88 + 4 * k..92 + 4 * k].try_into().unwrap()))
+            [0, 1, 2].map(|k| f32::from_le_bytes(v[80 + 4 * k..84 + 4 * k].try_into().unwrap()))
         };
         let x = |v: &[u8]| f32::from_le_bytes(v[0..4].try_into().unwrap());
         let mut angles = Vec::new();

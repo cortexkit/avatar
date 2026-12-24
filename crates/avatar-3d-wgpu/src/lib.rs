@@ -12,9 +12,8 @@
 //!   finish, with no tone mapping;
 //! - in the same shader and pipeline, the pixel finish a builder chooses
 //!   for a part (see [`avatar_3d::model`]): flat colours picked by each
-//!   face's rest direction with no lighting, textures read
-//!   nearest-neighbour, and lines in the outline colour along the step
-//!   edges;
+//!   face's rest direction with no lighting, and textures read
+//!   nearest-neighbour;
 //! - the ground shadow, a soft disc under each robot;
 //! - offscreen frames of one robot or of many (the plaza, laid out by
 //!   [`plaza`] so no robot hides another's face), read back as RGBA8, with

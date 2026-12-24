@@ -1,7 +1,7 @@
 //! Each anatomical part is a closed, outward surface before merging, and
 //! merging covers that surface exactly.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use avatar_3d::mesh::Direction;
 use avatar_3d::pixel_critters::{extension, outward, Shape};
@@ -74,47 +74,29 @@ fn each_part_s_unit_faces_form_a_closed_outward_surface() {
     }
 }
 
-/// Each merged quad's edge is a step along its whole length or nowhere,
-/// as each unit face along it says, and no edge inside a quad is a step: a
-/// face the critter shows meets another shown face in its plane facing its
-/// way at no step, whatever part that belongs to, and a face hidden at
-/// rest is judged within its own part's solid.
+/// Merging goes as far as greedy meshing does: no two quads it may merge,
+/// both of one model part and one anatomical part, facing one way in one
+/// plane, and both of the part's cap or neither, lie side by side along a
+/// whole edge of each, where one quad would cover both.
 #[test]
-fn each_quad_edge_is_a_step_along_its_whole_length_or_nowhere() {
+fn no_two_quads_side_by_side_make_one_larger_quad() {
     for ((case, shape), model) in cases().iter().zip(shapes()).zip(models()) {
         let ext = extension(model);
+        let mut edges = HashSet::new();
         for quad in quads(model) {
-            let corner = model.parts[quad.part]
-                .mesh
-                .pixel_finish
-                .as_ref()
-                .expect("the pixel finish")[quad.first];
-            let first = quad.voxels[0];
-            let a =
-                ext.part_of[quad.part].unwrap_or_else(|| shape.at(first).expect("a face voxel"));
-            let out = outward(quad.direction);
-            let (u, v) = match quad.direction {
-                Direction::Front | Direction::Back => ([1, 0, 0], [0, -1, 0]),
-                Direction::Top | Direction::Underside => ([1, 0, 0], [0, 0, 1]),
-                Direction::Right | Direction::Left => ([0, 0, 1], [0, -1, 0]),
-            };
-            let neg = |s: [i32; 3]| s.map(|x| -x);
-            for &w in &quad.voxels {
-                let cap = shape.at(w) != Some(a);
-                let shown = !cap && shape.at(step(w, out)).is_none();
-                for (k, t) in [neg(u), u, neg(v), v].into_iter().enumerate() {
-                    let n = step(w, t);
-                    let flush = if shown {
-                        shape.at(n).is_some() && shape.at(step(n, out)).is_none()
-                    } else {
-                        holds(shape, a, n) && !holds(shape, a, step(n, out))
-                    };
-                    if quad.voxels.contains(&n) {
-                        assert!(flush, "{}: a step inside a quad at {w:?}", case.label);
-                    } else {
-                        assert_eq!(!flush, corner.steps[k], "{}: edge {k} at {w:?}", case.label);
-                    }
-                }
+            let voxel = quad.voxels[0];
+            let owner = ext.part_of[quad.part].or(shape.at(voxel));
+            let cap = shape.at(voxel) != owner;
+            for k in 0..4 {
+                let mut ends = [quad.corners[k], quad.corners[(k + 1) % 4]];
+                ends.sort_unstable();
+                assert!(
+                    edges.insert((quad.part, owner, quad.direction, cap, ends)),
+                    "{}: two quads of part {} facing {:?} share the edge {ends:?}",
+                    case.label,
+                    quad.part,
+                    quad.direction
+                );
             }
         }
     }

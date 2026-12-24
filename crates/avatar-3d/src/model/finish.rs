@@ -147,12 +147,11 @@ pub struct Material {
     /// Whether and how it glows.
     pub emission: Emission,
     /// Its flat colours under the pixel finish, one for each direction a
-    /// face faced at rest, with its step lines' colour; `None` for a
-    /// material only ever shaded. The front colour is the material's 2D
-    /// colour, which [`Self::base`] holds too. A renderer draws a part
-    /// with the pixel finish when its mesh carries the per-vertex data
-    /// ([`crate::mesh::Mesh::pixel_finish`]), and that part's material
-    /// then has these colours.
+    /// face faced at rest; `None` for a material only ever shaded. The
+    /// front colour is the material's 2D colour, which [`Self::base`] holds
+    /// too. A renderer draws a part with the pixel finish when its mesh
+    /// carries the per-vertex data ([`crate::mesh::Mesh::pixel_finish`]),
+    /// and that part's material then has these colours.
     pub directions: Option<DirectionColours>,
     /// The yarn a knitted part is drawn with; `None` for a material that
     /// is not knitted. A renderer draws a part knitted when its mesh
@@ -163,8 +162,8 @@ pub struct Material {
     /// The sRGB colour of the border round its parts: the colour the 2D
     /// drawing strokes round them, which no pose, glow or light changes.
     /// `None` for what the drawing gives no stroke of its own, such as a
-    /// flame, and for a material drawn with the pixel finish, whose outline
-    /// is in its voxels already.
+    /// flame, and for a material drawn with the pixel finish, as the
+    /// drawing's own dark outline pixels are voxels of the creature already.
     pub ink: Option<Rgb>,
 }
 

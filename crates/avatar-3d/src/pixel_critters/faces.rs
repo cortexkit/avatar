@@ -23,15 +23,13 @@
 //! Greedy meshing merges unit faces into quads only within one anatomical
 //! part (or one face host's face), one front slot, one surface slot, one
 //! rest direction and one plane, never by colour value, caps apart from the
-//! rest. A quad's four edges are each a step along their whole length or
-//! nowhere ([`crate::mesh::QuadCorner`]): merging stops wherever a
-//! border's step status would change.
+//! rest.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use avatar_pixel_critters::{Grid, GridPart, Level, Ramp, Slot};
 
-use crate::mesh::{Direction, Mesh, QuadCorner};
+use crate::mesh::{Direction, Mesh};
 
 use super::voxels::{cell, step, xy, Occupancy, AREA};
 
@@ -67,18 +65,6 @@ pub fn outward(direction: Direction) -> [i32; 3] {
         Direction::Left => [-1, 0, 0],
         Direction::Top => [0, -1, 0],
         Direction::Underside => [0, 1, 0],
-    }
-}
-
-/// The voxel-space steps along a face's in-plane axes u and v, which run
-/// along model axes: x and y for a front or back face, x and z for a top or
-/// underside, z and y for a side.
-fn in_plane(direction: Direction) -> [[i32; 3]; 2] {
-    let (x, y, z) = ([1, 0, 0], [0, -1, 0], [0, 0, 1]);
-    match direction {
-        Direction::Front | Direction::Back => [x, y],
-        Direction::Top | Direction::Underside => [x, z],
-        Direction::Right | Direction::Left => [z, y],
     }
 }
 
@@ -176,31 +162,11 @@ impl Surface<'_> {
             face: frontmost && self.face_of[c] == Some(a),
         }
     }
-
-    /// Whether each edge of `f` is a step, in the order of
-    /// [`QuadCorner::steps`]. A face the critter shows at rest meets
-    /// another it shows in the same plane facing the same way, whichever
-    /// part that belongs to, at no step; a face hidden at rest (against
-    /// another part, or of a cap) is judged within its own part's solid.
-    pub fn steps(&self, f: &UnitFace) -> [bool; 4] {
-        let out = outward(f.direction);
-        let shown = !f.cap && self.occ.get(step(f.voxel, out)).is_none();
-        let [u, v] = in_plane(f.direction);
-        let neg = |s: [i32; 3]| s.map(|a| -a);
-        [neg(u), u, neg(v), v].map(|t| {
-            let n = step(f.voxel, t);
-            let flush = if shown {
-                self.occ.get(n).is_some() && self.occ.get(step(n, out)).is_none()
-            } else {
-                self.holds(f.part, n) && !self.holds(f.part, step(n, out))
-            };
-            !flush
-        })
-    }
 }
 
 /// One merged quad: its direction, its plane and its extent in model-grid
-/// units, and which of its edges are steps.
+/// units. Its in-plane axes u and v run along model axes: x and y for a
+/// front or back face, x and z for a top or underside, z and y for a side.
 #[derive(Clone, Copy, Debug)]
 struct Quad {
     direction: Direction,
@@ -208,7 +174,6 @@ struct Quad {
     w: i32,
     u: [i32; 2],
     v: [i32; 2],
-    steps: [bool; 4],
 }
 
 /// Where merged quads go: an anatomical part's pair of slots, or a face
@@ -273,17 +238,21 @@ fn point(direction: Direction, u: i32, v: i32, w: i32) -> [i32; 3] {
 
 /// Unit faces grouped for merging by where they go, their direction,
 /// whether they bound a cap and their plane, each as its place (v, u) in
-/// the plane and its index among the faces.
-type Groups = BTreeMap<(Target, usize, bool, i32), Vec<(i32, i32, usize)>>;
+/// the plane.
+type Groups = BTreeMap<(Target, usize, bool, i32), Vec<(i32, i32)>>;
 
 /// Merges `faces` and builds the model parts' meshes: each anatomical
 /// part's pairs of slots in the order they first appear among its faces,
 /// then the face, when any face lies on the footprint.
+///
+/// Within a group, the first unmerged face in order of v, then u, starts a
+/// quad, which grows along u for as long as unmerged faces lie side by
+/// side, then along v for as long as the whole next row is unmerged.
 pub(super) fn merge(surface: &Surface, faces: &[UnitFace], frame: &Frame) -> Vec<Merged> {
     let mut groups: Groups = BTreeMap::new();
     let mut pairs: Vec<(usize, Slot, Ramp)> = Vec::new();
     let mut face_hosts: Vec<usize> = Vec::new();
-    for (i, f) in faces.iter().enumerate() {
+    for f in faces {
         let target = if f.face {
             if !face_hosts.contains(&f.part) {
                 face_hosts.push(f.part);
@@ -303,77 +272,35 @@ pub(super) fn merge(surface: &Surface, faces: &[UnitFace], frame: &Frame) -> Vec
         groups
             .entry((target, f.direction.index(), f.cap, w))
             .or_default()
-            .push((v, u, i));
+            .push((v, u));
     }
     let mut quads: HashMap<Target, Vec<Quad>> = HashMap::new();
     for ((target, d, _, w), mut cells) in groups {
         cells.sort_unstable();
         let direction = Direction::ALL[d];
-        let at: HashMap<(i32, i32), usize> = cells
-            .iter()
-            .enumerate()
-            .map(|(k, &(v, u, _))| ((u, v), k))
-            .collect();
-        let steps: Vec<[bool; 4]> = cells
-            .iter()
-            .map(|&(_, _, i)| surface.steps(&faces[i]))
-            .collect();
-        let mut used = vec![false; cells.len()];
-        let free = |u: i32, v: i32, used: &[bool]| at.get(&(u, v)).copied().filter(|&k| !used[k]);
-        for k in 0..cells.len() {
-            if used[k] {
+        let mut unmerged: HashSet<(i32, i32)> = cells.iter().copied().collect();
+        for (v0, u0) in cells {
+            if !unmerged.contains(&(v0, u0)) {
                 continue;
             }
-            let (v0, u0, _) = cells[k];
-            let s = steps[k];
-            let mut u1 = u0;
-            while let Some(n) = free(u1 + 1, v0, &used) {
-                let last = steps[at[&(u1, v0)]];
-                if steps[n][2] != s[2] || steps[n][3] != s[3] || last[1] || steps[n][0] {
-                    break;
-                }
+            let mut u1 = u0 + 1;
+            while unmerged.contains(&(v0, u1)) {
                 u1 += 1;
             }
-            let (ul, uh) = (s[0], steps[at[&(u1, v0)]][1]);
-            let mut vh = s[3];
-            let mut v1 = v0;
-            'rows: loop {
-                let row = v1 + 1;
-                let mut top: Option<bool> = None;
-                for u in u0..=u1 {
-                    let Some(n) = free(u, row, &used) else {
-                        break 'rows;
-                    };
-                    let below = steps[at[&(u, v1)]];
-                    let t = steps[n];
-                    if t[2] || below[3] {
-                        break 'rows;
-                    }
-                    if (u == u0 && t[0] != ul) || (u == u1 && t[1] != uh) {
-                        break 'rows;
-                    }
-                    if u > u0 && (t[0] || steps[at[&(u - 1, row)]][1]) {
-                        break 'rows;
-                    }
-                    if top.is_some_and(|h| h != t[3]) {
-                        break 'rows;
-                    }
-                    top = Some(t[3]);
-                }
-                v1 = row;
-                vh = top.unwrap_or(vh);
+            let mut v1 = v0 + 1;
+            while (u0..u1).all(|u| unmerged.contains(&(v1, u))) {
+                v1 += 1;
             }
-            for v in v0..=v1 {
-                for u in u0..=u1 {
-                    used[at[&(u, v)]] = true;
+            for v in v0..v1 {
+                for u in u0..u1 {
+                    unmerged.remove(&(v, u));
                 }
             }
             quads.entry(target).or_default().push(Quad {
                 direction,
                 w,
-                u: [u0, u1 + 1],
-                v: [v0, v1 + 1],
-                steps: [ul, uh, s[2], vh],
+                u: [u0, u1],
+                v: [v0, v1],
             });
         }
     }
@@ -419,13 +346,11 @@ fn mesh(quads: &[Quad], frame: &Frame, textured: bool) -> Mesh {
         pixel_finish: Some(Vec::with_capacity(4 * quads.len())),
         knit: None,
     };
-    let corners = out.pixel_finish.as_mut().expect("set above");
+    let directions = out.pixel_finish.as_mut().expect("set above");
     for q in quads {
         let base = out.positions.len() as u32;
-        let extent = [(q.u[1] - q.u[0]) as u32, (q.v[1] - q.v[0]) as u32];
         for (du, dv) in [(0, 0), (1, 0), (1, 1), (0, 1)] {
-            let (u, v) = (q.u[du], q.v[dv]);
-            let [x, y, z] = point(q.direction, u, v, q.w);
+            let [x, y, z] = point(q.direction, q.u[du], q.v[dv], q.w);
             out.positions.push([
                 frame.voxel * (f64::from(x) - frame.axis) + 0.0,
                 frame.voxel * f64::from(y) + 0.0,
@@ -434,12 +359,7 @@ fn mesh(quads: &[Quad], frame: &Frame, textured: bool) -> Mesh {
             out.normals.push(q.direction.normal());
             out.projection
                 .push([f64::from(x), f64::from(frame.bottom - y)]);
-            corners.push(QuadCorner {
-                direction: q.direction,
-                at: [(u - q.u[0]) as u32, (v - q.v[0]) as u32],
-                extent,
-                steps: q.steps,
-            });
+            directions.push(q.direction);
         }
         // The in-plane axes turn counter-clockwise about the normal for a
         // front, an underside and a left face, and clockwise for the rest.

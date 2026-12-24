@@ -70,14 +70,12 @@
 //!
 //! A builder may have a part drawn as flat-coloured voxels instead of
 //! shaded. Its mesh then carries, for every vertex, the direction its quad
-//! faced at rest, the vertex's place in the quad in voxels and which of
-//! the quad's edges are steps ([`Mesh::pixel_finish`],
-//! [`crate::mesh::QuadCorner`]), and its material a colour for each
-//! direction and an outline colour ([`Material::directions`]). A renderer
-//! colours each face by its rest direction whatever the pose, with no
-//! lighting, samples the part's textures nearest-neighbour, so each texel
-//! keeps its square edges, and draws a line [`STEP_LINE`] voxels wide in
-//! the outline colour along each step edge.
+//! faced at rest ([`Mesh::pixel_finish`], [`crate::mesh::Direction`]), and
+//! its material a colour for each direction ([`Material::directions`]). A
+//! renderer colours each face by its rest direction whatever the pose, with
+//! no lighting, so the lighter and darker directions show the shape, and
+//! samples the part's textures nearest-neighbour, so each texel keeps its
+//! square edges.
 //!
 //! # The knit finish
 //!
@@ -122,7 +120,7 @@ pub use finish::{Emission, Finish, Material, FINISHES};
 pub use ground::GroundShadow;
 pub(crate) use picture::PictureSource;
 pub use picture::{tree_ink, Picture};
-pub use pixel::{DirectionColours, DIRECTION_STEPS, FLOOR_ABOVE_OUTLINE, STEP_LINE};
+pub use pixel::{DirectionColours, DIRECTION_STEPS, FLOOR_ABOVE_OUTLINE};
 pub use skin::{strongest, Skin, INFLUENCES, WEIGHT_SUM_TOLERANCE};
 pub use yarn::{
     Columns, Decrease, KnitRow, Yarn, YarnTones, GROOVES_FROM, ROW_SCALE, STITCHES_FROM,

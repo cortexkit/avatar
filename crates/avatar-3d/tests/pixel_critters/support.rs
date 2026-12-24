@@ -185,25 +185,32 @@ pub struct Quad {
     pub part: usize,
     pub direction: Direction,
     pub voxels: Vec<[i32; 3]>,
+    /// Its corners, in the order of its vertices.
+    pub corners: [[i32; 3]; 4],
     /// The vertex the quad starts at.
     pub first: usize,
 }
 
 /// Every quad of `model`, read back from its meshes: four vertices each,
-/// the pixel finish's data giving each one's direction and extent.
+/// the pixel finish's data giving its direction and their positions its
+/// extent.
 pub fn quads(model: &Model) -> Vec<Quad> {
     let ext = pixel_critters::extension(model);
     let voxel = pixel_critters::VOXEL;
     let mut out = Vec::new();
     for (p, part) in model.parts.iter().enumerate() {
         let mesh = &part.mesh;
-        let corners = mesh
+        let directions = mesh
             .pixel_finish
             .as_ref()
             .expect("every part has the pixel finish");
         for first in (0..mesh.positions.len()).step_by(4) {
-            let corner = corners[first];
-            let direction = corner.direction;
+            let direction = directions[first];
+            assert_eq!(
+                directions[first..first + 4],
+                [direction; 4],
+                "a quad's corners agree on its direction"
+            );
             // The voxel-space point of each vertex: x across, y down, z
             // toward the viewer.
             let at = |k: usize| {
@@ -218,9 +225,9 @@ pub fn quads(model: &Model) -> Vec<Quad> {
                     v as i32
                 })
             };
-            let points: Vec<[i32; 3]> = (0..4).map(at).collect();
-            let lo = |k: usize| points.iter().map(|p| p[k]).min().expect("four points");
-            let hi = |k: usize| points.iter().map(|p| p[k]).max().expect("four points");
+            let corners: [[i32; 3]; 4] = [0, 1, 2, 3].map(at);
+            let lo = |k: usize| corners.iter().map(|p| p[k]).min().expect("four points");
+            let hi = |k: usize| corners.iter().map(|p| p[k]).max().expect("four points");
             let out_step = outward(direction);
             let mut voxels = Vec::new();
             for x in lo(0)..hi(0).max(lo(0) + 1) {
@@ -238,15 +245,11 @@ pub fn quads(model: &Model) -> Vec<Quad> {
                     }
                 }
             }
-            assert_eq!(
-                voxels.len() as u32,
-                corner.extent[0] * corner.extent[1],
-                "a quad covers its extent"
-            );
             out.push(Quad {
                 part: p,
                 direction,
                 voxels,
+                corners,
                 first,
             });
         }

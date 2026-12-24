@@ -215,8 +215,8 @@ pub(crate) fn leave_out(solid: &mut Solid, apart: &[&Vec<usize>]) {
     kept(&mut mesh.positions, &used);
     kept(&mut mesh.normals, &used);
     kept(&mut mesh.projection, &used);
-    if let Some(corners) = &mut mesh.pixel_finish {
-        kept(corners, &used);
+    if let Some(directions) = &mut mesh.pixel_finish {
+        kept(directions, &used);
     }
     if let Some(knit) = &mut mesh.knit {
         kept(knit, &used);

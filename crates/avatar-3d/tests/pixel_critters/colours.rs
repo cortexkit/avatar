@@ -295,9 +295,9 @@ fn front_view(label: &str, model: &Model) -> Vec<Option<Rgb>> {
     let mut hits: Vec<Vec<Hit>> = vec![Vec::new(); 576];
     for (p, part) in model.parts.iter().enumerate() {
         let mesh = &part.mesh;
-        let corners = mesh.pixel_finish.as_ref().expect("the pixel finish");
+        let directions = mesh.pixel_finish.as_ref().expect("the pixel finish");
         for first in (0..mesh.positions.len()).step_by(4) {
-            if corners[first].direction != Direction::Front {
+            if directions[first] != Direction::Front {
                 continue;
             }
             let pr: Vec<[f64; 2]> = (0..4).map(|k| mesh.projection[first + k]).collect();
