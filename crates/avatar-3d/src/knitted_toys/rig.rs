@@ -424,6 +424,15 @@ pub(super) fn build(
         (depth_of(i), nth)
     });
 
+    let eye_ink: Vec<_> = [Side::Left, Side::Right]
+        .into_iter()
+        .filter_map(|side| {
+            layout
+                .ink_box(FaceOwner::Eye(side), CANVAS_DETAIL)
+                .map(|b| (side, b))
+        })
+        .collect();
+
     let mut level = 0;
     let mut fine = grown::Mesh::FINE;
     let (built_pieces, built_parts) = loop {
@@ -506,14 +515,7 @@ pub(super) fn build(
                 .collect(),
             face_piece,
             ink: &ink,
-            eye_ink: [Side::Left, Side::Right]
-                .into_iter()
-                .filter_map(|side| {
-                    layout
-                        .ink_box(FaceOwner::Eye(side), CANVAS_DETAIL)
-                        .map(|b| (side, b))
-                })
-                .collect(),
+            eye_ink: &eye_ink,
             row_height,
             column_step: tube_step,
             stride,

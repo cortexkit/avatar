@@ -173,7 +173,7 @@ pub(super) struct Ctx<'a> {
     pub face_piece: usize,
     pub ink: &'a Ink,
     /// The box each mounted eye's ink lies in, with the eye's side.
-    pub eye_ink: Vec<(Side, Bounds)>,
+    pub eye_ink: &'a [(Side, Bounds)],
     /// The 3D row height in canvas units.
     pub row_height: f64,
     /// The most canvas units between columns round a tube's widest round.
