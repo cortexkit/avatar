@@ -2,6 +2,7 @@
 //! tests share.
 
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -185,15 +186,21 @@ pub struct Quad {
     pub part: usize,
     pub direction: Direction,
     pub voxels: Vec<[i32; 3]>,
-    /// Its corners, in the order of its vertices.
+    /// Where its vertices lie, in order round its border, and which of these
+    /// points are its four corners.
+    pub border: Vec<[i32; 3]>,
     pub corners: [[i32; 3]; 4],
-    /// The vertex the quad starts at.
-    pub first: usize,
+    /// Its vertices and its triangles in its part's mesh.
+    pub vertices: Range<usize>,
+    pub triangles: Range<usize>,
 }
 
-/// Every quad of `model`, read back from its meshes: four vertices each,
-/// the pixel finish's data giving its direction and their positions its
-/// extent.
+/// Every quad of `model`, read back from its meshes: the pixel finish's
+/// data gives its direction and its vertices' positions its extent. Its
+/// vertices, the points round its border in order, follow one another in
+/// the mesh, as its triangles do, and no other quad has any of them, so a
+/// triangle with only vertices past every earlier triangle's starts the
+/// next quad.
 pub fn quads(model: &Model) -> Vec<Quad> {
     let ext = pixel_critters::extension(model);
     let voxel = pixel_critters::VOXEL;
@@ -204,17 +211,30 @@ pub fn quads(model: &Model) -> Vec<Quad> {
             .pixel_finish
             .as_ref()
             .expect("every part has the pixel finish");
-        for first in (0..mesh.positions.len()).step_by(4) {
-            let direction = directions[first];
-            assert_eq!(
-                directions[first..first + 4],
-                [direction; 4],
-                "a quad's corners agree on its direction"
+        // Where each quad starts: its first vertex and its first triangle.
+        let mut starts: Vec<(usize, usize)> = Vec::new();
+        let mut seen = 0;
+        for (t, triangle) in mesh.triangles.iter().enumerate() {
+            let vertices = triangle.map(|v| v as usize);
+            if vertices.iter().all(|&v| v >= seen) {
+                starts.push((seen, t));
+            }
+            seen = vertices.into_iter().fold(seen, |seen, v| seen.max(v + 1));
+        }
+        assert_eq!(seen, mesh.positions.len(), "every vertex has a triangle");
+        let ends = starts.iter().skip(1).copied();
+        let ends = ends.chain([(seen, mesh.triangles.len())]);
+        for (&start, end) in starts.iter().zip(ends) {
+            let (vertices, triangles) = (start.0..end.0, start.1..end.1);
+            let direction = directions[start.0];
+            assert!(
+                directions[vertices.clone()].iter().all(|d| *d == direction),
+                "a quad's vertices agree on its direction"
             );
             // The voxel-space point of each vertex: x across, y down, z
             // toward the viewer.
             let at = |k: usize| {
-                let q = mesh.positions[first + k];
+                let q = mesh.positions[k];
                 [
                     q[0] / voxel + ext.axis,
                     f64::from(ext.bottom) - q[1] / voxel,
@@ -225,9 +245,27 @@ pub fn quads(model: &Model) -> Vec<Quad> {
                     v as i32
                 })
             };
-            let corners: [[i32; 3]; 4] = [0, 1, 2, 3].map(at);
-            let lo = |k: usize| corners.iter().map(|p| p[k]).min().expect("four points");
-            let hi = |k: usize| corners.iter().map(|p| p[k]).max().expect("four points");
+            let border: Vec<[i32; 3]> = vertices.clone().map(at).collect();
+            let lo = |k: usize| {
+                border
+                    .iter()
+                    .map(|p| p[k])
+                    .min()
+                    .expect("a quad has points")
+            };
+            let hi = |k: usize| {
+                border
+                    .iter()
+                    .map(|p| p[k])
+                    .max()
+                    .expect("a quad has points")
+            };
+            let corners: Vec<[i32; 3]> = border
+                .iter()
+                .copied()
+                .filter(|p| (0..3).all(|k| p[k] == lo(k) || p[k] == hi(k)))
+                .collect();
+            let corners = corners.try_into().expect("a quad has four corners");
             let out_step = outward(direction);
             let mut voxels = Vec::new();
             for x in lo(0)..hi(0).max(lo(0) + 1) {
@@ -249,8 +287,10 @@ pub fn quads(model: &Model) -> Vec<Quad> {
                 part: p,
                 direction,
                 voxels,
+                border,
                 corners,
-                first,
+                vertices,
+                triangles,
             });
         }
     }

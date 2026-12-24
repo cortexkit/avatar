@@ -24,6 +24,17 @@
 //! part (or one face host's face), one front slot, one surface slot, one
 //! rest direction and one plane, never by colour value, caps apart from the
 //! rest.
+//!
+//! Every quad has a vertex wherever another quad of the critter has a
+//! corner on its border, whatever that quad's part, slots or direction, so
+//! each part's quads together stay a closed surface whose triangles meet
+//! edge to edge at the very same positions. A corner lying on another
+//! quad's edge between two of its vertices would leave a crack there: once
+//! a pose and the camera have moved both, rounding puts the corner and the
+//! edge a hair apart, and a pixel between them shows whatever lies behind.
+//! Two parts that touch only along an edge, as two diagonal voxels do, need
+//! this of each other too: from some views one ends on screen exactly where
+//! the other begins.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -176,6 +187,53 @@ struct Quad {
     v: [i32; 2],
 }
 
+/// The corners of all quads of a critter, in model-grid units.
+type Corners = HashSet<[i32; 3]>;
+
+impl Quad {
+    /// Its four corners, in model-grid units.
+    fn corners(&self) -> [[i32; 3]; 4] {
+        [(0, 0), (1, 0), (1, 1), (0, 1)]
+            .map(|(du, dv)| point(self.direction, self.u[du], self.v[dv], self.w))
+    }
+
+    /// The points round its border that are among `corners`, its own four
+    /// included, each as (u, v): from its low corner along u, then along v,
+    /// and back.
+    fn border(&self, corners: &Corners) -> Vec<[i32; 2]> {
+        let ([u0, u1], [v0, v1]) = (self.u, self.v);
+        let low = (u0..u1).map(|u| [u, v0]);
+        let right = (v0..v1).map(|v| [u1, v]);
+        let high = (u0 + 1..=u1).rev().map(|u| [u, v1]);
+        let left = (v0 + 1..=v1).rev().map(|v| [u0, v]);
+        low.chain(right)
+            .chain(high)
+            .chain(left)
+            .filter(|&[u, v]| corners.contains(&point(self.direction, u, v, self.w)))
+            .collect()
+    }
+
+    /// Triangles that cover it with its `border` points for vertices, by
+    /// their indices, wound as the points run. None has all three corners on
+    /// one side, where they would enclose no area. The points on the two
+    /// sides that meet at point 0 each make a fan from the nearest point off
+    /// their side, and the points between those two fans a fan from point 0.
+    /// Four points give the triangles (0, 1, 2) and (0, 2, 3).
+    fn triangles(&self, border: &[[i32; 2]]) -> Vec<[usize; 3]> {
+        let index = |corner: [i32; 2]| {
+            let found = border.iter().position(|p| *p == corner);
+            found.expect("a quad's own corners lie on its border")
+        };
+        let second = index([self.u[1], self.v[0]]);
+        let fourth = index([self.u[0], self.v[1]]);
+        let (after, before) = (second + 1, fourth - 1);
+        let first_side = (0..second).map(|i| [i, i + 1, after]);
+        let far_sides = (after..before).map(|i| [0, i, i + 1]);
+        let last_side = (fourth..border.len()).map(|i| [(i + 1) % border.len(), before, i]);
+        first_side.chain(far_sides).chain(last_side).collect()
+    }
+}
+
 /// Where merged quads go: an anatomical part's pair of slots, or a face
 /// host's share of the face.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -304,6 +362,8 @@ pub(super) fn merge(surface: &Surface, faces: &[UnitFace], frame: &Frame) -> Vec
             });
         }
     }
+    let corners: &Corners = &quads.values().flatten().flat_map(Quad::corners).collect();
+    let bordered = |target: Target| quads[&target].iter().map(move |q| (q, q.border(corners)));
     let mut out = Vec::new();
     for (part, front, surf) in pairs {
         let target = Target::Part {
@@ -315,42 +375,49 @@ pub(super) fn merge(surface: &Surface, faces: &[UnitFace], frame: &Frame) -> Vec
             part: Some(part),
             front,
             surface: surf,
-            mesh: mesh(&quads[&target], frame, false),
+            mesh: mesh(bordered(target), frame, false),
         });
     }
     if !face_hosts.is_empty() {
-        let all: Vec<Quad> = face_hosts
+        let all = face_hosts
             .iter()
-            .flat_map(|&host| quads[&Target::Face { host }].iter().copied())
-            .collect();
+            .flat_map(|&host| bordered(Target::Face { host }));
         let host = &surface.grid.parts()[surface.grid.face_host()];
         out.push(Merged {
             part: None,
             front: base(host.ramp),
             surface: host.ramp,
-            mesh: mesh(&all, frame, true),
+            mesh: mesh(all, frame, true),
         });
     }
     out
 }
 
-/// The mesh of `quads`: four vertices and two triangles each, wound
-/// counter-clockwise seen from outside, with the pixel finish's data.
-fn mesh(quads: &[Quad], frame: &Frame, textured: bool) -> Mesh {
+/// The mesh of `quads`, each with the points round its border
+/// ([`Quad::border`]): a vertex at each point, none shared between quads,
+/// and triangles wound counter-clockwise seen from outside, with the pixel
+/// finish's data.
+fn mesh<'a>(
+    quads: impl Iterator<Item = (&'a Quad, Vec<[i32; 2]>)>,
+    frame: &Frame,
+    textured: bool,
+) -> Mesh {
     let mut out = Mesh {
-        positions: Vec::with_capacity(4 * quads.len()),
-        normals: Vec::with_capacity(4 * quads.len()),
-        projection: Vec::with_capacity(4 * quads.len()),
-        triangles: Vec::with_capacity(2 * quads.len()),
-        textured_front: Vec::with_capacity(2 * quads.len()),
-        pixel_finish: Some(Vec::with_capacity(4 * quads.len())),
+        positions: Vec::new(),
+        normals: Vec::new(),
+        projection: Vec::new(),
+        triangles: Vec::new(),
+        textured_front: Vec::new(),
+        pixel_finish: Some(Vec::new()),
         knit: None,
     };
     let directions = out.pixel_finish.as_mut().expect("set above");
-    for q in quads {
-        let base = out.positions.len() as u32;
-        for (du, dv) in [(0, 0), (1, 0), (1, 1), (0, 1)] {
-            let [x, y, z] = point(q.direction, q.u[du], q.v[dv], q.w);
+    for (q, border) in quads {
+        let base = out.positions.len();
+        for &[u, v] in &border {
+            // One expression of the grid point alone, so quads that share a
+            // point have it at the same position, bit for bit.
+            let [x, y, z] = point(q.direction, u, v, q.w);
             out.positions.push([
                 frame.voxel * (f64::from(x) - frame.axis) + 0.0,
                 frame.voxel * f64::from(y) + 0.0,
@@ -367,15 +434,12 @@ fn mesh(quads: &[Quad], frame: &Frame, textured: bool) -> Mesh {
             q.direction,
             Direction::Front | Direction::Underside | Direction::Left
         );
-        if forward {
-            out.triangles.push([base, base + 1, base + 2]);
-            out.triangles.push([base, base + 2, base + 3]);
-        } else {
-            out.triangles.push([base, base + 2, base + 1]);
-            out.triangles.push([base, base + 3, base + 2]);
+        for triangle in q.triangles(&border) {
+            let [a, b, c] = triangle.map(|i| (base + i) as u32);
+            out.triangles
+                .push(if forward { [a, b, c] } else { [a, c, b] });
+            out.textured_front.push(textured);
         }
-        out.textured_front.push(textured);
-        out.textured_front.push(textured);
     }
     out
 }

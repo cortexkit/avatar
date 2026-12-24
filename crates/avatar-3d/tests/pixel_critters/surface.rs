@@ -1,10 +1,11 @@
 //! Each anatomical part is a closed, outward surface before merging, and
-//! merging covers that surface exactly.
+//! merging covers that surface exactly and leaves it closed.
 
 use std::collections::{HashMap, HashSet};
 
 use avatar_3d::mesh::Direction;
-use avatar_3d::pixel_critters::{extension, outward, Shape};
+use avatar_3d::model::Skin;
+use avatar_3d::pixel_critters::{extension, outward, Shape, VOXEL};
 
 use crate::support::{cases, models, quads, shapes, step};
 
@@ -105,7 +106,8 @@ fn no_two_quads_side_by_side_make_one_larger_quad() {
 /// After merging, every unit face a part shows other than a cap's is
 /// covered by exactly one quad of the same direction, of that part or of
 /// the face, and no quad covers a face hidden inside the part. Every
-/// triangle winds round its quad's outward normal.
+/// triangle encloses an area and winds round its quad's outward normal, and
+/// a quad's triangles are together as large as it is.
 #[test]
 fn merged_quads_cover_each_part_s_surface_exactly_once() {
     for ((case, shape), model) in cases().iter().zip(shapes()).zip(models()) {
@@ -141,10 +143,8 @@ fn merged_quads_cover_each_part_s_surface_exactly_once() {
             }
             let mesh = &model.parts[quad.part].mesh;
             let n = quad.direction.normal();
-            for t in &mesh.triangles {
-                if (t[0] as usize) < quad.first || t[0] as usize >= quad.first + 4 {
-                    continue;
-                }
+            let mut area = 0.0;
+            for t in &mesh.triangles[quad.triangles] {
                 let [a, b, c] = t.map(|i| mesh.positions[i as usize]);
                 let (u, w) = (
                     [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
@@ -155,12 +155,16 @@ fn merged_quads_cover_each_part_s_surface_exactly_once() {
                     u[2] * w[0] - u[0] * w[2],
                     u[0] * w[1] - u[1] * w[0],
                 ];
-                assert!(
-                    cross[0] * n[0] + cross[1] * n[1] + cross[2] * n[2] > 0.0,
-                    "{}: winding",
-                    case.label
-                );
+                let twice = cross[0] * n[0] + cross[1] * n[1] + cross[2] * n[2];
+                assert!(twice > 0.0, "{}: winding", case.label);
+                area += twice / 2.0;
             }
+            let want = quad.voxels.len() as f64 * VOXEL * VOXEL;
+            assert!(
+                (area - want).abs() < 1e-9 * want,
+                "{}: a quad's triangles cover {area}, not {want}",
+                case.label
+            );
         }
         for &(v, a) in &shape.voxels {
             for d in Direction::ALL {
@@ -172,6 +176,83 @@ fn merged_quads_cover_each_part_s_surface_exactly_once() {
                     "{}: part {a} voxel {v:?} {d:?}",
                     case.label
                 );
+            }
+        }
+    }
+}
+
+/// No quad has a corner on another's edge between two of that quad's
+/// vertices, where rounding in a posed and projected frame would open a
+/// crack the page shows through.
+///
+/// Within each anatomical part's solid, over all its model parts and its
+/// share of the face, the triangles meet edge to edge: along every edge as
+/// many run one way as the other between the very same two positions, bit for
+/// bit, on one bone. A solid may touch itself along an edge, where two of
+/// its voxels meet by that edge alone, so an edge may have more than two
+/// triangles.
+///
+/// Between parts, which may touch along an edge alone too, every vertex of
+/// one that lies on the border of another's quad is a vertex of that quad,
+/// at the very same position.
+#[test]
+fn the_merged_surface_has_no_crack() {
+    for ((case, shape), model) in cases().iter().zip(shapes()).zip(models()) {
+        let ext = extension(model);
+        let quads = quads(model);
+        let mut bones: HashMap<usize, usize> = HashMap::new();
+        let mut edges: HashMap<(usize, [[u64; 3]; 2]), i32> = HashMap::new();
+        let mut points: HashMap<[i32; 3], [u64; 3]> = HashMap::new();
+        for quad in &quads {
+            let owner = ext.part_of[quad.part]
+                .or(shape.at(quad.voxels[0]))
+                .expect("a face voxel belongs to its host");
+            let part = &model.parts[quad.part];
+            let Skin::Rigid { bone } = part.skin else {
+                panic!("{}: {} is rigid", case.label, part.name);
+            };
+            let of_the_solid = *bones.entry(owner).or_insert(bone);
+            assert_eq!(bone, of_the_solid, "{}: {}", case.label, part.name);
+            let bits = |v: usize| part.mesh.positions[v].map(f64::to_bits);
+            for (&point, v) in quad.border.iter().zip(quad.vertices.clone()) {
+                let first = *points.entry(point).or_insert(bits(v));
+                assert_eq!(bits(v), first, "{}: one place for {point:?}", case.label);
+            }
+            for triangle in &part.mesh.triangles[quad.triangles.clone()] {
+                let at = triangle.map(|v| bits(v as usize));
+                for (from, to) in [(0, 1), (1, 2), (2, 0)] {
+                    let (from, to) = (at[from], at[to]);
+                    // One entry per edge: up for a triangle that runs from
+                    // its lower end, down for one that runs back.
+                    let run = if from < to { 1 } else { -1 };
+                    let ends = [from.min(to), from.max(to)];
+                    *edges.entry((owner, ends)).or_default() += run;
+                }
+            }
+        }
+        let open: Vec<_> = edges.iter().filter(|(_, n)| **n != 0).collect();
+        assert!(
+            open.is_empty(),
+            "{}: {} edges of its solids have triangles on one side only, one of them part {}'s {:?}",
+            case.label,
+            open.len(),
+            open[0].0 .0,
+            open[0].0 .1.map(|p| p.map(f64::from_bits))
+        );
+        for quad in &quads {
+            for k in 0..4 {
+                let (from, to) = (quad.corners[k], quad.corners[(k + 1) % 4]);
+                let along = [0, 1, 2].map(|i| (to[i] - from[i]).signum());
+                let mut point = step(from, along);
+                while point != to {
+                    assert!(
+                        !points.contains_key(&point) || quad.border.contains(&point),
+                        "{}: a vertex at {point:?} lies on an edge of a quad of {} from {from:?} to {to:?}, which has none there",
+                        case.label,
+                        model.parts[quad.part].name
+                    );
+                    point = step(point, along);
+                }
             }
         }
     }

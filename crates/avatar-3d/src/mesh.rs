@@ -102,8 +102,8 @@ pub struct Mesh {
     pub textured_front: Vec<bool>,
     /// The pixel finish's data, on a mesh of flat quads that a renderer
     /// draws with the pixel finish: for each vertex, the way its quad faced
-    /// at rest, the same at all four corners of a quad. `None` on every
-    /// other mesh.
+    /// at rest, the same at all of a quad's vertices. `None` on every other
+    /// mesh.
     pub pixel_finish: Option<Vec<Direction>>,
     /// The knit finish's data, one entry per vertex, on the mesh of a
     /// knitted part, whose material then has a yarn
