@@ -26,6 +26,27 @@
 //!   apart from its host this way reaches back to it.
 //! - **The face plane.** Each face host's footprint columns end at one
 //!   plane: the host's frontmost voxel front over them ([`face_plane`]).
+//!
+//! # Grown critters
+//!
+//! Version 4 draws its parts cell by cell, and may lean or swell to one
+//! side. Its depth follows the same rules, with these differences, all under
+//! [`Plan::grown`], so that the earlier versions keep every voxel:
+//!
+//! - Nothing is measured from the axis. Each row of a mass is as deep as its
+//!   own width asks, about its own middle, and tentacles stand in a ring
+//!   round the middle of the row they hang from.
+//! - A mass's front and back are rounded to whole voxels each on its own, so
+//!   an uneven outline leaves no pits in them ([`mass_span`]).
+//! - No single cell of an appendage is thicker than all the cells beside it.
+//! - The hind legs of a critter on four legs root behind the fore legs.
+//! - A tail that touches the body grows from it, and passes behind a head it
+//!   curls up beside.
+//! - An appendage held off its host by a part between them reaches back to
+//!   it, the hidden root of a tail or a wing stays inside its host, and the
+//!   diagonal steps of a limb are at least two voxels deep
+//!   (`pixel_critters/grown.rs`).
+//! - What lies between the eyes, brows, nose and mouth shares their plane.
 
 use avatar_pixel_critters::{Creature, Grid, GridPart, LegKind, PartKind, SideKind, WingKind};
 

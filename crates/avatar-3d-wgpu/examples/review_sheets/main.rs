@@ -77,9 +77,10 @@
 //! sheets instead (see the `wild` module), with `--wild-plus` the 3D
 //! Wild++ creatures' (see the `wild_plus` module), with
 //! `--pixel-critters` the 3D Pixel critters' (see the `pixel_critters`
-//! module) and with `--pixel-critters-4` version 4 of them, whose parts grow
-//! from the genome (see the `grown_critters` module), with `--sprouts` the 3D Sprouts' (see the `sprouts` module),
-//! with `--knitted-toys` the 3D Knitted toys' (see the `knitted_toys`
+//! module) and with `--pixel-critters-4` version 4 of them, whose parts
+//! grow from the genome (see the `grown_critters` module), with `--sprouts`
+//! the 3D Sprouts' (see the `sprouts` module), with `--knitted-toys` the 3D
+//! Knitted toys' (see the `knitted_toys`
 //! module), with `--blocked` each type in the Blocked mood before and
 //! after the version that draws it as worried waiting rather than anger
 //! (see the `blocked` module), and with `--picture-fit` each type fitted to

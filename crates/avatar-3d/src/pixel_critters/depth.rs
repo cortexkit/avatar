@@ -1,6 +1,6 @@
 //! The depth traits: how deep, how round and how swept a Pixel critter's
 //! parts are, read from genome bytes 12288 to 12479, which the 2D type
-//! never reads at either version.
+//! never reads at any version.
 //!
 //! Each trait reads the low bits of its own byte (two bits for a table of
 //! four values, one for a table of two), in blocks of 32 bytes by the part

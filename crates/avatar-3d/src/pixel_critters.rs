@@ -14,6 +14,11 @@
 //! The face footprint covers every mood's face, so the new Blocked face can
 //! change it, and with it the depth of the face host's front columns and
 //! the joint caps next to them.
+//! Version 4 is version 3's critter grown: its outline and its parts are
+//! drawn cell by cell from the genome, and it may lean or swell to one side.
+//! Its grid holds all of that, so the 3D needs no bend of its own; what
+//! grown parts ask of the depth rules is stated in
+//! `pixel_critters/place.rs`.
 //!
 //! # Space and units
 //!
@@ -69,8 +74,9 @@
 //! # Bones and anchors
 //!
 //! `root` and `body` lie on the floor under the axis, and `head` one voxel
-//! above the head's lowest row at its middle depth; on a critter of one
-//! lobe `head` lies at `body`'s joint and binds nothing, the mass, its face
+//! above the head's lowest row at its middle depth, over the axis or at
+//! version 4, whose head may sit to one side, over the middle of that row;
+//! on a critter of one lobe `head` lies at `body`'s joint and binds nothing, the mass, its face
 //! and its eye mounts riding `body`. Each moving part (ears, horns,
 //! antlers, antennae, arms, wings, feet, legs, tentacles and the tail) has
 //! a bone of its own at its hinge, `<kind>.<n>.<L|R>`, or `<kind>.<n>` for
