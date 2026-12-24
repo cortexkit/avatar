@@ -9,7 +9,7 @@ use avatar_small_robots::Mood;
 
 use super::anchor::{span, strut};
 use super::shapes::{
-    self, ball, boss, brick, coil, lathed, plate, profile, simplified, stem, Mouth, STRAY, TURNS,
+    self, ball, boss, brick, coil, lathed, plate, profile, simplified, stem, steps, Mouth, STRAY,
 };
 use crate::mesh::{LimbEnd, Mesh};
 use crate::robot::build::{Builder, NewPart, SkinSpec};
@@ -92,7 +92,7 @@ pub fn neck(b: &mut Builder, g: &GrownLayout) {
         let grooves: &[f64] = if i == 0 { &n.grooves } else { &[] };
         let turned = grooved(stage, grooves);
         let points = profile(&turned, TURNED_INK, Mouth::Flat);
-        parts.push(lathed(&points, at(b, stage.base), up, 24));
+        parts.push(lathed(&points, at(b, stage.base), up));
     }
     for d in &n.balls {
         parts.push(ball(at(b, d.centre), d.radius + TURNED_INK));
@@ -177,7 +177,7 @@ pub fn masts(b: &mut Builder, g: &GrownLayout) {
             );
         };
         let turn = |b: &Builder, t: &Turned, mouth: Mouth| {
-            lathed(&profile(t, 0.0, mouth), at(b, t.base), along(t.axis), TURNS)
+            lathed(&profile(t, 0.0, mouth), at(b, t.base), along(t.axis))
         };
         let sphere = |b: &Builder, d: &Disc| ball(at(b, d.centre), d.radius);
         let metal = b.mats.metal();
@@ -195,7 +195,7 @@ pub fn masts(b: &mut Builder, g: &GrownLayout) {
             let middle = [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])];
             let c = b.at(Frame::Head, middle, 0.0);
             let (r, half) = (0.5 * (hi[0] - lo[0]), 0.5 * (hi[1] - lo[1]));
-            parts.push(boss(c, [0.0, 1.0, 0.0], r, half, 1.2, 16));
+            parts.push(boss(c, [0.0, 1.0, 0.0], r, half, 1.2));
         }
         parts.extend(strut(b, root, 2.2));
         if let Some(line) = &grown.line {
@@ -230,14 +230,13 @@ pub fn masts(b: &mut Builder, g: &GrownLayout) {
                     &[[0.0, 0.0], [wide - 0.8, 0.0], [wide, 0.7], [0.0, long]],
                     foot,
                     d,
-                    16,
                 );
                 light = Some(("tip", "lamp", LightKind::Lamp, head, true));
             }
             GrownEnd::Ring(d, half) => {
                 let minor = (half + MAST_INK).min(0.45 * d.radius);
                 let ring = crate::robot::solids::or_ball(
-                    crate::mesh::torus(d.radius, minor, crate::mesh::Axis::Z, 24, 8),
+                    crate::mesh::torus(d.radius, minor, crate::mesh::Axis::Z, steps(d.radius), 8),
                     [0.0; 3],
                     d.radius,
                 );
@@ -249,7 +248,7 @@ pub fn masts(b: &mut Builder, g: &GrownLayout) {
                 let c = at(b, bowl.base);
                 let face = unit(add(along(bowl.axis), [0.0, 0.0, 0.45]));
                 let shell = profile(bowl, 0.0, Mouth::Hollow(0.72));
-                parts.push(lathed(&shell, c, face, 24));
+                parts.push(lathed(&shell, c, face));
                 let out = |p: [f64; 2]| {
                     let d = [p[0] - bowl.base[0], p[1] - bowl.base[1]];
                     let k = d[0] * bowl.axis[0] + d[1] * bowl.axis[1];
@@ -300,7 +299,7 @@ pub fn sides(b: &mut Builder, g: &GrownLayout) {
                         .iter()
                         .map(|t| {
                             let points = profile(t, TURNED_INK, Mouth::Flat);
-                            lathed(&points, at(b, t.base), out, TURNS)
+                            lathed(&points, at(b, t.base), out)
                         })
                         .collect(),
                 ),
@@ -314,8 +313,8 @@ pub fn sides(b: &mut Builder, g: &GrownLayout) {
                 let mouth = horn.profile.iter().map(|p| p[0]).fold(0.0, f64::max);
                 let c = add(at(b, horn.base), scale(out, mouth - 1.6));
                 let r = glass.min(0.82 * horn.profile.iter().map(|p| p[1]).fold(0.0, f64::max));
-                cap = Some((b.mats.glass(), boss(c, out, r, 0.8, 0.5, TURNS)));
-                (metal, lathed(&points, at(b, horn.base), out, TURNS))
+                cap = Some((b.mats.glass(), boss(c, out, r, 0.8, 0.5)));
+                (metal, lathed(&points, at(b, horn.base), out))
             }
             GrownSide::Knob(knob, slots) => {
                 let points = profile(knob, 0.0, Mouth::Flat);
@@ -330,7 +329,7 @@ pub fn sides(b: &mut Builder, g: &GrownLayout) {
                 // round the rest of it.
                 let n = 2 * slots.max(&1) + 4;
                 let half = 0.5 * (ends[1] - ends[0]) - 1.8;
-                let mut parts = vec![lathed(&points, at(b, knob.base), out, TURNS)];
+                let mut parts = vec![lathed(&points, at(b, knob.base), out)];
                 for i in 0..n {
                     use avatar_svg::wild::math::{cos, sin};
                     let a = 2.0 * std::f64::consts::PI * f64::from(i) / f64::from(n);
@@ -481,7 +480,7 @@ pub fn chest(b: &mut Builder) {
             let a = 0.5 * std::f64::consts::PI * f64::from(i) / 4.0;
             points.push([if i == 4 { 0.0 } else { r * cos(a) }, high * sin(a)]);
         }
-        lathed(&points, at, n, TURNS)
+        lathed(&points, at, n)
     };
     match ch.kind {
         "light" => {
@@ -498,7 +497,7 @@ pub fn chest(b: &mut Builder) {
                 [0.0, top - 0.7],
             ];
             let metal = b.mats.metal();
-            let mesh = lathed(&ring, at, n, 24);
+            let mesh = lathed(&ring, at, n);
             put(b, "chest.rim".into(), "chest-rim", metal, bone, mesh);
             let lamp = b.mats.light("lamp", LightKind::Lamp);
             let mesh = dome(add(at, scale(n, top - 0.7)), n, r - 0.2, 0.62 * r);
@@ -516,10 +515,10 @@ pub fn chest(b: &mut Builder) {
             let deep = 0.5 * (face - z) + 4.0;
             let forward = [0.0, 0.0, 1.0];
             let metal = b.mats.metal();
-            let bezel = boss(b.at(frame, c, face - deep), forward, r + 1.6, deep, 0.8, 24);
+            let bezel = boss(b.at(frame, c, face - deep), forward, r + 1.6, deep, 0.8);
             put(b, "chest.rim".into(), "chest-rim", metal, bone, bezel);
             let white = b.mats.white();
-            let dial = boss(b.at(frame, c, face - 0.4), forward, r, 0.8, 0.3, 24);
+            let dial = boss(b.at(frame, c, face - 0.4), forward, r, 0.8, 0.3);
             put(b, "chest.dial".into(), "dial", white, bone, dial);
             let centre = b.at(frame, c, face + 0.9);
             let needle_bone = b.bone("needle", Some(bone), centre);
@@ -621,10 +620,7 @@ pub fn back(b: &mut Builder, g: &GrownLayout) {
                 [0.6 * wide, -0.4 * half],
                 [0.0, -0.4 * half],
             ];
-            let mut parts = vec![
-                stem(line, 0.6, |p| at(b, p)),
-                lathed(&collar, end, out, TURNS),
-            ];
+            let mut parts = vec![stem(line, 0.6, |p| at(b, p)), lathed(&collar, end, out)];
             parts.extend(strut(b, at(b, base), line.half_widths[0]));
             let mesh = merge(parts);
             let metal = b.mats.metal();
@@ -705,7 +701,7 @@ fn cable(
     let out = unit(out);
     let side = [-out[2], 0.0, out[0]];
     let accent = b.mats.accent();
-    let body_mesh = lathed(&profile(plug, 0.4, Mouth::Flat), tip, out, 16);
+    let body_mesh = lathed(&profile(plug, 0.4, Mouth::Flat), tip, out);
     let placement = line.points[last];
     b.rigid(
         "cable.plug",
@@ -751,7 +747,7 @@ pub fn waist(b: &mut Builder) {
         b.at(Frame::UpperBody, w.end, 0.0),
     );
     let half = 0.5 * (hi[1] - lo[1]);
-    let mesh = boss(mid(lo, hi), [0.0, 1.0, 0.0], w.half_width, half, 1.4, 24);
+    let mesh = boss(mid(lo, hi), [0.0, 1.0, 0.0], w.half_width, half, 1.4);
     let metal = b.mats.metal();
     let entry = ("plan", b.layout.plan);
     b.rigid(

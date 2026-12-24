@@ -8,7 +8,7 @@ use avatar_small_robots::layout::{Frame, HullLayout};
 
 use super::build::Builder;
 use super::depth::Depth;
-use super::grown::shapes::{simplified, simplified_outline};
+use super::grown::shapes::{off, simplified, simplified_outline, ROUNDNESS};
 use super::grown::taper;
 use super::mapping::{self, Kind, Solid};
 use super::solids::{self, from_drawing, Affine, V3};
@@ -199,18 +199,37 @@ pub(super) fn hull(
     // tiniest steps that has room for nearly all of the bevel is taken, or
     // the one with the most room.
     let wanted = wanted_bevel(width, h.height, round).min(0.45 * depth);
+    let side = width.min(h.height);
     let mut best: Option<(f64, Outline)> = None;
     for stray in FLAT_STRAYS {
         let fewer = simplified_outline(&pts, stray);
         let Ok(outline) = Outline::new(&fewer) else {
             continue;
         };
-        let bevel = grown_bevel(&outline, wanted, width.min(h.height), elements);
+        let bevel = grown_bevel(&outline, wanted, side, elements);
         if best.as_ref().is_none_or(|(most, _)| bevel > *most) {
             best = Some((bevel, outline));
         }
         if bevel >= 0.9 * wanted {
             break;
+        }
+    }
+    // With the points along its wide curves back, at the cost of up to a
+    // quarter of the bevel, which hardly shows where a corner does.
+    if let Some((bevel, outline)) = best.clone() {
+        let mut most = 0.75 * bevel;
+        for wide in WIDE_CURVES {
+            let more = rounded_where_wide(&pts, outline.points(), wide * bevel);
+            let Ok(rounder) = Outline::new(&more) else {
+                continue;
+            };
+            let room = grown_bevel(&rounder, bevel, side, elements);
+            if room >= most {
+                (most, best) = (room, Some((room, rounder)));
+            }
+            if room >= 0.9 * bevel {
+                break;
+            }
         }
     }
     let made = match &best {
@@ -245,6 +264,49 @@ const MOST_DEEP: [f64; 2] = [1.1, 1.15];
 /// How far the outline of a grown flat hull may stray, in robot units, when
 /// points it does not need are left out: each is tried in turn.
 const FLAT_STRAYS: [f64; 3] = [0.2, 0.35, 0.5];
+
+/// How wide a curve of a hull's outline is that keeps all its points, as
+/// multiples of the hull's bevel: each is tried in turn. A curve wider than
+/// the bevel keeps its steps when the outline is drawn in by it; it is the
+/// tight corners that have no room for them.
+const WIDE_CURVES: [f64; 2] = [1.6, 4.0];
+
+/// `kept`, some of the points of the closed outline `pts` in their order,
+/// with more of them put back along its curves of at least this `radius`, so
+/// that no straight piece there strays further from the outline than a round
+/// part from its circle.
+fn rounded_where_wide(pts: &[[f64; 2]], kept: &[[f64; 2]], radius: f64) -> Vec<[f64; 2]> {
+    let n = pts.len();
+    let Some(first) = pts.iter().position(|p| *p == kept[0]) else {
+        return kept.to_vec();
+    };
+    let mut out = Vec::with_capacity(n);
+    let mut at = first;
+    for i in 0..kept.len() {
+        let next = kept[(i + 1) % kept.len()];
+        let Some(to) = (at + 1..=at + n).find(|&j| pts[j % n] == next) else {
+            return kept.to_vec();
+        };
+        let mut spans = vec![(at, to)];
+        while let Some((a, b)) = spans.pop() {
+            let (p, q) = (pts[a % n], pts[b % n]);
+            let far = (a + 1..b)
+                .map(|j| (j, off(pts[j % n], p, q)))
+                .max_by(|x, y| x.1.total_cmp(&y.1))
+                .filter(|(_, d)| *d > ROUNDNESS[0]);
+            let long = (q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1]);
+            match far {
+                // The radius of the arc that rises `d` over a chord.
+                Some((j, d)) if long / (8.0 * d) > radius => {
+                    spans.extend([(j, b), (a, j)]);
+                }
+                _ => out.push(p),
+            }
+        }
+        at = to;
+    }
+    out
+}
 
 /// How much of a grown hull's rounded edge its face must keep off, as a
 /// share of the edge's width. The inner half of the edge turns away by no
@@ -325,7 +387,7 @@ fn grown_bevel(
         }
         // It need not be found to the last bit.
         let (mut low, mut high) = (0.0, bevel);
-        for _ in 0..8 {
+        for _ in 0..6 {
             let middle = 0.5 * (low + high);
             if fits(middle) {
                 low = middle;
@@ -455,7 +517,7 @@ const DIP: f64 = 2.5;
 const HOLLOW: f64 = 5.0;
 /// How far the edges of a round hull may stray, in robot units, when points
 /// they do not need are left out.
-const LEVEL_STRAY: f64 = 0.3;
+const LEVEL_STRAY: f64 = 0.2;
 /// The heights a round hull may be cut at are this far apart, in robot
 /// units. A ledge that slopes by a hair on one side of a lopsided hull,
 /// beside a straight wall on the other, would be a band too thin to turn

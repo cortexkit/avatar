@@ -10,7 +10,7 @@ use avatar_svg::wild::math::{cos, sin};
 use super::anchor::strut;
 use super::shapes::{
     self, ball, bolt, boss, brick, coil, lathed, plate, profile, ribbed, simplified, standing,
-    stem_ending, Mouth, SIDES, STRAY, THIN_SIDES, TURNS,
+    stem_ending, steps, Mouth, SIDES, STRAY, THIN_SIDES,
 };
 use crate::mesh::{self, Axis, LimbEnd, Mesh};
 use crate::robot::build::Builder;
@@ -192,8 +192,8 @@ pub fn build(b: &mut Builder, g: &GrownLayout) -> Vec<usize> {
                 let bone = b.bone(format!("wheel.{i}"), Some(root), c);
                 let half = 0.5 * width + 1.4;
                 let mesh = merge(vec![
-                    boss(c, Z, w.radius, half, 0.9, TURNS),
-                    boss(c, Z, 0.42 * w.radius, half + CAP, 0.9, 12),
+                    boss(c, Z, w.radius, half, 0.9),
+                    boss(c, Z, 0.42 * w.radius, half + CAP, 0.9),
                 ]);
                 part(b, format!("wheel.{i}"), "wheel", s, metal, bone, mesh);
             }
@@ -303,7 +303,7 @@ pub fn build(b: &mut Builder, g: &GrownLayout) -> Vec<usize> {
                 .flat_map(|z| fork.iter().map(move |prong| (z, prong)))
                 .map(|(z, prong)| shapes::stem(prong, 0.5 * LEG_INK, |p| b.at(Frame::Ground, p, z)))
                 .collect();
-            parts.push(boss(c, Z, *bolt, z + thick + 0.9, 1.0, 16));
+            parts.push(boss(c, Z, *bolt, z + thick + 0.9, 1.0));
             let (metal, root) = (b.mats.metal(), b.find("root"));
             part(b, "fork".into(), "fork", s, metal, root, merge(parts));
             out
@@ -400,7 +400,7 @@ fn leg(b: &mut Builder, i: usize, count: usize, s: &SupportLayout, g: &GrownLeg)
         if kind == "piston" && *paint {
             let (a, c) = (place(b, line.points[0]), place(b, line.points[last]));
             let r = line.half_widths[last] + LEG_INK + 0.7;
-            bare.push(boss(c, sub(c, a), r, 1.9, 0.9, 16));
+            bare.push(boss(c, sub(c, a), r, 1.9, 0.9));
         }
     }
     // The hip may stand beside its hull.
@@ -579,7 +579,7 @@ fn foot_meshes(b: &mut Builder, foot: &GrownFoot, at: V3) -> Vec<(usize, &'stati
             if top[0] > 0.0 {
                 points.push([0.0, top[1]]);
             }
-            let dome = lathed(&points, [0.0; 3], Y, TURNS);
+            let dome = lathed(&points, [0.0; 3], Y);
             let deep = Affine::scale([1.0, 1.0, long]).then(there);
             vec![(b.mats.metal(), "foot", transform(dome, &deep))]
         }
@@ -612,7 +612,7 @@ fn foot_meshes(b: &mut Builder, foot: &GrownFoot, at: V3) -> Vec<(usize, &'stati
             ];
             points.extend(side);
             points.push([0.0, top[1]]);
-            let cup = lathed(&points, [0.0; 3], Y, TURNS);
+            let cup = lathed(&points, [0.0; 3], Y);
             vec![(b.mats.rubber(), "foot", transform(cup, &there))]
         }
         GrownFoot::Toes(lines, joint) => {
@@ -645,12 +645,8 @@ fn foot_meshes(b: &mut Builder, foot: &GrownFoot, at: V3) -> Vec<(usize, &'stati
             let c = add(at, [0.0, d.radius, 0.0]);
             let half = 0.62 * d.radius * long;
             vec![
-                (
-                    b.mats.rubber(),
-                    "foot",
-                    boss(c, Z, d.radius, half, 1.6, TURNS),
-                ),
-                (b.mats.metal(), "hub", boss(c, Z, *hub, half + HUB, 0.9, 12)),
+                (b.mats.rubber(), "foot", boss(c, Z, d.radius, half, 1.6)),
+                (b.mats.metal(), "hub", boss(c, Z, *hub, half + HUB, 0.9)),
             ]
         }
         // Every foot the 2D type grows is handled above.
@@ -749,7 +745,7 @@ fn wheel(b: &mut Builder, s: &SupportLayout, w: &Wheel) -> usize {
             tyre.push(brick(frame, [long, 0.8, 0.9]));
         }
     }
-    tyre.insert(0, boss(c, a, tread, w.half, w.round, 24));
+    tyre.insert(0, boss(c, a, tread, w.half, w.round));
     let (rubber, metal) = (b.mats.rubber(), b.mats.metal());
     let index = part(
         b,
@@ -762,8 +758,8 @@ fn wheel(b: &mut Builder, s: &SupportLayout, w: &Wheel) -> usize {
     );
     let face = w.half + HUB;
     let mut hub = vec![
-        boss(c, a, w.hub, face, 0.9, TURNS),
-        boss(c, a, 0.34 * w.hub, face + CAP, 0.9, 12),
+        boss(c, a, w.hub, face, 0.9),
+        boss(c, a, 0.34 * w.hub, face + CAP, 0.9),
     ];
     let mut dark = Vec::new();
     match &w.face {
@@ -782,7 +778,7 @@ fn wheel(b: &mut Builder, s: &SupportLayout, w: &Wheel) -> usize {
         }
         Face::Holes(holes) => {
             for (at, r) in holes {
-                dark.push(boss(*at, a, *r, face + 0.12, 0.0, 12));
+                dark.push(boss(*at, a, *r, face + 0.12, 0.0));
             }
         }
     }
@@ -962,7 +958,7 @@ fn treads(
         for i in 0..count {
             let z = reach * (2.0 * f64::from(i) / f64::from(count - 1) - 1.0);
             let hub = add(c, [0.0, 0.0, z]);
-            metal.push(boss(hub, X, 0.42 * r, 0.5 * wide + 1.3, 0.8, 16));
+            metal.push(boss(hub, X, 0.42 * r, 0.5 * wide + 1.3, 0.8));
         }
     }
     let (material, root) = (b.mats.rubber(), b.find("root"));
@@ -1005,7 +1001,7 @@ fn rolling_ball(
     let root = b.find("root");
     let bone = b.bone("wheel.M", Some(root), c);
     let metal = b.mats.metal();
-    let mesh = or_ball(mesh::sphere(r, 24, 12), [0.0; 3], r);
+    let mesh = or_ball(mesh::sphere(r, steps(r), steps(r) / 2), [0.0; 3], r);
     let index = part(
         b,
         "ball".into(),
@@ -1050,7 +1046,7 @@ fn rolling_ball(
         s,
         material,
         bone,
-        lathed(&points, c, axis, 24),
+        lathed(&points, c, axis),
     );
     let (a, d) = (bar.points[0], bar.points[1]);
     let top = b.at(
@@ -1059,7 +1055,7 @@ fn rolling_ball(
         0.0,
     );
     let wide = 0.5 * (d[0] - a[0]).abs() + bar.half_widths[0];
-    let collar = boss(top, Y, wide, bar.half_widths[0] + 0.8, 1.6, 24);
+    let collar = boss(top, Y, wide, bar.half_widths[0] + 0.8, 1.6);
     part(b, "cup".into(), "cup", s, metal, root, collar);
     index
 }
@@ -1085,15 +1081,9 @@ fn hover(b: &mut Builder, s: &SupportLayout, g: &GrownGear) {
         &profile(nozzle, 0.6, Mouth::Hollow(0.4)),
         mount,
         down,
-        24,
     )];
     if let Some(lip) = lip {
-        parts.push(lathed(
-            &profile(lip, 0.4, Mouth::Hollow(0.8)),
-            mount,
-            down,
-            24,
-        ));
+        parts.push(lathed(&profile(lip, 0.4, Mouth::Hollow(0.8)), mount, down));
     }
     let metal = b.mats.metal();
     part(b, "nozzle".into(), "nozzle", s, metal, bone, merge(parts));
@@ -1112,7 +1102,7 @@ fn hover(b: &mut Builder, s: &SupportLayout, g: &GrownGear) {
                 p[1] = start + (p[1] - start) * k;
             }
         }
-        let mesh = lathed(&points, mount, down, TURNS);
+        let mesh = lathed(&points, mount, down);
         part(b, "flame".into(), "flame", s, light, exhaust, mesh);
         return;
     }
@@ -1120,7 +1110,11 @@ fn hover(b: &mut Builder, s: &SupportLayout, g: &GrownGear) {
         .iter()
         .map(|[y, half, _]| {
             let minor = 1.5_f64.min(0.4 * half);
-            let ring = or_ball(mesh::torus(*half, minor, Axis::Y, 24, 8), [0.0; 3], 1.0);
+            let ring = or_ball(
+                mesh::torus(*half, minor, Axis::Y, steps(*half), 8),
+                [0.0; 3],
+                1.0,
+            );
             let mut at = b.at(frame, [0.0, *y], 0.0);
             at[1] = at[1].max(minor + 0.5);
             transform(ring, &Affine::translate(at))

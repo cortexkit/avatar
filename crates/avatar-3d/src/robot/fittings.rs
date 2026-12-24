@@ -7,6 +7,7 @@ use avatar_small_robots::layout::{BackLayout, Frame, MastLayout, StalkLayout};
 use avatar_svg::wild::math;
 
 use super::build::{Builder, NewPart, SkinSpec};
+use super::grown::shapes::{limb, steps};
 use super::hulls::front_z;
 use super::materials::LightKind;
 use super::solids::{
@@ -14,7 +15,7 @@ use super::solids::{
     sub, unit, Affine, V3,
 };
 use super::UNIT;
-use crate::mesh::{self, Axis, Extrusion, Mesh, Outline};
+use crate::mesh::{self, Axis, Extrusion, LimbEnd, Mesh, Outline};
 
 /// The radius of antenna rods and stalks in robot units: the 2D stroke's
 /// half width, thickened a little because a 3D rod has no ink outline
@@ -223,11 +224,8 @@ pub(super) fn stalks(b: &mut Builder) {
     let place = b.drawing(Frame::Head);
     // The drawing's stalks are thicker than its masts; from version 4 on so
     // are the solid ones.
-    let radius = if b.layout.grown.is_some() {
-        STALK_RADIUS
-    } else {
-        ROD_RADIUS
-    };
+    let grown = b.layout.grown.is_some();
+    let radius = if grown { STALK_RADIUS } else { ROD_RADIUS };
     for s in &stalks {
         let name = stalk_name(s);
         let stem = s.rest.stem;
@@ -236,7 +234,14 @@ pub(super) fn stalks(b: &mut Builder) {
             .iter()
             .map(|p| b.at(Frame::Head, *p, 0.0))
             .collect();
-        let mesh = if stem.straight {
+        let mesh = if grown {
+            let line = if stem.straight {
+                vec![path[0], path[2]]
+            } else {
+                path
+            };
+            limb(&line, &vec![radius; line.len()], [LimbEnd::Round; 2])
+        } else if stem.straight {
             rod(path[0], path[2], radius)
         } else {
             rods(&path, radius)
@@ -252,7 +257,12 @@ pub(super) fn stalks(b: &mut Builder) {
             bone,
             mesh,
         );
-        let mesh = stalk_eye(s, b.depth.housing_depth);
+        let steps = if grown {
+            (steps(s.radii[0].max(s.radii[1])) / 4).max(6)
+        } else {
+            6
+        };
+        let mesh = stalk_eye(s, b.depth.housing_depth, steps);
         b.rigid(
             format!("{name}.eye"),
             ("face", "stalk"),
@@ -267,9 +277,10 @@ pub(super) fn stalks(b: &mut Builder) {
     }
 }
 
-/// One lens pod in head-local 2D units (x, y down, z).
-fn stalk_eye(s: &StalkLayout, housing: f64) -> Mesh {
-    let pts = rounded_rect(s.rest.eye_centre, s.radii, s.corner_radii, 6);
+/// One lens pod in head-local 2D units (x, y down, z), each of its corners
+/// round in this many steps.
+fn stalk_eye(s: &StalkLayout, housing: f64, steps: u32) -> Mesh {
+    let pts = rounded_rect(s.rest.eye_centre, s.radii, s.corner_radii, steps as usize);
     let r = s.radii[0].max(s.radii[1]);
     let depth = 2.0 * r * (0.5 + housing);
     let Ok(outline) = Outline::new(&pts) else {

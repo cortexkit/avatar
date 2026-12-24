@@ -226,7 +226,7 @@ fn bands(list: &[Stem], limb: &Stem, place: &Place) -> Vec<Mesh> {
             // which may be thicker where the band is.
             let limb = width_at(limb, s.points[0]).max(width_at(limb, s.points[1]));
             let radius = s.half_widths[0].max(limb + BAND) + ARM_INK;
-            boss(mid(a, c), d, radius, half, 0.9, 16)
+            boss(mid(a, c), d, radius, half, 0.9)
         })
         .collect()
 }
@@ -268,7 +268,6 @@ fn arm_parts(
                 elbow.radius.max(sleeve + BAND) + ARM_INK,
                 2.4,
                 1.0,
-                16,
             ));
         } else {
             low.push(joint(elbow, thickest(&g.upper).max(lower) + 0.8));
@@ -461,7 +460,6 @@ fn hand(
             &profile(cup, 0.4, Mouth::Hollow(0.45)),
             at(cup.base),
             toward,
-            shapes::TURNS,
         );
         put(b, "hand-cup", rubber, wrist, vec![bowl]);
     }

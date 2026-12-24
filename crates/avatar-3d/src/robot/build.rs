@@ -5,6 +5,7 @@ use avatar_small_robots::layout::{Frame, Layout};
 use avatar_small_robots::{Creature, Mood, GENOME_LEN};
 
 use super::depth::Depth;
+use super::grown::shapes::{set_roundness, ROUNDNESS};
 use super::materials::Materials;
 use super::solids::{from_drawing, Affine, V3};
 use super::{fittings, gear, grown, hulls, limbs, rigging, skeleton, textures};
@@ -156,22 +157,20 @@ impl<'a> Builder<'a> {
     }
 }
 
-/// Builds a robot from `creature`, the 2D robot `genome` describes at the
-/// version asked for; see [`super::build_at`]. `blocked_waits` is whether
-/// that version draws Blocked as worried waiting rather than anger, which
-/// changes the blocked reaction and loop.
-pub(super) fn robot(
-    creature: &Creature,
-    genome: &[u8; GENOME_LEN],
-    blocked_waits: bool,
-    options: BuildOptions,
-) -> Model {
-    let layout = Layout::new(creature);
-    let depth = Depth::new(genome);
+/// The most triangles a grown robot may have before its round parts are
+/// made less round ([`ROUNDNESS`]).
+const MOST_TRIANGLES: usize = 12_000;
+
+/// Every part and bone of a robot, and which of the parts touch the floor.
+fn parts<'a>(
+    creature: &'a Creature,
+    layout: &'a Layout,
+    depth: Depth,
+) -> (Builder<'a>, Vec<usize>) {
     super::solids::take_stand_ins();
     let mut b = Builder {
         creature,
-        layout: &layout,
+        layout,
         depth,
         mats: Materials::new(&layout.palette, layout.mood(Mood::Neutral), depth.gloss),
         parts: Vec::new(),
@@ -203,6 +202,36 @@ pub(super) fn robot(
         fittings::chest(&mut b);
         fittings::back(&mut b);
         gear::build(&mut b)
+    };
+    (b, grounded)
+}
+
+/// Builds a robot from `creature`, the 2D robot `genome` describes at the
+/// version asked for; see [`super::build_at`]. `blocked_waits` is whether
+/// that version draws Blocked as worried waiting rather than anger, which
+/// changes the blocked reaction and loop.
+pub(super) fn robot(
+    creature: &Creature,
+    genome: &[u8; GENOME_LEN],
+    blocked_waits: bool,
+    options: BuildOptions,
+) -> Model {
+    let layout = Layout::new(creature);
+    let depth = Depth::new(genome);
+    let (b, grounded) = if layout.grown.is_some() {
+        // As round as the robot's triangles allow.
+        ROUNDNESS
+            .into_iter()
+            .find_map(|stray| {
+                set_roundness(stray);
+                let made = parts(creature, &layout, depth);
+                let triangles = made.0.parts.iter().map(|p| p.mesh.triangles.len());
+                let last = stray == ROUNDNESS[ROUNDNESS.len() - 1];
+                (last || triangles.sum::<usize>() <= MOST_TRIANGLES).then_some(made)
+            })
+            .expect("the last roundness is taken whatever comes of it")
+    } else {
+        parts(creature, &layout, depth)
     };
     let anchors = skeleton::anchors(&b);
     let textures = textures::build(&b, options);

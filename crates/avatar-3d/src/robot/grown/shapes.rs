@@ -2,12 +2,50 @@
 //! half-widths become round limbs, flat outlines become plates with rounded
 //! edges, and turned profiles are lathed about their own axis.
 
+use std::cell::Cell;
+use std::f64::consts::PI;
+
 use avatar_small_robots::layout::{Bolt, Spring, Stem, Turned};
+use avatar_svg::wild::math::{atan2, cos, sin};
 
 use crate::mesh::{self, Extrusion, LimbEnd, Mesh, Outline};
 use crate::robot::solids::{self, add, dot, merge, or_ball, scale, sub, Affine, V3};
 
-/// Steps round a limb, and round one no thicker than [`THIN`].
+/// How far a round part may stray from its true circle, in robot units. A
+/// dark line runs round every part, and it shows the corners of a round one
+/// cut from too few steps: at the size a phone shows a robot, a unit is
+/// about 3.6 pixels, so the first of these is half a pixel. A robot with so
+/// many parts that it would have too many triangles is built again with the
+/// next.
+pub const ROUNDNESS: [f64; 4] = [0.15, 0.2, 0.26, 0.36];
+
+thread_local! {
+    /// The one of [`ROUNDNESS`] the robot being built on this thread uses.
+    static STRAYS_BY: Cell<f64> = const { Cell::new(ROUNDNESS[0]) };
+}
+
+/// Has the round parts made on this thread from now on stray by at most
+/// `stray`.
+pub fn set_roundness(stray: f64) {
+    STRAYS_BY.with(|s| s.set(stray));
+}
+
+/// The fewest steps, a multiple of 4, in which a circle of `radius` strays
+/// by no more than this robot's round parts may.
+pub fn steps(radius: f64) -> u32 {
+    steps_within(radius, STRAYS_BY.with(Cell::get))
+}
+
+fn steps_within(radius: f64, stray: f64) -> u32 {
+    (2..12)
+        .map(|k| 4 * k)
+        .find(|n| radius * (1.0 - cos(PI / f64::from(*n))) <= stray)
+        .unwrap_or(48)
+}
+
+/// Steps round a limb: its edges are straight lines however few it has. A
+/// limb no thicker than [`THIN`] has [`THIN_SIDES`], and so have legs that
+/// stand close together and a hose, whose ribs break its edge.
 pub const SIDES: u32 = 12;
 pub const THIN_SIDES: u32 = 8;
 /// The half-width up to which a limb is thin, in robot units.
@@ -15,40 +53,20 @@ const THIN: f64 = 2.6;
 /// How thick a hose is in the groove between two ribs, as a share of its
 /// thickness.
 const GROOVE: f64 = 0.8;
-/// The most steps round a turned part; a small one takes fewer ([`turns`]).
-pub const TURNS: u32 = 20;
-
-/// How many steps round a turned part of this radius takes, at most `most`.
-fn turns(radius: f64, most: u32) -> u32 {
-    let steps = match radius {
-        r if r < 3.0 => 8,
-        r if r < 6.0 => 12,
-        r if r < 12.0 => 16,
-        r if r < 24.0 => 20,
-        _ => 24,
-    };
-    steps.min(most)
-}
 
 /// A ball, with as many steps as its size shows.
 pub fn ball(centre: V3, radius: f64) -> Mesh {
-    let (steps, rings) = match radius {
-        r if r < 3.0 => (8, 4),
-        r if r < 6.0 => (12, 6),
-        _ => (16, 8),
-    };
-    let made = mesh::sphere(radius.max(0.05), steps, rings);
+    let steps = steps(radius);
+    let made = mesh::sphere(radius.max(0.05), steps, steps / 2);
     solids::transform(or_ball(made, [0.0; 3], radius), &Affine::translate(centre))
 }
 
 /// How far a line or an outline may stray, in robot units, when points it
 /// does not need are left out.
 pub const STRAY: f64 = 0.12;
-/// The same for the outline of a plate, a bolt or a palm.
-const PLATE_STRAY: f64 = 0.35;
 
 /// How far `p` is from the segment from `a` to `b`.
-fn off(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+pub fn off(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     let (d, q) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
     let l = d[0] * d[0] + d[1] * d[1];
     let t = if l > 0.0 {
@@ -119,6 +137,12 @@ pub fn limb(points: &[V3], radii: &[f64], ends: [LimbEnd; 2]) -> Mesh {
     limb_sided(points, radii, ends, SIDES)
 }
 
+/// The outline of a plate, a bolt or a palm without the points it does not
+/// need to be as round as this robot's round parts are.
+fn rounded(outline: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    simplified_outline(outline, STRAYS_BY.with(Cell::get))
+}
+
 /// [`limb`] with at most `sides` steps round, a multiple of 4.
 pub fn limb_sided(points: &[V3], radii: &[f64], ends: [LimbEnd; 2], sides: u32) -> Mesh {
     let mut line: Vec<V3> = Vec::with_capacity(points.len());
@@ -136,18 +160,26 @@ pub fn limb_sided(points: &[V3], radii: &[f64], ends: [LimbEnd; 2], sides: u32) 
     }
     let thick = wide.iter().copied().fold(0.0, f64::max);
     let sides = if thick <= THIN { THIN_SIDES } else { sides };
+    let rings = (steps(thick) / 4).clamp(2, 3);
     let mut runs = Vec::new();
     let mut from = 0;
     while from < last {
         // The longest run from here that bends round all its corners.
         let to = (from + 1..=last)
             .take_while(|&to| {
-                let (path, wide) = bent(&line[from..=to], &wide[from..=to]);
+                let (path, wide) = bent(&line[from..=to], &wide[from..=to], false);
                 roomy(&path, &wide)
             })
             .last()
             .unwrap_or(from + 1);
-        let (path, mut wide) = bent(&line[from..=to], &wide[from..=to]);
+        // Its bends as round as its thickness shows, or where that crumples
+        // the inside of a tight one, in the few steps that fit.
+        let fine = bent(&line[from..=to], &wide[from..=to], true);
+        let (path, mut wide) = if roomy(&fine.0, &fine.1) {
+            fine
+        } else {
+            bent(&line[from..=to], &wide[from..=to], false)
+        };
         if from > 0 {
             // The two balls that meet here would share edges, which belong
             // to one surface each: the second is a hair smaller.
@@ -158,7 +190,7 @@ pub fn limb_sided(points: &[V3], radii: &[f64], ends: [LimbEnd; 2], sides: u32) 
             &path,
             &wide,
             sides,
-            2,
+            rings,
             [end(from == 0, 0), end(to == last, 1)],
         );
         runs.push(or_ball(mesh, line[from], wide[0]));
@@ -189,9 +221,10 @@ fn roomy(path: &[V3], radii: &[f64]) -> bool {
 }
 
 /// A line whose sharp corners are cut and bent: each corner turning by more
-/// than about 20 degrees becomes three points along a curve, as wide a curve
-/// as the limb's thickness and its segments allow.
-fn bent(points: &[V3], radii: &[f64]) -> (Vec<V3>, Vec<f64>) {
+/// than about 20 degrees becomes a few points along a curve, as wide a curve
+/// as the limb's thickness and its segments allow. `fine` takes as many
+/// points as it needs for the limb's outer side to look round.
+fn bent(points: &[V3], radii: &[f64], fine: bool) -> (Vec<V3>, Vec<f64>) {
     let n = points.len();
     let mut path = vec![points[0]];
     let mut wide = vec![radii[0]];
@@ -211,12 +244,17 @@ fn bent(points: &[V3], radii: &[f64]) -> (Vec<V3>, Vec<f64>) {
         let before = sub(points[i], scale(ua, cut));
         let after = add(points[i], scale(ub, cut));
         // A thin limb's corner is cut once, and its normals round it.
-        let along: &[f64] = if radii[i] <= THIN {
-            &[0.0, 1.0]
-        } else {
-            &[0.0, 0.5, 1.0]
-        };
-        for &t in along {
+        let mut cuts = if radii[i] <= THIN { 1 } else { 2 };
+        if fine {
+            let (ways, turned) = (solids::cross(ua, ub), dot(ua, ub));
+            let turn = atan2(dot(ways, ways).sqrt(), turned);
+            // The curve's outer side is about as wide a circle as the cut
+            // is long and the limb thick.
+            let round = f64::from(steps(cut + radii[i]));
+            cuts = cuts.max((turn / (2.0 * PI) * round).ceil().min(5.0) as u32);
+        }
+        for k in 0..=cuts {
+            let t = f64::from(k) / f64::from(cuts);
             let u = 1.0 - t;
             path.push(
                 [0, 1, 2]
@@ -251,8 +289,7 @@ pub fn stem_ending(
 }
 
 /// A hose: a limb along a stem, cut into `ribs` ribs by narrow grooves
-/// spread evenly over its points, of which it has two a rib. Its ribs break
-/// its edge, so it takes no more steps round than a thin limb.
+/// spread evenly over its points, of which it has two a rib.
 pub fn ribbed(s: &Stem, ink: f64, ribs: u32, at: impl Fn([f64; 2]) -> V3) -> Mesh {
     let round = [LimbEnd::Round; 2];
     let line: Vec<V3> = s.points.iter().map(|p| at(*p)).collect();
@@ -320,18 +357,23 @@ pub fn profile(t: &Turned, ink: f64, mouth: Mouth) -> Vec<[f64; 2]> {
 }
 
 /// Lathes `points` (radius, height along `axis` from `base`).
-pub fn lathed(points: &[[f64; 2]], base: V3, axis: V3, segments: u32) -> Mesh {
+pub fn lathed(points: &[[f64; 2]], base: V3, axis: V3) -> Mesh {
     let (lo, hi) = points.iter().fold((f64::INFINITY, 0.0_f64), |(lo, hi), p| {
         (lo.min(p[1]), hi.max(p[0]))
     });
-    let mesh = mesh::lathe(points, turns(hi, segments));
+    // A robot is seen from its front and hardly from above, so a part that
+    // stands upright shows its profile; its circles are flat ellipses, whose
+    // corners show half as much.
+    let upright = axis[1] * axis[1] > 0.8 * dot(axis, axis);
+    let stray = STRAYS_BY.with(Cell::get) * if upright { 2.0 } else { 1.0 };
+    let mesh = mesh::lathe(points, steps_within(hi, stray));
     let mesh = or_ball(mesh, [0.0, lo, 0.0], hi);
     solids::transform(mesh, &Affine::along(axis, base))
 }
 
 /// A short drum with rounded edges, `half` its half-length along `axis`
-/// about `centre`. `segments` is a multiple of 4, as for every lathed part.
-pub fn boss(centre: V3, axis: V3, radius: f64, half: f64, round: f64, segments: u32) -> Mesh {
+/// about `centre`.
+pub fn boss(centre: V3, axis: V3, radius: f64, half: f64, round: f64) -> Mesh {
     let c = round.min(0.9 * half).min(0.6 * radius);
     // A quarter of a circle in two steps, or in one on a small part.
     let (s, k) = (0.292_893 * c, c);
@@ -346,13 +388,13 @@ pub fn boss(centre: V3, axis: V3, radius: f64, half: f64, round: f64, segments: 
     points.extend([[radius - k, half], [0.0, half]]);
     // Without rounding the three points of an edge are one.
     points.dedup();
-    lathed(&points, centre, axis, segments)
+    lathed(&points, centre, axis)
 }
 
 /// A flat outline as a plate `depth` thick, its edges rounded by at most
 /// `bevel`, in the outline's own drawing frame (x, y down, z).
 pub fn plate(outline: &[[f64; 2]], depth: f64, bevel: f64) -> Mesh {
-    let points = simplified_outline(outline, PLATE_STRAY);
+    let points = rounded(outline);
     let shape = Outline::new(&points).or_else(|_| Outline::new(outline));
     let Ok(shape) = shape else {
         solids::stand_in("a ball for a plate outline the mesh module refused");
@@ -368,9 +410,11 @@ pub fn plate(outline: &[[f64; 2]], depth: f64, bevel: f64) -> Mesh {
         bevel: bevel.clamp(0.0, 0.45 * depth),
         bevel_steps: if wide < 18.0 { 1 } else { 2 },
     };
-    // Most outlines have room for the bevel; what room the others have is
-    // much more work to find out.
+    // Most outlines have room for the bevel or for a good part of it; what
+    // room the others have is much more work to find out.
     let made = mesh::extrude(&shape, &round(bevel))
+        .or_else(|_| mesh::extrude(&shape, &round(0.7 * bevel)))
+        .or_else(|_| mesh::extrude(&shape, &round(0.45 * bevel)))
         .or_else(|_| mesh::extrude(&shape, &round(bevel.min(0.99 * shape.max_bevel(2)))))
         .or_else(|_| mesh::extrude(&shape, &round(0.0)));
     let [x, y] = points[0];
@@ -396,7 +440,6 @@ pub fn bolt(b: &Bolt, ink: f64, half: f64) -> Mesh {
         b.hub.min(0.5 * r).max(0.8),
         half + 0.9,
         0.6,
-        12,
     );
     merge(vec![head, hub])
 }
@@ -404,10 +447,12 @@ pub fn bolt(b: &Bolt, ink: f64, half: f64) -> Mesh {
 /// A spring as a coil of round wire: each two runs of the zigzag it is drawn
 /// as are one turn. `at` places its ends.
 pub fn coil(s: &Spring, ink: f64, at: impl Fn([f64; 2]) -> V3) -> Mesh {
-    use avatar_svg::wild::math::{cos, sin};
     let [a, b] = s.ends.map(at);
     let turns = (0.5 * f64::from(s.runs)).max(1.0);
-    let steps = (turns * 8.0).ceil() as usize;
+    // A turn of the coil is seen from its side, as a slanted line with round
+    // ends, so half the steps a whole circle would show are enough.
+    let round = (steps(s.swing + s.half_width) / 2).max(8);
+    let steps = (turns * f64::from(round)).ceil() as usize;
     let frame = Affine::along(sub(b, a), a);
     let length = dot(sub(b, a), sub(b, a)).sqrt();
     let wire = s.half_width + ink;
@@ -416,7 +461,7 @@ pub fn coil(s: &Spring, ink: f64, at: impl Fn([f64; 2]) -> V3) -> Mesh {
     let points: Vec<V3> = (0..=steps)
         .map(|i| {
             let t = i as f64 / steps as f64;
-            let phi = 2.0 * std::f64::consts::PI * turns * t;
+            let phi = 2.0 * PI * turns * t;
             // The ends wind in, as far as the wire can bend, to rest on
             // what the spring stands between, a foot's narrow top included.
             let swing = s.swing * (6.0 * t.min(1.0 - t)).clamp(0.45, 1.0);
