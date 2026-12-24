@@ -16,6 +16,7 @@ mod caps;
 mod colours;
 mod contact;
 mod depth_bytes;
+mod grown;
 mod motion;
 mod pins;
 mod report;

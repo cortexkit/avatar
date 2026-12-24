@@ -45,7 +45,7 @@ use crate::sheet::Sheet;
 const EDGE: u32 = 320;
 const CLOSE: u32 = 640;
 /// The critters in every mood; the first two also in motion.
-const MOVING: [u64; 6] = [16, 8, 22, 14, 21, 0];
+const MOVING: [u64; 6] = [9, 16, 22, 14, 21, 0];
 /// The views: azimuth and elevation in degrees.
 const FRONT: [f64; 2] = [0.0, 2.0];
 const THREE_QUARTER: [f64; 2] = [32.0, 14.0];
