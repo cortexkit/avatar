@@ -4,7 +4,7 @@
 //!
 //! The copy must stay closed where faces meet at a crease, so every vertex
 //! at one place moves the same way, whatever its own normal; and the border
-//! must be as wide beside a sharp edge as beside a round one, so the vertex
+//! must be as wide beside a box's edge as beside a round one, so the vertex
 //! moves far enough that each face meeting there moves out by the whole
 //! width.
 
@@ -14,15 +14,34 @@ use avatar_3d::mesh::Mesh;
 use avatar_3d::motion::math::{add, cross, dot, length, scale, sub, V3};
 use avatar_svg::wild::math::atan2;
 
-/// The furthest a vertex moves, in border widths: at a point so sharp that
-/// its faces would need it to move further, the border is cut short.
-pub const FARTHEST: f64 = 3.0;
+/// The furthest a vertex moves, in border widths: about the square root of
+/// 3, as a cube's corner does.
+pub const FARTHEST: f64 = 1.75;
+
+/// How far a vertex moves along its way outward, in border widths, when
+/// one unit along it moves the slowest of the faces there out by `gain`.
+///
+/// Up to a cube's corner, where the gain is `1 / √3`, it moves far enough
+/// for every face to move out by the whole width. At a sharper edge, such
+/// as a leaf's rim, where front and back almost meet, that would take many
+/// widths, and the border, which shows as wide as the rim moves, would be a
+/// band round the leaf. There the faces are let fall short, and the thinner
+/// the rim the nearer it moves to one width.
+fn distance(gain: f64) -> f64 {
+    let root = 3.0_f64.sqrt();
+    if gain * root >= 1.0 {
+        1.0 / gain
+    } else {
+        1.0 + (root - 1.0) * (gain * root).max(0.0)
+    }
+}
 
 /// For each vertex of `mesh`, how it moves outward for a border one unit
 /// wide: along the average of the normals of the faces that meet at its
 /// place in the mesh, each weighted by its angle there so that how a face
 /// is cut into triangles doesn't matter, and far enough that each of those
-/// faces moves out by one unit, though at most [`FARTHEST`] units.
+/// faces moves out by one unit, though less at a sharp rim
+/// ([`FARTHEST`]).
 pub fn pushes(mesh: &Mesh) -> Vec<V3> {
     // Vertices at one place, which a crease splits, share an index.
     let mut places: HashMap<[u64; 3], usize> = HashMap::with_capacity(mesh.positions.len());
@@ -63,7 +82,7 @@ pub fn pushes(mesh: &Mesh) -> Vec<V3> {
             (l > 1e-9).then(|| scale(*s, 1.0 / l))
         })
         .collect();
-    // How much of the least a face there gains from one unit's move.
+    // How far one unit's move takes the slowest face there outward.
     let mut gains = vec![1.0_f64; places.len()];
     for (t, n) in mesh.triangles.iter().zip(&faces) {
         let Some(n) = n else { continue };
@@ -78,7 +97,7 @@ pub fn pushes(mesh: &Mesh) -> Vec<V3> {
         .iter()
         .zip(&mesh.normals)
         .map(|(&i, normal)| match ways[i] {
-            Some(way) => scale(way, 1.0 / gains[i].max(1.0 / FARTHEST)),
+            Some(way) => scale(way, distance(gains[i])),
             None => *normal,
         })
         .collect()
@@ -143,28 +162,35 @@ mod tests {
         }
     }
 
-    /// A needle's tip moves no further than the cap.
+    /// A wedge's thin rim moves out by little more than one width however
+    /// sharp it is, so that a leaf's border is as wide as a body's.
     #[test]
-    fn a_sharp_tip_moves_at_most_three_widths() {
-        let mut mesh = cube();
-        for p in &mut mesh.positions {
-            // The top closes to a point far above the base.
-            if p[1] > 0.0 {
-                *p = [0.0, 40.0, 0.0];
+    fn a_thin_rim_moves_little_more_than_one_width() {
+        for thin in [0.3, 0.1, 0.01] {
+            let mut mesh = cube();
+            for p in &mut mesh.positions {
+                // The cube's top edge pair closes to a rim along x.
+                if p[1] > 0.0 {
+                    p[2] = 0.0;
+                } else {
+                    p[2] *= 2.0 * thin;
+                }
+            }
+            for (p, d) in mesh.positions.iter().zip(pushes(&mesh)) {
+                let far = length(d);
+                assert!(far <= FARTHEST, "{p:?} moves by {far}");
+                if p[1] > 0.0 {
+                    assert!(d[1] > 0.0, "the rim moves up: {d:?}");
+                }
             }
         }
-        for (p, d) in mesh.positions.iter().zip(pushes(&mesh)) {
-            let far = length(d);
-            assert!(far <= FARTHEST + 1e-9, "{p:?} moves by {far}");
-            if p[1] > 1.0 {
-                assert!(d[1] > 0.0, "the tip moves up: {d:?}");
-            }
-        }
+        assert!(distance(0.1) < 1.15 && distance(0.0) == 1.0);
+        assert!((distance(0.577) - distance(0.578)).abs() < 0.01, "no step");
     }
 
     #[test]
     fn the_packed_push_keeps_its_length_to_a_thousandth() {
-        let push = [0.3, -2.9, 0.05];
+        let push = [0.3, -1.7, 0.05];
         let back = packed(push).map(|v| f64::from(v) / 32_767.0 * FARTHEST);
         for k in 0..3 {
             assert!((back[k] - push[k]).abs() < 1e-3);

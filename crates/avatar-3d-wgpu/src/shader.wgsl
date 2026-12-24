@@ -119,7 +119,7 @@ const PI: f32 = 3.14159265;
 
 // The furthest a vertex moves outward for the border, in border widths:
 // what a full share of the way outward it carries stands for.
-const FARTHEST_PUSH: f32 = 3.0;
+const FARTHEST_PUSH: f32 = 1.75;
 
 // How a ground shadow's opacity runs to its rim: hard, or falling in
 // proportion to the radius (soft), or the curve of the spot under a
