@@ -67,9 +67,9 @@ fn only_the_body_front_under_the_face_shows_it() {
 
 /// The textures come in binding order: each mood's face pair, then each
 /// mood's front surface (the skin's marks and the front-only marks) facing
-/// front, then the skin's pattern facing back, but for a grown berry; and no back-facing body
-/// triangle ever shows a mood's front surface, while the skin's pattern
-/// covers the back.
+/// front, then the skin's pattern facing back, which a grown berry goes
+/// without; and no back-facing body triangle ever shows a mood's front
+/// surface, while the skin's pattern covers the back.
 #[test]
 fn front_marks_never_reach_the_back() {
     let options = BuildOptions::default().with_texture_px(64);

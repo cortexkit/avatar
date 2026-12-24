@@ -31,8 +31,8 @@ const FLOOR_ROUNDING: f64 = 0.002;
 /// How many probe genomes, from seed 0, the fixtures are looked for in.
 const SEEDS: u64 = 600;
 
-/// Every Sprouts corpus row at version 1, and every one at version 3 in the
-/// Blocked mood, has the pose digests committed in
+/// Every Sprouts corpus row at version 1, and every one at versions 3 and 4 in
+/// the Blocked mood, has the pose digests committed in
 /// `vectors/sprouts-3d/poses.tsv`.
 #[test]
 fn the_poses_match_the_pins() {

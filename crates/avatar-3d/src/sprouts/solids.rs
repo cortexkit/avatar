@@ -418,8 +418,8 @@ fn grown_tube(
     density: Density,
 ) -> Option<Solid> {
     /// The longest stretch between two cross-sections, in canvas units, so
-    /// that a tube bends smoothly when its bones turn, and the most such
-    /// stretches.
+    /// that a tube bends smoothly when the creature's bones along it turn, and
+    /// the most such stretches.
     const STRETCH: f64 = 10.0;
     const STRETCHES: f64 = 6.0;
     /// The most a tube strays from its line, over its half-width: a coil

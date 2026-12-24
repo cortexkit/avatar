@@ -7,11 +7,12 @@
 //! ```
 //!
 //! The genomes are [`COUNT`] probe genomes, `avatar_svg::wild::probe_genome`
-//! of the seeds from 0. A build is what the stage does for a creature in the
-//! plaza, cold, on this one thread: [`sprouts::build_with`] with the options the
-//! stage's builder passes for a plaza row (the textures of its first mood,
-//! neutral, at the stage's first edge, [`PLAZA_EDGE`]), then the box that
-//! holds its reach ([`Model::bound`]). A creature's time is the median of
+//! of the seeds from 0. A build is what the stage does when a creature first
+//! comes to the plaza, with nothing kept from an earlier build, on this one
+//! thread: [`sprouts::build_with`] with the options the stage's builder passes
+//! for a plaza row (the textures of its first mood, neutral, at the stage's
+//! first edge, [`PLAZA_EDGE`]), then the box that holds its reach
+//! ([`Model::bound`]). A creature's time is the median of
 //! [`RUNS`] builds, the two versions of a genome built in turn, so that
 //! other work on the machine slows both. Build it with `--release`.
 //!
@@ -20,9 +21,9 @@
 //! greatest, and how version 4 compares. Last it says whether the budgets
 //! hold, and exits with status 1 when one does not: a median of at most 1.5
 //! times version 3's triangles, at most 12,000 triangles and
-//! [`sprouts::MAX_BONES`] bones for any creature, no more parts in the median, and a
-//! median of at most 1.5 times and a slowest of at most twice its build
-//! time.
+//! [`sprouts::MAX_BONES`] bones for any creature, no more parts in the
+//! median, and a median of at most 1.5 times and a slowest of at most twice
+//! its build time.
 
 use std::process::ExitCode;
 use std::time::Instant;

@@ -408,10 +408,11 @@ pub(super) fn roots(cx: &Ctx, plan: &mut Plan, roots: &[Root]) {
             |s: &Solid| check::watertight(&s.mesh).is_ok() && check::outward(&s.mesh).is_ok();
         let mut placed_leg = leg.as_ref().and_then(place);
         if cx.density.grown() && placed_leg.as_ref().is_some_and(|s| !whole(s)) {
-            // A leg wider than it is long may lie along the floor and be cut
-            // along a line that crosses itself wherever the cut is. With the
-            // inside of its bends held back it seldom is, and never without
-            // any bend.
+            // A leg wider than it is long may lie along the floor, and then
+            // the line it is cut along crosses itself however low the cut is.
+            // It seldom does when the inside of the leg's bends is held back,
+            // and never when the leg is straight: the first of the two that
+            // can be cut takes the leg's place.
             let held = thin_spine(&spine, &half, 0.0, 1);
             let ends = |v: &[f64]| vec![v[0], v[v.len() - 1]];
             let straight = (vec![spine[0], spine[spine.len() - 1]], ends(&half));

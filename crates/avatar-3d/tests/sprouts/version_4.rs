@@ -284,8 +284,9 @@ fn every_version_4_creature_is_sound_and_whole() {
         out
     });
     assert_none(&reports);
-    // The outline of a broad leaf that bends sharply crosses itself, and no
-    // sheet can have all of it.
+    // A leaf is built as one thin sheet between its edges. Where a broad leaf
+    // bends so sharply that its outline crosses itself, the sheet leaves out
+    // the part that folds back.
     let lacking = lacking.into_inner();
     assert!(
         lacking <= 5,
