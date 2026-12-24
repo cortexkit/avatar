@@ -6,11 +6,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use avatar_3d::mesh::{check, Mesh, Region};
-use avatar_3d::model::{BuildOptions, Model};
+use avatar_3d::model::{BuildOptions, Model, MoodSet, TextureContent};
+use avatar_3d::motion::{Actor, Pose, REACTIONS};
 use avatar_3d::wild::{self, AXIS};
+use avatar_small_robots::{Mood, MOODS};
 use avatar_svg::wild::{probe_genome, Generation, Layout, GENOME_LEN};
 
-use crate::support::{iou, silhouette_3d, CANVAS};
+use crate::floor;
+use crate::motion::posed_vertex;
+use crate::support::{face_raster, iou, silhouette_3d, CANVAS};
 
 type Genome = Box<[u8; GENOME_LEN]>;
 
@@ -19,8 +23,9 @@ const LOPSIDED: [usize; 2] = [2048, 2051];
 /// The most triangles a creature may have.
 const MOST_TRIANGLES: usize = 12_000;
 
-/// The probe genome of seed `i` as lopsided as `strength` says, from 0,
-/// even, to 255, the most there is.
+/// Random genome `i` of this module ([`probe_genome`] makes it from a seed),
+/// made as lopsided as `strength` says, from 0, even, to 255, the most there
+/// is, or left as it is.
 fn genome(i: u64, strength: Option<u8>) -> Genome {
     let mut genome = Box::new(probe_genome(100_000 + i));
     if let Some(strength) = strength {
@@ -212,6 +217,202 @@ fn a_version_6_creature_covers_its_drawing_from_the_front() {
             now.0,
             before.0
         );
-        assert!(now.1 >= 0.9, "{what}: least {}", now.1);
+        assert!(
+            now.1 >= before.1,
+            "{what}: least {} after {}",
+            now.1,
+            before.1
+        );
     }
+}
+
+/// The pieces of the drawing that the 3D creature lacks, by their area in
+/// square canvas units: patches of what the 2D body and limbs cover above
+/// the floor that lie more than two units from all that the 3D creature
+/// covers from the front.
+fn missing(genome: &[u8; GENOME_LEN], generation: Generation) -> Vec<usize> {
+    const NEAR: isize = 2;
+    let layout = Layout::from_genome(genome, generation).expect("a layout");
+    let model = build(genome, generation).expect("a model");
+    let (has, wanted) = (silhouette_3d(&model), drawn(&layout));
+    let floor = wild::extension(&model).cut;
+    let size = CANVAS as isize;
+    let at = |mask: &[bool], x: isize, y: isize| {
+        (0..size).contains(&x) && (0..size).contains(&y) && mask[(y * size + x) as usize]
+    };
+    let mut lacks: Vec<bool> = (0..size * size)
+        .map(|k| {
+            let (x, y) = (k % size, k / size);
+            wanted[k as usize]
+                && (y as f64) < floor
+                && !(-NEAR..=NEAR).any(|dy| {
+                    (-NEAR..=NEAR)
+                        .any(|dx| dx * dx + dy * dy <= NEAR * NEAR && at(&has, x + dx, y + dy))
+                })
+        })
+        .collect();
+    let mut areas = Vec::new();
+    for k in 0..lacks.len() {
+        if !std::mem::take(&mut lacks[k]) {
+            continue;
+        }
+        let (mut area, mut open) = (0, vec![k as isize]);
+        while let Some(k) = open.pop() {
+            area += 1;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (x, y) = (k % size + dx, k / size + dy);
+                    if at(&lacks, x, y) {
+                        lacks[(y * size + x) as usize] = false;
+                        open.push(y * size + x);
+                    }
+                }
+            }
+        }
+        areas.push(area);
+    }
+    areas
+}
+
+/// Every part the drawing shows is there in 3D, also a fin on a neck of no
+/// width, a needle beside a horn and the elbow of a limb behind the body: no
+/// piece larger than two cells of the body's grid is missing. The last bits
+/// of tips are smaller than that.
+#[test]
+fn nothing_the_drawing_shows_is_missing() {
+    const TWO_CELLS: usize = 32;
+    let reports = each(300, |i| {
+        missing(&genome(i, None), Generation::V6)
+            .into_iter()
+            .filter(|area| *area > TWO_CELLS)
+            .map(|area| format!("creature {i} lacks a piece of {area} square units"))
+            .collect()
+    });
+    assert_none(&reports);
+}
+
+/// Every mood at rest, and in the neutral mood every reaction at `steps`
+/// times spread over it and at its peak, without idle motion.
+fn poses(model: &Model, steps: u32) -> Vec<(String, Pose)> {
+    let still = |mood| Actor::new(model, mood).without_idle();
+    let mut out: Vec<(String, Pose)> = MOODS
+        .iter()
+        .map(|mood| (format!("{mood:?}"), still(*mood).evaluate(0.0)))
+        .collect();
+    for reaction in REACTIONS {
+        let clip = model.motion.reaction(reaction);
+        let mut actor = still(Mood::Neutral);
+        actor.play(0.0, reaction);
+        let spread = (1..steps).map(|k| clip.duration * f64::from(k) / f64::from(steps));
+        for t in spread.chain(clip.peak) {
+            let what = format!("{} at {t:.2}", reaction.name());
+            out.push((what, actor.evaluate(t)));
+        }
+    }
+    out
+}
+
+/// A moving creature keeps the floor as the earlier versions do: nothing of
+/// it goes below, and its base stays put.
+#[test]
+fn a_moving_version_6_creature_keeps_the_floor() {
+    each(60, |i| {
+        let model = build(&random_then_crooked(i, 30), Generation::V6).expect("a model");
+        let vertices = floor::vertices(&model);
+        for (what, pose) in poses(&model, 16) {
+            floor::check(&model, &vertices, &pose, &format!("creature {i}, {what}"));
+        }
+        Vec::new()
+    });
+}
+
+/// No mood and no reaction tears a limb off: some of it stays inside the
+/// body in every pose.
+#[test]
+fn a_moving_creature_keeps_its_limbs_on() {
+    let reports = each(60, |i| {
+        let model = build(&random_then_crooked(i, 30), Generation::V6).expect("a model");
+        let mut out = Vec::new();
+        for (what, pose) in poses(&model, 4) {
+            let posed = |part: usize| {
+                let mut mesh = model.parts[part].mesh.clone();
+                for (v, p) in mesh.positions.iter_mut().enumerate() {
+                    *p = posed_vertex(&model, &pose, part, v);
+                }
+                mesh
+            };
+            let body = posed(0);
+            for (k, part) in model.parts.iter().enumerate().skip(1) {
+                if !posed(k).positions.iter().any(|p| inside(*p, &body)) {
+                    out.push(format!("creature {i}, {what}: {}", part.name));
+                }
+            }
+        }
+        out
+    });
+    assert_none(&reports);
+}
+
+/// Blocked is version 5's worried waiting and not version 4's anger: the
+/// creature's trunk and head are turned as version 5's are, as far as their
+/// different proportions scale it.
+#[test]
+fn a_blocked_creature_waits_as_version_5_does() {
+    let mut told_apart = 0;
+    for i in 0..12 {
+        let genome = genome(i, Some(0));
+        let head = |generation| {
+            let model = build(&genome, generation).expect("a model");
+            let bone = model.bone("head").expect("a head");
+            let pose = Actor::new(&model, Mood::Blocked)
+                .without_idle()
+                .evaluate(0.0);
+            // Which way the head's own front, its z axis, looks.
+            [8, 9].map(|k| pose.bones[bone][k])
+        };
+        let [angry, waiting, now] = [Generation::V4, Generation::V5, Generation::V6].map(head);
+        let apart = |a: [f64; 2], b: [f64; 2]| {
+            let d = [a[0] - b[0], a[1] - b[1]];
+            (d[0] * d[0] + d[1] * d[1]).sqrt()
+        };
+        assert!(
+            2.0 * apart(now, waiting) < apart(now, angry),
+            "creature {i}: {now:?}, version 5 {waiting:?}, version 4 {angry:?}"
+        );
+        told_apart += usize::from(apart(waiting, angry) > 0.01);
+    }
+    assert_eq!(told_apart, 12, "the two postures differ on every creature");
+}
+
+/// The face textures are version 6's own 2D faces, on an even creature and
+/// on a lopsided one.
+#[test]
+fn a_version_6_creature_wears_its_own_face() {
+    const PX: u32 = 64;
+    let mut faces = 0;
+    for (i, strength) in [(0, Some(0)), (1, Some(255)), (2, None)] {
+        let genome = genome(i, strength);
+        let layout = Layout::from_genome(&genome, Generation::V6).expect("a layout");
+        let canvas = layout.face_canvas().expect("a face");
+        let options = BuildOptions::default()
+            .with_texture_px(PX)
+            .with_moods(MoodSet::NONE.with(Mood::Neutral).with(Mood::Blocked));
+        let model = wild::build_with(&genome, Generation::V6, options).expect("a model");
+        for texture in &model.textures {
+            let TextureContent::Face { mood, blinking, .. } = texture.binding.content else {
+                continue;
+            };
+            let Some(pixels) = &texture.pixels else {
+                continue;
+            };
+            let tree = layout.face_layer(mood, 0, blinking).expect("opening 0");
+            assert_eq!(
+                pixels[..],
+                face_raster(canvas, &tree, PX)[..],
+                "creature {i} {mood:?}, blinking {blinking}"
+            );
+            faces += 1;
+        }
+    }
+    assert_eq!(faces, 3 * 2 * 2, "each creature's two moods, open and shut");
 }

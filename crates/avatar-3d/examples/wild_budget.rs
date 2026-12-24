@@ -8,7 +8,7 @@
 //!
 //! The genomes are [`COUNT`] probe genomes, `avatar_svg::wild::probe_genome`
 //! of the seeds from 0. A build is what the stage does for a creature in the
-//! plaza, cold, on this one thread: [`wild::build_with`] with the options the
+//! plaza, from scratch, on this one thread: [`wild::build_with`] with the options the
 //! stage's builder passes for a plaza row (the textures of its first mood,
 //! neutral, at the stage's first edge, [`PLAZA_EDGE`]), then the box that
 //! holds its reach ([`Model::bound`]). A creature's time is the median of
@@ -20,7 +20,8 @@
 //! greatest, and how version 6 compares. Last it says whether the budgets
 //! hold, and exits with status 1 when one does not: a median of at most 1.5
 //! times version 5's triangles, at most 12,000 triangles for any creature,
-//! no more parts, and a median of at most 1.5 times its build time.
+//! no more parts, a median of at most 1.5 times its build time, and no
+//! creature that takes over twice as long as version 5's slowest.
 
 use std::process::ExitCode;
 use std::time::Instant;
@@ -129,6 +130,10 @@ fn main() -> ExitCode {
         ),
         ("no creature with more parts", more_parts == 0),
         ("median build at most 1.5 times", ratios[3] <= 1.5),
+        (
+            "slowest build at most twice version 5's slowest",
+            most(&after[3]).0 <= 2.0 * most(&before[3]).0,
+        ),
     ];
     println!();
     for (what, holds) in checks {
