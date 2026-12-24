@@ -5,3 +5,6 @@
 target/
 __pycache__/
 /playground/colours/dist/
+
+# What scripts/mint-in-copy.sh packs.
+/mint-out.tgz
