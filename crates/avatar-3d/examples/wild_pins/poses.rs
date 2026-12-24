@@ -2,10 +2,10 @@
 //! and the Wild tests, and the pose pins they give.
 //!
 //! Every corpus genome (see `meshes.rs`), built at version 3 without
-//! textures, runs every script in every mood, and built at version 5 runs
+//! textures, runs every script in every mood. Built at version 5 it runs
 //! every script in the Blocked mood, the one mood whose posture version 5
-//! changes. The scripts are: idle only,
-//! to 3 s; each reaction started at 0, to its end; each status loop
+//! changes, and so it does at version 6, which moves its grown parts as
+//! version 5 moves its own. The scripts are: idle only, to 3 s; each reaction started at 0, to its end; each status loop
 //! started at 0, for two periods; a mood change at 1 s to the next mood in
 //! `MOODS` order (sleepy wraps to neutral), to 3 s; one composed case (the
 //! working loop from 0, hello at 0.5 s and the same mood change at 1 s), to
@@ -55,7 +55,7 @@ pub const POSE_PINS: &str = "wild-3d/poses.tsv";
 /// The pose pins file's comment lines.
 pub const POSE_HEADER: &str =
     "# Pose digests of the Wild corpus genomes' motion scripts, built at version 3 \
-without textures, then at version 5 in the Blocked mood alone. Written only by\n# \
+without textures, then at version 5 and at version 6 in the Blocked mood alone. Written only by\n# \
 `cargo run -p cortexkit-avatar-3d --example wild_pins -- --write`.";
 
 /// One motion script.
@@ -217,7 +217,7 @@ pub fn pose_digest(actor: &Actor, t: f64) -> String {
 /// The pose pins file's lines: one labelled SHA-256 for every corpus
 /// genome, mood, script and pinned time at version 3, then for every
 /// corpus genome, script and pinned time in the Blocked mood at version 5,
-/// labelled `pose/corpus/<id>/V5/blocked/...`.
+/// labelled `pose/corpus/<id>/V5/blocked/...`, and the same at version 6.
 pub fn pose_lines() -> Vec<String> {
     let corpus = corpus();
     let mut lines = Vec::new();
@@ -237,17 +237,19 @@ pub fn pose_lines() -> Vec<String> {
             }
         }
     }
-    for (id, genome) in &corpus {
-        let model = model_at(genome, Generation::V5);
-        for script in scripts() {
-            let actor = script.actor(&model, Mood::Blocked);
-            for (label, t) in script.pinned(&model) {
-                lines.push(format!(
-                    "pose/corpus/{id}/V5/{}/{}/{label}\t{}",
-                    mood_name(Mood::Blocked),
-                    script.name(),
-                    pose_digest(&actor, t)
-                ));
+    for (generation, version) in [(Generation::V5, "V5"), (Generation::V6, "V6")] {
+        for (id, genome) in &corpus {
+            let model = model_at(genome, generation);
+            for script in scripts() {
+                let actor = script.actor(&model, Mood::Blocked);
+                for (label, t) in script.pinned(&model) {
+                    lines.push(format!(
+                        "pose/corpus/{id}/{version}/{}/{}/{label}\t{}",
+                        mood_name(Mood::Blocked),
+                        script.name(),
+                        pose_digest(&actor, t)
+                    ));
+                }
             }
         }
     }

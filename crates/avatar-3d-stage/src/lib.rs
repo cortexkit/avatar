@@ -2,7 +2,7 @@
 //! agent's id, say), their motion, and a clock, drawn through a renderer.
 //! It draws six creature types, mixed freely in one plaza: the small
 //! robots ([`SMALL_ROBOTS`] versions 1 to 4), the Wild creatures ([`WILD`]
-//! versions 3 to 5), the Wild++ creatures ([`WILD_PLUS`] versions 1 to 3),
+//! versions 3 to 6), the Wild++ creatures ([`WILD_PLUS`] versions 1 to 3),
 //! the Pixel critters ([`PIXEL_CRITTERS`] versions 1 to 4), the Sprouts
 //! ([`SPROUTS`] versions 1 to 3) and the Knitted toys ([`KNITTED_TOYS`]
 //! versions 1 to 3). Rows of any other type or version are skipped and

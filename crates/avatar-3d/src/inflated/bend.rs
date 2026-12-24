@@ -341,8 +341,8 @@ mod tests {
     #[test]
     fn a_fold_is_mended() {
         let mut mesh = ball();
-        let inwards = |p: [f64; 3]| [120.0 + 0.2 * (p[0] - 120.0), p[1], 0.2 * p[2]];
-        mesh.positions[100] = inwards(mesh.positions[100]);
+        let [x, y, z] = mesh.positions[100];
+        mesh.positions[100] = [120.0 + 0.2 * (x - 120.0), y, 0.2 * z];
         check::outward(&mesh).expect_err("folded");
         mend(&mut mesh);
         check::watertight(&mesh).expect("closed");

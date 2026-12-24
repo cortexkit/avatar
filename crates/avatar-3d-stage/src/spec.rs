@@ -42,16 +42,18 @@ pub const WILD: &str = "creature.wild";
 
 /// The versions of [`WILD`] the stage draws in 3D, each with the 2D
 /// generation that draws it: version 3; version 4, the same creature in the
-/// colours bit 0 of byte 16,002 picks; and version 5, version 4's creature
-/// blocked as worried waiting rather than anger. This is the one list of
-/// them, so a later Wild version that changes only colours or a mood joins
-/// by an entry here. Rows at Wild versions 1 and 2, whose creatures are not
-/// mirror-symmetric, are refused as unknown versions, and the host keeps
-/// their 2D picture.
-const WILD_GENERATIONS: [(u32, Generation); 3] = [
+/// colours bit 0 of byte 16,002 picks; version 5, version 4's creature
+/// blocked as worried waiting rather than anger; and version 6, version 5's
+/// creature with every part grown from the genome and some creatures
+/// lopsided. This is the one list of them, so a later Wild version joins by
+/// an entry here. Rows at Wild versions 1 and 2, which can draw a face
+/// beside the middle of a lopsided body, are refused as unknown versions,
+/// and the host keeps their 2D picture.
+const WILD_GENERATIONS: [(u32, Generation); 4] = [
     (3, Generation::V3),
     (4, Generation::V4),
     (5, Generation::V5),
+    (6, Generation::V6),
 ];
 
 /// The Wild++ creatures, a creature type the stage draws in 3D: the shipped
@@ -263,7 +265,7 @@ pub enum SkipReason {
     /// and genome.
     UnknownType,
     /// The type is known but the stage does not draw this version of it:
-    /// any but versions 3 to 5 of the Wild creatures, any but versions 1 to
+    /// any but versions 3 to 6 of the Wild creatures, any but versions 1 to
     /// 4 of the small robots and the Pixel critters, and any but versions 1
     /// to 3 of the Wild++ creatures, the Sprouts and the Knitted toys.
     UnknownVersion,
@@ -523,7 +525,7 @@ mod tests {
         assert_eq!(refusal(&row), Some(SkipReason::UnknownVersion));
         row.avatar_version = 2;
         assert_eq!(refusal(&row), Some(SkipReason::UnknownVersion));
-        row.avatar_version = 6;
+        row.avatar_version = 7;
         assert_eq!(refusal(&row), Some(SkipReason::UnknownVersion));
         row.avatar_version = 3;
         assert_eq!(refusal(&row), Some(SkipReason::GenomeLength));
@@ -533,10 +535,13 @@ mod tests {
         assert_eq!(refusal(&row), None);
         row.avatar_version = 5;
         assert_eq!(refusal(&row), None);
+        row.avatar_version = 6;
+        assert_eq!(refusal(&row), None);
         assert_eq!(kind(WILD, 3), Some(Kind::Wild(Generation::V3)));
         assert_eq!(kind(WILD, 4), Some(Kind::Wild(Generation::V4)));
         assert_eq!(kind(WILD, 5), Some(Kind::Wild(Generation::V5)));
-        assert_eq!(kind(WILD, 6), None);
+        assert_eq!(kind(WILD, 6), Some(Kind::Wild(Generation::V6)));
+        assert_eq!(kind(WILD, 7), None);
     }
 
     #[test]

@@ -160,7 +160,8 @@ pub struct Limb {
     pub side: Side,
     /// Points along the limb's middle, from the root, which lies inside the
     /// body, to the tip. Fifteen, but for a layered limb of version 6, which
-    /// has more and ends at the very end of its tip.
+    /// has more, may start just beside the body, and ends at the very end of
+    /// its tip.
     pub spine: Vec<(f64, f64)>,
     /// The limb's half-width at each spine point. The drawn capsule is the
     /// spine offset either side by these, closed by one point beyond the tip
@@ -168,9 +169,10 @@ pub struct Limb {
     /// version 6 has its whole tip in its spine, so its last half-width is
     /// 0 and nothing lies beyond it.
     pub half_widths: Vec<f64>,
-    /// Where the drawn root reaches back to inside the body, behind the
-    /// spine's first point, and the half-width there: only on a layered limb
-    /// of version 6.
+    /// Where the drawn root reaches back to, behind the spine's first point,
+    /// and the half-width there: only on a layered limb of version 6. It lies
+    /// inside the body but for a limb that starts beside a part too thin to
+    /// hold it, and the way to it may turn sharply from the limb's own.
     pub root: Option<((f64, f64), f64)>,
     /// The two prongs of a forked tip, only on a layered limb of version 6.
     /// The spine of such a limb ends in the notch between them.
