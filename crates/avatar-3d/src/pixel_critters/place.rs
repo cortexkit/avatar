@@ -275,8 +275,8 @@ struct MassShape<'a> {
     min_e: f64,
     /// The reference half-width.
     ref_half: f64,
-    /// Whether the back is rounded to whole voxels apart from the front
-    /// ([`mass_span`]).
+    /// Whether the front and the back are each rounded to whole voxels on
+    /// their own ([`mass_span`]).
     apart: bool,
 }
 
@@ -291,8 +291,8 @@ struct MassShape<'a> {
 /// the one steps and the other does not the back goes out and in again, a
 /// groove or a pit in the smooth round, and a belly in front dents the back.
 /// With `apart` set, as for a grown critter, whose uneven outline would
-/// scatter such pits all over its back, the back is rounded on its own and
-/// only ever draws in toward the sides.
+/// scatter such pits all over it, front and back are rounded each on its own
+/// and only ever draw in toward the sides.
 fn mass_span(mask: &[bool], o: &MassShape) -> Span {
     let rows = Plan::rows(mask);
     let half = |a: i32, b: i32| f64::from(b - a + 1) / 2.0;
@@ -336,12 +336,12 @@ fn mass_span(mask: &[bool], o: &MassShape) -> Span {
             let n = (tf + tb - 0.1).ceil().max(1.0);
             let lo = round_up(o.zc + (tf - tb) / 2.0 - (n - 1.0) / 2.0) as i32;
             if o.apart {
-                // Voxel z reaches half a voxel to either side of z. The back
-                // stands a fifth of a voxel further out than its depth, since
-                // the thickness is always rounded up.
-                let hi = lo + n as i32 - 1;
+                // Voxel z reaches half a voxel to either side of z. Each
+                // surface stands a fifth of a voxel further out than its
+                // depth, since the thickness is always rounded up.
                 let back = round_up(o.zc - tb + 0.3) as i32;
-                span.set(c, back.min(hi), hi);
+                let front = round_up(o.zc + tf - 0.3) as i32;
+                span.set(c, back.min(front), front);
                 continue;
             }
             span.set(c, lo, lo + n as i32 - 1);
