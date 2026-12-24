@@ -22,11 +22,11 @@ const SHUT: f64 = 0.5;
 
 /// How near a part keeps to its host, in model units: one canvas unit, as
 /// the rest contact test takes it.
-const EPSILON: f64 = SCALE;
+pub const EPSILON: f64 = SCALE;
 
 /// Each bone's skin matrix in `pose`: its pose matrix times its inverse
 /// rest matrix, a translation to its joint.
-fn skins(model: &Model, pose: &Pose) -> Vec<M4> {
+pub fn skins(model: &Model, pose: &Pose) -> Vec<M4> {
     pose.bones
         .iter()
         .zip(&model.bones)
@@ -103,7 +103,7 @@ fn posed(model: &Model, skins: &[M4], part: usize, v: usize) -> V3 {
 }
 
 /// The lowest posed vertex of the parts `parts` of `model`.
-fn lowest(model: &Model, skins: &[M4], parts: impl Iterator<Item = usize>) -> f64 {
+pub fn lowest(model: &Model, skins: &[M4], parts: impl Iterator<Item = usize>) -> f64 {
     parts
         .flat_map(|i| (0..model.parts[i].mesh.positions.len()).map(move |v| (i, v)))
         .map(|(i, v)| posed(model, skins, i, v)[1])
@@ -111,28 +111,32 @@ fn lowest(model: &Model, skins: &[M4], parts: impl Iterator<Item = usize>) -> f6
 }
 
 /// The 2D drawing's height above the ground cut `cut`, in canvas units:
-/// the welded outline's and every part shape's.
+/// the welded outline's and every part shape's, bent as a lopsided creature
+/// is drawn.
 fn drawn_height(layout: &Layout, cut: f64) -> f64 {
     let mut top: f64 = layout
         .outline()
         .polygon(OUTLINE_POINTS)
         .iter()
-        .map(|p| p.1)
+        .map(|&p| layout.bend().map_or(p, |b| b.at(p)).1)
         .fold(f64::INFINITY, f64::min);
-    for part in layout.parts() {
+    for (i, part) in layout.parts().iter().enumerate() {
         for shape in &part.shapes {
-            let ys: Vec<f64> = match &shape.geometry {
-                Geometry::Polygon(points) | Geometry::Line(points) => {
-                    points.iter().map(|p| p.1).collect()
-                }
-                Geometry::Polygons(rings) => rings.iter().flatten().map(|p| p.1).collect(),
-                Geometry::Tube { path, half_widths } => {
-                    path.iter().zip(half_widths).map(|(p, w)| p.1 - w).collect()
-                }
-                Geometry::Disc { centre, radius } => vec![centre.1 - radius],
+            // The box round what is drawn at each point of a path.
+            let box_round = |p: &(f64, f64), w: f64| [(p.0 - w, p.1 - w), (p.0 + w, p.1 + w)];
+            let points: Vec<(f64, f64)> = match &shape.geometry {
+                Geometry::Polygon(points) | Geometry::Line(points) => points.clone(),
+                Geometry::Polygons(rings) => rings.concat(),
+                Geometry::Tube { path, half_widths } => path
+                    .iter()
+                    .zip(half_widths)
+                    .flat_map(|(p, w)| box_round(p, *w))
+                    .collect(),
+                Geometry::Disc { centre, radius } => box_round(centre, *radius).to_vec(),
                 _ => Vec::new(),
             };
-            top = ys.into_iter().fold(top, f64::min);
+            let bent = |p: (f64, f64)| layout.bend().map_or(p, |b| b.part_at(i, p));
+            top = points.into_iter().map(|p| bent(p).1).fold(top, f64::min);
         }
     }
     cut - top
@@ -143,8 +147,8 @@ fn held(model: &Model, mood: Mood) -> Pose {
     Actor::new(model, mood).without_idle().evaluate(0.0)
 }
 
-/// Every Wild++ corpus row at version 1, and every one at version 3 in the
-/// Blocked mood, has the pose digests committed in
+/// Every Wild++ corpus row at version 1, and every one at versions 3 and 4 in
+/// the Blocked mood, has the pose digests committed in
 /// `vectors/wild-plus-3d/poses.tsv`.
 #[test]
 fn the_poses_match_the_pins() {
@@ -419,7 +423,7 @@ fn frame_scripts() -> Vec<Script> {
 /// A vertex of a part and the point of its host's surface nearest it at
 /// rest: the host part, triangle and barycentric weights, and the distance
 /// between them.
-struct Witness {
+pub struct Witness {
     part: usize,
     vertex: usize,
     host: usize,
@@ -465,7 +469,7 @@ fn nearest_weights(p: V3, [a, b, c]: [V3; 3]) -> V3 {
 /// Each part's witnesses: its vertices nearest the surfaces of what it may
 /// grow from (the body, or a part built from the same layout part), at
 /// most `keep` of them, the nearest first.
-fn witnesses(model: &Model, keep: usize) -> Vec<(usize, Vec<Witness>)> {
+pub fn witnesses(model: &Model, keep: usize) -> Vec<(usize, Vec<Witness>)> {
     let ext = extension(model);
     let mut out = Vec::new();
     for part in 1..model.parts.len() {
@@ -526,6 +530,28 @@ fn surface_distance(model: &Model, skins: &[M4], w: &Witness) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
+/// How much further from its host the part whose witnesses are `list` lies
+/// posed than at rest. `None` for a part without witnesses.
+pub fn moved_off(model: &Model, skins: &[M4], list: &[Witness]) -> Option<f64> {
+    let gap = list
+        .iter()
+        .map(|w| {
+            let p = posed(model, skins, w.part, w.vertex);
+            let at = w.corners.map(|i| posed(model, skins, w.host, i));
+            let q = [0, 1, 2].map(|k| (0..3).map(|i| w.weights[i] * at[i][k]).sum::<f64>());
+            length(sub(p, q)) - w.rest
+        })
+        .reduce(f64::min)?;
+    if gap <= EPSILON {
+        return Some(gap);
+    }
+    // The part may have slid along its host rather than left it: measure
+    // each witness against the whole posed surface of the part it lay by.
+    list.iter()
+        .map(|w| surface_distance(model, skins, w) - w.rest)
+        .reduce(f64::min)
+}
+
 /// In every 30 Hz frame of every reaction, status loop, settle and speech
 /// script, in every mood, every part keeps within [`EPSILON`] of its host:
 /// of the vertices nearest its host at rest, one has moved no more than
@@ -548,28 +574,9 @@ fn parts_keep_to_their_hosts_and_the_floor_holds_in_every_frame() {
                     frames += 1;
                     let skins = skins(&model, &pose);
                     for (part, list) in &witnesses {
-                        let Some(mut gap) = list
-                            .iter()
-                            .map(|w| {
-                                let p = posed(&model, &skins, w.part, w.vertex);
-                                let at = w.corners.map(|i| posed(&model, &skins, w.host, i));
-                                let q = [0, 1, 2]
-                                    .map(|k| (0..3).map(|i| w.weights[i] * at[i][k]).sum::<f64>());
-                                length(sub(p, q)) - w.rest
-                            })
-                            .reduce(f64::min)
-                        else {
+                        let Some(gap) = moved_off(&model, &skins, list) else {
                             continue;
                         };
-                        if gap > EPSILON {
-                            // The part may have slid along its host rather
-                            // than left it: measure each witness against the
-                            // whole posed surface of the part it lay by.
-                            gap = list
-                                .iter()
-                                .map(|w| surface_distance(&model, &skins, w) - w.rest)
-                                .fold(f64::INFINITY, f64::min);
-                        }
                         widest = widest.max(gap);
                         assert!(
                             gap <= EPSILON,

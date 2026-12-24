@@ -15,7 +15,7 @@ use crate::grow::masses::{grow_head, neck_poly, Masses};
 use crate::grow::picks::SlotPick;
 use crate::grow::Grow;
 use crate::layout::MassKind;
-use crate::parts::{curl_cap, limb_shape, mirror_part, Layer, LimbOpts, Part};
+use crate::parts::{curl_cap, limb_shape, mirror_part, Layer, LimbOpts, Part, Run};
 
 pub const PLANS: [&str; 7] = [
     "blob",
@@ -596,7 +596,8 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
                         foot_tone,
                         true,
                         "foot",
-                    )],
+                    )
+                    .run(Run::Round)],
                 );
                 foot.front = true;
                 parts.push(foot);
@@ -723,7 +724,8 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
                     1.0,
                     hip,
                     0.0,
-                    vec![Layer::set(vec![leg.outline, pad], tone, "leg")],
+                    vec![Layer::set(vec![leg.outline, pad], tone, "leg")
+                        .runs(vec![Run::POINTED, Run::Round])],
                 );
                 let mut left = mirror_part(&right);
                 left.name = format!("leg-{i}-l");
@@ -801,7 +803,8 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
                 1.0,
                 [bx, top],
                 0.0,
-                vec![Layer::set(vec![hind.outline, paw], "toneDown", "leg")],
+                vec![Layer::set(vec![hind.outline, paw], "toneDown", "leg")
+                    .runs(vec![Run::BLUNT, Run::Round])],
             );
             let mut left = mirror_part(&hind_leg);
             left.name = "hindleg-l".to_owned();
@@ -824,7 +827,8 @@ pub fn compose_body(r: &Reader, w: &Wild, eye_plan: usize, grow: Option<&Grow>) 
                         foot_tone,
                         true,
                         "foot",
-                    )],
+                    )
+                    .run(Run::Round)],
                 );
                 foot.front = true;
                 parts.push(foot);

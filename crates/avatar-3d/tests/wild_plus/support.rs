@@ -70,9 +70,7 @@ pub fn corpus() -> Vec<(String, Version, Box<[u8; GENOME_LEN]>)> {
             "1" => Version::V1,
             "2" => Version::V2,
             "3" => Version::V3,
-            // 3D has no version 4 of Wild++ yet, so its rows are skipped.
-            // When 3D builds version 4, map these rows to it here.
-            "4" => continue,
+            "4" => Version::V4,
             v => panic!("unknown version {v}"),
         };
         if out.iter().any(|(seen, v, _)| seen == id && *v == version) {
@@ -156,6 +154,25 @@ pub fn case(label: &str) -> (&'static Case, &'static Model) {
         .position(|c| c.label == label)
         .unwrap_or_else(|| panic!("no case {label}"));
     (&cases()[i], &models()[i])
+}
+
+/// The first triangle of `mesh` with less area than the share `share` of its
+/// box's squared diagonal, or with none at all.
+pub fn degenerate(mesh: &Mesh, share: f64) -> Option<usize> {
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for p in &mesh.positions {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let d = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+    let least = share * (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    (0..mesh.triangles.len()).find(|&t| {
+        let a = area(mesh, t);
+        // A NaN area counts as degenerate too.
+        a.is_nan() || a < least
+    })
 }
 
 /// The area of triangle `t` of `mesh` and the squared diagonal of the

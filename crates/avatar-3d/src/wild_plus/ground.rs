@@ -12,8 +12,9 @@
 //! creature stands on a base of some width.
 
 use avatar_wild_plus::layout::{Geometry, PartShape};
-use avatar_wild_plus::Layout;
+use avatar_wild_plus::{Layout, Version};
 
+use super::shapes::shape_points;
 use crate::inflated::{CUT_FALLBACK, CUT_SPAN};
 use crate::mesh::Region;
 
@@ -118,9 +119,36 @@ fn union_length(mut spans: Vec<[f64; 2]>) -> f64 {
     total
 }
 
+/// How much of the height of a grown creature's foot stays above the cut at
+/// least.
+const FOOT_LEFT: f64 = 0.6;
+
 /// The canvas y of the ground cut of the creature `layout` describes,
-/// whose body outline is `outline`; see the module documentation.
+/// whose body outline is `outline`; see the module documentation. A grown
+/// creature can have feet so small that they would lie below that cut and be
+/// lost: it is cut lower, so that most of every foot is left.
 pub(super) fn ground_cut(layout: &Layout, outline: &[(f64, f64)]) -> f64 {
+    let cut = silhouette_cut(layout, outline);
+    if layout.version() != Version::V4 {
+        return cut;
+    }
+    let feet = layout.parts().iter().filter(|part| part.kind == "foot");
+    let needed = feet.filter_map(|part| {
+        let mut points = Vec::new();
+        for shape in &part.shapes {
+            shape_points(shape, &mut points);
+        }
+        let ys = points.iter().map(|p| p[1]);
+        let [top, low] = ys.fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], y| {
+            [lo.min(y), hi.max(y)]
+        });
+        (top < low).then_some(top + FOOT_LEFT * (low - top))
+    });
+    needed.fold(cut, f64::max)
+}
+
+/// The cut chosen on the whole silhouette.
+fn silhouette_cut(layout: &Layout, outline: &[(f64, f64)]) -> f64 {
     let ring: Vec<[f64; 2]> = outline.iter().map(|&(x, y)| [x, y]).collect();
     let body = Region::new(&[ring]).expect("a body outline is a region");
     // How far a shape's outline stroke reaches past its path.

@@ -5,7 +5,7 @@
 use avatar_3d::mesh::check;
 use avatar_3d::wild_plus::{self, Depth};
 
-use crate::support::{area, case, cases, models};
+use crate::support::{case, cases, degenerate, models};
 
 /// The most triangles a Wild++ creature may have at rest.
 const TRIANGLE_BUDGET: usize = 12_000;
@@ -31,21 +31,7 @@ fn every_part_is_sound() {
                     failures.push(format!("{} {} {what}: {e}", case.label, part.name));
                 }
             }
-            let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-            for p in &mesh.positions {
-                for k in 0..3 {
-                    lo[k] = lo[k].min(p[k]);
-                    hi[k] = hi[k].max(p[k]);
-                }
-            }
-            let d = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
-            let least = 1e-6 * (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-            // A NaN area counts as degenerate too.
-            let degenerate = |t: usize| {
-                let a = area(mesh, t);
-                a.is_nan() || a < least
-            };
-            if let Some(t) = (0..mesh.triangles.len()).find(|&t| degenerate(t)) {
+            if let Some(t) = degenerate(mesh, 1e-6) {
                 failures.push(format!(
                     "{} {} triangle {t} is degenerate",
                     case.label, part.name

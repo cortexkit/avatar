@@ -62,13 +62,15 @@ pub const WILD_PLUS: &str = "creature.wild-plus";
 
 /// The versions of [`WILD_PLUS`] the stage draws in 3D, each with the 2D
 /// version whose layout the 3D creature is built from: version 1; version
-/// 2, the same creature in the colours bit 0 of byte 16,002 picks; and
-/// version 3, version 2's creature blocked as worried waiting rather than
-/// anger. This is the one list of them.
-const WILD_PLUS_VERSIONS: [(u32, WildPlusVersion); 3] = [
+/// 2, the same creature in the colours bit 0 of byte 16,002 picks; version
+/// 3, version 2's creature blocked as worried waiting rather than anger; and
+/// version 4, version 3's creature with every part grown from the genome and
+/// some creatures lopsided. This is the one list of them.
+const WILD_PLUS_VERSIONS: [(u32, WildPlusVersion); 4] = [
     (1, WildPlusVersion::V1),
     (2, WildPlusVersion::V2),
     (3, WildPlusVersion::V3),
+    (4, WildPlusVersion::V4),
 ];
 
 /// The Pixel critters, a creature type the stage draws in 3D: the shipped
@@ -268,8 +270,8 @@ pub enum SkipReason {
     UnknownType,
     /// The type is known but the stage does not draw this version of it:
     /// any but versions 3 to 6 of the Wild creatures, any but versions 1 to
-    /// 4 of the small robots, the Pixel critters and the Sprouts, and any but
-    /// versions 1 to 3 of the Wild++ creatures and the Knitted toys.
+    /// 4 of the small robots, the Wild++ creatures, the Pixel critters and the
+    /// Sprouts, and any but versions 1 to 3 of the Knitted toys.
     UnknownVersion,
     /// The genome is not [`GENOME_LEN`] (16,384) bytes long.
     GenomeLength,
@@ -393,6 +395,7 @@ mod tests {
                     Kind::WildPlus(WildPlusVersion::V1),
                     Kind::WildPlus(WildPlusVersion::V2),
                     Kind::WildPlus(WildPlusVersion::V3),
+                    Kind::WildPlus(WildPlusVersion::V4),
                 ],
             ),
             (

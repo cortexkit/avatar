@@ -14,6 +14,17 @@
 //! and [`crate::render_tree_v2`] draw, so a layout always describes the
 //! drawn creature.
 //!
+//! # Lopsided creatures
+//!
+//! Some version 4 creatures are lopsided. Such a creature is built even
+//! first, its own mirror image, with every part in place, and is then bent
+//! as a whole. The outline, the masses, the parts and the stalk eyes'
+//! centres of a layout are those of the even creature, and
+//! [`Layout::bend`] says where the drawing has them. The drawings a layout
+//! gives, the face box and the face canvas are those of the bent creature,
+//! because they are what is drawn. A creature that isn't lopsided has no
+//! bend, and what is said of both is the same.
+//!
 //! # Rest coordinates
 //!
 //! Coordinates are on the 240-unit canvas the creature is drawn on, y down,
@@ -33,8 +44,8 @@
 //! The drawing of a mood is the rest drawing moved as follows, every turn
 //! clockwise on the page and every pivot already shifted:
 //!
-//! 1. each part is turned about its [`AnatomyPart::root`] by its
-//!    [`AnatomyPart::turn`] in that mood;
+//! 1. each part is turned about its [`AnatomyPart::root`], where the bend
+//!    has it, by its [`AnatomyPart::turn`] in that mood;
 //! 2. everything but the ground shadow and the mood's adjuncts is scaled
 //!    about the ground point ([`Layout::axis_x`], [`Layout::ground_y`]) by
 //!    `1 + (squash.0 - 1) * temper.squash` across and
@@ -56,14 +67,18 @@ use avatar_svg::{Mood, Primitive, RenderTree, Rgb, TransformOp};
 
 pub use avatar_svg::wild::layout::Bounds;
 
+pub use crate::coat::TuftKind;
+pub use crate::parts::Run;
+
 use crate::coat::Seg;
-use crate::creature::Built;
+use crate::creature::{Built, Even};
 use crate::draw::{n2, q1, q2};
 use crate::face_draw::{face_prims_with, FaceDraw, TALK_STEPS};
 use crate::geom::{max, Sdf};
+use crate::grow::lopsided::{Frame, Lopsided, Move};
 use crate::ink::{ink_bounds, union};
 use crate::mood::{mood_turn, spec_at, way_for, Version, MOODS};
-use crate::parts::{Part, Shape as LShape};
+use crate::parts::{map_part, Part, Shape as LShape};
 use crate::render::{body_shape, face_group, outer_ops, surface_prims, with_ops};
 use crate::PLANS;
 
@@ -274,6 +289,20 @@ impl BodyOutline {
     }
 }
 
+/// One tuft of the coat, on the right half of the even creature's outline.
+/// The left half has its mirror image. The body outline has it in it already
+/// ([`Layout::outline`]); the skin it stands on is [`Layout::skin`].
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct CoatTuft {
+    pub kind: TuftKind,
+    /// Its edge from where it leaves the skin round to where it meets it
+    /// again.
+    pub edge: Vec<(f64, f64)>,
+    /// The point of the edge that stands out farthest.
+    pub tip: (f64, f64),
+}
+
 /// Where a part is drawn relative to the body. The drawing draws the back
 /// parts, the behind parts, the body and the paint on its skin, the over
 /// parts, the front parts and then the face, each group in
@@ -335,6 +364,10 @@ pub struct PartShape {
     /// "glow" and so on.
     pub piece: &'static str,
     pub geometry: Geometry,
+    /// How the outline of each polygon runs, one for each of a
+    /// [`Geometry::Polygon`] or [`Geometry::Polygons`], for building it as a
+    /// solid; empty for any other geometry.
+    pub runs: Vec<Run>,
     /// The fill; none for a [`Geometry::Line`].
     pub fill: Option<Rgb>,
     pub outline: Option<OutlineStroke>,
@@ -397,7 +430,109 @@ pub struct StalkEye {
     pub part: usize,
     pub side: Side,
     pub centre: (f64, f64),
+    /// Where the eye is drawn: its centre, or where the bend of a lopsided
+    /// creature takes that.
+    pub drawn: (f64, f64),
     pub radius: f64,
+}
+
+/// How the drawing bends the even creature the layout's shapes describe.
+/// The ground stays level and at its height.
+#[derive(Clone, Debug)]
+pub struct Bend {
+    form: Lopsided,
+    frame: Frame,
+    /// How each of [`Layout::parts`] is moved.
+    parts: Vec<Move>,
+}
+
+/// How the bend of a lopsided creature moves one of its parts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum PartBend {
+    /// Point by point, as the skin it lies on ([`Bend::at`]). A disc stays
+    /// round: only its centre is moved.
+    Skin,
+    /// As one piece: the point `from` it grows from goes to `to`, and the
+    /// part turns about it by the angle whose cosine and sine are `turn`,
+    /// clockwise on the page.
+    Whole {
+        from: (f64, f64),
+        to: (f64, f64),
+        turn: (f64, f64),
+    },
+    /// An eye stalk: point by point ([`Bend::part_at`]), its foot with the
+    /// skin and its eye straight sideways and up. The eye stays round.
+    Stalk,
+}
+
+impl Bend {
+    fn new(c: &Built, form: &Lopsided, even: &Even, shift: f64) -> Self {
+        let frame = Frame {
+            axis: even.frame.axis + shift,
+            ..even.frame
+        };
+        let parts = even
+            .parts
+            .iter()
+            .map(|part| form.part_move(&frame, &on_canvas(c, part, shift)))
+            .collect();
+        Self {
+            form: form.clone(),
+            frame,
+            parts,
+        }
+    }
+
+    /// Where the drawing has the point `p` of the even creature's skin.
+    pub fn at(&self, p: (f64, f64)) -> (f64, f64) {
+        let q = self.form.warp(&self.frame, [p.0, p.1]);
+        (q[0], q[1])
+    }
+
+    /// How the bend moves the part `part`, an index into
+    /// [`Layout::parts`].
+    pub fn part(&self, part: usize) -> PartBend {
+        match self.parts[part] {
+            Move::Bent => PartBend::Skin,
+            Move::Carried { from, to, turn } => PartBend::Whole {
+                from: (from[0], from[1]),
+                to: (to[0], to[1]),
+                turn: (turn[0], turn[1]),
+            },
+            Move::Stalk { .. } => PartBend::Stalk,
+        }
+    }
+
+    /// Where the drawing has the point `p` of the part `part` of the even
+    /// creature.
+    pub fn part_at(&self, part: usize, p: (f64, f64)) -> (f64, f64) {
+        let q = self.parts[part].at(&self.form, &self.frame, [p.0, p.1]);
+        (q[0], q[1])
+    }
+
+    /// The point of the even creature's skin the drawing has at `p`.
+    pub fn back(&self, p: (f64, f64)) -> (f64, f64) {
+        // The bend moves neighbouring points nearly alike, so going back by
+        // what it moves the last guess comes much nearer each time.
+        let mut q = p;
+        for _ in 0..100 {
+            let r = self.at(q);
+            let off = (p.0 - r.0, p.1 - r.1);
+            q = (q.0 + off.0, q.1 + off.1);
+            if off.0.abs() + off.1.abs() < 1e-9 {
+                break;
+            }
+        }
+        q
+    }
+}
+
+/// A part of the creature `c` given in model space, on the canvas and
+/// shifted sideways by `shift`.
+fn on_canvas(c: &Built, part: &Part, shift: f64) -> Part {
+    let to = |q: [f64; 2]| [120.0 + shift + q[0] * c.s, 120.0 + (q[1] - c.my) * c.s];
+    map_part(part, &to, c.s)
 }
 
 /// What a mood does to the posture.
@@ -524,11 +659,14 @@ pub struct Layout {
     scheme: Scheme,
     shift: f64,
     outline: BodyOutline,
+    skin: Vec<(f64, f64)>,
+    tufts: Vec<CoatTuft>,
     outline_width: f64,
     masses: Vec<Mass>,
     trunk: usize,
     parts: Vec<AnatomyPart>,
     stalk_eyes: Vec<StalkEye>,
+    bend: Option<Bend>,
     face_box: Option<Bounds>,
     face_canvas: Option<FaceCanvas>,
     colours: Colours,
@@ -548,6 +686,7 @@ impl fmt::Debug for Layout {
             .field("parts", &self.parts.len())
             .field("stalk_eyes", &self.stalk_eyes.len())
             .field("face_canvas", &self.face_canvas)
+            .field("lopsided", &self.bend.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -572,10 +711,13 @@ impl Layout {
         let pal = &c.p;
         let ow = c.ow;
 
+        let (start, segs) = match &c.even {
+            Some(even) => (even.body_start, &even.body_segs),
+            None => (c.body_start, &c.body_segs),
+        };
         let outline = BodyOutline {
-            start: at(c.body_start),
-            steps: c
-                .body_segs
+            start: at(start),
+            steps: segs
                 .iter()
                 .map(|seg| match *seg {
                     Seg::L(p) => OutlineStep::Line(at(p)),
@@ -583,6 +725,23 @@ impl Layout {
                 })
                 .collect(),
         };
+
+        // The bare skin: its right half, then the mirror image back up, of
+        // the rounded points so that both are the same.
+        let mut skin: Vec<(f64, f64)> = c.skin.iter().map(|&p| at(p)).collect();
+        let axis = at_x(120.0);
+        for k in (1..c.skin.len().max(1) - 1).rev() {
+            skin.push((2.0 * axis - skin[k].0, skin[k].1));
+        }
+        let tufts = c
+            .tufts
+            .iter()
+            .map(|tuft| CoatTuft {
+                kind: tuft.kind,
+                edge: tuft.edge.iter().map(|&p| at(p)).collect(),
+                tip: at(tuft.tip),
+            })
+            .collect();
 
         // The masses, mapped from model space to the canvas and shifted.
         let shift = shift_q as f64 / UNIT;
@@ -661,6 +820,24 @@ impl Layout {
             }
         }
 
+        let bend = match (&c.lopsided, &c.even) {
+            (Some(form), Some(even)) => Some(Bend::new(&c, form, even, shift)),
+            _ => None,
+        };
+        // The parts of a lopsided creature before its bend, drawn in the
+        // order and the colours settled on the bent ones.
+        let even_parts: Option<Vec<Part>> = c.even.as_ref().map(|even| {
+            let settled = |(part, bent): (&Part, &Part)| {
+                let mut part = on_canvas(&c, part, 0.0);
+                for (layer, bent) in part.layers.iter_mut().zip(&bent.layers) {
+                    layer.fill = bent.fill;
+                }
+                part
+            };
+            even.parts.iter().zip(&c.parts).map(settled).collect()
+        });
+        let even_part = |i: usize| even_parts.as_ref().map_or(&c.parts[i], |parts| &parts[i]);
+
         let stalk_eyes: Vec<StalkEye> = c
             .face
             .eyes
@@ -668,10 +845,12 @@ impl Layout {
             .filter_map(|e| {
                 let name = e.part.as_ref()?;
                 let part = c.parts.iter().position(|p| &p.name == name)?;
+                let even = even_parts.as_ref().and_then(|parts| parts[part].eye);
                 Some(StalkEye {
                     part,
                     side: Side::of(c.parts[part].side),
-                    centre: (e.x + shift, e.y),
+                    centre: even.map_or((e.x + shift, e.y), |e| (e.x + shift, e.y)),
+                    drawn: (e.x + shift, e.y),
                     radius: e.r,
                 })
             })
@@ -682,7 +861,7 @@ impl Layout {
             .iter()
             .enumerate()
             .map(|(i, part)| {
-                let shapes = part_shapes(part, pal, ow, &at);
+                let shapes = part_shapes(even_part(i), pal, ow, &at);
                 let fill = shapes
                     .iter()
                     .find(|s| s.base && s.fill.is_some())
@@ -714,7 +893,7 @@ impl Layout {
                     },
                     shapes,
                     fill,
-                    root: at(part.root),
+                    root: at(even_part(i).root),
                     stalk_eye: stalk_eyes.iter().position(|e| e.part == i),
                     turns,
                 }
@@ -748,11 +927,14 @@ impl Layout {
             scheme,
             shift,
             outline,
+            skin,
+            tufts,
             outline_width: q2(ow) as f64 / UNIT,
             masses,
             trunk,
             parts,
             stalk_eyes,
+            bend,
             face_box: None,
             face_canvas: None,
             colours,
@@ -836,9 +1018,31 @@ impl Layout {
         self.ground_y
     }
 
-    /// The welded body outline as drawn.
+    /// How the drawing bends the even creature the layout's shapes describe:
+    /// `None` for a creature that is drawn as its own mirror image, as every
+    /// one is before version 4.
+    pub fn bend(&self) -> Option<&Bend> {
+        self.bend.as_ref()
+    }
+
+    /// The welded body outline as drawn, before a lopsided creature is bent
+    /// ([`Self::bend`]).
     pub fn outline(&self) -> &BodyOutline {
         &self.outline
+    }
+
+    /// The skin the coat grows on, as a closed polygon: the body outline
+    /// without the tufts, before a lopsided creature is bent. Without a coat
+    /// it is the outline.
+    pub fn skin(&self) -> &[(f64, f64)] {
+        &self.skin
+    }
+
+    /// The tufts of the coat on the right half of the outline, from the
+    /// crown down. The coat of a lumpy creature has none: its swells are part
+    /// of the body, and only [`Self::outline`] has them.
+    pub fn tufts(&self) -> &[CoatTuft] {
+        &self.tufts
     }
 
     /// The width of the body's outline stroke, in canvas units.
@@ -905,6 +1109,46 @@ impl Layout {
     /// `None` without a face box.
     pub fn face_canvas(&self) -> Option<FaceCanvas> {
         self.face_canvas
+    }
+
+    /// The upright line the face is drawn about: the axis, or on a lopsided
+    /// creature the line its eyes are moved to.
+    pub fn face_x(&self) -> f64 {
+        self.built.face.p.fx + self.shift
+    }
+
+    /// The part of the even creature's skin that the face canvas lies on:
+    /// the canvas itself, or on a lopsided creature the box round the places
+    /// the bend takes onto it. `None` without a face.
+    pub fn face_ground(&self) -> Option<Bounds> {
+        /// How many places are taken along the canvas each way.
+        const PLACES: u32 = 8;
+        let canvas = self.face_canvas?.bounds();
+        let Some(bend) = &self.bend else {
+            return Some(canvas);
+        };
+        let along = |a: f64, b: f64, i: u32| a + (b - a) * f64::from(i) / f64::from(PLACES);
+        let mut out: Option<Bounds> = None;
+        for i in 0..=PLACES {
+            for j in 0..=PLACES {
+                let x = along(canvas.left, canvas.right, i);
+                let y = along(canvas.top, canvas.bottom, j);
+                let (x, y) = bend.back((x, y));
+                let b = out.get_or_insert(Bounds {
+                    left: x,
+                    top: y,
+                    right: x,
+                    bottom: y,
+                });
+                *b = Bounds {
+                    left: b.left.min(x),
+                    top: b.top.min(y),
+                    right: b.right.max(x),
+                    bottom: b.bottom.max(y),
+                };
+            }
+        }
+        out
     }
 
     /// How many talking openings [`Self::face_layer`] draws beyond the
@@ -1078,9 +1322,16 @@ fn part_shapes(
                 1.0,
             ),
         };
+        let polygons = match &geometry {
+            Geometry::Polygon(_) => 1,
+            Geometry::Polygons(rings) => rings.len(),
+            _ => 0,
+        };
+        let run = |i| l.runs.get(i).copied().unwrap_or(Run::Free);
         shapes.push(PartShape {
             piece: l.cls,
             geometry,
+            runs: (0..polygons).map(run).collect(),
             fill,
             outline,
             opacity,

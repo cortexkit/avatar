@@ -3,12 +3,13 @@
 
 use avatar_svg::wild::layout::Bounds;
 use avatar_wild_plus::layout::{Mass, MassShape};
-use avatar_wild_plus::Layout;
+use avatar_wild_plus::{Layout, Version};
 
 use super::depth::Depth;
+use super::grown::{self, Inside, Plan};
 use super::{CELL, DEPTH_FLOOR, LEVELS, OUTLINE_POINTS};
 use crate::inflated::scale::Scale;
-use crate::inflated::{inflate_body, BodySpec, Silhouette, Welded};
+use crate::inflated::{self, inflate_body, BodySpec, Silhouette, Welded};
 use crate::mesh::{check, Inflation, MeshError, Region, Solid};
 
 /// How far the flattening band reaches past the face canvas on every
@@ -63,6 +64,30 @@ pub struct Body {
     pub band: Option<Bounds>,
     /// The inflated body.
     pub solid: Solid,
+}
+
+impl Body {
+    /// The body `made` from the outline `outline`, flattened in `band`.
+    fn new(outline: Vec<(f64, f64)>, made: inflated::Body, band: Option<Bounds>) -> Self {
+        let inflated::Body {
+            region,
+            spec,
+            scale,
+            thickness,
+            half_width,
+            solid,
+        } = made;
+        Self {
+            outline,
+            region,
+            spec,
+            scale,
+            thickness,
+            half_width,
+            band,
+            solid,
+        }
+    }
 }
 
 /// A spine for the height cap: its points on the canvas and the
@@ -165,12 +190,14 @@ fn polygon_spine(points: &[(f64, f64)]) -> Option<Spine> {
 }
 
 /// The body of the creature `layout` describes with depth traits `depth`,
-/// cut at canvas height `cut`; see [`super`].
+/// cut at canvas height `cut`; see [`super`]. `plan` shares out the triangles
+/// of a grown creature.
 pub(super) fn body(
     layout: &Layout,
     outline: Vec<(f64, f64)>,
     depth: &Depth,
     cut: f64,
+    plan: Option<&Plan>,
 ) -> Result<Body, MeshError> {
     let trunk = layout.trunk().outline();
     let spines: Vec<Spine> = layout
@@ -184,6 +211,23 @@ pub(super) fn body(
         .iter()
         .map(|(spine, half_widths)| Welded { spine, half_widths })
         .collect();
+    if let Some(plan) = plan {
+        let inside = Inside {
+            trunk: &trunk,
+            welded: &welded,
+            triangles: plan.body,
+        };
+        let spec = BodySpec {
+            cell: CELL,
+            levels: LEVELS,
+            front: depth.front,
+            back: depth.back,
+            floor: DEPTH_FLOOR,
+            cut,
+        };
+        let (made, band) = grown::body(layout, &outline, &inside, spec)?;
+        return Ok(Body::new(outline, made, band));
+    }
     // The body is meshed on CELL-unit cells, or for a large body or a long
     // outline on cells as large as bring its estimated triangles down to
     // BODY_ESTIMATE, so that it keeps within its share of the triangle
@@ -203,13 +247,12 @@ pub(super) fn body(
     );
     let u = (-p + (p * p + 4.0 * a * BODY_ESTIMATE).sqrt()) / (2.0 * a);
     let mut base = (1.0 / u).max(CELL);
-    let mut made: Option<(crate::inflated::Body, Option<Bounds>)> = None;
+    let mut made: Option<(inflated::Body, Option<Bounds>)> = None;
     for _ in 0..2 {
         // The band covers the whole face canvas and a margin round it
         // BAND_CELLS grid cells wide, so that every triangle that meets
         // the canvas, and so may show the face, lies wholly within it.
-        let band = layout.face_canvas().map(|c| {
-            let b = c.bounds();
+        let band = layout.face_ground().map(|b| {
             let m = BAND_CELLS * base * BODY_GRIDS.iter().copied().fold(1.0, f64::max);
             Bounds {
                 left: b.left - m,
@@ -253,27 +296,20 @@ pub(super) fn body(
         }
         base *= (triangles / BODY_TRIANGLES).sqrt();
     }
-    let (
-        crate::inflated::Body {
-            region,
-            spec,
-            scale,
-            thickness,
-            half_width,
-            solid,
-        },
-        band,
-    ) = made.expect("the body is inflated at least once");
-    Ok(Body {
-        outline,
-        region,
-        spec,
-        scale,
-        thickness,
-        half_width,
-        band,
-        solid,
-    })
+    let (made, band) = made.expect("the body is inflated at least once");
+    Ok(Body::new(outline, made, band))
+}
+
+/// The outline the body of the creature `layout` describes is inflated from.
+/// The coat of a grown creature is no part of it: its tufts are solids of
+/// their own.
+pub(super) fn skin_polygon(layout: &Layout) -> Vec<(f64, f64)> {
+    if layout.version() != Version::V4 || layout.tufts().is_empty() {
+        return outline_polygon(layout);
+    }
+    let mut points = layout.skin().to_vec();
+    points.dedup();
+    points
 }
 
 /// The outline of the creature `layout` describes as a polygon.

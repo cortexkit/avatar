@@ -10,15 +10,22 @@
 //! its `.0` bone to `.1` by 42% of its spine and to `.2` from 42% to 85%;
 //! the crest follows its one bone; every other part, the masses welded
 //! into the body included, follows the body's skin where it lies.
+//!
+//! A lopsided creature is rigged as the even creature it was bent from: its
+//! heights, hands and skin weights come from there. Then its meshes and its
+//! joints, tips and anchors are moved to where the drawing has them
+//! ([`Bent`]).
 
 use avatar_small_robots::MOODS;
 use avatar_svg::wild::layout::Side as SvgSide;
 use avatar_svg::wild::{Scheme, GENOME_LEN};
 use avatar_wild_plus::layout::{AnatomyPart, DrawOrder, Side};
-use avatar_wild_plus::Layout;
+use avatar_wild_plus::{Layout, Version};
 
+use super::bent::Bent;
 use super::body;
 use super::depth::Depth;
+use super::grown;
 use super::materials::{finish, Materials};
 use super::motion::{motion, posture, Rig, RigChain};
 use super::shapes::{self, shape_points, Built, Context};
@@ -28,7 +35,8 @@ use super::{
 use crate::inflated::front::{back_of, Front};
 use crate::inflated::islands;
 use crate::inflated::{
-    self, faceless_face, front_z, smoothstep, tag_textured_front, HandCandidate, HandSide,
+    self, anchors_under, faceless_face, front_z, mend, smoothstep, tag_textured_front,
+    HandCandidate, HandSide,
 };
 use crate::mesh::{Mesh, MeshError};
 use crate::model::{Bone, BuildOptions, Model, Part, Skin, FACE};
@@ -239,7 +247,9 @@ fn role_of(part: &AnatomyPart) -> Role {
 pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> {
     let outline = body::outline_polygon(layout);
     let cut = ground::ground_cut(layout, &outline);
-    let mut body = body::body(layout, outline, depth, cut)?;
+    let plan = (layout.version() == Version::V4).then(|| grown::Plan::of(layout, depth));
+    let skin = body::skin_polygon(layout);
+    let mut body = body::body(layout, skin, depth, cut, plan.as_ref())?;
     // Islands the grid leaves beyond a stretch of the outline thinner than
     // its cells, such as a tentacle's tapering tip, that do not touch the
     // body are left out.
@@ -286,6 +296,7 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
     let mut front = Front::new(bounds);
     front.add(&body.solid.mesh);
     let back = back_of(&body.solid.mesh, bounds);
+    let detail = plan.map_or(grown::Detail::FULL, |plan| plan.detail);
     let mut parts = shapes::build(&Context {
         layout,
         depth,
@@ -293,12 +304,18 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
         back: &back,
         cut,
         height,
+        detail,
     })?;
-    let body_main = islands::islands(&body.solid.mesh)
-        .into_iter()
-        .next()
-        .unwrap_or_default();
-    leave_out_part_islands(&mut parts, &body.solid.mesh, &body_main);
+    if let Some(plan) = plan {
+        // A grown part is not made on a grid, so it leaves no islands.
+        grown::grow_coat(&mut body.solid, layout, &back, cut, &plan)?;
+    } else {
+        let body_main = islands::islands(&body.solid.mesh)
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        leave_out_part_islands(&mut parts, &body.solid.mesh, &body_main);
+    }
     // Leaving islands out can take away the points that reached the cut,
     // such as the beads past tentacle tips the 2D creature stands on; the
     // creature then stands on the lowest point left.
@@ -362,14 +379,18 @@ fn leave_out_part_islands(parts: &mut [Built], body: &Mesh, body_tris: &[usize])
 /// model units: the welded outline's and every part shape's extent. The 2D
 /// drawing reads no depth byte, so neither does this.
 fn drawn_build(layout: &Layout, cut: f64) -> [f64; 2] {
+    let bent = Bent::new(layout);
+    let flat = |[x, y, _]: [f64; 3]| [x, y];
     let mut points: Vec<[f64; 2]> = body::outline_polygon(layout)
         .into_iter()
-        .map(|(x, y)| [x, y])
+        .map(|(x, y)| flat(bent.skin([x, y, 0.0])))
         .collect();
-    for part in layout.parts() {
+    for (i, part) in layout.parts().iter().enumerate() {
+        let mut own = Vec::new();
         for shape in &part.shapes {
-            shape_points(shape, &mut points);
+            shape_points(shape, &mut own);
         }
+        points.extend(own.iter().map(|p| flat(bent.part(i, [p[0], p[1], 0.0]))));
     }
     let (mut x0, mut x1, mut top) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY);
     for p in &points {
@@ -382,10 +403,7 @@ fn drawn_build(layout: &Layout, cut: f64) -> [f64; 2] {
 /// creature mirrored about `axis` and cut at `cut`: positions as
 /// [`to_model`] gives them after the lean, normals turned to match, and
 /// each triangle's winding reversed for the flip of y. Projection
-/// coordinates stay in canvas units. The lean is a shear, which turns the
-/// faces of a thin sheet's rim by different amounts than their vertices'
-/// normals: a vertex left facing away from one of its triangles takes the
-/// mean of its triangles' normals ([`mend_normals`]).
+/// coordinates stay in canvas units.
 fn leaned(mesh: &Mesh, lean: f64, axis: f64, cut: f64) -> Mesh {
     let mut out = mesh.clone();
     for p in &mut out.positions {
@@ -399,7 +417,6 @@ fn leaned(mesh: &Mesh, lean: f64, axis: f64, cut: f64) -> Mesh {
     for t in &mut out.triangles {
         t.swap(1, 2);
     }
-    mend_normals(&mut out);
     out
 }
 
@@ -523,8 +540,27 @@ pub(super) fn build(
     h.head_from = (h.head_to - 0.35).max(0.1);
     h.chest = (h.head_from * 0.6).max(0.1);
 
-    // The model point of canvas point p at canvas depth z, leaned.
-    let point = |p: [f64; 3]| to_model([p[0], p[1]], p[2] + lean * (cut - p[1]), axis, cut);
+    let bent = Bent::new(layout).standing(cut, &shape.parts);
+    // The model point of the drawn canvas point p at canvas depth z, leaned,
+    // that of a point of the even creature's body, and that of one of its
+    // anatomy part `i`.
+    let drawn_at = |p: [f64; 3]| to_model([p[0], p[1]], p[2] + lean * (cut - p[1]), axis, cut);
+    let point = |p: [f64; 3]| drawn_at(bent.skin(p));
+    let part_point = |i: usize, p: [f64; 3]| drawn_at(bent.part(i, p));
+    // The finished mesh of a solid that lies where the drawing has it. The
+    // lean is a shear, which turns the faces of a thin sheet's rim by
+    // different amounts than their vertices' normals: a vertex left facing
+    // away from one of its triangles takes the mean of its triangles'
+    // normals. A shape grown from the genome can have folds to mend as well.
+    let finished = |mesh: &Mesh| {
+        let mut mesh = leaned(mesh, lean, axis, cut);
+        if layout.version() == Version::V4 {
+            mend(&mut mesh);
+        } else {
+            mend_normals(&mut mesh);
+        }
+        mesh
+    };
     let mut bones: Vec<Bone> = Vec::new();
     let add = |bones: &mut Vec<Bone>, name: String, parent: Option<usize>, joint: [f64; 3]| {
         bones.push(Bone::new(name, parent, joint));
@@ -558,7 +594,7 @@ pub(super) fn build(
         let built = !b.pieces.is_empty() || b.eye.is_some();
         let role = if built { role_of(part) } else { Role::Still };
         let along = arclengths(&b.spine);
-        let tip = point(b.spine3[b.spine3.len() - 1]);
+        let tip = part_point(b.layout, b.spine3[b.spine3.len() - 1]);
         let letter = if part.side == Side::Centre {
             "C"
         } else if b.left {
@@ -576,7 +612,7 @@ pub(super) fn build(
                         Role::Tail => format!("tail.{k}"),
                         _ => format!("limb.{}.{letter}.{k}", part.pair),
                     };
-                    let joint = point(at_fraction(&along, &b.spine3, *f));
+                    let joint = part_point(b.layout, at_fraction(&along, &b.spine3, *f));
                     previous = add(&mut bones, name, Some(previous), joint);
                     made.push(previous);
                 }
@@ -586,7 +622,7 @@ pub(super) fn build(
                     &mut bones,
                     "crest".into(),
                     Some(parent),
-                    point(b.spine3[0]),
+                    part_point(b.layout, b.spine3[0]),
                 ));
             }
             Role::Still => {}
@@ -641,7 +677,8 @@ pub(super) fn build(
     let mut materials = Materials::new(layout.colours().body, finish(genome, depth.gloss));
     let mut parts = Vec::new();
     let mut part_of = Vec::new();
-    let mut body_mesh = leaned(&shape.body.solid.mesh, lean, axis, cut);
+    let bent_body = bent.body(&shape.body.solid.mesh);
+    let mut body_mesh = finished(&bent_body);
     tag_textured_front(&mut body_mesh, layout.face_canvas().map(|c| c.bounds()));
     let skin = skinned(&shape.body.solid.mesh, &body_mesh, &|p| {
         trunk.skin(&h, p[1])
@@ -679,7 +716,7 @@ pub(super) fn build(
         // anatomy whatever colours the creature is drawn in.
         for (k, piece) in b.pieces.iter().enumerate() {
             let canvas = &piece.solid.mesh;
-            let mut mesh = leaned(canvas, lean, axis, cut);
+            let mut mesh = finished(&bent.piece(b.layout, piece.shape, canvas));
             mesh.textured_front.fill(false);
             let skin = skinned(canvas, &mesh, &|p| skin_at(b, info, p));
             let name = if k == 0 {
@@ -692,7 +729,7 @@ pub(super) fn build(
             info.parts.push(parts.len() - 1);
         }
         if let Some(eye) = &b.eye {
-            let mut mesh = leaned(&eye.solid.mesh, lean, axis, cut);
+            let mut mesh = finished(&bent.eye(eye));
             let (order, canvas) = eyes
                 .iter()
                 .enumerate()
@@ -729,8 +766,8 @@ pub(super) fn build(
     let face = layout
         .face_box()
         .and_then(|b| {
-            let p = [axis, 0.5 * (b.top + b.bottom)];
-            front_z(&shape.body.solid.mesh, p).map(|z| point([p[0], p[1], z]))
+            let p = [layout.face_x(), 0.5 * (b.top + b.bottom)];
+            front_z(&bent_body, p).map(|z| drawn_at([p[0], p[1], z]))
         })
         .unwrap_or_else(|| faceless_face(&parts[0].mesh));
     let candidates: Vec<HandCandidate<HandKind>> = infos
@@ -753,7 +790,9 @@ pub(super) fn build(
             })
         })
         .collect();
-    let anchors = inflated::anchors(&bones, head, top_model, face, &super::HANDS, &candidates);
+    // The label stands over the crown, which a lean carries to one side.
+    let crown = [point([axis, top, 0.0])[0], top_model];
+    let anchors = anchors_under(&bones, head, crown, face, &super::HANDS, &candidates);
     let textures = textures::build(layout, 0, &stalk_parts, options);
     let face_drawn = layout.face_canvas().is_some();
     // The parts with bones, which the motion moves, and where each part of
@@ -813,8 +852,9 @@ pub(super) fn build(
         postures,
         face: face_drawn,
         talks: face_drawn && layout.talking_steps() > 0,
-        // The 2D's version 3 Blocked gaze is its temper's side times 0.45.
-        blocked_waits: (layout.version() == avatar_wild_plus::Version::V3)
+        // The 2D's Blocked gaze from version 3 on is its temper's side
+        // times 0.45.
+        blocked_waits: matches!(layout.version(), Version::V3 | Version::V4)
             .then(|| layout.temper().side),
     });
     let grounded = parts
