@@ -173,7 +173,7 @@ fn per_row_refusals_return_ok_and_arrive_as_skipped_events() {
 }
 
 #[test]
-fn wild_rows_at_versions_3_and_5_are_drawn_beside_robots_and_other_versions_skipped() {
+fn wild_rows_of_known_versions_are_drawn_beside_robots_and_others_skipped() {
     let mut f = Fixture::new(Target::Image);
     // A robot at version 3, its Blocked mood worried waiting, is drawn too.
     let mut r3 = Row::robot("r3", 8);
@@ -185,11 +185,12 @@ fn wild_rows_at_versions_3_and_5_are_drawn_beside_robots_and_other_versions_skip
         Row::robot("r", 1),
         Row::robot("w", 2),
         Row::wild("w5", 8, 5),
+        Row::wild("w7", 8, 7),
         Row::wild("w6", 8, 6),
         r3,
     ];
     assert_eq!(f.set_creatures(&rows), OK);
-    let events = f.until_ready(&["w", "r", "w5", "r3"]);
+    let events = f.until_ready(&["w", "r", "w5", "w6", "r3"]);
     let skipped: Vec<(Option<String>, u32)> = events
         .into_iter()
         .filter(|e| e.kind == EVENT_SKIPPED)
@@ -202,11 +203,11 @@ fn wild_rows_at_versions_3_and_5_are_drawn_beside_robots_and_other_versions_skip
             row("w1", SKIP_UNKNOWN_VERSION),
             row("w2", SKIP_UNKNOWN_VERSION),
             row("w", SKIP_DUPLICATE_KEY),
-            row("w6", SKIP_UNKNOWN_VERSION),
+            row("w7", SKIP_UNKNOWN_VERSION),
         ]
     );
     let drawn = f.fake.last_frame().expect("a frame was drawn");
-    assert_eq!(drawn.keys(), ["w", "r", "w5", "r3"]);
+    assert_eq!(drawn.keys(), ["w", "r", "w5", "w6", "r3"]);
 }
 
 #[test]
