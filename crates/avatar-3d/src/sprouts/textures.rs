@@ -2,7 +2,7 @@
 //! from the layout and bound as every inflated type's are
 //! ([`crate::inflated::bind`]).
 
-use avatar_sprouts::layout::{Layout, Version, CANVAS};
+use avatar_sprouts::layout::{Layout, CANVAS};
 use avatar_svg::wild::layout::{Bounds, FaceCanvas};
 use avatar_svg::{Mood, RenderTree};
 
@@ -86,7 +86,7 @@ impl Layers for SproutLayers<'_> {
     /// The marks on the back. A grown berry has solid drupelets there in
     /// place of the ones the drawing paints.
     fn hide(&self) -> Option<RenderTree> {
-        if self.layout.version() == Version::V4 && is_berry(self.layout) {
+        if is_berry(self.layout) {
             return None;
         }
         let pattern = self.layout.skin_pattern();

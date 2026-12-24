@@ -9,7 +9,7 @@
 //! berry. The rows also reach a little way round to the front, up to the
 //! face.
 
-use avatar_sprouts::layout::Layout;
+use avatar_sprouts::layout::{Layout, Version};
 use avatar_svg::wild::layout::Bounds;
 use avatar_svg::wild::math;
 
@@ -25,11 +25,12 @@ use crate::mesh::{Mesh, Solid};
 /// shows between its drupelets.
 pub(super) const TRIANGLES: usize = 2200;
 
-/// Whether the discs welded to the body are a berry's drupelets: too small
-/// and too close together for the grid, which would leave a smooth edge.
-/// Each is a solid of its own.
+/// Whether the creature is a grown berry. The discs welded to its body are
+/// its drupelets: too small and too close together for the grid, which would
+/// leave a smooth edge. Each is a solid of its own. The earlier versions'
+/// berries keep the smooth body they have.
 pub(super) fn is_berry(layout: &Layout) -> bool {
-    layout.body().kind == "berry"
+    layout.version() == Version::V4 && layout.body().kind == "berry"
 }
 
 /// A drupelet: a ball of `radius` round `centre`, half of it out of the body
@@ -423,7 +424,6 @@ fn nearest_edge(ring: &[[f64; 2]], p: [f64; 2]) -> ([f64; 2], [f64; 2]) {
 mod tests {
     use super::*;
     use crate::sprouts::{body_solid, Depth};
-    use avatar_sprouts::layout::Version;
     use avatar_svg::wild::probe_genome;
 
     /// Drupelets go all the way round the back of a berry, none of them lies
