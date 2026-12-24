@@ -1,5 +1,6 @@
 //! Every piece of every part touches what it grows from.
 
+use avatar_3d::model::Model;
 use avatar_3d::wild_plus::{self, SCALE};
 
 use crate::support::{cases, models, pieces, Solid};
@@ -16,7 +17,8 @@ struct Piece<'a> {
     points: Vec<[f64; 3]>,
 }
 
-/// Every piece of every part is joined to the body. A piece is a set of a
+/// The pieces of `model` that touch nothing they grow from. Every piece of
+/// every part must be joined to the body. A piece is a set of a
 /// part's triangles that share corners, with vertices welded by exact
 /// position, so a part drawn as several shapes apart, or inflated as
 /// several islands, has several. The body's largest piece is joined;
@@ -25,94 +27,100 @@ struct Piece<'a> {
 /// built from the same layout part (the shape it grows from, the shapes it
 /// is laid on, the stalk an eye sits on), or the other way round. Resting
 /// on the floor does not count: a piece apart from its host, on the floor
-/// or not, fails.
+/// or not, is reported.
+pub fn apart(model: &Model) -> Vec<String> {
+    let mut found = Vec::new();
+    let ext = wild_plus::extension(model);
+    let all: Vec<Piece> = model
+        .parts
+        .iter()
+        .enumerate()
+        .flat_map(|(part, p)| {
+            pieces(&p.mesh).into_iter().map(move |triangles| {
+                let mut points: Vec<[f64; 3]> = triangles
+                    .iter()
+                    .flat_map(|&t| p.mesh.triangles[t])
+                    .map(|v| p.mesh.positions[v as usize])
+                    .collect();
+                points.dedup();
+                Piece {
+                    part,
+                    solid: Solid::of(&p.mesh, triangles),
+                    points,
+                }
+            })
+        })
+        .collect();
+    // Which layout part each model part was built from; the body's is
+    // none, and its pieces may join only the body's.
+    let group = |part: usize| ext.part_of[part];
+    let touches = |a: &Piece, b: &Piece| {
+        a.points
+            .iter()
+            .any(|&p| b.solid.contains(p) || b.solid.near(p, EPSILON))
+    };
+    let mut joined = vec![false; all.len()];
+    joined[0] = true;
+    loop {
+        let mut grew = false;
+        for i in 0..all.len() {
+            if joined[i] {
+                continue;
+            }
+            let touching = (0..all.len()).any(|h| {
+                joined[h]
+                    && (all[h].part == 0 || group(all[h].part) == group(all[i].part))
+                    && (touches(&all[i], &all[h]) || touches(&all[h], &all[i]))
+            });
+            if touching {
+                joined[i] = true;
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    for (i, piece) in all.iter().enumerate() {
+        if joined[i] {
+            continue;
+        }
+        let low = piece
+            .points
+            .iter()
+            .map(|p| p[1])
+            .fold(f64::INFINITY, f64::min);
+        let name = &model.parts[piece.part].name;
+        // How far it is from the joined pieces it may grow from.
+        let gap = piece
+            .points
+            .iter()
+            .map(|&p| {
+                (0..all.len())
+                    .filter(|&h| {
+                        joined[h] && (all[h].part == 0 || group(all[h].part) == group(piece.part))
+                    })
+                    .map(|h| all[h].solid.distance(p))
+                    .fold(f64::INFINITY, f64::min)
+            })
+            .fold(f64::INFINITY, f64::min);
+        found.push(format!(
+            "{name}: a piece of {} vertices {:.3} canvas units away and {:.3} above the floor",
+            piece.points.len(),
+            gap / SCALE,
+            low / SCALE
+        ));
+    }
+    found
+}
+
+/// Every piece of every part of every case touches what it grows from.
 #[test]
 fn every_piece_touches_its_host() {
     let mut failures = Vec::new();
     for (case, model) in cases().iter().zip(models()) {
-        let ext = wild_plus::extension(model);
-        let all: Vec<Piece> = model
-            .parts
-            .iter()
-            .enumerate()
-            .flat_map(|(part, p)| {
-                pieces(&p.mesh).into_iter().map(move |triangles| {
-                    let mut points: Vec<[f64; 3]> = triangles
-                        .iter()
-                        .flat_map(|&t| p.mesh.triangles[t])
-                        .map(|v| p.mesh.positions[v as usize])
-                        .collect();
-                    points.dedup();
-                    Piece {
-                        part,
-                        solid: Solid::of(&p.mesh, triangles),
-                        points,
-                    }
-                })
-            })
-            .collect();
-        // Which layout part each model part was built from; the body's is
-        // none, and its pieces may join only the body's.
-        let group = |part: usize| ext.part_of[part];
-        let touches = |a: &Piece, b: &Piece| {
-            a.points
-                .iter()
-                .any(|&p| b.solid.contains(p) || b.solid.near(p, EPSILON))
-        };
-        let mut joined = vec![false; all.len()];
-        joined[0] = true;
-        loop {
-            let mut grew = false;
-            for i in 0..all.len() {
-                if joined[i] {
-                    continue;
-                }
-                let found = (0..all.len()).any(|h| {
-                    joined[h]
-                        && (all[h].part == 0 || group(all[h].part) == group(all[i].part))
-                        && (touches(&all[i], &all[h]) || touches(&all[h], &all[i]))
-                });
-                if found {
-                    joined[i] = true;
-                    grew = true;
-                }
-            }
-            if !grew {
-                break;
-            }
-        }
-        for (i, piece) in all.iter().enumerate() {
-            if joined[i] {
-                continue;
-            }
-            let low = piece
-                .points
-                .iter()
-                .map(|p| p[1])
-                .fold(f64::INFINITY, f64::min);
-            let name = &model.parts[piece.part].name;
-            // How far it is from the joined pieces it may grow from.
-            let gap = piece
-                .points
-                .iter()
-                .map(|&p| {
-                    (0..all.len())
-                        .filter(|&h| {
-                            joined[h]
-                                && (all[h].part == 0 || group(all[h].part) == group(piece.part))
-                        })
-                        .map(|h| all[h].solid.distance(p))
-                        .fold(f64::INFINITY, f64::min)
-                })
-                .fold(f64::INFINITY, f64::min);
-            failures.push(format!(
-                "{} {name}: a piece of {} vertices {:.3} canvas units away and {:.3} above the floor",
-                case.label,
-                piece.points.len(),
-                gap / SCALE,
-                low / SCALE
-            ));
-        }
+        let loose = apart(model);
+        failures.extend(loose.iter().map(|what| format!("{} {what}", case.label)));
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }

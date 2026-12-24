@@ -111,11 +111,11 @@ fn build(kind: &str, genome: &[u8; GENOME_LEN], px: u32) -> Model {
         }
         "wild" => avatar_3d::wild::build_with(genome, Generation::V6, options).expect("builds"),
         "wild-plus" => {
-            avatar_3d::wild_plus::build_with(genome, avatar_wild_plus::Version::V3, options)
+            avatar_3d::wild_plus::build_with(genome, avatar_wild_plus::Version::V4, options)
                 .expect("builds")
         }
         "sprouts" => {
-            avatar_3d::sprouts::build_with(genome, avatar_sprouts::layout::Version::V3, options)
+            avatar_3d::sprouts::build_with(genome, avatar_sprouts::layout::Version::V4, options)
                 .expect("builds")
         }
         "knitted-toys" => avatar_3d::knitted_toys::build_detail(
@@ -139,8 +139,8 @@ fn tree(kind: &str, genome: &[u8; GENOME_LEN], mood: Mood, size: u32) -> RenderT
     match kind {
         "small-robots" => avatar_small_robots::render_tree_v4(genome, mood, Some(size)),
         "wild" => avatar_svg::wild::render_tree(genome, mood, Generation::V6),
-        "wild-plus" => avatar_wild_plus::render_tree_v3(genome, mood, Some(size)),
-        "sprouts" => avatar_sprouts::render_tree_v3(genome, mood),
+        "wild-plus" => avatar_wild_plus::render_tree_v4(genome, mood, Some(size)),
+        "sprouts" => avatar_sprouts::render_tree_v4(genome, mood),
         "knitted-toys" => avatar_knitted_toys::render_tree_v3(genome, mood, Some(size)),
         _ => avatar_pixel_critters::render_tree_v4(genome, mood),
     }

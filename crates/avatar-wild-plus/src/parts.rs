@@ -38,6 +38,26 @@ pub enum Shape {
     },
 }
 
+/// How the outline of a drawn polygon runs. The drawing itself does not need
+/// it; it says how a polygon is built as a solid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Run {
+    /// Down one side of a limb to its end and back up the other: point `i`
+    /// lies across the limb from point `n - 1 - i`, and with an odd count
+    /// the middle point is the very end. The end is round if `blunt`, else
+    /// it is a point.
+    Limb { blunt: bool },
+    /// Round a middle, as an ellipse or a fluffy ball does.
+    Round,
+    /// Neither of these: a membrane between rays, an arrow's head.
+    Free,
+}
+
+impl Run {
+    pub const BLUNT: Run = Run::Limb { blunt: true };
+    pub const POINTED: Run = Run::Limb { blunt: false };
+}
+
 /// One drawn layer of a part.
 #[derive(Clone, Debug)]
 pub struct Layer {
@@ -50,6 +70,9 @@ pub struct Layer {
     pub cls: &'static str,
     /// The layer the weld replaces when the limb joins the silhouette.
     pub base: bool,
+    /// How each polygon of the shape runs; empty where none was said, which
+    /// means [`Run::Free`].
+    pub runs: Vec<Run>,
 }
 
 impl Layer {
@@ -61,6 +84,7 @@ impl Layer {
             op: None,
             cls,
             base: false,
+            runs: Vec::new(),
         }
     }
     pub fn set(polys: Vec<Vec<P>>, fill: &'static str, cls: &'static str) -> Self {
@@ -71,6 +95,7 @@ impl Layer {
             op: None,
             cls,
             base: false,
+            runs: Vec::new(),
         }
     }
     pub fn tube(pts: Vec<P>, mw: f64, fill: &'static str, cls: &'static str) -> Self {
@@ -81,6 +106,7 @@ impl Layer {
             op: None,
             cls,
             base: false,
+            runs: Vec::new(),
         }
     }
     pub fn curve(pts: Vec<P>, lw: f64, op: Option<f64>, cls: &'static str) -> Self {
@@ -91,6 +117,7 @@ impl Layer {
             op,
             cls,
             base: false,
+            runs: Vec::new(),
         }
     }
     pub fn disc(x: f64, y: f64, r: f64, fill: &'static str, line: bool, cls: &'static str) -> Self {
@@ -101,6 +128,7 @@ impl Layer {
             op: None,
             cls,
             base: false,
+            runs: Vec::new(),
         }
     }
     pub fn glow(x: f64, y: f64, r: f64, fill: &'static str, cls: &'static str) -> Self {
@@ -111,10 +139,25 @@ impl Layer {
             op: None,
             cls,
             base: false,
+            runs: Vec::new(),
         }
     }
     pub fn base(mut self) -> Self {
         self.base = true;
+        self
+    }
+    /// Says that every polygon of the layer runs as `run` says.
+    pub fn run(mut self, run: Run) -> Self {
+        self.runs = match &self.shape {
+            Shape::Poly(_) => vec![run],
+            Shape::Set(polys) => vec![run; polys.len()],
+            _ => Vec::new(),
+        };
+        self
+    }
+    /// Says how each polygon of the layer runs.
+    pub fn runs(mut self, runs: Vec<Run>) -> Self {
+        self.runs = runs;
         self
     }
     pub fn op(mut self, op: f64) -> Self {
@@ -584,18 +627,25 @@ pub fn build_limb(
             } else {
                 o.cap(base_w * e.taper)
             });
-            layers.push(Layer::poly(s.outline.clone(), limb_fill, true, "skin").base());
+            layers.push(
+                Layer::poly(s.outline.clone(), limb_fill, true, "skin")
+                    .run(Run::BLUNT)
+                    .base(),
+            );
             // Rings across the limb, where it is wide enough to carry them.
             let rings = count % 4;
             if rings != 0 && min(e.width * u, curl_cap(len_3, e.curl)) > 0.07 * u {
                 for j in 0..rings {
                     let i = 3 + ((f64::from(j) + 0.5) * 9.0 / f64::from(rings)).floor() as usize;
-                    layers.push(Layer::poly(
-                        vec![s.left[i], s.left[i + 1], s.right[i + 1], s.right[i]],
-                        "limbMark",
-                        false,
-                        "band",
-                    ));
+                    layers.push(
+                        Layer::poly(
+                            vec![s.left[i], s.left[i + 1], s.right[i + 1], s.right[i]],
+                            "limbMark",
+                            false,
+                            "band",
+                        )
+                        .run(Run::BLUNT),
+                    );
                 }
             }
             weld = Some(Weld::Poly(s.outline));
@@ -640,7 +690,11 @@ pub fn build_limb(
                     ],
                 );
             }
-            layers.push(Layer::poly(pts.clone(), hard, true, "horn").base());
+            layers.push(
+                Layer::poly(pts.clone(), hard, true, "horn")
+                    .run(Run::POINTED)
+                    .base(),
+            );
             let ridges = count % 4;
             for j in 0..ridges {
                 let i =
@@ -674,19 +728,22 @@ pub fn build_limb(
             let bulb = count % 5;
             let (tip, td) = (s.tip, s.tip_dir);
             if bulb == 1 {
-                layers.push(Layer::poly(
-                    ellipse_poly(
-                        tip[0] + td[0] * rr * 0.6,
-                        tip[1] + td[1] * rr * 0.6,
-                        rr * 1.5 * own.times(1, 0.25),
-                        rr * 0.75,
-                        td,
-                        18,
-                    ),
-                    "accent",
-                    true,
-                    "bulb",
-                ));
+                layers.push(
+                    Layer::poly(
+                        ellipse_poly(
+                            tip[0] + td[0] * rr * 0.6,
+                            tip[1] + td[1] * rr * 0.6,
+                            rr * 1.5 * own.times(1, 0.25),
+                            rr * 0.75,
+                            td,
+                            18,
+                        ),
+                        "accent",
+                        true,
+                        "bulb",
+                    )
+                    .run(Run::Round),
+                );
             } else if bulb == 2 {
                 let mid = s.spine[(9.0 + 2.6 * own.piece[2]) as usize];
                 layers.push(Layer::disc(
@@ -769,7 +826,11 @@ pub fn build_limb(
                     .cap(base_w * 0.08)
                     .grown(grow),
             );
-            layers.push(Layer::poly(s.outline.clone(), skin_fill, true, "skin").base());
+            layers.push(
+                Layer::poly(s.outline.clone(), skin_fill, true, "skin")
+                    .run(Run::POINTED)
+                    .base(),
+            );
             let si = limb_shape(
                 &LimbOpts::new(
                     s.spine[2],
@@ -783,7 +844,7 @@ pub fn build_limb(
                 .steps(8)
                 .grown(grow),
             );
-            layers.push(Layer::poly(si.outline, ear_inner, false, "inner"));
+            layers.push(Layer::poly(si.outline, ear_inner, false, "inner").run(Run::POINTED));
             if count % 3 == 0 {
                 // Lynx tufts off the tip.
                 for (i, a) in [-0.35, 0.3].into_iter().enumerate() {
@@ -810,11 +871,15 @@ pub fn build_limb(
             let ri = rr * lerp(0.45, 0.68, pa);
             if let Some(g) = grow {
                 let ear = ear_poly(g, c, dir, rr);
-                layers.push(Layer::poly(ear.clone(), skin_fill, true, "skin").base());
+                layers.push(
+                    Layer::poly(ear.clone(), skin_fill, true, "skin")
+                        .run(Run::Round)
+                        .base(),
+                );
                 let down = rr * (0.12 + 0.1 * g.piece[1]);
                 let at = [c[0] - dir[0] * down, c[1] - dir[1] * down];
                 let hollow = ear_poly(g, at, dir, ri * g.times(2, 0.14));
-                layers.push(Layer::poly(hollow, ear_inner, false, "inner"));
+                layers.push(Layer::poly(hollow, ear_inner, false, "inner").run(Run::Round));
                 weld = Some(Weld::Poly(ear));
             } else {
                 layers.push(Layer::disc(c[0], c[1], rr, skin_fill, true, "skin").base());
@@ -849,7 +914,11 @@ pub fn build_limb(
                     .round()
                     .grown(grow),
             );
-            layers.push(Layer::poly(s.outline.clone(), skin_fill, true, "skin").base());
+            layers.push(
+                Layer::poly(s.outline.clone(), skin_fill, true, "skin")
+                    .run(Run::BLUNT)
+                    .base(),
+            );
             let prof_in = |t: f64| (0.4 + 2.2 * t * (1.0 - t)) * (1.0 - t * t);
             let si = limb_shape(
                 &LimbOpts::new(
@@ -864,7 +933,7 @@ pub fn build_limb(
                 .steps(10)
                 .grown(grow),
             );
-            layers.push(Layer::poly(si.outline, ear_inner, false, "inner"));
+            layers.push(Layer::poly(si.outline, ear_inner, false, "inner").run(Run::POINTED));
             weld = Some(Weld::Poly(s.outline));
             sway = 1.4;
         }
@@ -939,12 +1008,15 @@ pub fn build_limb(
                     .round()
                     .grown(grow),
                 );
-                layers.push(Layer::poly(
-                    s.outline,
-                    if j % 2 == 1 { soft } else { limb_fill },
-                    true,
-                    "feather",
-                ));
+                layers.push(
+                    Layer::poly(
+                        s.outline,
+                        if j % 2 == 1 { soft } else { limb_fill },
+                        true,
+                        "feather",
+                    )
+                    .run(Run::BLUNT),
+                );
             }
             sway = 0.9;
         }
@@ -964,7 +1036,11 @@ pub fn build_limb(
                     .steps(18)
                     .grown(grow),
             );
-            layers.push(Layer::poly(s.outline.clone(), limb_fill, true, "skin").base());
+            layers.push(
+                Layer::poly(s.outline.clone(), limb_fill, true, "skin")
+                    .run(Run::BLUNT)
+                    .base(),
+            );
             let width_3 = min(
                 e.width * u * lerp(0.8, 1.2, wid_gain),
                 curl_cap(l / own.len * 0.5, e.curl * 1.6),
@@ -1008,7 +1084,7 @@ pub fn build_limb(
                     .cap(base_w * 0.25)
                     .grown(grow),
             );
-            layers.push(Layer::poly(s.outline.clone(), soft, true, "blade"));
+            layers.push(Layer::poly(s.outline.clone(), soft, true, "blade").run(Run::POINTED));
             layers.push(Layer::curve(s.spine[2..].to_vec(), 1.2, Some(0.55), "rib"));
             let mut i = 5;
             while i < 13 {
@@ -1083,7 +1159,7 @@ pub fn build_limb(
                     .outline,
                 );
             }
-            layers.push(Layer::set(polys, hard, "antler"));
+            layers.push(Layer::set(polys, hard, "antler").run(Run::BLUNT));
             sway = 0.3;
         }
         11 => {
@@ -1105,7 +1181,7 @@ pub fn build_limb(
                     [o[0] + d2[1] * b, o[1] - d2[0] * b],
                 ]);
             }
-            layers.push(Layer::set(polys, hard, "quills"));
+            layers.push(Layer::set(polys, hard, "quills").run(Run::POINTED));
             sway = 0.4;
         }
         12 => {
@@ -1120,19 +1196,22 @@ pub fn build_limb(
                 "part",
                 "stalk",
             ));
-            layers.push(Layer::poly(
-                fluff(
-                    grow,
-                    s.tip[0] + s.tip_dir[0] * rr * 0.5,
-                    s.tip[1] + s.tip_dir[1] * rr * 0.5,
-                    rr,
-                    6 + (count % 4) as usize,
-                    0.2,
-                ),
-                soft,
-                true,
-                "pom",
-            ));
+            layers.push(
+                Layer::poly(
+                    fluff(
+                        grow,
+                        s.tip[0] + s.tip_dir[0] * rr * 0.5,
+                        s.tip[1] + s.tip_dir[1] * rr * 0.5,
+                        rr,
+                        6 + (count % 4) as usize,
+                        0.2,
+                    ),
+                    soft,
+                    true,
+                    "pom",
+                )
+                .run(Run::Round),
+            );
             sway = 1.3;
         }
         13 => {
@@ -1173,7 +1252,12 @@ pub fn build_limb(
                     .outline,
                 );
             }
-            layers.push(Layer::set(polys, skin_fill, "skin"));
+            layers.push(Layer::set(polys, skin_fill, "skin").runs(vec![
+                Run::POINTED,
+                Run::Round,
+                Run::POINTED,
+                Run::POINTED,
+            ]));
             sway = 0.7;
         }
         _ => {
@@ -1192,7 +1276,11 @@ pub fn build_limb(
                     .round()
                     .grown(grow),
             );
-            layers.push(Layer::poly(s.outline.clone(), limb_fill, true, "skin").base());
+            layers.push(
+                Layer::poly(s.outline.clone(), limb_fill, true, "skin")
+                    .run(Run::BLUNT)
+                    .base(),
+            );
             let marks = (count % 3) as usize;
             for j in 0..marks {
                 let i = 9 + j * 2;

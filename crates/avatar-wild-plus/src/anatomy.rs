@@ -15,7 +15,7 @@ use crate::grow::picks::SlotPick;
 use crate::grow::Grow;
 use crate::parts::{
     build_limb, curl_cap, limb_shape, map_part, mirror_part, part_points, reach_scale, scale_part,
-    Eye, Layer, LimbOpts, Part, Reach, Shape, Weld, LIMB_KINDS, LIMB_WEIGHTS,
+    Eye, Layer, LimbOpts, Part, Reach, Run, Shape, Weld, LIMB_KINDS, LIMB_WEIGHTS,
 };
 
 pub const CRESTS: [&str; 8] = [
@@ -492,7 +492,7 @@ pub fn compose_anatomy(
                     at(0.0, 1.0),
                 ]);
             }
-            layers.push(Layer::set(polys, shade, "plates"));
+            layers.push(Layer::set(polys, shade, "plates").run(Run::POINTED));
             sway = 0.2;
         } else if crest == 2 {
             // one horn on the axis, with spiral ridges
@@ -504,7 +504,7 @@ pub fn compose_anatomy(
                     .cap(bw * 0.1)
                     .grown(stem),
             );
-            layers.push(Layer::poly(s.outline.clone(), hard, true, "horn"));
+            layers.push(Layer::poly(s.outline.clone(), hard, true, "horn").run(Run::POINTED));
             let mut i = 2;
             while i < 11 {
                 layers.push(Layer::curve(
@@ -577,7 +577,7 @@ pub fn compose_anatomy(
                     .cap(bw * 0.2)
                     .steps(10),
                 );
-                layers.push(Layer::poly(s.outline.clone(), shade, true, "leaf"));
+                layers.push(Layer::poly(s.outline.clone(), shade, true, "leaf").run(Run::POINTED));
                 layers.push(Layer::curve(s.spine[1..9].to_vec(), 1.1, Some(0.5), "rib"));
             }
             sway = 1.0;
@@ -616,7 +616,7 @@ pub fn compose_anatomy(
                     16,
                 ));
             }
-            layers.push(Layer::set(polys, comb_shade, "comb"));
+            layers.push(Layer::set(polys, comb_shade, "comb").run(Run::Round));
             sway = 0.5;
         } else if crest == 6 {
             // sail: a fin standing on the crown
@@ -1233,7 +1233,7 @@ pub fn compose_anatomy(
                 .round()
                 .grown(own.as_ref()),
             );
-            layers.push(Layer::poly(s.outline, fill, true, "tail"));
+            layers.push(Layer::poly(s.outline, fill, true, "tail").run(Run::BLUNT));
         } else if kind == 2 {
             let prof = |t: f64| 0.35 + 2.3 * t * (1.0 - t) + 0.25 * t;
             let s = limb_shape(
@@ -1248,13 +1248,13 @@ pub fn compose_anatomy(
                 .round()
                 .grown(own.as_ref()),
             );
-            layers.push(Layer::poly(s.outline.clone(), fill, true, "tail"));
+            layers.push(Layer::poly(s.outline.clone(), fill, true, "tail").run(Run::BLUNT));
             // Where the end's own colour begins.
             let from = (10.0 + 2.4 * ways.piece[0]).round() as usize;
             let mut tip: Vec<P> = s.left[from..].to_vec();
             tip.extend_from_slice(&s.outline[15..s.outline.len() - 15]);
             tip.extend(s.right[from..].iter().rev());
-            layers.push(Layer::poly(tip, brush_fill, true, "tail-tip"));
+            layers.push(Layer::poly(tip, brush_fill, true, "tail-tip").run(Run::BLUNT));
         } else if kind == 3 {
             let s = limb_shape(&LimbOpts::new(root, dir, len, curl, 0.0, &one).grown(own.as_ref()));
             let a = tw * 1.3 * ways.times(1, 0.25);
@@ -1275,23 +1275,26 @@ pub fn compose_anatomy(
             ));
         } else {
             let rr = u * r.lin(1495, 0.17, 0.32) * ways.len;
-            layers.push(Layer::poly(
-                fluff(
-                    own.as_ref(),
-                    side * (edge + rr * 0.3),
-                    root_y,
-                    rr,
-                    7 + usize::from(tint % 3),
-                    0.22,
-                ),
-                if tip_fill == "dark" {
-                    "light"
-                } else {
-                    tip_fill
-                },
-                true,
-                "tail",
-            ));
+            layers.push(
+                Layer::poly(
+                    fluff(
+                        own.as_ref(),
+                        side * (edge + rr * 0.3),
+                        root_y,
+                        rr,
+                        7 + usize::from(tint % 3),
+                        0.22,
+                    ),
+                    if tip_fill == "dark" {
+                        "light"
+                    } else {
+                        tip_fill
+                    },
+                    true,
+                    "tail",
+                )
+                .run(Run::Round),
+            );
         }
         let mut tail = Part::new("tail", "tail", side, root, 0.7, layers);
         tail.back = true;
@@ -1338,6 +1341,7 @@ pub fn compose_anatomy(
             let own = grow.map(|g| LimbGrow::read(g, FEET, 0));
             let ways = own.unwrap_or(LimbGrow::PLAIN);
             for side in [1.0, -1.0] {
+                let mut runs = vec![Run::Round];
                 let mut polys = vec![match &own {
                     Some(g) => foot_poly(g, [side * fx, gy - fry * 0.2], frx, fry, side),
                     None => ellipse_poly(side * fx, gy - fry * 0.2, frx, fry, [1.0, 0.0], 18),
@@ -1351,12 +1355,14 @@ pub fn compose_anatomy(
                             + f64::from(j) * frx * 0.6
                             + side * frx * 0.08 * ways.piece[3 + which];
                         if tint & 16 != 0 {
+                            runs.push(Run::POINTED);
                             polys.push(vec![
                                 [tx - frx * 0.16, gy + fry * 0.45],
                                 [tx, gy + fry * 1.25 * size],
                                 [tx + frx * 0.16, gy + fry * 0.45],
                             ]);
                         } else {
+                            runs.push(Run::Round);
                             polys.push(ellipse_poly(
                                 tx,
                                 gy + fry * 0.62,
@@ -1374,7 +1380,7 @@ pub fn compose_anatomy(
                     side,
                     [side * fx, gy],
                     0.0,
-                    vec![Layer::set(polys, fill, "foot")],
+                    vec![Layer::set(polys, fill, "foot").runs(runs)],
                 );
                 foot.front = true;
                 b.parts.push(foot);

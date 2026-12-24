@@ -13,9 +13,10 @@ same four steps:
 
 - **Version 1, Wild 3:** the creature in today's colours.
 - **Version 2, Wild 4:** the same creature in the colours bit 0 of genome
-  byte 16,002 picks: today's colours when it is 0, the TOG colours when it
-  is 1. It also waits with its resting mouth where the version before can
-  show a small round o (Pixel critters and Knitted toys always did).
+  byte 16,002 picks: today's colours when it is 0, and when it is 1 the
+  TOG colours, a hand-picked set of palettes. It also waits with its
+  resting mouth where the version before can show a small round o (Pixel
+  critters and Knitted toys always did).
 - **Version 3, Wild 5:** the version before, with the Blocked mood drawn as
   worried waiting rather than anger, in the face and in the posture.
 - **Version 4, Wild 6:** the same creature, its parts shaped from more of
@@ -24,9 +25,8 @@ same four steps:
 A row of any other type or version, Wild versions 1 and 2 included, is
 skipped and reported, and the app keeps drawing that creature in 2D.
 
-The crate is built into the Swift package's
-`AvatarStageCore` binary target, which the `AvatarStage` Swift wrapper
-links.
+The crate is built into the Swift package's `AvatarStageCore` binary
+target, which the `AvatarStage` Swift wrapper links.
 
 **Only the app links it.** The notification and widget extensions link only
 `AvatarKit` and its `AvatarCore`, which draws avatars in 2D; nothing they
