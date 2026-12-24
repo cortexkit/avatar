@@ -7,6 +7,8 @@
 
 /// The pinned rest models' cases and digests, shared with the
 /// `knitted_toys_pins` example that writes the pins.
+#[path = "../../examples/shared/drawn.rs"]
+mod drawn;
 #[path = "../../examples/knitted_toys_pins/pins.rs"]
 mod pinned;
 

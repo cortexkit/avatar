@@ -35,7 +35,8 @@ pub const POSE_PINS: &str = "robots-3d/poses.tsv";
 /// The header comment of the pose pins file.
 pub const POSE_HEADER: &str =
     "# Pose digests of the 3D small robots' motion scripts: the corpus genomes at version 1 in \
-every mood, then at version 3 in the Blocked mood. Written only by\n\
+every mood, then at version 3 in the Blocked mood, then at version 4 in every mood. Written only \
+by\n\
 # `cargo run -p cortexkit-avatar-3d --example robot_pins -- --write`.";
 
 /// One motion script.
@@ -170,7 +171,8 @@ pub fn pose_digest(actor: &Actor, t: f64) -> String {
 /// genome, mood, script and pinned time at version 1, then for every corpus
 /// genome, script and pinned time in the Blocked mood at version 3, the one
 /// mood whose posture version 3 changes, labelled
-/// `pose/<id>/V3/blocked/...`.
+/// `pose/<id>/V3/blocked/...`, then in every mood at version 4, whose parts
+/// hang on other places, labelled `pose/<id>/V4/<mood>/...`.
 pub fn pose_lines() -> Vec<String> {
     let corpus = cases::corpus();
     let mut lines = Vec::new();
@@ -201,6 +203,22 @@ pub fn pose_lines() -> Vec<String> {
                     script.name(),
                     pose_digest(&actor, t)
                 ));
+            }
+        }
+    }
+    for (id, genome) in &corpus {
+        let robot = build_at(genome, Version::V4, BuildOptions::untextured());
+        for mood in MOODS {
+            for script in scripts() {
+                let actor = script.actor(&robot, mood);
+                for (label, t) in script.pinned(&robot) {
+                    lines.push(format!(
+                        "pose/{id}/V4/{}/{}/{label}\t{}",
+                        mood_name(mood),
+                        script.name(),
+                        pose_digest(&actor, t)
+                    ));
+                }
             }
         }
     }

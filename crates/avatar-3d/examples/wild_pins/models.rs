@@ -19,6 +19,13 @@ use crate::meshes::{corpus, vectors, PROBES};
 /// The pins file, relative to the repository's `vectors/`.
 pub const MODEL_PINS: &str = "wild-3d/models.tsv";
 
+/// The pins file of what the models take from their drawings
+/// (`../shared/drawn.rs`), relative to the repository's `vectors/`.
+pub const DRAWN_PINS: &str = "wild-3d/drawn.tsv";
+/// The models that file has, as its comment lines name them.
+pub const DRAWN: &str =
+    "the Wild corpus genomes at versions 3 to 5 and probe genomes 0 to 63 at version 3";
+
 /// The pins file's comment lines.
 pub const MODEL_HEADER: &str =
     "# Rest models of the Wild corpus genomes and probe genomes 0 to 63, \
@@ -44,6 +51,21 @@ pub fn model(genome: &[u8; GENOME_LEN]) -> Model {
 pub fn model_at(genome: &[u8; GENOME_LEN], generation: Generation) -> Model {
     wild::build_with(genome, generation, BuildOptions::untextured())
         .expect("every pinned genome builds")
+}
+
+/// Every model [`DRAWN_PINS`] has, labelled with its version.
+pub fn drawn_models() -> Vec<(String, Model)> {
+    let mut out: Vec<(String, Model)> = genomes()
+        .into_iter()
+        .map(|(label, genome)| (format!("{label}/V3"), model(&genome)))
+        .collect();
+    for generation in [Generation::V4, Generation::V5] {
+        for (id, genome) in corpus() {
+            let label = format!("corpus/{id}/{generation:?}");
+            out.push((label, model_at(&genome, generation)));
+        }
+    }
+    out
 }
 
 /// A model's skeleton and anchors as bytes: each bone's name, its parent
@@ -105,7 +127,13 @@ pub fn model_lines() -> Vec<String> {
 
 /// The committed pins file's lines without its comments.
 pub fn committed_models() -> Vec<String> {
-    let path = vectors().join(MODEL_PINS);
+    committed_file(MODEL_PINS)
+}
+
+/// The lines without comments of the pins file `file`, relative to the
+/// repository's `vectors/`.
+pub fn committed_file(file: &str) -> Vec<String> {
+    let path = vectors().join(file);
     let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     text.lines()
         .filter(|l| !l.starts_with('#'))

@@ -10,12 +10,15 @@
 //! file, one line per pinned model (see `pins.rs` for the cases and what
 //! each line holds), then the poses file, one line per corpus row at
 //! version 1, mood, motion script and pinned time (see
-//! `../shared/scripts.rs`). Each model's triangle and part counts go to
-//! standard error. `--write` writes the pins to
-//! `vectors/knitted-toys-3d/meshes.tsv`, `models.tsv` and `poses.tsv`, the only
+//! `../shared/scripts.rs`), then what each pinned model takes from its
+//! drawing besides its shape (see `../shared/drawn.rs`). Each model's
+//! triangle and part counts go to standard error. `--write` writes the pins to
+//! `vectors/knitted-toys-3d/meshes.tsv`, `models.tsv`, `poses.tsv` and `drawn.tsv`, the only
 //! way those files are written. `--check` exits non-zero unless the output
 //! equals the committed pins.
 
+#[path = "../shared/drawn.rs"]
+mod drawn;
 mod pins;
 #[path = "../shared/scripts.rs"]
 mod scripts;
@@ -30,7 +33,7 @@ usage: knitted_toys_pins [--write | --check]
 With no option, prints the pins of the Knitted toys' 3D rest meshes, models and poses.
 
 options:
-  --write     also write the pins to vectors/knitted-toys-3d/meshes.tsv, models.tsv and poses.tsv
+  --write     also write the pins to vectors/knitted-toys-3d/meshes.tsv, models.tsv, poses.tsv and drawn.tsv
   --check     exit non-zero unless the pins equal the committed files
   -h, --help  print this help and exit
 ";
@@ -69,7 +72,13 @@ fn main() -> ExitCode {
         pins::posed,
         pins::blocked_posed,
     );
-    for line in mesh_lines.iter().chain(&model_lines).chain(&pose_lines) {
+    let drawn_lines = drawn::lines(built());
+    for line in mesh_lines
+        .iter()
+        .chain(&model_lines)
+        .chain(&pose_lines)
+        .chain(&drawn_lines)
+    {
         println!("{line}");
     }
     for (label, model) in built() {
@@ -81,10 +90,12 @@ fn main() -> ExitCode {
     }
     match mode.as_str() {
         "--write" => {
+            let drawn_header = drawn::header(pins::DRAWN, "knitted_toys_pins");
             for (file, header, lines) in [
                 (pins::MESH_PINS, pins::MESH_HEADER, &mesh_lines),
                 (pins::MODEL_PINS, pins::MODEL_HEADER, &model_lines),
                 (pins::POSE_PINS, pins::POSE_HEADER, &pose_lines),
+                (pins::DRAWN_PINS, &drawn_header, &drawn_lines),
             ] {
                 let path = pins::vectors().join(file);
                 fs::create_dir_all(path.parent().expect("the pins file has a directory"))
@@ -101,7 +112,8 @@ fn main() -> ExitCode {
         "--check"
             if mesh_lines != pins::committed(pins::MESH_PINS)
                 || model_lines != pins::committed(pins::MODEL_PINS)
-                || pose_lines != pins::committed(pins::POSE_PINS) =>
+                || pose_lines != pins::committed(pins::POSE_PINS)
+                || drawn_lines != pins::committed(pins::DRAWN_PINS) =>
         {
             eprintln!("knitted_toys_pins: the digests differ from the committed pins");
             return ExitCode::FAILURE;

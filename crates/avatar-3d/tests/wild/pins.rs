@@ -3,13 +3,26 @@
 use avatar_3d::model::{mesh_bytes, BuildOptions};
 use avatar_3d::wild::{self, Depth};
 
+use crate::drawn;
 use crate::meshes::corpus;
-use crate::models::{committed_models, model_lines};
+use crate::models::{committed_file, committed_models, drawn_models, model_lines, DRAWN_PINS};
 use crate::support::{cases, layout, model};
 
 #[test]
 fn the_rest_models_match_the_pins() {
     assert_eq!(model_lines(), committed_models());
+}
+
+/// Every pinned model has the border, the inks and the ground shadow
+/// committed, and the shadow its 2D tree draws.
+#[test]
+fn the_borders_and_shadows_match_the_pins_and_the_drawings() {
+    let models = drawn_models();
+    let built = || models.iter().map(|(label, m)| (label.as_str(), m));
+    assert_eq!(drawn::lines(built()), committed_file(DRAWN_PINS));
+    for (label, model) in built() {
+        drawn::assert_shadow_is_the_trees(label, model);
+    }
 }
 
 /// The mesh bytes are the same with textures off and drawn at two edges.

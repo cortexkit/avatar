@@ -10,15 +10,19 @@
 //! per inflated body and limb tube (see `meshes.rs`), then the models file,
 //! one line per Wild model with its mesh digest, rig digest and triangle
 //! count (see `models.rs`), then the poses file, one line per corpus
-//! genome, mood, motion script and pinned time (see `poses.rs`). Each
-//! mesh's triangle count goes to standard error. `--write` writes the pins
-//! to `vectors/wild-3d/meshes.tsv`, `vectors/wild-3d/models.tsv` and
-//! `vectors/wild-3d/poses.tsv`, the only way those files are written.
+//! genome, mood, motion script and pinned time (see `poses.rs`), then what
+//! the models take from their drawings besides their shapes (see
+//! `../shared/drawn.rs`). Each mesh's triangle count goes to standard
+//! error. `--write` writes the pins to `vectors/wild-3d/meshes.tsv`,
+//! `models.tsv`, `poses.tsv` and `drawn.tsv`, the only way those files are
+//! written.
 //! `--check` exits non-zero unless the output equals the committed pins.
 //! `--times` instead times each model's full build (every texture of its
 //! first mood at the default edge, then its stage camera), cold, as the
 //! median of five runs, and prints the times; build it with `--release`.
 
+#[path = "../shared/drawn.rs"]
+mod drawn;
 mod meshes;
 mod models;
 mod poses;
@@ -73,7 +77,7 @@ usage: wild_pins [--write | --check | --times]
 With no option, prints the pins of the Wild creatures' 3D meshes, models and poses.
 
 options:
-  --write     also write the pins to vectors/wild-3d/meshes.tsv, models.tsv and poses.tsv
+  --write     also write the pins to vectors/wild-3d/meshes.tsv, models.tsv, poses.tsv and drawn.tsv
   --check     exit non-zero unless the pins equal the committed files
   --times     time each model's full build instead, as the median of five cold runs
   -h, --help  print this help and exit
@@ -102,7 +106,14 @@ fn main() -> ExitCode {
     let lines = meshes::pin_lines();
     let model_lines = models::model_lines();
     let pose_lines = poses::pose_lines();
-    for line in lines.iter().chain(&model_lines).chain(&pose_lines) {
+    let drawn_models = models::drawn_models();
+    let drawn_lines = drawn::lines(drawn_models.iter().map(|(label, m)| (label.as_str(), m)));
+    for line in lines
+        .iter()
+        .chain(&model_lines)
+        .chain(&pose_lines)
+        .chain(&drawn_lines)
+    {
         println!("{line}");
     }
     for (label, layout) in meshes::layouts() {
@@ -123,10 +134,12 @@ fn main() -> ExitCode {
     }
     match mode.as_str() {
         "--write" => {
+            let drawn_header = drawn::header(models::DRAWN, "wild_pins");
             for (file, header, lines) in [
                 (meshes::MESH_PINS, meshes::MESH_HEADER, &lines),
                 (models::MODEL_PINS, models::MODEL_HEADER, &model_lines),
                 (poses::POSE_PINS, poses::POSE_HEADER, &pose_lines),
+                (models::DRAWN_PINS, &drawn_header, &drawn_lines),
             ] {
                 let path = meshes::vectors().join(file);
                 fs::create_dir_all(path.parent().expect("the pins file has a directory"))
@@ -143,7 +156,8 @@ fn main() -> ExitCode {
         "--check"
             if lines != meshes::committed()
                 || model_lines != models::committed_models()
-                || pose_lines != poses::committed_poses() =>
+                || pose_lines != poses::committed_poses()
+                || drawn_lines != models::committed_file(models::DRAWN_PINS) =>
         {
             eprintln!("wild_pins: the digests differ from the committed pins");
             return ExitCode::FAILURE;

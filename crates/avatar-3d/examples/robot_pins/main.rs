@@ -6,20 +6,25 @@
 //! cargo run -p cortexkit-avatar-3d --example robot_pins [-- --write | --check]
 //! ```
 //!
-//! Standard output is the five pins files' content without their comments:
+//! Standard output is the six pins files' content without their comments:
 //! the coverage seed and prefix and one `label<TAB>sha256` line per rest
 //! mesh (see `cases.rs`), then one line per pinned pose (see `scripts.rs`),
 //! then one line per robot's stage camera (see `cases.rs`), then one line
 //! per pinned rest pose and settle time (see `rests.rs`), then one line per
-//! pinned speaking pose and settle time (see `speech.rs`).
+//! pinned speaking pose and settle time (see `speech.rs`), then one line
+//! per model with what it takes from its drawing besides its shape (see
+//! `../shared/drawn.rs`).
 //! Each robot's triangle count and texture bytes go to standard error.
 //! `--write` runs the coverage search and writes the pins to
 //! `vectors/robots-3d/digests.tsv`, `vectors/robots-3d/poses.tsv`,
-//! `vectors/robots-3d/cameras.tsv`, `vectors/robots-3d/rests.tsv` and
-//! `vectors/robots-3d/speech.tsv`, the only way those files are written.
+//! `vectors/robots-3d/cameras.tsv`, `vectors/robots-3d/rests.tsv`,
+//! `vectors/robots-3d/speech.tsv` and `vectors/robots-3d/drawn.tsv`, the
+//! only way those files are written.
 //! `--check` exits non-zero unless the output equals the committed pins.
 
 mod cases;
+#[path = "../shared/drawn.rs"]
+mod drawn;
 mod rests;
 mod scripts;
 mod speech;
@@ -75,12 +80,15 @@ fn main() -> ExitCode {
     let cameras = cases::camera_lines(count);
     let rest_pins = rests::rest_lines();
     let speech_pins = speech::speech_lines();
+    let drawn_models = cases::drawn_models(count);
+    let drawn_lines = drawn::lines(drawn_models.iter().map(|(label, m)| (label.as_str(), m)));
     for line in lines
         .iter()
         .chain(&poses)
         .chain(&cameras)
         .chain(&rest_pins)
         .chain(&speech_pins)
+        .chain(&drawn_lines)
     {
         println!("{line}");
     }
@@ -95,12 +103,14 @@ fn main() -> ExitCode {
     }
     match mode.as_str() {
         "--write" => {
+            let drawn_header = drawn::header(cases::DRAWN, "robot_pins");
             for (file, header, lines) in [
                 (cases::PINS, cases::HEADER, &lines),
                 (scripts::POSE_PINS, scripts::POSE_HEADER, &poses),
                 (cases::CAMERA_PINS, cases::CAMERA_HEADER, &cameras),
                 (rests::REST_PINS, rests::REST_HEADER, &rest_pins),
                 (speech::SPEECH_PINS, speech::SPEECH_HEADER, &speech_pins),
+                (cases::DRAWN_PINS, &drawn_header, &drawn_lines),
             ] {
                 let path = cases::vectors().join(file);
                 fs::create_dir_all(path.parent().expect("the pins file has a directory"))
@@ -115,7 +125,8 @@ fn main() -> ExitCode {
                 || poses != scripts::committed_poses()
                 || cameras != cases::committed_cameras()
                 || rest_pins != rests::committed_rests()
-                || speech_pins != speech::committed_speech() =>
+                || speech_pins != speech::committed_speech()
+                || drawn_lines != cases::committed_drawn() =>
         {
             eprintln!("robot_pins: the digests differ from the committed pins");
             return ExitCode::FAILURE;

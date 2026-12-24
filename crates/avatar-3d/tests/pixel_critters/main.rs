@@ -5,6 +5,8 @@
 
 /// The pinned rest models' cases and digests, shared with the
 /// `pixel_critters_pins` example that writes the pins.
+#[path = "../../examples/shared/drawn.rs"]
+mod drawn;
 #[path = "../../examples/pixel_critters_pins/pins.rs"]
 mod pinned;
 

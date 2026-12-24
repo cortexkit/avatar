@@ -9,6 +9,10 @@
 //! `random_sheet` example derives its genomes, such that the corpus and
 //! they together show every catalogue value the 2D layout marks reachable.
 //! The search looks at no more than [`COVERAGE_LIMIT`] genomes.
+//!
+//! The rest meshes and the cameras are pinned at version 1 and at version
+//! 4, whose parts grow from the genome ([`pinned`]). The versions between
+//! have version 1's.
 
 // The example and the tests each use only part of this module.
 #![allow(dead_code)]
@@ -17,8 +21,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use avatar_3d::model::{mesh_bytes, BuildOptions, Camera};
-use avatar_3d::robot::build_with;
+use avatar_3d::model::{mesh_bytes, BuildOptions, Camera, Model};
+use avatar_3d::robot::{build_at, Version};
 use avatar_small_robots::layout::{BackLayout, Layout, CATALOGUES};
 use avatar_small_robots::{decode, GENOME_LEN};
 use sha2::{Digest, Sha256};
@@ -39,9 +43,8 @@ pub fn vectors() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors")
 }
 
-/// The version of the small robots the 3D robots are built from. The 3D
-/// stage draws only this version, so the corpus rows of any later version
-/// describe 2D drawings the 3D robots never show.
+/// The version whose corpus rows name the corpus genomes: the rows of the
+/// later versions name some of the same genomes again.
 const CORPUS_VERSION: u32 = 1;
 
 /// The corpus genomes of the version 1 rows, in `corpus.tsv` order, with
@@ -210,15 +213,67 @@ pub fn cases(count: u64) -> Vec<(String, Genome)> {
     out
 }
 
+/// Every case at each version whose rest mesh and camera are pinned: first
+/// version 1 under the case's own label, then version 4 under that label
+/// and `/V4`.
+pub fn pinned(count: u64) -> Vec<(String, Genome, Version)> {
+    let cases = cases(count);
+    let grown: Vec<_> = cases
+        .iter()
+        .map(|(label, genome)| (format!("{label}/V4"), genome.clone(), Version::V4))
+        .collect();
+    cases
+        .into_iter()
+        .map(|(label, genome)| (label, genome, Version::V1))
+        .chain(grown)
+        .collect()
+}
+
+/// Every model the pins file of what the robots take from their drawings
+/// (`../shared/drawn.rs`) has: the corpus genomes at every version, then
+/// the first `count` coverage genomes at versions 1 and 4.
+pub fn drawn_models(count: u64) -> Vec<(String, Model)> {
+    let of = |label: &str, genome: &Genome, version: Version| {
+        let label = label.strip_prefix("mesh/").expect("a case's label");
+        let model = build_at(genome, version, BuildOptions::untextured());
+        (format!("{label}/{version:?}"), model)
+    };
+    let (corpus, coverage) = (cases(0), &cases(count)[cases(0).len()..]);
+    let mut out = Vec::new();
+    for version in [Version::V1, Version::V2, Version::V3, Version::V4] {
+        out.extend(corpus.iter().map(|(l, g)| of(l, g, version)));
+    }
+    for version in [Version::V1, Version::V4] {
+        out.extend(coverage.iter().map(|(l, g)| of(l, g, version)));
+    }
+    out
+}
+
+/// That pins file, relative to the repository's `vectors/`.
+pub const DRAWN_PINS: &str = "robots-3d/drawn.tsv";
+/// The models it has, as its comment lines name them.
+pub const DRAWN: &str =
+    "the corpus genomes at versions 1 to 4 and the coverage genomes at versions 1 and 4";
+
+/// The committed lines of that pins file, without comments.
+pub fn committed_drawn() -> Vec<String> {
+    let path = vectors().join(DRAWN_PINS);
+    let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    text.lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The pins file's lines for the given coverage count: the seed and the
-/// prefix, then one labelled SHA-256 per case.
+/// prefix, then one labelled SHA-256 per pinned case and version.
 pub fn pin_lines(count: u64) -> Vec<String> {
     let mut lines = vec![
         format!("coverage_seed\t{COVERAGE_SEED}"),
         format!("coverage_prefix\t{count}"),
     ];
-    for (label, genome) in cases(count) {
-        let robot = build_with(&genome, BuildOptions::untextured());
+    for (label, genome, version) in pinned(count) {
+        let robot = build_at(&genome, version, BuildOptions::untextured());
         let bytes = mesh_bytes(&robot).unwrap_or_else(|e| panic!("{label}: {e}"));
         let digest: String = Sha256::digest(&bytes)
             .iter()
@@ -285,12 +340,12 @@ pub fn camera_line(label: &str, camera: &Camera) -> String {
 }
 
 /// The camera pins file's lines for the given coverage count: each
-/// pinned robot's stage camera, in case order.
+/// pinned robot's stage camera, in the order of [`pinned`].
 pub fn camera_lines(count: u64) -> Vec<String> {
-    cases(count)
+    pinned(count)
         .into_iter()
-        .map(|(label, genome)| {
-            let robot = build_with(&genome, BuildOptions::untextured());
+        .map(|(label, genome, version)| {
+            let robot = build_at(&genome, version, BuildOptions::untextured());
             camera_line(&camera_label(&label), &robot.camera())
         })
         .collect()

@@ -2,6 +2,8 @@
 
 #[path = "../../examples/robot_pins/cases.rs"]
 mod cases;
+#[path = "../../examples/shared/drawn.rs"]
+mod drawn;
 #[path = "../../examples/robot_pins/rests.rs"]
 mod rests;
 #[path = "../../examples/robot_pins/scripts.rs"]

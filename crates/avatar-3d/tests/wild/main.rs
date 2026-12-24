@@ -9,6 +9,8 @@
 //! creatures on the Wild review sheets (`review_sheets --wild` in
 //! `avatar-3d-wgpu`).
 
+#[path = "../../examples/shared/drawn.rs"]
+mod drawn;
 #[path = "../../examples/wild_pins/meshes.rs"]
 mod meshes;
 #[path = "../../examples/wild_pins/models.rs"]

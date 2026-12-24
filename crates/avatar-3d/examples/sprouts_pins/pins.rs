@@ -52,6 +52,13 @@ without textures:\n# the SHA-256 of each model's mesh bytes, of its skeleton, an
 sources, and of its materials, then its triangle count and its number of parts. Written only by \
 `cargo run -p cortexkit-avatar-3d --example sprouts_pins -- --write`.";
 
+/// The pins file of what the models take from their drawings
+/// (`../shared/drawn.rs`), relative to the repository's `vectors/`.
+pub const DRAWN_PINS: &str = "sprouts-3d/drawn.tsv";
+
+/// The models that file has, as its comment lines name them.
+pub const DRAWN: &str = "the Sprouts models.tsv pins";
+
 /// The poses pins file, relative to the repository's `vectors/`.
 pub const POSE_PINS: &str = "sprouts-3d/poses.tsv";
 

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use avatar_3d::model::BuildOptions;
 use avatar_3d::robot::{build_with, extension};
 
-use crate::cases;
+use crate::{cases, drawn};
 
 /// For each gear kind, the roles of the parts that stand on the floor at
 /// rest, and whether the gear hovers. Written here from the 2D type's gear,
@@ -91,5 +91,17 @@ fn rest_mesh_digests_equal_the_pins() {
             got, want,
             "rerun the robot_pins mint if the change is intended"
         );
+    }
+}
+
+/// Every pinned robot has the border, the inks and the ground shadow
+/// committed, and the shadow its 2D tree draws.
+#[test]
+fn borders_and_shadows_equal_the_pins_and_the_drawings() {
+    let models = cases::drawn_models(cases::committed_prefix());
+    let built = || models.iter().map(|(label, m)| (label.as_str(), m));
+    assert_eq!(drawn::lines(built()), cases::committed_drawn());
+    for (label, model) in built() {
+        drawn::assert_shadow_is_the_trees(label, model);
     }
 }

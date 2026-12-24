@@ -1,0 +1,185 @@
+# What the 3D models of the Pixel critters models.tsv pins take from their 2D drawings besides
+# their shapes, one line per model: its label; its border's width; its
+# ground shadow's middle x and y, radii across and up, sRGB colour,
+# opacity and edge; then each material's name and the sRGB colour of the
+# border round its parts. Lengths are in model units, each number the 16
+# hex digits of its IEEE 754 binary64 bits, and - stands for none. Written
+# only by `cargo run -p cortexkit-avatar-3d --example pixel_critters_pins -- --write`.
+drawn/corpus/wild-port-0005/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0031/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0009/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0022/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0077/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0043/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0016/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0021/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0000/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0001/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0002/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0007/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0005/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0005-flip/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0031/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0031-flip/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0009/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0009-flip/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0022/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0022-flip/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0077/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0077-flip/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0043/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0043-flip/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0016/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0016-flip/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0021/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0021-flip/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0000/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0000-flip/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0001/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0001-flip/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0002/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0002-flip/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0007/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0007-flip/V2	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0005/V3	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0031/V3	-	-	pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0009/V3	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0022/V3	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0077/V3	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0043/V3	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0016/V3	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0021/V3	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0000/V3	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0001/V3	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0002/V3	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/corpus/wild-port-0007/V3	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/0/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/0/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/1/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/1/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/2/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/2/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/3/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/3/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/4/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/4/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/5/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/5/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/6/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/6/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/7/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/7/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/8/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/8/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/9/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/9/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/10/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/10/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/11/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/11/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/12/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/12/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/13/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/13/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/14/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/14/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/15/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/15/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/16/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/16/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/17/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/17/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/18/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/18/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/19/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/19/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/20/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/20/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/21/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/21/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/22/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/22/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/23/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/23/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/24/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/24/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/25/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/25/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/26/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/26/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/27/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/27/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/28/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/28/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/29/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/29/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/30/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/30/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/31/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/31/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/32/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/32/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/33/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/33/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/34/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/34/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/35/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/35/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/36/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/36/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/37/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/37/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/38/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/38/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/39/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/39/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/40/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/40/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/41/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/41/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/42/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/42/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/43/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/43/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/44/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/44/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/45/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/45/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/46/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/46/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/47/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/47/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/48/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/48/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/49/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/49/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/50/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/50/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/51/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/51/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/52/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/52/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/53/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/53/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/54/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/54/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/55/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/55/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/56/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/56/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/57/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/57/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/58/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/58/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/59/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/59/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/60/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/60/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/61/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/61/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/62/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/62/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/63/V1	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/probe/63/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/fixture/frog/8/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-
+drawn/fixture/stalks/16/V2/tog	-	-	pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=- pixel=-

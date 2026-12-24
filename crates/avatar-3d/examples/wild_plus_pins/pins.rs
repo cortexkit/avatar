@@ -33,6 +33,11 @@ use sha2::{Digest, Sha256};
 pub const MESH_PINS: &str = "wild-plus-3d/meshes.tsv";
 /// The models pins file, relative to the repository's `vectors/`.
 pub const MODEL_PINS: &str = "wild-plus-3d/models.tsv";
+/// The pins file of what the models take from their drawings
+/// (`../shared/drawn.rs`), relative to the repository's `vectors/`.
+pub const DRAWN_PINS: &str = "wild-plus-3d/drawn.tsv";
+/// The models that file has, as its comment lines name them.
+pub const DRAWN: &str = "the Wild++ creatures models.tsv pins";
 
 /// The meshes pins file's comment lines.
 pub const MESH_HEADER: &str =

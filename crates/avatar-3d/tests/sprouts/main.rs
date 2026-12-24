@@ -7,6 +7,8 @@
 
 /// The pinned rest models' cases and digests, shared with the
 /// `sprouts_pins` example that writes the pins.
+#[path = "../../examples/shared/drawn.rs"]
+mod drawn;
 #[path = "../../examples/sprouts_pins/pins.rs"]
 mod pinned;
 

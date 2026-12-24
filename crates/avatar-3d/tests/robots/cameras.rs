@@ -6,7 +6,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use avatar_3d::model::camera::{frame_box, Camera};
 use avatar_3d::model::{BuildOptions, AZIMUTH, ELEVATION, FILL};
-use avatar_3d::robot::build_with;
+use avatar_3d::robot::build_at;
 use avatar_svg::wild::math::{cos, sin};
 
 use crate::cases;
@@ -14,14 +14,14 @@ use crate::cases;
 #[test]
 fn every_pinned_robot_keeps_its_stage_camera_bit_for_bit() {
     let committed = cases::committed_cameras();
-    let pinned = cases::cases(cases::committed_prefix());
+    let pinned = cases::pinned(cases::committed_prefix());
     assert_eq!(
         committed.len(),
         pinned.len(),
         "the camera pins list every pinned robot"
     );
-    for ((label, genome), want) in pinned.iter().zip(&committed) {
-        let robot = build_with(genome, BuildOptions::untextured());
+    for ((label, genome, version), want) in pinned.iter().zip(&committed) {
+        let robot = build_at(genome, *version, BuildOptions::untextured());
         let label = cases::camera_label(label);
         assert_eq!(
             &cases::camera_line(&label, &robot.camera()),
