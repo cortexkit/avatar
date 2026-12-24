@@ -21,9 +21,11 @@ import Metal
 /// (today's colours when it is 0, the TOG colours when it is 1). Version 3
 /// (Wild 5) draws the version before, with the Blocked mood as worried
 /// waiting rather than anger. Version 4 (Wild 6) draws the same creature
-/// with its parts shaped from more of its genome, and can be lopsided. Rows
-/// of any other type or version are skipped and reported, so the app keeps
-/// drawing those creatures in 2D.
+/// with its parts shaped from more of its genome, and can be lopsided. Each
+/// is drawn with the dark line and the ground shadow of its 2D drawing; the
+/// line belongs to the creature, so a tap on it hits and the picture margins
+/// leave room for it. Rows of any other type or version are skipped and
+/// reported, so the app keeps drawing those creatures in 2D.
 ///
 /// Only the app links this library (the `AvatarStage` product). Extensions,
 /// such as notification and widget extensions, link only `AvatarKit`, which

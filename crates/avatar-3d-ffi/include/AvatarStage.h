@@ -22,8 +22,11 @@ extern "C" {
  * colours when it is 1. Version 3 (Wild 5) is the version before, drawing
  * the Blocked mood as worried waiting rather than anger. Version 4 (Wild 6)
  * is the same creature with its parts shaped from more of its genome, and
- * can be lopsided. Rows of any other type or version are skipped and
- * reported, so the host keeps drawing those creatures in 2D. Only the app
+ * can be lopsided. Each is drawn with the dark line and the ground shadow
+ * of its 2D drawing; the line belongs to the creature, so a tap on it hits
+ * and the picture margins leave room for it. Rows of any other type or
+ * version are skipped and reported, so the host keeps drawing those
+ * creatures in 2D. Only the app
  * links this library; extensions (notification and widget extensions) link
  * only AvatarKit and its AvatarCore, which draws avatars in 2D.
  *

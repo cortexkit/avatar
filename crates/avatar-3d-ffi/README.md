@@ -22,6 +22,10 @@ same four steps:
 - **Version 4, Wild 6:** the same creature, its parts shaped from more of
   its genome; it can also be lopsided.
 
+Each is drawn with the dark line and the ground shadow of its 2D drawing.
+The line belongs to the creature: a tap on it hits, and the margins below
+leave room for it.
+
 A row of any other type or version, Wild versions 1 and 2 included, is
 skipped and reported, and the app keeps drawing that creature in 2D.
 
