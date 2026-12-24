@@ -50,6 +50,11 @@ fn the_depth_bytes_change_neither_the_2d_tree_nor_the_motion() {
                         avatar_knitted_toys::render_tree_v2(&other, mood, detail),
                         "seed {seed}"
                     );
+                    assert_eq!(
+                        avatar_knitted_toys::render_tree_v4(&genome, mood, detail),
+                        avatar_knitted_toys::render_tree_v4(&other, mood, detail),
+                        "seed {seed}"
+                    );
                 }
             }
             assert_eq!(
@@ -57,20 +62,22 @@ fn the_depth_bytes_change_neither_the_2d_tree_nor_the_motion() {
                 format!("{:?}", MotionParams::new(&other)),
                 "seed {seed}"
             );
-            let a = knitted_toys::build_with(&genome, Version::V1, BuildOptions::untextured())
-                .expect("builds");
-            let b = knitted_toys::build_with(&other, Version::V1, BuildOptions::untextured())
-                .expect("builds");
-            assert_eq!(
-                format!("{:?}", a.motion.params),
-                format!("{:?}", b.motion.params),
-                "seed {seed}"
-            );
-            // The same parts, by name: the depth reshapes, never adds.
-            let names = |m: &avatar_3d::model::Model| {
-                m.parts.iter().map(|p| p.name.clone()).collect::<Vec<_>>()
-            };
-            assert_eq!(names(&a), names(&b), "seed {seed}");
+            for version in [Version::V1, Version::V4] {
+                let a = knitted_toys::build_with(&genome, version, BuildOptions::untextured())
+                    .expect("builds");
+                let b = knitted_toys::build_with(&other, version, BuildOptions::untextured())
+                    .expect("builds");
+                assert_eq!(
+                    format!("{:?}", a.motion.params),
+                    format!("{:?}", b.motion.params),
+                    "seed {seed}"
+                );
+                // The same parts, by name: the depth reshapes, never adds.
+                let names = |m: &avatar_3d::model::Model| {
+                    m.parts.iter().map(|p| p.name.clone()).collect::<Vec<_>>()
+                };
+                assert_eq!(names(&a), names(&b), "seed {seed}");
+            }
         }
     }
 }

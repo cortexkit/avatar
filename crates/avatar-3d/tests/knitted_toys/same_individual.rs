@@ -14,6 +14,12 @@ use crate::support::{cases, corpus, median, models, with_scheme};
 /// front view where it lies off the floor.
 const LANDMARK: f64 = 0.5;
 
+/// How much farther a grown tube's end may stand from its 2D's, over the
+/// part's half-width there. A grown limb may be fatter than its bend is wide;
+/// its rounds then give way on the inside of the bend and keep the outside, so
+/// that their middle moves outward, by less than half that width.
+const GIVES_WAY: f64 = 0.5;
+
 /// Every case's plan, pieces, parts and eye mount are the 2D's.
 #[test]
 fn the_parts_are_the_2d_toys() {
@@ -99,19 +105,31 @@ fn every_part_stands_where_the_2d_draws_it() {
         let ext = knitted_toys::extension(model);
         let point = |p: (f64, f64)| to_model([p.0, p.1], 0.0, ext.axis, ext.ground);
         for (p, l) in ext.parts.iter().zip(layout.parts()) {
-            let landmarks: Vec<((f64, f64), [f64; 3])> = match &l.form {
+            let grown = layout.version() == Version::V4;
+            let give = |w: f64| if grown { GIVES_WAY * w } else { 0.0 };
+            let landmarks: Vec<((f64, f64), [f64; 3], f64)> = match &l.form {
                 Form::Tube { spine, .. } | Form::Strand { spine, .. } if p.spine.len() >= 2 => {
+                    let (first, last) = match &l.form {
+                        Form::Tube { half_widths, .. } => {
+                            (half_widths[0], half_widths[half_widths.len() - 1])
+                        }
+                        _ => (0.0, 0.0),
+                    };
                     vec![
-                        (spine[0], p.spine[0]),
-                        (spine[spine.len() - 1], p.spine[p.spine.len() - 1]),
+                        (spine[0], p.spine[0], give(first)),
+                        (
+                            spine[spine.len() - 1],
+                            p.spine[p.spine.len() - 1],
+                            give(last),
+                        ),
                     ]
                 }
                 Form::Round { centre, .. } | Form::Pompom { centre, .. } => {
-                    vec![(*centre, p.spine[0])]
+                    vec![(*centre, p.spine[0], 0.0)]
                 }
                 _ => Vec::new(),
             };
-            for (drawn, built) in landmarks {
+            for (drawn, built, give) in landmarks {
                 checked += 1;
                 let want = point(drawn);
                 let d = ((want[0] - built[0]) * (want[0] - built[0])
@@ -119,11 +137,14 @@ fn every_part_stands_where_the_2d_draws_it() {
                     .sqrt()
                     / knitted_toys::SCALE;
                 let low = built[1] / knitted_toys::SCALE < 3.0 * knitted_toys::PLANT_FLOOR;
-                if d > LANDMARK {
+                if d > LANDMARK + give {
                     if low || matches!(l.kind, PartKind::Arm(ArmKind::Long | ArmKind::Tentacle)) {
                         on_floor.push(format!("{} {} {d:.2}", case.label, l.name));
                     } else {
-                        failures.push(format!("{} {}: {d:.2} units off", case.label, l.name));
+                        failures.push(format!(
+                            "{} {}: {d:.2} units off, {give:.2} given",
+                            case.label, l.name
+                        ));
                     }
                 }
             }

@@ -259,7 +259,7 @@ fn sprout_and_knitted_toy_rows_of_known_versions_are_drawn_beside_every_other_ty
     let rows = [
         Row::sprout("sp0", 7, 0),
         Row::sprout("sp1", 7, 1),
-        Row::knitted_toy("kt4", 7, 4),
+        Row::knitted_toy("kt5", 7, 5),
         Row::knitted_toy("kt1", 7, 1),
         Row::sprout("sp5", 7, 5),
         short,
@@ -268,6 +268,7 @@ fn sprout_and_knitted_toy_rows_of_known_versions_are_drawn_beside_every_other_ty
         Row::sprout("sp3", 10, 3),
         Row::knitted_toy("kt3", 10, 3),
         Row::sprout("sp4", 7, 4),
+        Row::knitted_toy("kt4", 7, 4),
         Row::wild_plus("p", 9, 1),
         Row::pixel_critter("c", 9, 2),
         Row::wild("w", 9, 3),
@@ -275,7 +276,7 @@ fn sprout_and_knitted_toy_rows_of_known_versions_are_drawn_beside_every_other_ty
     ];
     assert_eq!(f.set_creatures(&rows), OK);
     let keys = [
-        "sp1", "kt1", "sp2", "kt2", "sp3", "kt3", "sp4", "p", "c", "w", "r",
+        "sp1", "kt1", "sp2", "kt2", "sp3", "kt3", "sp4", "kt4", "p", "c", "w", "r",
     ];
     let events = f.until_ready(&keys);
     let skipped: Vec<(Option<String>, u32)> = events
@@ -288,7 +289,7 @@ fn sprout_and_knitted_toy_rows_of_known_versions_are_drawn_beside_every_other_ty
         skipped,
         [
             row("sp0", SKIP_UNKNOWN_VERSION),
-            row("kt4", SKIP_UNKNOWN_VERSION),
+            row("kt5", SKIP_UNKNOWN_VERSION),
             row("sp5", SKIP_UNKNOWN_VERSION),
             row("s", SKIP_GENOME_LENGTH),
         ]

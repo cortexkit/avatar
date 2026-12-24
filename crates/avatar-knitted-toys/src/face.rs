@@ -11,7 +11,7 @@ use crate::geom::{
     add, atan2, bbox_of, clamp, cos, crossings, dir_of, dist, ellipse_pts, flip_x, max, min, mixp,
     perp, poly_len, quad, rot, scl, sin, spline, sq, sub, unit, Pt, PI, TAU,
 };
-use crate::grow::face::{FaceForm, PLAIN};
+use crate::grow::face::{EyeForm, FaceForm, PLAIN};
 use crate::ink::primitives_bounds;
 use crate::palette::{hsl, rgb, Palette};
 use crate::pose::FRAME;
@@ -152,20 +152,21 @@ fn felt_lid(c: Pt, r: f64, p0: Pt, dir: Pt, bulge: f64) -> (Vec<Pt>, Vec<Pt>) {
 
 /// How far a felt eye's white reaches either side of its centre: the
 /// widest the shape [`draw_eye`] cuts for it reaches across, `side` being
-/// the way a drop-shaped white leans.
-fn felt_white_half_width(felt: Option<&str>, r: f64, side: f64) -> f64 {
+/// the way it leans and `own` the toy's own amounts.
+fn felt_white_half_width(felt: Option<&str>, r: f64, side: f64, own: &EyeForm) -> f64 {
     let wr = r * 1.12;
-    match felt {
-        Some("oval") => wr * 0.88,
-        Some("drop") => {
-            // The drop is an ellipse turned by `tilt`; its widest reach
-            // across is that of the turned ellipse.
-            let tilt = side * 0.38;
-            let (rx, ry) = (wr * 0.86, wr * 1.14);
-            (sq(rx * cos(tilt)) + sq(ry * sin(tilt))).sqrt()
-        }
-        _ => wr,
+    let ([rx, ry], tilt) = match felt {
+        Some("oval") => ([0.88, 1.12], 0.0),
+        Some("drop") => ([0.86, 1.14], side * 0.38),
+        _ => ([1.0, 1.0], 0.0),
+    };
+    let (rx, ry) = (wr * rx * own.white[0], wr * ry * own.white[1]);
+    let tilt = tilt + side * own.tilt;
+    if tilt == 0.0 {
+        return rx;
     }
+    // The widest an ellipse turned by `tilt` reaches across.
+    (sq(rx * cos(tilt)) + sq(ry * sin(tilt))).sqrt()
 }
 
 /// An open eye shut for a blink: one flat line of the embroidery thread
@@ -298,7 +299,7 @@ pub fn draw_eye(c: &mut Ctx, e: &EyeSpot) {
             r * 1.42
         } else {
             match ek.kind {
-                "felt" => felt_white_half_width(ek.felt, r, side),
+                "felt" => felt_white_half_width(ek.felt, r, side, &own),
                 "stitched" => r * 0.6,
                 _ => r * 1.14,
             }

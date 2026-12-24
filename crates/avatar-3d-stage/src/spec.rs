@@ -114,13 +114,15 @@ pub const KNITTED_TOYS: &str = "creature.knitted-toys";
 
 /// The versions of [`KNITTED_TOYS`] the stage draws in 3D, each with the
 /// 2D version whose layout the 3D toy is built from: version 1; version 2,
-/// the same toy in the colours bit 0 of byte 16,002 picks; and version 3,
-/// version 2's toy blocked as worried waiting rather than anger. This is
-/// the one list of them.
-const KNITTED_TOYS_VERSIONS: [(u32, KnittedToysVersion); 3] = [
+/// the same toy in the colours bit 0 of byte 16,002 picks; version 3,
+/// version 2's toy blocked as worried waiting rather than anger; and version
+/// 4, version 3's toy with every part grown from the genome and some toys
+/// lopsided. This is the one list of them.
+const KNITTED_TOYS_VERSIONS: [(u32, KnittedToysVersion); 4] = [
     (1, KnittedToysVersion::V1),
     (2, KnittedToysVersion::V2),
     (3, KnittedToysVersion::V3),
+    (4, KnittedToysVersion::V4),
 ];
 
 // Every type stores genomes of one length, so one genome type holds any.
@@ -269,9 +271,8 @@ pub enum SkipReason {
     /// and genome.
     UnknownType,
     /// The type is known but the stage does not draw this version of it:
-    /// any but versions 3 to 6 of the Wild creatures, any but versions 1 to
-    /// 4 of the small robots, the Wild++ creatures, the Pixel critters and the
-    /// Sprouts, and any but versions 1 to 3 of the Knitted toys.
+    /// any but versions 3 to 6 of the Wild creatures and any but versions 1
+    /// to 4 of every other type.
     UnknownVersion,
     /// The genome is not [`GENOME_LEN`] (16,384) bytes long.
     GenomeLength,

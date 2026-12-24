@@ -11,8 +11,8 @@
 //!   joint's turn (degrees clockwise on the page, so about −z); an arm (not
 //!   a wing) reaches forward and an ear leans back by the mood's [`POSE3D`]
 //!   angles, about the line in the drawing's plane across the part, so its
-//!   tip comes toward the viewer or goes back (version 3's Blocked takes
-//!   [`BLOCKED_WAITS_POSE3D`] in place of its row);
+//!   tip comes toward the viewer or goes back (Blocked takes
+//!   [`BLOCKED_WAITS_POSE3D`] in place of its row from version 3 on);
 //! - a stacked head turns about its neck by the head joint's turn, drops by
 //!   its shift and nods forward by the mood's [`POSE3D`] nod;
 //! - the whole toy leans by the root joint's turn and is scaled by its
@@ -53,7 +53,7 @@ pub const POSE3D: [[f64; 3]; 7] = [
     [10.0, 10.0, -2.0],
 ];
 
-/// Version 3's Blocked turns, in [`POSE3D`]'s terms. Version 3 draws
+/// The Blocked turns of versions 3 and 4, in [`POSE3D`]'s terms. They draw
 /// Blocked as worried waiting rather than anger, so a stacked head bows a
 /// little more, the ears lean back only a little where earlier versions
 /// pin them back, and the arms stay in the drawing's plane rather than
@@ -62,9 +62,9 @@ pub const BLOCKED_WAITS_POSE3D: [f64; 3] = [4.0, 6.0, 0.0];
 
 /// The turns out of the drawing's plane the 3D adds to `mood` at
 /// `version`, as [`POSE3D`] gives them: its row, but
-/// [`BLOCKED_WAITS_POSE3D`] for version 3's Blocked.
+/// [`BLOCKED_WAITS_POSE3D`] for version 3's and 4's Blocked.
 pub fn pose3d(mood: Mood, version: Version) -> [f64; 3] {
-    if mood == Mood::Blocked && version == Version::V3 {
+    if mood == Mood::Blocked && matches!(version, Version::V3 | Version::V4) {
         return BLOCKED_WAITS_POSE3D;
     }
     let index = MOODS

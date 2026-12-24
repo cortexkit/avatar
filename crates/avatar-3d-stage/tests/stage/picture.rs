@@ -918,6 +918,26 @@ fn knitted_toys_v2_are_fitted_to_their_picture_and_their_margins_hold() {
     holds_on_the_corpus(KNITTED_TOYS, 2);
 }
 
+/// Version 4 grows every part and bends some toys: the corpus, and probe
+/// genomes bent as far as a toy gets.
+#[test]
+fn knitted_toys_v4_are_fitted_to_their_picture_and_their_margins_hold() {
+    let (mut genomes, _) = corpus();
+    for seed in [0, 1, 2] {
+        let mut genome = probe_genome(seed).to_vec();
+        // The two bytes that say how lopsided a toy is.
+        genome[2304..2306].fill(255);
+        genomes.push((format!("bent-{seed}"), genome));
+    }
+    holds(
+        KNITTED_TOYS,
+        4,
+        "corpus and bent toys",
+        &genomes,
+        &[POSED, "bent-0"],
+    );
+}
+
 /// The rest of the set the margins were measured on, for every type and
 /// version, each on its own thread: the 12 flipped corpus twins and the 15
 /// random genomes the type's own test leaves out at that version, posing

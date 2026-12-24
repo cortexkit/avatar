@@ -3,20 +3,8 @@
 //! surface.
 
 use avatar_3d::knitted_toys::{self, SCALE};
-use avatar_3d::mesh::Mesh;
 
-use crate::support::{cases, models, Solid};
-
-/// How near, in canvas units, a part's vertex must come to its host's
-/// surface to count as touching it.
-const REACH: f64 = 0.5;
-
-fn touches(part: &Mesh, host: &Mesh) -> bool {
-    let solid = Solid::of(host, (0..host.triangles.len()).collect());
-    part.positions
-        .iter()
-        .any(|p| solid.contains(*p) || solid.near(*p, REACH * SCALE))
-}
+use crate::support::{cases, models, touches, Solid};
 
 #[test]
 fn every_part_touches_its_host() {

@@ -32,6 +32,12 @@
 //!                                        lopsided,lopsided-side,lopsided-back,moods,
 //!                                        reactions,beside-2d-and-3,beside-lopsided,
 //!                                        close-N,close-lopsided-N,close-probe-N]
+//! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
+//!     --knitted-toys-4 DIR [--seed S] [--only random-three-quarter,random-side,
+//!                                             random-back,lopsided,lopsided-side,
+//!                                             lopsided-back,moods,reactions,
+//!                                             beside-2d-and-3,beside-lopsided,close-N,
+//!                                             close-lopsided-N,close-probe-N]
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- --numbers
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- --knit-plaza
 //! cargo run --release -p cortexkit-avatar-3d-wgpu --example review_sheets -- \
@@ -101,8 +107,9 @@
 //! grow from the genome (see the `grown_critters` module), with `--sprouts`
 //! the 3D Sprouts' (see the `sprouts` module), with `--sprouts-4` version 4
 //! of them (see the `grown_sprouts` module), with `--knitted-toys` the 3D
-//! Knitted toys' (see the `knitted_toys`
-//! module), with `--blocked` each type in the Blocked mood before and
+//! Knitted toys' (see the `knitted_toys` module), with `--knitted-toys-4`
+//! version 4 of them (see the `grown_toys` module), with `--blocked` each
+//! type in the Blocked mood before and
 //! after the version that draws it as worried waiting rather than anger
 //! (see the `blocked` module), and with `--picture-fit` each type fitted to
 //! its own 2D picture, as the stage fits a creature shown alone to the
@@ -143,6 +150,7 @@ mod film;
 mod grown_critters;
 mod grown_robots;
 mod grown_sprouts;
+mod grown_toys;
 mod grown_wild;
 mod grown_wild_plus;
 mod knit_plaza;
@@ -195,6 +203,7 @@ usage: review_sheets --out DIR [--only random,random-509,moods,reactions,views,p
        review_sheets --sprouts DIR [--only sprouts-random-a,...]
        review_sheets --sprouts-4 DIR [--seed S] [--only random-three-quarter,...]
        review_sheets --knitted-toys DIR [--only knitted-random-a,...]
+       review_sheets --knitted-toys-4 DIR [--seed S] [--only random-three-quarter,...]
        review_sheets --blocked DIR [--only blocked-wild,...]
        review_sheets --picture-fit DIR [--only picture-fit-small-robots,...]
        review_sheets --picture-pitch DIR [--only picture-pitch-small-robots,...]";
@@ -207,8 +216,8 @@ options:
   --wild-6 DIR  draw version 6 of the Wild creatures, alone and beside their 2D drawings, into DIR
   --wild-plus-4 DIR
                 draw version 4 of the Wild++ creatures, alone and beside their 2D drawings, into DIR
-  --seed S      draw the creatures of seed S instead (with --small-robots-4, --pixel-critters-4, --sprouts-4, --wild-6
-                or --wild-plus-4)
+  --seed S      draw the creatures of seed S instead (with --small-robots-4, --pixel-critters-4, --sprouts-4,
+                --knitted-toys-4, --wild-6 or --wild-plus-4)
   --numbers     draw no sheet; print the first numbers of the stage and the plaza
   --knit-plaza  draw no sheet; print the GPU frame time of 42 robots, plain and knitted
   --film DIR    draw no sheet; film the robots moving into DIR as MP4 videos, encoded with the ffmpeg found on PATH
@@ -225,6 +234,8 @@ options:
                 draw version 4 of the 3D Sprouts, alone and beside their 2D drawings, into DIR
   --knitted-toys DIR
                 draw the 3D Knitted toys' sheets into DIR
+  --knitted-toys-4 DIR
+                draw version 4 of the 3D Knitted toys, alone and beside their 2D drawings, into DIR
   --blocked DIR draw each type in the Blocked mood before and after it waits rather than glares, into DIR
   --picture-fit DIR
                 draw each type fitted to its 2D picture, and the robots' paint colours, into DIR
@@ -525,6 +536,7 @@ fn main() -> ExitCode {
     let mut grown_wild_dir: Option<PathBuf> = None;
     let mut grown_wild_plus_dir: Option<PathBuf> = None;
     let mut grown_sprouts_dir: Option<PathBuf> = None;
+    let mut grown_toys_dir: Option<PathBuf> = None;
     let mut seed = grown_robots::SEED;
     let mut only: Option<Vec<String>> = None;
     let mut numbers = false;
@@ -557,6 +569,7 @@ fn main() -> ExitCode {
             "--wild-6" => grown_wild_dir = args.next().map(PathBuf::from),
             "--wild-plus-4" => grown_wild_plus_dir = args.next().map(PathBuf::from),
             "--sprouts-4" => grown_sprouts_dir = args.next().map(PathBuf::from),
+            "--knitted-toys-4" => grown_toys_dir = args.next().map(PathBuf::from),
             "--seed" => match args.next().and_then(|s| s.parse().ok()) {
                 Some(s) => seed = s,
                 None => {
@@ -632,6 +645,15 @@ fn main() -> ExitCode {
     }
     if let Some(dir) = grown_sprouts_dir {
         return match grown_sprouts::run(&dir, seed, only.as_deref()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("review_sheets: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let Some(dir) = grown_toys_dir {
+        return match grown_toys::run(&dir, seed, only.as_deref()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("review_sheets: {e}");

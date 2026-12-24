@@ -240,10 +240,22 @@ pub(super) fn surface(
     // crease angle, so a sharp edge (a felt layer's rim, where a stub meets
     // its sole) keeps one normal on each side; corners whose normals agree
     // share a vertex.
-    let mut incident: Vec<Vec<usize>> = vec![Vec::new(); positions.len()];
+    //
+    // The faces round vertex v are `incident[starts[v]..starts[v + 1]]`, in
+    // the triangles' order.
+    let mut starts = vec![0_usize; positions.len() + 1];
+    for &v in triangles.iter().flatten() {
+        starts[v as usize + 1] += 1;
+    }
+    for v in 0..positions.len() {
+        starts[v + 1] += starts[v];
+    }
+    let mut filled = starts.clone();
+    let mut incident = vec![0_usize; 3 * triangles.len()];
     for (t, tri) in triangles.iter().enumerate() {
         for &v in tri {
-            incident[v as usize].push(t);
+            incident[filled[v as usize]] = t;
+            filled[v as usize] += 1;
         }
     }
     let units: Vec<[f64; 3]> = faces
@@ -256,13 +268,16 @@ pub(super) fn surface(
     let mut out_positions: Vec<[f64; 3]> = Vec::with_capacity(positions.len());
     let mut normals: Vec<[f64; 3]> = Vec::with_capacity(positions.len());
     let mut out_coords: Vec<KnitCoord> = Vec::with_capacity(positions.len());
-    let mut copies: std::collections::HashMap<(u32, [u64; 3]), u32> =
-        std::collections::HashMap::new();
+    // The copies made so far of each vertex, one for each normal its corners
+    // have: the last one made, and for each copy the one made before it.
+    const NONE: u32 = u32::MAX;
+    let mut last_copy = vec![NONE; positions.len()];
+    let mut copy_before: Vec<u32> = Vec::with_capacity(positions.len());
     for (t, tri) in triangles.iter_mut().enumerate() {
         for slot in tri.iter_mut() {
             let v = *slot;
             let mut n = [0.0; 3];
-            for &u in &incident[v as usize] {
+            for &u in &incident[starts[v as usize]..starts[v as usize + 1]] {
                 let agree = units[u][0] * units[t][0]
                     + units[u][1] * units[t][1]
                     + units[u][2] * units[t][2];
@@ -277,10 +292,15 @@ pub(super) fn surface(
                 return Err(MeshError::Degenerate);
             }
             let n = [n[0] / l, n[1] / l, n[2] / l].map(|x| x + 0.0);
-            let key = (v, n.map(f64::to_bits));
-            let next = index(out_positions.len())?;
-            let at = *copies.entry(key).or_insert(next);
-            if at == next {
+            let bits = n.map(f64::to_bits);
+            let mut at = last_copy[v as usize];
+            while at != NONE && normals[at as usize].map(f64::to_bits) != bits {
+                at = copy_before[at as usize];
+            }
+            if at == NONE {
+                at = index(out_positions.len())?;
+                copy_before.push(last_copy[v as usize]);
+                last_copy[v as usize] = at;
                 out_positions.push(positions[v as usize]);
                 normals.push(n);
                 out_coords.push(coords[v as usize]);

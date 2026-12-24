@@ -56,13 +56,16 @@ fn every_part_is_sound() {
     );
 }
 
-/// Every piece is mirror-exact about the toy's axis, model x = 0: it is
-/// built symmetric, its press under a stacked head and its flattening
-/// under the face included.
+/// Every piece of a toy that isn't lopsided is mirror-exact about the toy's
+/// axis, model x = 0: it is built symmetric, its press under a stacked head
+/// and its flattening under the face included.
 #[test]
 fn every_piece_is_mirror_exact() {
     let mut failures = Vec::new();
     for (case, model) in cases().iter().zip(models()) {
+        if case.layout().bend().is_some() {
+            continue;
+        }
         for &k in &knitted_toys::extension(model).pieces {
             if let Err(e) = check::mirror_exact(&model.parts[k].mesh, 0.0) {
                 failures.push(format!("{} {}: {e}", case.label, model.parts[k].name));

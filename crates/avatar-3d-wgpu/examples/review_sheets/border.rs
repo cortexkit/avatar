@@ -120,7 +120,7 @@ fn build(kind: &str, genome: &[u8; GENOME_LEN], px: u32) -> Model {
         }
         "knitted-toys" => avatar_3d::knitted_toys::build_detail(
             genome,
-            avatar_knitted_toys::layout::Version::V3,
+            avatar_knitted_toys::layout::Version::V4,
             options,
             EDGE,
         )
@@ -141,7 +141,7 @@ fn tree(kind: &str, genome: &[u8; GENOME_LEN], mood: Mood, size: u32) -> RenderT
         "wild" => avatar_svg::wild::render_tree(genome, mood, Generation::V6),
         "wild-plus" => avatar_wild_plus::render_tree_v4(genome, mood, Some(size)),
         "sprouts" => avatar_sprouts::render_tree_v4(genome, mood),
-        "knitted-toys" => avatar_knitted_toys::render_tree_v3(genome, mood, Some(size)),
+        "knitted-toys" => avatar_knitted_toys::render_tree_v4(genome, mood, Some(size)),
         _ => avatar_pixel_critters::render_tree_v4(genome, mood),
     }
 }

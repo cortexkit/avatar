@@ -1,6 +1,6 @@
 //! Knitted toys in 3D: the shipped 2D type `creature.knitted-toys` built as
 //! a [`Model`] from its layout ([`avatar_knitted_toys::layout::Layout`]),
-//! at versions 1 to 3.
+//! at versions 1 to 4.
 //!
 //! A 3D toy is the same individual as its 2D drawing: a crocheted plush
 //! with the 2D toy's plan, pieces, sewn-on parts, yarns, felt and face. It
@@ -12,7 +12,9 @@
 //! Version 3 is version 2's toy with its Blocked face drawn as worried
 //! waiting rather than anger, and a calmer Blocked posture to match
 //! (`knitted_toys/moods.rs`); the face piece's front is flattened under
-//! every mood's face ink, so the new Blocked face can change it.
+//! every mood's face ink, so the new Blocked face can change it. Version 4
+//! is version 3's toy with every part grown from the genome; it moves as
+//! version 3 does.
 //!
 //! # Space and units
 //!
@@ -42,6 +44,12 @@
 //!   belly, eye bumps and eye balls), balls of yarn (pompoms) and strands
 //!   (a tuft's loops). Each lies over or behind what it is sewn to as the
 //!   2D draws it, touching it.
+//! - **Grown toys** (`knitted_toys/grown.rs`): version 4's pieces turn more
+//!   often and its parts have outlines and widths of their own, so they are
+//!   meshed by how round each thing is. A lopsided toy's pieces are laid out
+//!   even and bent as the 2D bends them; its rounds lie straight across the
+//!   bent outline, and its parts are sewn onto the bent pieces where the 2D
+//!   moves them to.
 //!
 //! # Look
 //!
@@ -103,6 +111,7 @@
 #![deny(missing_docs)]
 
 mod depth;
+mod grown;
 mod materials;
 mod moods;
 mod motion;
@@ -257,7 +266,7 @@ pub struct KnittedToysExtension {
     /// The version the toy is drawn at.
     pub version: Version,
     /// Whether it is drawn in the curated-palette (TOG) colours
-    /// ([`avatar_svg::wild::Scheme::Tog`]: version 2 or 3 with bit 0 of
+    /// ([`avatar_svg::wild::Scheme::Tog`]: version 2 or later with bit 0 of
     /// byte 16,002 set).
     pub tog: bool,
     /// One piece, or a head stacked on a body.
@@ -290,8 +299,8 @@ pub struct KnittedToysExtension {
     pub snout: Option<usize>,
     /// Every model part that shows the face texture: the face piece and the
     /// snout, then the surfaces the face's ink may fall on past them (a
-    /// stacked toy's body, a patch sewn on a piece) that meet the face
-    /// canvas.
+    /// stacked toy's body, a patch sewn on a piece, a grown arm or fin that
+    /// reaches into the face) that meet the face canvas.
     pub face_surfaces: Vec<usize>,
     /// Each sewn-on part, in layout order.
     pub parts: Vec<ToyPart>,
@@ -304,7 +313,7 @@ pub struct KnittedToysExtension {
     /// them.
     pub contacts: Vec<usize>,
     /// How coarsely the toy was meshed to keep within [`TRIANGLE_CAP`]: 0
-    /// is the finest.
+    /// is the finest. For version 4, how often it was meshed again.
     pub density: u8,
 }
 
@@ -366,8 +375,8 @@ pub fn build_detail(
         let tree = match version {
             Version::V1 => avatar_knitted_toys::render_tree(&genome, Mood::Neutral, None),
             Version::V2 => avatar_knitted_toys::render_tree_v2(&genome, Mood::Neutral, None),
-            // Version 3, the one other version the 3D type draws.
-            _ => avatar_knitted_toys::render_tree_v3(&genome, Mood::Neutral, None),
+            Version::V3 => avatar_knitted_toys::render_tree_v3(&genome, Mood::Neutral, None),
+            Version::V4 => avatar_knitted_toys::render_tree_v4(&genome, Mood::Neutral, None),
         };
         Picture::from_tree(&tree, SCALE, [axis, ground])
     })))
