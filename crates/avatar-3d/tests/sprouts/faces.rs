@@ -67,9 +67,9 @@ fn only_the_body_front_under_the_face_shows_it() {
 
 /// The textures come in binding order: each mood's face pair, then each
 /// mood's front surface (the skin's marks and the front-only marks) facing
-/// front, then the skin's pattern facing back; and no back-facing body
-/// triangle ever shows a mood's front surface, while the skin's pattern
-/// covers the back.
+/// front, then the skin's pattern facing back, which a grown berry goes
+/// without; and no back-facing body triangle ever shows a mood's front
+/// surface, while the skin's pattern covers the back.
 #[test]
 fn front_marks_never_reach_the_back() {
     let options = BuildOptions::default().with_texture_px(64);
@@ -102,7 +102,10 @@ fn front_marks_never_reach_the_back() {
                 k += 1;
             }
         }
-        if !layout.skin_pattern().primitives.is_empty() {
+        // A grown berry has solid drupelets on its back in place of the ones
+        // the drawing paints.
+        let solid = case.version == Version::V4 && layout.body().kind == "berry";
+        if !solid && !layout.skin_pattern().primitives.is_empty() {
             let t = &model.textures[k];
             assert_eq!(
                 t.binding.surface,

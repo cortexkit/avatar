@@ -97,13 +97,15 @@ pub const SPROUTS: &str = "creature.sprouts";
 /// The versions of [`SPROUTS`] the stage draws in 3D, each with the 2D
 /// version whose layout the 3D creature is built from: version 1; version
 /// 2, the same creature in the colours bit 0 of byte 16,002 picks, whose
-/// Waiting face keeps its resting mouth; and version 3, version 2's
-/// creature blocked as worried waiting rather than anger. This is the one
-/// list of them.
-const SPROUTS_VERSIONS: [(u32, SproutsVersion); 3] = [
+/// Waiting face keeps its resting mouth; version 3, version 2's creature
+/// blocked as worried waiting rather than anger; and version 4, version 3's
+/// creature with every part grown from the genome and some creatures
+/// lopsided. This is the one list of them.
+const SPROUTS_VERSIONS: [(u32, SproutsVersion); 4] = [
     (1, SproutsVersion::V1),
     (2, SproutsVersion::V2),
     (3, SproutsVersion::V3),
+    (4, SproutsVersion::V4),
 ];
 
 /// The Knitted toys, a creature type the stage draws in 3D: the shipped 2D
@@ -268,8 +270,8 @@ pub enum SkipReason {
     UnknownType,
     /// The type is known but the stage does not draw this version of it:
     /// any but versions 3 to 6 of the Wild creatures, any but versions 1 to
-    /// 4 of the small robots, the Wild++ creatures and the Pixel critters,
-    /// and any but versions 1 to 3 of the Sprouts and the Knitted toys.
+    /// 4 of the small robots, the Wild++ creatures, the Pixel critters and the
+    /// Sprouts, and any but versions 1 to 3 of the Knitted toys.
     UnknownVersion,
     /// The genome is not [`GENOME_LEN`] (16,384) bytes long.
     GenomeLength,
@@ -460,21 +462,23 @@ mod tests {
         for (avatar_type, at) in [
             (
                 SPROUTS,
-                [
+                vec![
                     Kind::Sprouts(SproutsVersion::V1),
                     Kind::Sprouts(SproutsVersion::V2),
                     Kind::Sprouts(SproutsVersion::V3),
+                    Kind::Sprouts(SproutsVersion::V4),
                 ],
             ),
             (
                 KNITTED_TOYS,
-                [
+                vec![
                     Kind::KnittedToys(KnittedToysVersion::V1),
                     Kind::KnittedToys(KnittedToysVersion::V2),
                     Kind::KnittedToys(KnittedToysVersion::V3),
                 ],
             ),
         ] {
+            let last = at.len() as u32;
             let mut row = CreatureSpec {
                 key: "a".into(),
                 genome: vec![1; GENOME_LEN - 1],
@@ -483,7 +487,7 @@ mod tests {
             };
             assert_eq!(refusal(&row), Some(SkipReason::UnknownType));
             row.avatar_type = avatar_type.into();
-            for version in [0, 4, 5] {
+            for version in [0, last + 1, last + 2] {
                 row.avatar_version = version;
                 assert_eq!(
                     refusal(&row),
@@ -491,12 +495,12 @@ mod tests {
                     "{avatar_type} {version}"
                 );
             }
-            for version in [1, 2, 3] {
+            for version in 1..=last {
                 row.avatar_version = version;
                 assert_eq!(refusal(&row), Some(SkipReason::GenomeLength));
             }
             row.genome.push(1);
-            for version in [1, 2, 3] {
+            for version in 1..=last {
                 row.avatar_version = version;
                 assert_eq!(refusal(&row), None, "{avatar_type} {version}");
             }
@@ -505,7 +509,7 @@ mod tests {
             for (version, at) in (1..).zip(at) {
                 assert_eq!(kind(avatar_type, version), Some(at));
             }
-            assert_eq!(kind(avatar_type, 4), None);
+            assert_eq!(kind(avatar_type, last + 1), None);
         }
         let built = |row: CreatureSpec| {
             let cast = check(&[row]);

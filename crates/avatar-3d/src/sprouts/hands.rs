@@ -11,7 +11,8 @@
 
 use avatar_sprouts::layout::{Layout, OrganKind, OrganShape, Shoot};
 
-use super::body::OUTLINE_POINTS;
+use super::body::{ring_of, OUTLINE_POINTS};
+use super::grown::Lopside;
 use super::organs::along;
 
 /// What a Sprout may make a gesture with as a hand.
@@ -151,16 +152,15 @@ pub(super) fn leaf_middle(shoot: &Shoot, organ: usize) -> [f64; 2] {
 }
 
 /// The hand chain of the creature `layout` describes, whose shoots at rest
-/// are `shoots`.
-pub(super) fn plan(layout: &Layout, shoots: &[Shoot]) -> HandPlan {
+/// are `shoots` and whose body `lopside` bends.
+pub(super) fn plan(layout: &Layout, lopside: Option<&Lopside>, shoots: &[Shoot]) -> HandPlan {
     let axis = layout.axis_x();
-    let ring: Vec<[f64; 2]> = layout
-        .body()
-        .outline
-        .polygon(OUTLINE_POINTS)
-        .into_iter()
-        .map(|p| [p.0, p.1])
-        .collect();
+    // Which side of the body a point lies on, wherever its middle leans.
+    let side_of = |p: (f64, f64)| {
+        let p = [p.0, p.1];
+        side_of(lopside.map_or(p, |l| l.even(p))[0], axis)
+    };
+    let ring = ring_of(&layout.drawn_body().outline, OUTLINE_POINTS);
     let frozen: Vec<usize> = shoots
         .iter()
         .enumerate()
@@ -169,15 +169,15 @@ pub(super) fn plan(layout: &Layout, shoots: &[Shoot]) -> HandPlan {
         .collect();
     let mut sides = [None, None];
     for (slot, side) in [(0, -1), (1, 1)] {
-        let serves = |x: f64| {
-            let s = side_of(x, axis);
+        let serves = |p: (f64, f64)| {
+            let s = side_of(p);
             s == side || s == 0
         };
         let pick_place = |place: &str| {
             shoots.iter().enumerate().find_map(|(i, s)| {
                 let tip = s.axes.iter().find(|a| a.parent.is_none())?;
                 let root = tip.tube.points.first()?;
-                (s.place == place && !frozen.contains(&i) && side_of(root.0, axis) == side)
+                (s.place == place && !frozen.contains(&i) && side_of(*root) == side)
                     .then_some(Pick::Shoot { shoot: i })
             })
         };
@@ -185,7 +185,7 @@ pub(super) fn plan(layout: &Layout, shoots: &[Shoot]) -> HandPlan {
             let mut best: Option<(f64, Pick)> = None;
             for (i, s) in shoots.iter().enumerate() {
                 for (k, o) in s.organs.iter().enumerate() {
-                    if o.kind != OrganKind::Leaf || !serves(o.base.0) {
+                    if o.kind != OrganKind::Leaf || !serves(o.base) {
                         continue;
                     }
                     let y = leaf_middle(s, k)[1];
@@ -206,7 +206,7 @@ pub(super) fn plan(layout: &Layout, shoots: &[Shoot]) -> HandPlan {
                     let Some(tip) = ax.tube.points.last() else {
                         continue;
                     };
-                    if !serves(tip.0) || ax.tube.points.len() < 2 {
+                    if !serves(*tip) || ax.tube.points.len() < 2 {
                         continue;
                     }
                     if best.is_none_or(|(b, _)| tip.1 < b) {

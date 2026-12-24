@@ -5,13 +5,16 @@
 use avatar_sprouts::layout::{DrawOrder, Layout, OrganShape, Root, RootPiece, Shoot, Tube};
 
 use super::depth::Depth;
+use super::grown::Lopside;
 use super::hands::HandPlan;
 use super::materials::Look;
 use super::organs::{organ, OrganContext};
 use super::plan::{Class, Parent, Piece, Plan, Weights};
-use super::solids::{ball, clip, joined, shift_z, tube, z_range, Density};
+use super::round::rooted;
+use super::solids::{ball, ball_of, clip, clip_leg, joined, shift_z, tube, z_range, Density};
 use super::{Source, GAP, INK};
-use crate::mesh::Solid;
+use crate::inflated::thin_spine;
+use crate::mesh::{check, Solid};
 
 /// Where an axis's bones lie along it, as shares of its length: one bone
 /// on an axis shorter than [`SHORT_AXIS`], two on one shorter than
@@ -34,8 +37,18 @@ pub(super) struct Ctx<'a> {
     pub depth: &'a Depth,
     pub ground: f64,
     pub hands: &'a HandPlan,
+    /// How the body is bent, on a lopsided creature.
+    pub lopside: Option<&'a Lopside<'a>>,
     /// How finely the shoots, curls and roots are meshed.
     pub density: Density,
+}
+
+impl Ctx<'_> {
+    /// The part of the trunk that something growing at the canvas point `p`
+    /// hangs on. The trunk is laid out by the even body's heights.
+    pub fn trunk(&self, p: [f64; 2]) -> Parent {
+        Parent::Trunk(self.lopside.map_or(p, |l| l.even(p))[1])
+    }
 }
 
 /// The bones one shoot asked for, by request.
@@ -84,6 +97,15 @@ fn tube_parts(t: &Tube, extra: f64) -> (Vec<[f64; 2]>, Vec<f64>) {
         t.points.iter().map(|p| pt(*p)).collect(),
         t.widths.iter().map(|w| 0.5 * w + extra).collect(),
     )
+}
+
+/// The tube of something that grows out of the body.
+fn rooted_tube(cx: &Ctx, spine: &[[f64; 2]], half: &[f64], thickness: f64) -> Option<Solid> {
+    if cx.density.grown() && spine.len() >= 2 {
+        let (spine, half) = rooted(spine, half);
+        return tube(&spine, &half, thickness, cx.density);
+    }
+    tube(spine, half, thickness, cx.density)
 }
 
 /// The farthest point of a set of solids from `from`, in the plane.
@@ -140,7 +162,9 @@ pub(super) fn shoots(cx: &Ctx, plan: &mut Plan, shoots: &[Shoot]) -> Vec<ShootRe
             let parent = match axis.parent {
                 Some((p, node)) => node_parent(&reqs, shoot, p, node),
                 None if axis.welded => Parent::Chest,
-                None => Parent::Trunk(spine.first().map_or(cx.ground, |p| p[1])),
+                None => spine
+                    .first()
+                    .map_or(Parent::Trunk(cx.ground), |p| cx.trunk(*p)),
             };
             let mut bones = Vec::new();
             let mut previous = parent;
@@ -158,7 +182,12 @@ pub(super) fn shoots(cx: &Ctx, plan: &mut Plan, shoots: &[Shoot]) -> Vec<ShootRe
             let tip = spine.last().copied().unwrap_or([0.0, 0.0]);
             reqs.axis_tips.push([tip[0], tip[1], z]);
             let blend = STEM_BLEND * 2.0 * half.first().copied().unwrap_or(0.0);
-            if let Some(mut solid) = tube(&spine, &half, thickness, cx.density) {
+            let solid = if axis.parent.is_none() {
+                rooted_tube(cx, &spine, &half, thickness)
+            } else {
+                tube(&spine, &half, thickness, cx.density)
+            };
+            if let Some(mut solid) = solid {
                 shift_z(&mut solid, z);
                 if let Some(solid) = clip(&solid, cx.ground) {
                     plan.pieces.push(Piece {
@@ -185,7 +214,7 @@ pub(super) fn shoots(cx: &Ctx, plan: &mut Plan, shoots: &[Shoot]) -> Vec<ShootRe
         for (oi, o) in shoot.organs.iter().enumerate() {
             let parent = match o.axis {
                 Some(a) => node_parent(&reqs, shoot, a, o.node),
-                None => Parent::Trunk(o.base.1),
+                None => cx.trunk(pt(o.base)),
             };
             // The host's middle plane and half-depth where the organ grows.
             let (host_z, host_h) = o.axis.map_or((0.0, 2.0 * GAP), |a| {
@@ -305,9 +334,9 @@ fn node_parent(reqs: &ShootReqs, shoot: &Shoot, axis: usize, node: usize) -> Par
 /// Builds the body's curls into `plan`: tubes in the body's fill on its
 /// middle plane, rigid to `body`.
 pub(super) fn curls(cx: &Ctx, plan: &mut Plan) {
-    for (i, curl) in cx.layout.body().curls.iter().enumerate() {
+    for (i, curl) in cx.layout.drawn_body().curls.iter().enumerate() {
         let (spine, half) = tube_parts(&curl.tube, INK);
-        let Some(solid) = tube(&spine, &half, cx.depth.roundness, cx.density) else {
+        let Some(solid) = rooted_tube(cx, &spine, &half, cx.depth.roundness) else {
             continue;
         };
         let Some(solid) = clip(&solid, cx.ground) else {
@@ -333,15 +362,17 @@ pub(super) fn roots(cx: &Ctx, plan: &mut Plan, roots: &[Root]) {
     for (ri, root) in roots.iter().enumerate() {
         let thickness = cx.depth.roundness;
         let (spine, half) = tube_parts(&root.leg, INK);
-        let leg = tube(&spine, &half, thickness, cx.density);
+        let leg = rooted_tube(cx, &spine, &half, thickness);
         let mut support = Vec::new();
         let floor = &root.support.floor;
-        support.extend(ball(
-            pt(floor.centre),
-            floor.radius + INK,
-            thickness,
-            cx.density,
-        ));
+        let heel = floor.radius + INK;
+        let segments = if cx.density.grown() {
+            // Only its heel shows between the leg and the foot.
+            cx.density.tube_segments(heel)
+        } else {
+            cx.density.ball_segments(heel)
+        };
+        support.extend(ball_of(pt(floor.centre), heel, thickness, segments));
         for piece in &root.support.beyond {
             match piece {
                 RootPiece::Tube(t) => {
@@ -367,9 +398,31 @@ pub(super) fn roots(cx: &Ctx, plan: &mut Plan, roots: &[Root]) {
         let place = |s: &Solid| {
             let mut s = s.clone();
             shift_z(&mut s, c);
-            clip(&s, cx.ground)
+            if cx.density.grown() {
+                clip_leg(&s, cx.ground)
+            } else {
+                clip(&s, cx.ground)
+            }
         };
-        if let Some(solid) = leg.as_ref().and_then(place) {
+        let whole =
+            |s: &Solid| check::watertight(&s.mesh).is_ok() && check::outward(&s.mesh).is_ok();
+        let mut placed_leg = leg.as_ref().and_then(place);
+        if cx.density.grown() && placed_leg.as_ref().is_some_and(|s| !whole(s)) {
+            // A leg wider than it is long may lie along the floor, and then
+            // the line it is cut along crosses itself however low the cut is.
+            // It seldom does when the inside of the leg's bends is held back,
+            // and never when the leg is straight: the first of the two that
+            // can be cut takes the leg's place.
+            let held = thin_spine(&spine, &half, 0.0, 1);
+            let ends = |v: &[f64]| vec![v[0], v[v.len() - 1]];
+            let straight = (vec![spine[0], spine[spine.len() - 1]], ends(&half));
+            let instead = [held, straight].into_iter().find_map(|(line, half)| {
+                let leg = place(&rooted_tube(cx, &line, &half, thickness)?)?;
+                whole(&leg).then_some(leg)
+            });
+            placed_leg = instead.or(placed_leg);
+        }
+        if let Some(solid) = placed_leg {
             plan.pieces.push(Piece {
                 name: format!("root.{ri}"),
                 colour,

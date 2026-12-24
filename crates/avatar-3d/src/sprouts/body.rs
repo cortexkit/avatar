@@ -2,7 +2,7 @@
 //! the outline's ink and joined into one mirror-symmetric outline, then
 //! inflated as every inflated type's body is.
 
-use avatar_sprouts::layout::{Layout, Lens};
+use avatar_sprouts::layout::{Disc, Layout, Lens, Spline, Version};
 use avatar_svg::wild::layout::Bounds;
 use avatar_svg::wild::math;
 
@@ -83,6 +83,24 @@ pub(super) fn lens_polygon(lens: &Lens, points: usize) -> Vec<[f64; 2]> {
     out
 }
 
+/// The points of a closed spline traced with `per` points to each curve.
+pub(super) fn ring_of(spline: &Spline, per: usize) -> Vec<[f64; 2]> {
+    let points = spline.polygon(per);
+    points.into_iter().map(|p| [p.0, p.1]).collect()
+}
+
+/// A weld disc, grown by the ink, as a ring.
+pub(super) fn disc_ring(d: &Disc) -> Vec<[f64; 2]> {
+    let r = d.radius + INK;
+    let ring: Vec<[f64; 2]> = (0..DISC_POINTS)
+        .map(|k| {
+            let a = 2.0 * std::f64::consts::PI * k as f64 / DISC_POINTS as f64;
+            [d.centre.0 + r * math::cos(a), d.centre.1 + r * math::sin(a)]
+        })
+        .collect();
+    wound(&ring)
+}
+
 /// The outline the body is inflated from: the body outline, the weld discs
 /// and the rosette lobes at rest, each grown by the ink, joined into one;
 /// only the shapes reaching the right of the axis count, since the body is
@@ -91,26 +109,14 @@ pub(super) fn lens_polygon(lens: &Lens, points: usize) -> Vec<[f64; 2]> {
 pub(super) fn outline(layout: &Layout) -> (Vec<[f64; 2]>, bool) {
     let b = layout.body();
     let axis = layout.axis_x();
-    let main: Vec<[f64; 2]> = b
-        .outline
-        .polygon(OUTLINE_POINTS)
-        .into_iter()
-        .map(|p| [p.0, p.1])
-        .collect();
+    let main = ring_of(&b.outline, OUTLINE_POINTS);
     let main = wound(&grown(&wound(&main), INK));
     let mut rings = vec![main.clone()];
     for d in &b.discs {
         if d.centre.0 < axis {
             continue;
         }
-        let r = d.radius + INK;
-        let ring: Vec<[f64; 2]> = (0..DISC_POINTS)
-            .map(|k| {
-                let a = 2.0 * std::f64::consts::PI * k as f64 / DISC_POINTS as f64;
-                [d.centre.0 + r * math::cos(a), d.centre.1 + r * math::sin(a)]
-            })
-            .collect();
-        rings.push(wound(&ring));
+        rings.push(disc_ring(d));
     }
     if let Some(lobes) = &b.lobes {
         for lens in &lobes.lobes {
@@ -142,7 +148,13 @@ pub(super) fn outline(layout: &Layout) -> (Vec<[f64; 2]>, bool) {
 /// swell keeps the rim's depth and deepens only the middle. A body whose
 /// hull adds less keeps Wild's floor, and is inflated without the swell's
 /// cost, as before.
-fn depth_floor(outline: &[[f64; 2]], trunk: &[(f64, f64)], axis: f64, cut: f64, front: f64) -> f64 {
+pub(super) fn convex_floor(
+    outline: &[[f64; 2]],
+    trunk: &[(f64, f64)],
+    axis: f64,
+    cut: f64,
+    front: f64,
+) -> f64 {
     let mut points: Vec<[f64; 2]> = outline
         .iter()
         .flat_map(|p| [*p, [2.0 * axis - p[0], p[1]]])
@@ -196,28 +208,27 @@ fn convex_hull(points: &mut [[f64; 2]]) -> Vec<[f64; 2]> {
 
 /// The body of the creature `layout` describes with depth traits `depth`,
 /// standing on canvas height `ground`, its band under the face canvas
-/// `face` flattened.
+/// `face` flattened. A lopsided creature's is the even body it is bent from.
+/// A grown creature's has at most `room` triangles.
 pub(super) fn body(
     layout: &Layout,
     depth: &Depth,
     ground: f64,
     face: Option<Bounds>,
+    room: usize,
 ) -> Result<Body, MeshError> {
+    if layout.version() == Version::V4 {
+        return super::grown::body(layout, depth, ground, face, room);
+    }
     let (outline, joined) = outline(layout);
     let tuples: Vec<(f64, f64)> = outline.iter().map(|p| (p[0], p[1])).collect();
     // The trunk is the body outline alone, grown by the ink.
-    let trunk_ring: Vec<[f64; 2]> = layout
-        .body()
-        .outline
-        .polygon(OUTLINE_POINTS)
-        .into_iter()
-        .map(|p| [p.0, p.1])
-        .collect();
+    let trunk_ring = ring_of(&layout.body().outline, OUTLINE_POINTS);
     let trunk: Vec<(f64, f64)> = grown(&wound(&trunk_ring), INK)
         .into_iter()
         .map(|p| (p[0], p[1]))
         .collect();
-    let floor = depth_floor(&outline, &trunk, layout.axis_x(), ground, depth.front);
+    let floor = convex_floor(&outline, &trunk, layout.axis_x(), ground, depth.front);
     // Cells as large as bring the estimated triangles down to
     // BODY_ESTIMATE, as Wild++'s body is meshed.
     let (mut twice, mut perimeter) = (0.0, 0.0);
