@@ -57,7 +57,8 @@ fn every_part_is_sound() {
 }
 
 /// Every body, as inflated in canvas units and before any bend, is
-/// mirror-exact about the layout's axis, and its weld discs and rosette lobes joined its outline.
+/// mirror-exact about the layout's axis, and its weld discs and rosette
+/// lobes joined its outline.
 #[test]
 fn every_body_is_mirror_exact() {
     let mut failures = Vec::new();
