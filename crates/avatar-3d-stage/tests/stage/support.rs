@@ -59,8 +59,8 @@ pub fn robot(genome: &[u8]) -> Model {
 
 /// The untextured creature a genome builds as `avatar_type` at
 /// `avatar_version`, built once per type, version and genome: a small
-/// robot or a Pixel critter at version 1 to 4, a Wild creature at version 3
-/// to 6, or a Wild++ creature, a Sprout or a Knitted toy at version 1 to 3.
+/// robot, a Pixel critter or a Sprout at version 1 to 4, a Wild creature at
+/// version 3 to 6, or a Wild++ creature or a Knitted toy at version 1 to 3.
 pub fn model(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Model {
     (*cached(avatar_type, avatar_version, genome)).clone()
 }
@@ -118,11 +118,12 @@ pub fn fresh(avatar_type: &str, avatar_version: u32, genome: &[u8]) -> Model {
             };
             avatar_3d::pixel_critters::build_with(genome, version, untextured)
         }
-        (SPROUTS, 1..=3) => {
+        (SPROUTS, 1..=4) => {
             let version = match avatar_version {
                 1 => avatar_sprouts::Version::V1,
                 2 => avatar_sprouts::Version::V2,
-                _ => avatar_sprouts::Version::V3,
+                3 => avatar_sprouts::Version::V3,
+                _ => avatar_sprouts::Version::V4,
             };
             avatar_3d::sprouts::build_with(genome, version, untextured).expect("the Sprout builds")
         }
