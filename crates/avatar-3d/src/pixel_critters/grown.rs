@@ -151,8 +151,9 @@ pub(super) fn mend(plan: &Plan, spans: &mut [Span], i: usize, line: bool) {
 /// The cells of face host `f` that lie between two of its footprint cells
 /// `footprint`, in their row or in their column, and show the host. They
 /// share the footprint's plane, so that the face lies on one flat plate: the
-/// rows of a grown head differ in width and so in depth, and a brow or a
-/// nose a voxel behind or in front of the eyes would set them in boxes.
+/// rows of a grown head differ in width and so in depth, and with a brow or
+/// a nose a voxel behind the eyes the eyes would stand out like blocks glued
+/// on, or lie in holes with it a voxel in front.
 pub(super) fn plate(plan: &Plan, f: usize, footprint: &[usize]) -> Vec<usize> {
     let on = |x: i32, y: i32| footprint.contains(&cell(x, y));
     (0..AREA)

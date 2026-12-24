@@ -1110,8 +1110,8 @@ fn place_appendage(mask: &[bool], r: &Rule, host: &Span) -> Span {
     }
     if r.grown {
         // Where a grown part is a cell wider for a step, one cell of it can
-        // be thicker than all round it, which stands out as a wart. It takes
-        // the thickness of the thickest cell beside it.
+        // be thicker than all round it, which stands out as a wart. No cell
+        // may be thicker than the thickest cell beside it.
         let all = across.clone();
         for &i in &cells {
             let (x, y) = xy(i);
