@@ -109,8 +109,8 @@ fn the_out_extension_selects_svg_or_tree_json() {
     let genome = GenomeFile::new(WILD_HEX.trim());
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (out, golden) in [
-        ("wild.svg", "vectors/tree-svg/wild-port-0005__happy.svg"),
-        ("wild.json", "vectors/tree/wild-port-0005__happy.json"),
+        ("wild.svg", "vectors/tree-svg/wild-port-0005__v6__happy.svg"),
+        ("wild.json", "vectors/tree/wild-port-0005__v6__happy.json"),
     ] {
         let dir = ExportDir::new();
         let output = dir.run(&[
@@ -429,12 +429,12 @@ const NEW_TYPES: [(&str, &str); 6] = [
 ];
 
 #[test]
-fn new_types_export_stored_genomes_at_version_1() {
+fn new_types_export_stored_genomes_at_version_4() {
     let genome = GenomeFile::new(WILD_HEX.trim());
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (type_name, stem) in NEW_TYPES {
-        // Without --version a stored genome renders at version 1, the only
-        // one these types have.
+        // Without --version a stored genome renders at version 4, the
+        // version new avatars of these types are written at.
         let dir = ExportDir::new();
         let output = dir.run(&[
             "--genome-file",
@@ -449,8 +449,10 @@ fn new_types_export_stored_genomes_at_version_1() {
         assert!(output.status.success(), "{type_name}: {output:?}");
         assert_eq!(
             std::fs::read(dir.0.join("tree.json")).unwrap(),
-            std::fs::read(root.join(format!("vectors/{stem}/tree/wild-port-0005__happy.json")))
-                .unwrap(),
+            std::fs::read(root.join(format!(
+                "vectors/{stem}/tree/wild-port-0005__v4__happy.json"
+            )))
+            .unwrap(),
             "{type_name}"
         );
 
@@ -493,7 +495,7 @@ fn new_types_export_stored_genomes_at_version_1() {
 }
 
 #[test]
-fn new_types_mint_genomes_at_version_3() {
+fn new_types_mint_genomes_at_version_4() {
     let dir = ExportDir::new();
     let wild = dir.run(&["--mint-genomes", "agent_x", "--type", "creature.wild"]);
     assert!(wild.status.success(), "{wild:?}");
@@ -505,7 +507,7 @@ fn new_types_mint_genomes_at_version_3() {
         assert_eq!(records.len(), 1, "{type_name}");
         assert_eq!(records[0]["agent_id"], "agent_x");
         assert_eq!(records[0]["avatar_type"], type_name);
-        assert_eq!(records[0]["avatar_version"], 3, "{type_name}");
+        assert_eq!(records[0]["avatar_version"], 4, "{type_name}");
         // The same agent id mints the same 16,384 bytes under each type as
         // under wild.
         assert_eq!(

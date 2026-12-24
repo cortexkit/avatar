@@ -70,43 +70,43 @@ pub struct TypeInfo {
 static TYPES: [TypeInfo; 7] = [
     TypeInfo {
         wire: WILD,
-        current_version: 5,
+        current_version: 6,
         versions: &[1, 2, 3, 4, 5, 6],
         label: "Wild",
     },
     TypeInfo {
         wire: WILD_PLUS,
-        current_version: 3,
+        current_version: 4,
         versions: &[1, 2, 3, 4],
         label: "Wild++",
     },
     TypeInfo {
         wire: SPROUTS,
-        current_version: 3,
+        current_version: 4,
         versions: &[1, 2, 3, 4],
         label: "Sprouts",
     },
     TypeInfo {
         wire: PIXEL_CRITTERS,
-        current_version: 3,
+        current_version: 4,
         versions: &[1, 2, 3, 4],
         label: "Pixel critters",
     },
     TypeInfo {
         wire: KNITTED_TOYS,
-        current_version: 3,
+        current_version: 4,
         versions: &[1, 2, 3, 4],
         label: "Knitted toys",
     },
     TypeInfo {
         wire: SMALL_ROBOTS,
-        current_version: 3,
+        current_version: 4,
         versions: &[1, 2, 3, 4],
         label: "Small robots",
     },
     TypeInfo {
         wire: DRAWN_HEADS,
-        current_version: 3,
+        current_version: 4,
         versions: &[1, 2, 3, 4],
         label: "Drawn heads",
     },
@@ -1923,13 +1923,13 @@ mod tests {
         assert_eq!(
             listed,
             [
-                (WILD, "Wild", 5, &[1, 2, 3, 4, 5, 6][..]),
-                (WILD_PLUS, "Wild++", 3, &[1, 2, 3, 4][..]),
-                (SPROUTS, "Sprouts", 3, &[1, 2, 3, 4][..]),
-                (PIXEL_CRITTERS, "Pixel critters", 3, &[1, 2, 3, 4][..]),
-                (KNITTED_TOYS, "Knitted toys", 3, &[1, 2, 3, 4][..]),
-                (SMALL_ROBOTS, "Small robots", 3, &[1, 2, 3, 4][..]),
-                (DRAWN_HEADS, "Drawn heads", 3, &[1, 2, 3, 4][..]),
+                (WILD, "Wild", 6, &[1, 2, 3, 4, 5, 6][..]),
+                (WILD_PLUS, "Wild++", 4, &[1, 2, 3, 4][..]),
+                (SPROUTS, "Sprouts", 4, &[1, 2, 3, 4][..]),
+                (PIXEL_CRITTERS, "Pixel critters", 4, &[1, 2, 3, 4][..]),
+                (KNITTED_TOYS, "Knitted toys", 4, &[1, 2, 3, 4][..]),
+                (SMALL_ROBOTS, "Small robots", 4, &[1, 2, 3, 4][..]),
+                (DRAWN_HEADS, "Drawn heads", 4, &[1, 2, 3, 4][..]),
             ]
         );
     }

@@ -334,7 +334,7 @@ base their body colour on wild's, so only the type field selects the look.
 They are delivered as finished images (`avatar::render_image`, the C
 boundary's `avatar_render_image`, AvatarKit's `renderImageViaCore`), drawn
 at the size the image is shown at. New avatars of these types are written
-at version 3.
+at version 4.
 
 Wild version 4 and version 2 of each newer type change the colours, and
 close the Waiting mouth. Each draws exactly what the type's previous version
