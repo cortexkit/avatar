@@ -1,6 +1,7 @@
 //! The pinned Wild models: the corpus genomes and probe genomes 0 to 63
-//! built at version 3 without textures, as the `wild_pins` example prints
-//! them and the Wild tests check them. For each: the SHA-256 of its rest
+//! built without textures at version 3 and at version 6, whose parts grow
+//! from the genome, as the `wild_pins` example prints them and the Wild
+//! tests check them. For each: the SHA-256 of its rest
 //! geometry ([`avatar_3d::model::mesh_bytes`]), the SHA-256 of its skeleton
 //! and anchors ([`rig_bytes`]), and its triangle count.
 
@@ -22,7 +23,7 @@ pub const MODEL_PINS: &str = "wild-3d/models.tsv";
 /// The pins file's comment lines.
 pub const MODEL_HEADER: &str =
     "# Rest models of the Wild corpus genomes and probe genomes 0 to 63, \
-built at version 3 without textures:\n# SHA-256 of each model's mesh bytes and of its skeleton and \
+built at version 3 without textures, then the same at version 6:\n# SHA-256 of each model's mesh bytes and of its skeleton and \
 anchors, and its triangle count. Written only by \
 `cargo run -p cortexkit-avatar-3d --example wild_pins -- --write`.";
 
@@ -86,21 +87,24 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// The pins file's lines without its comments: for each genome its mesh
-/// digest, rig digest and triangle count.
+/// digest, rig digest and triangle count, at version 3 and then, labelled
+/// `model/<genome>/V6`, at version 6.
 pub fn model_lines() -> Vec<String> {
-    genomes()
-        .iter()
-        .map(|(label, genome)| {
-            let model = model(genome);
+    let genomes = genomes();
+    let mut lines = Vec::new();
+    for (generation, suffix) in [(Generation::V3, ""), (Generation::V6, "/V6")] {
+        for (label, genome) in &genomes {
+            let model = model_at(genome, generation);
             let mesh = mesh_bytes(&model).expect("a built model is finite");
-            format!(
-                "model/{label}\t{}\t{}\t{}",
+            lines.push(format!(
+                "model/{label}{suffix}\t{}\t{}\t{}",
                 hex(&mesh),
                 hex(&rig_bytes(&model)),
                 model.triangle_count()
-            )
-        })
-        .collect()
+            ));
+        }
+    }
+    lines
 }
 
 /// The committed pins file's lines without its comments.
