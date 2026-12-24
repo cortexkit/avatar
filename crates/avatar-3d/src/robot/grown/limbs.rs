@@ -213,6 +213,19 @@ fn width_at(limb: &Stem, p: [f64; 2]) -> f64 {
 /// How far a band stands out of the limb it is round, at least.
 const BAND: f64 = 0.9;
 
+/// How far a wrist's ball stands out of the arm's round end, at least.
+const WRIST: f64 = 0.7;
+
+/// The radius of a wrist's ball drawn with `radius` on an arm whose round
+/// end has the radius `end`. Both have the same middle, and neither is a
+/// true circle: with nearly the same radius, corners of each would stick
+/// through the other as a ring of teeth, so the ball stands well out. The
+/// drawing's ball lies on top of its arm; one smaller than the arm's end
+/// would be lost inside it, so there is none.
+fn wrist_radius(radius: f64, end: f64) -> Option<f64> {
+    (radius > end - 0.5 * WRIST).then(|| radius.max(end + WRIST))
+}
+
 /// The bands `list` round the part `limb` of an arm.
 fn bands(list: &[Stem], limb: &Stem, place: &Place) -> Vec<Mesh> {
     list.iter()
@@ -273,9 +286,12 @@ fn arm_parts(
             low.push(joint(elbow, thickest(&g.upper).max(lower) + 0.8));
         }
     }
-    let wrist_ball = g
-        .wrist
-        .map(|w| ball(at(w.centre), w.radius + 0.5 * ARM_INK));
+    let end = g.lower.as_ref().unwrap_or(&g.upper).half_widths.last();
+    let end = end.map_or(0.0, |w| w + ARM_INK);
+    let wrist_ball = g.wrist.and_then(|w| {
+        let radius = wrist_radius(w.radius + 0.5 * ARM_INK, end)?;
+        Some(ball(at(w.centre), radius))
+    });
     let put = |b: &mut Builder, role: &'static str, material: usize, bone: usize, mesh: Mesh| {
         b.add(NewPart {
             name: format!("arm.{x}.{role}"),
@@ -480,4 +496,24 @@ fn cuff_outline(cuff: [[f64; 2]; 2], wrist: [f64; 2], u: [f64; 2]) -> Vec<[f64; 
         [m[0] + wide[0], m[1] + wide[1]],
         [start[0] + 0.92 * wide[0], start[1] + 0.92 * wide[1]],
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{wrist_radius, WRIST};
+
+    /// A wrist's ball is never nearly as wide as the arm's end it shares
+    /// its middle with: it stands out of it or isn't there. A ball that is
+    /// clear of the arm already keeps the drawing's size.
+    #[test]
+    fn a_wrists_ball_stands_clear_of_the_arms_end() {
+        for step in 0..=80 {
+            let (radius, end) = (1.0 + 0.1 * f64::from(step), 5.0);
+            match wrist_radius(radius, end) {
+                Some(r) if radius >= end + WRIST => assert_eq!(r, radius),
+                Some(r) => assert!(r >= end + WRIST && radius > end - WRIST, "{radius}: {r}"),
+                None => assert!(radius < end, "{radius} shows round the arm's end"),
+            }
+        }
+    }
 }
