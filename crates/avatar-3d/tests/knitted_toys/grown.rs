@@ -304,13 +304,13 @@ fn fill(top: &mut [Option<usize>], poly: &[(f64, f64)], index: usize) {
             })
             .collect();
         xs.sort_by(f64::total_cmp);
-        for pair in xs.chunks_exact(2) {
-            for x in to_px(pair[0]).max(0.0) as usize..PX {
+        for &[from, to] in xs.as_chunks::<2>().0 {
+            for x in to_px(from).max(0.0) as usize..PX {
                 let centre = x as f64 + 0.5;
-                if centre > to_px(pair[1]) {
+                if centre > to_px(to) {
                     break;
                 }
-                if centre >= to_px(pair[0]) {
+                if centre >= to_px(from) {
                     top[y * PX + x] = Some(index);
                 }
             }
@@ -318,11 +318,14 @@ fn fill(top: &mut [Option<usize>], poly: &[(f64, f64)], index: usize) {
     }
 }
 
+/// What a drawing paints: when, for which model part, and its outline.
+type Painting = (usize, usize, Vec<(f64, f64)>);
+
 /// Which model part the drawing has over each pixel: the pieces' and parts'
 /// outlines painted in the order the 2D draws them.
 fn painted(model: &Model, layout: &Layout) -> Vec<Option<usize>> {
     let ext = knitted_toys::extension(model);
-    let mut things: Vec<(usize, usize, Vec<(f64, f64)>)> = ext
+    let mut things: Vec<Painting> = ext
         .sources
         .iter()
         .enumerate()

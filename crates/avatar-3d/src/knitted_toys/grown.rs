@@ -39,7 +39,7 @@ const LEAST_ROUND: f64 = 2.0;
 /// The least way, in canvas units, along a piece's side from one round to the
 /// next. The profile is given to a tenth of a unit, and round a crown its
 /// points can lie so close that rounding turns them back on one another.
-const LEAST_STEP: f64 = 0.8;
+const LEAST_STEP: f64 = 0.3;
 
 /// The nearest, in canvas units, two points of a tube may be.
 const NEAREST: f64 = 0.15;
@@ -102,28 +102,54 @@ pub fn rounds(points: &[(f64, f64)], step: f64, slack: f64) -> Vec<(f64, f64)> {
         .rev()
         .find(|&i| points[i].1 >= LEAST_ROUND)
         .unwrap_or(last - 1);
-    let mut out = vec![points[0], points[first_wide]];
+    // How far going straight from one point to another cuts into the profile.
+    let cut = |a: usize, b: usize| {
+        points[a + 1..b]
+            .iter()
+            .map(|&p| off(p, points[a], points[b]))
+            .fold(0.0, f64::max)
+    };
+    let mut out = vec![first_wide];
     let mut from = first_wide;
     while from < last_wide {
         let mut to = from + 1;
-        while to < last_wide {
-            let next = to + 1;
-            let (a, b) = (points[from], points[next]);
-            let far = apart(a, b) > step;
-            let near = apart(a, points[to]) < LEAST_STEP;
-            if !near && (far || points[from + 1..next].iter().any(|&p| off(p, a, b) > slack)) {
-                break;
-            }
-            to = next;
+        while to < last_wide
+            && apart(points[from], points[to + 1]) <= step
+            && cut(from, to + 1) <= slack
+        {
+            to += 1;
         }
-        if to == last_wide && out.len() > 3 && apart(points[from], points[to]) < LEAST_STEP {
-            out.pop();
-        }
-        out.push(points[to]);
+        out.push(to);
         from = to;
     }
-    out.push(points[last]);
-    out
+    // Of two rounds too close to each other the one goes whose loss cuts less
+    // off, but never the first or the last. Under a body, where the profile
+    // runs nearly level, its rounding also makes it go out and straight back;
+    // the round between two such goes too, or the piece would touch itself.
+    while out.len() > 3 {
+        let near = |a: usize, b: usize| apart(points[out[a]], points[out[b]]) < LEAST_STEP;
+        if let Some(k) = (0..out.len() - 2).find(|&k| near(k, k + 2)) {
+            out.remove(k + 1);
+            continue;
+        }
+        let Some(k) = (0..out.len() - 1).find(|&k| near(k, k + 1)) else {
+            break;
+        };
+        let loss = |k: usize| match k {
+            0 => f64::INFINITY,
+            k if k + 1 == out.len() => f64::INFINITY,
+            k => cut(out[k - 1], out[k + 1]),
+        };
+        let goes = if loss(k) <= loss(k + 1) { k } else { k + 1 };
+        out.remove(goes);
+    }
+    let ends = [points[0], points[last]];
+    let between = out.into_iter().map(|k| points[k]);
+    [ends[0]]
+        .into_iter()
+        .chain(between)
+        .chain([ends[1]])
+        .collect()
 }
 
 fn apart(a: (f64, f64), b: (f64, f64)) -> f64 {
@@ -199,21 +225,33 @@ type Line = (Vec<(f64, f64)>, Vec<f64>);
 
 /// A tube's points without those that all but coincide with another: the
 /// drawing's are rounded to a tenth of a unit or less, and the way between two
-/// such says nothing. The tip stays.
+/// such says nothing. The root and the tip stay, so there are two at least; the
+/// tip of a stub shorter than that is moved out, or down where the stub has no
+/// way of its own.
 fn apart_enough(spine: &[(f64, f64)], widths: &[f64]) -> Line {
-    let mut kept: Vec<usize> = Vec::with_capacity(spine.len());
-    for i in 0..spine.len() {
-        let near = kept
-            .last()
-            .is_some_and(|&k| apart(spine[k], spine[i]) < NEAREST);
-        if near && i + 1 == spine.len() && kept.len() > 1 {
-            kept.pop();
-        }
-        if !near || (i + 1 == spine.len() && kept.len() > 1) {
+    let last = spine.len() - 1;
+    let mut kept: Vec<usize> = vec![0];
+    for i in 1..last {
+        let near = |k: usize| apart(spine[k], spine[i]) < NEAREST;
+        if !near(kept[kept.len() - 1]) && !near(last) {
             kept.push(i);
         }
     }
-    kept.iter().map(|&k| (spine[k], widths[k])).unzip()
+    let mut line: Line = kept.iter().map(|&k| (spine[k], widths[k])).unzip();
+    if last > 0 {
+        let (root, tip) = (spine[0], spine[last]);
+        let long = apart(root, tip);
+        line.0.push(if kept.len() > 1 || long >= NEAREST {
+            tip
+        } else if long > 0.0 {
+            let k = NEAREST / long;
+            (root.0 + (tip.0 - root.0) * k, root.1 + (tip.1 - root.1) * k)
+        } else {
+            (root.0, root.1 + NEAREST)
+        });
+        line.1.push(widths[last]);
+    }
+    line
 }
 
 /// `spine` with its last stretch, as long as the tip is wide to one side,
@@ -478,6 +516,27 @@ mod tests {
 
     /// The bytes that say how lopsided a toy is, the most with both at 255.
     const LOPSIDED: [usize; 2] = [2304, 2305];
+
+    /// However short a limb is, its line has a root and a tip apart.
+    #[test]
+    fn a_stub_keeps_its_root_and_its_tip() {
+        let stubs: [&[(f64, f64)]; 4] = [
+            // The third point is far enough from the root, and the tip too near
+            // to the third.
+            &[(0.0, 0.0), (0.08, 0.08), (0.17, 0.08), (0.25, 0.08)],
+            &[(0.0, 0.0), (0.02, 0.0), (0.05, 0.0)],
+            &[(3.0, 4.0), (3.0, 4.0)],
+            &[(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (2.05, 0.0)],
+        ];
+        for spine in stubs {
+            let widths = vec![5.0; spine.len()];
+            let (points, ws) = line(spine, &widths).expect("a line");
+            assert!(points.len() >= 2 && points.len() == ws.len(), "{points:?}");
+            for w in points.windows(2) {
+                assert!(apart(w[0], w[1]) > 0.9 * NEAREST, "{points:?}");
+            }
+        }
+    }
 
     /// Larger rounds have more columns, 32 at most, and their sides keep
     /// within the slack until then.
