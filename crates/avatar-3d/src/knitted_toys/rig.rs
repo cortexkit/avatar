@@ -400,17 +400,10 @@ pub(super) fn build(
             hosts[k] = true;
         }
     }
-    // What a grown toy has drawn over a patch lies over it, and its ears lie
-    // over its arms where the two meet.
+    // What a grown toy has drawn over a patch lies over it.
     let is_grown = layout.version() == Version::V4;
-    let frames = lparts.iter().any(|p| matches!(p.kind, PartKind::Ear(_)));
     for (seen, p) in hosts.iter_mut().zip(lparts) {
-        *seen |= is_grown
-            && match p.kind {
-                PartKind::Patch(_) => matches!(p.host, Host::Piece(_)),
-                PartKind::Arm(_) => frames,
-                _ => false,
-            };
+        *seen |= is_grown && matches!((p.kind, p.host), (PartKind::Patch(_), Host::Piece(_)));
     }
     // Hosts before what is sewn on them.
     let depth_of = |mut i: usize| {

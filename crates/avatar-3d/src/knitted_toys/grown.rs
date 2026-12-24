@@ -21,7 +21,6 @@
 use avatar_svg::wild::math;
 
 use super::rings::{add, cross, dot, scale, sub, unit};
-use crate::inflated::thin_spine;
 use crate::mesh::MeshError;
 
 /// How far, in canvas units, the sides of a finely meshed grown toy's round
@@ -41,6 +40,9 @@ const LEAST_ROUND: f64 = 2.0;
 /// next. The profile is given to a tenth of a unit, and round a crown its
 /// points can lie so close that rounding turns them back on one another.
 const LEAST_STEP: f64 = 0.8;
+
+/// The nearest, in canvas units, two points of a tube may be.
+const NEAREST: f64 = 0.15;
 
 /// How finely a grown toy is meshed.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -173,28 +175,164 @@ impl Chord {
     }
 }
 
-/// A grown tube's spine and half-widths, curbed where the tube would cross
-/// itself on the inside of a sharp bend ([`thin_spine`]) and otherwise with
-/// all its points: where it lies in depth is worked out on them before
-/// [`thinned`] drops those it doesn't need.
-pub fn line(spine: &[(f64, f64)], widths: &[f64]) -> (Vec<(f64, f64)>, Vec<f64>) {
-    let spine: Vec<[f64; 2]> = spine.iter().map(|&(x, y)| [x, y]).collect();
-    let (spine, widths) = thin_spine(&spine, widths, 0.0, spine.len());
-    (spine.into_iter().map(|[x, y]| (x, y)).collect(), widths)
+/// A grown tube's spine and half-widths, as rounds that don't cross need them.
+///
+/// Many a grown limb is hardly longer than it is wide, and it bends. There the
+/// rounds would cross on the inside of the bend, where the 2D's outline folds
+/// over itself inside the part and doesn't show. So the inside gives way as
+/// far as it must and the outside stays where it is drawn, which keeps every
+/// round of a short fat limb and with them its shape.
+///
+/// The last stretch, as long as the tip is wide to one side, runs straight: a
+/// round end or a ball is the same whichever way the rounds go through it, and
+/// going straight none of it is lost.
+pub fn line(spine: &[(f64, f64)], widths: &[f64]) -> Result<Line, MeshError> {
+    let (spine, widths) = apart_enough(spine, widths);
+    if spine.len() < 2 {
+        return Err(MeshError::TooFewPoints { needed: 2 });
+    }
+    curbed(&with_straight_end(&spine, &widths), &widths)
+}
+
+/// A tube's middle line on the canvas and its half-width at each point of it.
+type Line = (Vec<(f64, f64)>, Vec<f64>);
+
+/// A tube's points without those that all but coincide with another: the
+/// drawing's are rounded to a tenth of a unit or less, and the way between two
+/// such says nothing. The tip stays.
+fn apart_enough(spine: &[(f64, f64)], widths: &[f64]) -> Line {
+    let mut kept: Vec<usize> = Vec::with_capacity(spine.len());
+    for i in 0..spine.len() {
+        let near = kept
+            .last()
+            .is_some_and(|&k| apart(spine[k], spine[i]) < NEAREST);
+        if near && i + 1 == spine.len() && kept.len() > 1 {
+            kept.pop();
+        }
+        if !near || (i + 1 == spine.len() && kept.len() > 1) {
+            kept.push(i);
+        }
+    }
+    kept.iter().map(|&k| (spine[k], widths[k])).unzip()
+}
+
+/// `spine` with its last stretch, as long as the tip is wide to one side,
+/// straight.
+fn with_straight_end(spine: &[(f64, f64)], widths: &[f64]) -> Vec<(f64, f64)> {
+    let n = spine.len();
+    let mut out = spine.to_vec();
+    let mut left = 0.0;
+    let mut from = n - 1;
+    while from > 1 && left < widths[n - 1] {
+        left += apart(spine[from - 1], spine[from]);
+        from -= 1;
+    }
+    let (start, tip) = (spine[from], spine[n - 1]);
+    let mut gone = 0.0;
+    for i in from + 1..n {
+        gone += apart(spine[i - 1], spine[i]);
+        let t = gone / left.max(1e-9);
+        out[i] = (
+            start.0 + (tip.0 - start.0) * t,
+            start.1 + (tip.1 - start.1) * t,
+        );
+    }
+    out
+}
+
+/// The unit direction across a tube at each point of its middle line.
+fn normals(spine: &[(f64, f64)]) -> Result<Vec<(f64, f64)>, MeshError> {
+    let points: Vec<[f64; 3]> = spine.iter().map(|&(x, y)| [x, y, 0.0]).collect();
+    let along = directions(&points, Stand::Upright)?;
+    Ok(along.into_iter().map(|d| (-d[1], d[0])).collect())
+}
+
+/// A tube's middle line and half-widths, narrower from the inside of each bend
+/// that is tighter than the tube is wide.
+fn curbed(spine: &[(f64, f64)], widths: &[f64]) -> Result<Line, MeshError> {
+    /// The least way the inside of a bend still goes on, over the way the
+    /// middle does, and the least share of the half-width it keeps.
+    const ROOM: f64 = 0.3;
+    const LEAST: f64 = 0.1;
+    let n = spine.len();
+    let normals = normals(spine)?;
+    // How much of its half-width each point loses on the side its normal
+    // points to and on the other.
+    let mut lost = [vec![0.0_f64; n], vec![0.0_f64; n]];
+    for i in 0..n - 1 {
+        let (a, b) = (normals[i], normals[i + 1]);
+        let turn = math::atan2(a.0 * b.1 - a.1 * b.0, a.0 * b.0 + a.1 * b.1);
+        if turn.abs() < 1e-9 {
+            continue;
+        }
+        let most = (1.0 - ROOM) * apart(spine[i], spine[i + 1]) / turn.abs();
+        let inside = usize::from(turn < 0.0);
+        for k in [i, i + 1] {
+            let over = (widths[k] - most).clamp(0.0, (1.0 - LEAST) * widths[k]);
+            lost[inside][k] = lost[inside][k].max(over);
+        }
+    }
+    // The points beside one that gives way give way a little as well.
+    for side in &mut lost {
+        for _ in 0..3 {
+            let before = side.clone();
+            for i in 0..n {
+                let around = 0.5 * before[i]
+                    + 0.25 * (before[i.saturating_sub(1)] + before[(i + 1).min(n - 1)]);
+                side[i] = side[i].max(around).min((1.0 - LEAST) * widths[i]);
+            }
+        }
+    }
+    Ok((0..n)
+        .map(|i| {
+            let (at, w) = (spine[i], widths[i]);
+            let (to, from) = (w - lost[0][i], w - lost[1][i]);
+            let off = 0.5 * (to - from);
+            let moved = (at.0 + normals[i].0 * off, at.1 + normals[i].1 * off);
+            (moved, 0.5 * (to + from))
+        })
+        .unzip())
+}
+
+/// How the rounds of a tube stand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stand {
+    /// Square to the way the tube goes on the canvas, however it comes forward
+    /// or goes back meanwhile. From the front the tube is exactly as wide as
+    /// it is drawn, and as a short fat limb climbs over its toy's flank its
+    /// rounds don't tilt into one another.
+    Upright,
+    /// Square to the way the tube goes in space, for one that runs along the
+    /// floor toward the viewer.
+    Square,
 }
 
 /// The points of a tube in space it needs: the fewest between which its
 /// middle and its half-widths across (`ws`) and in depth (`ds`) run straight
 /// within `slack`, no more than `step` apart and in at least [`STRETCHES`]
-/// stretches of about one length. A point whose round would cut into a
-/// neighbour's is left out.
+/// stretches of about one length. A point whose round, standing as `stand`
+/// says, would cut into a neighbour's is left out.
 pub fn thinned(
     points: &mut Vec<[f64; 3]>,
     ws: &mut Vec<f64>,
     ds: &mut Vec<f64>,
     slack: f64,
     step: f64,
+    stand: Stand,
 ) -> Result<(), MeshError> {
+    let mut i = 1;
+    while points.len() > 2 && i < points.len() {
+        let d = way(points[i - 1], points[i], stand);
+        if dot(d, d) >= NEAREST * NEAREST {
+            i += 1;
+            continue;
+        }
+        // The tip stays, whichever comes before it.
+        let k = if i + 1 == points.len() { i - 1 } else { i };
+        points.remove(k);
+        ws.remove(k);
+        ds.remove(k);
+    }
     let n = points.len();
     let mut along = vec![0.0];
     for w in points.windows(2) {
@@ -239,7 +377,7 @@ pub fn thinned(
     *ws = (0..n).filter(kept).map(|k| ws[k]).collect();
     *ds = (0..n).filter(kept).map(|k| ds[k]).collect();
     while points.len() > 2 {
-        let Some(k) = crossed(points, ws, ds)? else {
+        let Some(k) = crossed(points, ws, ds, stand)? else {
             break;
         };
         points.remove(k);
@@ -249,34 +387,81 @@ pub fn thinned(
     Ok(())
 }
 
-/// The frame of a tube's round at its spine point `i`: along the tube, in
-/// depth across it, and to its side.
-pub fn frame(points: &[[f64; 3]], i: usize) -> Result<[[f64; 3]; 3], MeshError> {
+/// The way from `a` to `b` that rounds standing as `stand` says follow.
+fn way(a: [f64; 3], b: [f64; 3], stand: Stand) -> [f64; 3] {
+    let d = sub(b, a);
+    match stand {
+        Stand::Upright => [d[0], d[1], 0.0],
+        Stand::Square => d,
+    }
+}
+
+/// The direction a tube goes at each of its points, the ends' included, as
+/// its rounds see it that stand as `stand` says: that of the circle through
+/// the point and its two neighbours, however unlike their distances are, so
+/// that the rounds of a curl don't tilt into one another where the points
+/// come closer.
+fn directions(points: &[[f64; 3]], stand: Stand) -> Result<Vec<[f64; 3]>, MeshError> {
     let n = points.len();
+    let mut steps = Vec::with_capacity(n);
+    for w in points.windows(2) {
+        let d = way(w[0], w[1], stand);
+        steps.push((unit(d).ok_or(MeshError::Degenerate)?, dot(d, d).sqrt()));
+    }
+    if steps.len() < 2 {
+        let only = steps
+            .first()
+            .ok_or(MeshError::TooFewPoints { needed: 2 })?
+            .0;
+        return Ok(vec![only; n]);
+    }
+    let mut out = vec![[0.0; 3]; n];
+    for i in 1..n - 1 {
+        let ((d, l), (e, m)) = (steps[i - 1], steps[i]);
+        out[i] = unit(add(scale(d, m), scale(e, l))).unwrap_or(d);
+    }
+    // An end turns from its stretch as much as the stretch's other end does,
+    // the other way.
+    let end = |d: [f64; 3], t: [f64; 3]| unit(sub(scale(d, 2.0 * dot(d, t)), t)).unwrap_or(d);
+    out[0] = end(steps[0].0, out[1]);
+    out[n - 1] = end(steps[n - 2].0, out[n - 2]);
+    Ok(out)
+}
+
+/// The frame of each of a tube's rounds: along the tube, in depth across it,
+/// and to its side.
+pub fn frames(points: &[[f64; 3]], stand: Stand) -> Result<Vec<[[f64; 3]; 3]>, MeshError> {
     let up = [0.0, 0.0, 1.0];
-    let t = unit(sub(points[(i + 1).min(n - 1)], points[i.saturating_sub(1)]))
-        .ok_or(MeshError::Degenerate)?;
-    let v = unit(sub(up, scale(t, dot(t, up)))).unwrap_or([0.0, 1.0, 0.0]);
-    Ok([t, v, cross(t, v)])
+    let frame = |t: [f64; 3]| {
+        let v = unit(sub(up, scale(t, dot(t, up)))).unwrap_or([0.0, 1.0, 0.0]);
+        [t, v, cross(t, v)]
+    };
+    Ok(directions(points, stand)?.into_iter().map(frame).collect())
 }
 
 /// The first point of a tube whose round cuts into a neighbour's, or nearly.
-fn crossed(points: &[[f64; 3]], ws: &[f64], ds: &[f64]) -> Result<Option<usize>, MeshError> {
+fn crossed(
+    points: &[[f64; 3]],
+    ws: &[f64],
+    ds: &[f64],
+    stand: Stand,
+) -> Result<Option<usize>, MeshError> {
     /// The least way a side of the tube goes on over the way its middle does.
-    const ROOM: f64 = 0.1;
+    const ROOM: f64 = 0.03;
     let n = points.len();
+    let frames = frames(points, stand)?;
     for k in 0..n - 1 {
-        let d = sub(points[k + 1], points[k]);
+        let d = way(points[k], points[k + 1], stand);
         let l = dot(d, d).sqrt();
-        let (a, b) = (frame(points, k)?, frame(points, k + 1)?);
+        let (a, b) = (frames[k], frames[k + 1]);
         for j in 0..8 {
             let turn = std::f64::consts::FRAC_PI_4 * f64::from(j);
             let (s, c) = (math::sin(turn), math::cos(turn));
             let rim = |f: &[[f64; 3]; 3], w: f64, deep: f64| {
                 add(scale(f[2], w * s), scale(f[1], deep * c))
             };
-            let way = add(d, sub(rim(&b, ws[k + 1], ds[k + 1]), rim(&a, ws[k], ds[k])));
-            if dot(way, d) <= ROOM * l * l {
+            let goes = add(d, sub(rim(&b, ws[k + 1], ds[k + 1]), rim(&a, ws[k], ds[k])));
+            if dot(goes, d) <= ROOM * l * l {
                 return Ok(Some(if k + 2 < n { k + 1 } else { k.max(1) }));
             }
         }

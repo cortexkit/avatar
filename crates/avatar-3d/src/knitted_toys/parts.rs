@@ -81,6 +81,10 @@ const BEHIND_MARGIN: f64 = 1.0;
 /// a bound, over its length.
 const EASE: f64 = 0.7;
 
+/// How steeply a grown tube may climb from its root to lie over what the 2D
+/// draws under it, over its length.
+const CLIMB: f64 = 4.0;
+
 /// A tube's least half-width and depth, in canvas units.
 const LEAST: f64 = 0.35;
 
@@ -241,21 +245,29 @@ struct Placing<'a> {
     tip: Tip,
     /// What it does where it reaches the floor.
     floor: Floor,
-    /// For a grown ear's lining, what it is draped over.
+    /// For a grown ear of felt or its lining, what it is draped over.
     drape: Option<Drape<'a>>,
 }
 
-/// How a tube is laid flat over a surface as cloth is: each point of its
-/// rounds lies on the surface at its own place, the front ones over it and
-/// the back ones in it, so however the surface curves it neither shows
-/// through nor stands clear of it.
+/// How a tube lies on a surface.
 #[derive(Clone, Copy)]
 struct Drape<'a> {
     on: &'a Heights,
-    /// How far, in canvas units, its middle stands out, and whether it is as
-    /// thick as that up to its rim, as felt is, or rounded, as knitting is.
-    out: f64,
-    felt: bool,
+    lies: Lies,
+}
+
+#[derive(Clone, Copy)]
+enum Lies {
+    /// On it all over, as thick up to its rim, as a felt lining is: this far,
+    /// in canvas units, its front stands out.
+    Felt(f64),
+    /// On it all over and rounded, as a knitted lining is.
+    Knitted(f64),
+    /// Standing free, as a leaf of felt does, and bent forward over the
+    /// surface where that would cut through it, by this many canvas units at
+    /// most. Down a flank as steep as a wall it would be drawn out into a band
+    /// otherwise; there the little that overlaps the wall goes into it.
+    Wrapped(f64),
 }
 
 /// What a tube does where it reaches the floor.
@@ -402,24 +414,6 @@ impl Ctx<'_> {
             .reduce(f64::max)
     }
 
-    /// The fronts of a grown toy's arms on the side of its ear `part`, over
-    /// which the 2D draws what hangs or fans out from the side of a head.
-    fn arms_under<'b>(&self, part: &Part, built: &'b [Option<Built>]) -> Vec<&'b Heights> {
-        if self.slack.is_none() {
-            return Vec::new();
-        }
-        self.parts
-            .iter()
-            .zip(built)
-            .filter(|(p, _)| {
-                matches!(p.kind, PartKind::Arm(_))
-                    && p.side == part.side
-                    && p.draw_order < part.draw_order
-            })
-            .filter_map(|(_, b)| b.as_ref().and_then(|b| b.heights.as_ref()))
-            .collect()
-    }
-
     /// The fronts of the patches on the pieces that the 2D draws before
     /// `part`, which a grown toy's part lies over as it does over the piece: a
     /// heart on a belly, a paw resting on it.
@@ -442,7 +436,7 @@ impl Ctx<'_> {
     /// Lays the rounds `rings` of a tube with the columns `table` over a
     /// surface.
     fn lay(&self, rings: &mut [Ring], table: &[[f64; 2]], drape: &Drape) {
-        let place = |p: &mut [f64; 3], c: f64| {
+        let place = |p: &mut [f64; 3], c: f64, middle: f64| {
             let [x, y] = self.space.canvas(*p);
             // Where the tube reaches past the surface it goes on as deep as
             // it was.
@@ -450,9 +444,21 @@ impl Ctx<'_> {
                 return;
             };
             let over = self.lifted(drape.on, x, y).unwrap_or(under).max(under);
+            let (share, out) = match drape.lies {
+                Lies::Wrapped(most) => {
+                    let forward = if c > 0.0 {
+                        over + FELT_OUT - middle
+                    } else {
+                        under - FELT_IN - p[2]
+                    };
+                    p[2] += forward.clamp(0.0, most);
+                    return;
+                }
+                Lies::Felt(out) => ((4.0 * c).min(1.0), out),
+                Lies::Knitted(out) => (c, out),
+            };
             p[2] = if c > 0.0 {
-                let share = if drape.felt { (4.0 * c).min(1.0) } else { c };
-                under + (over - under + drape.out) * share
+                under + (over - under + out) * share
             } else {
                 under - FELT_IN * -c
             };
@@ -461,10 +467,13 @@ impl Ctx<'_> {
         for (i, ring) in rings.iter_mut().enumerate() {
             match &mut ring.shape {
                 // The two ends close on the surface itself.
-                Shape::Pole(p) => place(p, if i == last { 1e-9 } else { 0.0 }),
+                Shape::Pole(p) => place(p, if i == last { 1e-9 } else { 0.0 }, p[2]),
                 Shape::Loop(points) => {
+                    // The first column is the back and the one half round it
+                    // the front.
+                    let middle = 0.5 * (points[0][2] + points[points.len() / 2][2]);
                     for (p, &[_, c]) in points.iter_mut().zip(table) {
-                        place(p, c);
+                        place(p, c, middle);
                     }
                 }
             }
@@ -673,10 +682,10 @@ impl Ctx<'_> {
         // forward what the tube passes over farther along brings the rest.
         let mut kept = hi.clone();
         if let (Some(_), Some(host)) = (self.slack, placing.over.first()) {
-            for i in (0..n).take_while(|&i| i == 0 || along[i] <= free) {
-                let front = host.front(self.toy(spine[i].0, spine[i].1));
-                let on = front.map_or(z[i], |f| f.max(z[i]) + placing.sink * ds[i]);
-                kept[i] = kept[i].min(on + 0.5 * ds[i]);
+            let front = host.front(self.toy(spine[0].0, spine[0].1));
+            let root = front.map_or(z[0], |f| f.max(z[0])) + (placing.sink + 0.5) * ds[0];
+            for i in 0..n {
+                kept[i] = kept[i].min(root + CLIMB * along[i]);
             }
         }
         // The bounds eased along the spine, so a bound that starts where a
@@ -745,7 +754,7 @@ impl Ctx<'_> {
         knit: bool,
     ) -> Result<Built, MeshError> {
         let (spine, ws) = match self.slack {
-            Some(_) => grown::line(spine, widths),
+            Some(_) => grown::line(spine, widths)?,
             None => thin(spine, widths, self.stride),
         };
         let mut n = spine.len();
@@ -765,9 +774,12 @@ impl Ctx<'_> {
             .zip(&z)
             .map(|(&(x, y), &z)| self.space.at(x, y, z))
             .collect();
-        if placing.floor == Floor::Run {
-            run_on_floor(&mut points, &ws, &ds);
-        }
+        let runs = placing.floor == Floor::Run && run_on_floor(&mut points, &ws, &ds);
+        let stand = if runs {
+            grown::Stand::Square
+        } else {
+            grown::Stand::Upright
+        };
         let tip = match self.slack {
             None => placing.tip,
             // The 2D rounds every tip but the finest.
@@ -776,7 +788,7 @@ impl Ctx<'_> {
         };
         if let Some(slack) = self.slack {
             let step = placing.drape.map_or(f64::INFINITY, |_| self.layer_step);
-            grown::thinned(&mut points, &mut ws, &mut ds, slack, step)?;
+            grown::thinned(&mut points, &mut ws, &mut ds, slack, step, stand)?;
             n = points.len();
         } else {
             // A ring may reach no further across than the spine bends, or it
@@ -804,7 +816,11 @@ impl Ctx<'_> {
         }
         let ups = [0.0, 0.0, 1.0];
         let mut frames: Vec<([f64; 3], [f64; 3], [f64; 3])> = Vec::with_capacity(n);
-        for i in 0..n {
+        if self.slack.is_some() {
+            let grown = grown::frames(&points, stand)?;
+            frames.extend(grown.into_iter().map(|[t, v, u]| (t, v, u)));
+        }
+        for i in frames.len()..n {
             let t = unit(sub(points[(i + 1).min(n - 1)], points[i.saturating_sub(1)]))
                 .ok_or(MeshError::Degenerate)?;
             let v = unit(sub(ups, scale(t, dot(t, ups))))
@@ -835,7 +851,10 @@ impl Ctx<'_> {
             d: f64,
         }
         let mut rs: Vec<R> = Vec::new();
-        let (t0, _, _) = frames[0];
+        let t0 = match self.slack {
+            Some(_) => unit(sub(points[1], points[0])).ok_or(MeshError::Degenerate)?,
+            None => frames[0].0,
+        };
         rs.push(R {
             centre: sub(points[0], scale(t0, 0.35 * ws[0].min(ds[0]))),
             frame: frames[0],
@@ -940,15 +959,16 @@ impl Ctx<'_> {
 
 /// Runs a spine that reaches below the floor forward along it, from the
 /// first point whose ring would dip below, so a long arm rests on the floor
-/// in front of the toy and keeps its length rather than sinking in.
-fn run_on_floor(points: &mut [[f64; 3]], ws: &[f64], ds: &[f64]) {
+/// in front of the toy and keeps its length rather than sinking in. Returns
+/// whether it does.
+fn run_on_floor(points: &mut [[f64; 3]], ws: &[f64], ds: &[f64]) -> bool {
     let n = points.len();
     let reach = |i: usize| ws[i].max(ds[i]);
     let Some(k) = (0..n).find(|&i| points[i][1] - reach(i) < 0.0) else {
-        return;
+        return false;
     };
     if k < 1 {
-        return;
+        return false;
     }
     let steps: Vec<f64> = (0..n)
         .map(|i| {
@@ -974,6 +994,7 @@ fn run_on_floor(points: &mut [[f64; 3]], ws: &[f64], ds: &[f64]) {
             p[1] = p[1].max(reach(i) * 1.02);
         }
     }
+    true
 }
 
 /// The table's direction of column `k` across the canvas: x, then y down.
@@ -1261,7 +1282,7 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
     let on_head = || -> Vec<&Heights> { cx.slack.map(|_| &face.heights).into_iter().collect() };
     let mut out = match part.kind {
         PartKind::Ear(kind) => {
-            let (spine, _) = spine_of(part).ok_or(MeshError::TooFewPoints { needed: 2 })?;
+            let (spine, ws) = spine_of(part).ok_or(MeshError::TooFewPoints { needed: 2 })?;
             let root = cx.toy(spine[0].0, spine[0].1);
             let zoff = face.section.zoff;
             let z0 = match (face.heights.front(root), face.heights.back(root)) {
@@ -1281,14 +1302,16 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
                     _ => d.ear_flat,
                 })
             };
-            let over = if part.placement == Placement::Over {
-                let mut over = vec![&face.heights];
-                over.extend(cx.arms_under(part, built));
-                over
+            let is_over = part.placement == Placement::Over;
+            let drape = (cx.slack.is_some() && felt && is_over).then_some(Drape {
+                on: &face.heights,
+                lies: Lies::Wrapped(ws.iter().copied().fold(0.0, f64::max)),
+            });
+            let over = if is_over && drape.is_none() {
+                vec![&face.heights]
             } else {
                 Vec::new()
             };
-            let ws = spine_of(part).map_or(vec![1.0], |s| s.1);
             let tip = if ws[ws.len() - 1] <= 0.6 {
                 Tip::Point
             } else {
@@ -1300,11 +1323,11 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
                 free,
                 sink: 0.3,
                 under: later.clone(),
-                clear_ink: true,
+                clear_ink: drape.is_none(),
                 deep,
                 tip,
                 floor: Floor::Press,
-                drape: None,
+                drape,
             })?
         }
         PartKind::InnerEar => {
@@ -1314,8 +1337,11 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
             let over: Vec<&Heights> = host_heights.into_iter().collect();
             let drape = cx.slack.and(host_heights).map(|on| Drape {
                 on,
-                out: if felt { FELT_OUT } else { 2.0 * FELT_OUT },
-                felt,
+                lies: if felt {
+                    Lies::Felt(FELT_OUT)
+                } else {
+                    Lies::Knitted(2.0 * FELT_OUT)
+                },
             });
             tube_of(Placing {
                 z_at: &move |_| z0,

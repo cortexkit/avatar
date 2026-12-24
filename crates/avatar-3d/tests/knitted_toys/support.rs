@@ -254,8 +254,11 @@ impl<'a> Solid<'a> {
     }
 
     /// Whether `p` lies inside the mesh: the ray from it toward +z crosses
-    /// its triangles an odd number of times.
+    /// its triangles an odd number of times. The ray starts a hair to the side,
+    /// because one through an edge two triangles share would count both, and a
+    /// whole round of a part may lie at the height of a round of its host.
     pub fn contains(&self, p: [f64; 3]) -> bool {
+        let p = [p[0] + 1.3e-7, p[1] + 2.9e-7, p[2]];
         let (fx, fy) = ((p[0] - self.x0) / self.step, (p[1] - self.y0) / self.step);
         if fx < 0.0 || fy < 0.0 || fx >= self.nx as f64 || fy >= self.ny as f64 {
             return false;

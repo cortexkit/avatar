@@ -101,7 +101,11 @@ fn unsound(mesh: &Mesh) -> Option<String> {
 #[test]
 fn every_grown_toy_is_sound_and_holds_together() {
     let reports = each(PLAIN + CROOKED, |i| {
-        let model = build(&genome(i), Version::V4);
+        let options = BuildOptions::untextured();
+        let model = match knitted_toys::build_with(&genome(i), Version::V4, options) {
+            Ok(model) => model,
+            Err(e) => return vec![format!("genome {i}: {e}")],
+        };
         let ext = knitted_toys::extension(&model);
         let mut out = Vec::new();
         for part in &model.parts {
@@ -368,15 +372,23 @@ fn missing(genome: &[u8; GENOME_LEN], version: Version) -> Vec<(String, PartKind
     let mut out = Vec::new();
     for (i, part) in ext.parts.iter().enumerate() {
         let (mut plain, mut shown) = (0, 0);
+        let mut covers = std::collections::BTreeMap::new();
         for (f, s) in flat.iter().zip(&solid) {
             if *f == Some(part.part) {
                 plain += 1;
-                shown += usize::from(s.is_some_and(|s| same(part.part, s)));
+                if s.is_some_and(|s| same(part.part, s)) {
+                    shown += 1;
+                } else {
+                    *covers.entry(*s).or_insert(0) += 1;
+                }
             }
         }
         let share = shown as f64 / plain.max(1) as f64;
         if plain >= PLAIN_AREA && share < 1.0 / 3.0 {
-            out.push((layout.parts()[i].name.clone(), part.kind, share));
+            let most = covers.into_iter().max_by_key(|c| c.1).and_then(|c| c.0);
+            let by = most.map_or("nothing", |p| model.parts[p].name.as_str());
+            let name = format!("{} under {by}", layout.parts()[i].name);
+            out.push((name, part.kind, share));
         }
     }
     out
