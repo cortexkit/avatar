@@ -1929,23 +1929,18 @@ impl Renderer {
                 pass.set_vertex_buffer(0, buffer.slice(..shadow_bytes));
                 pass.draw(0..6, 0..scene.items.len() as u32);
             }
-            pass.set_pipeline(&self.robot_pipeline);
-            for item in scene.items {
+            for (item, mirrored) in scene.items.iter().zip(&mirrored) {
+                pass.set_pipeline(&self.robot_pipeline);
                 pass.set_bind_group(1, &item.gpu.group, &[]);
                 pass.set_vertex_buffer(0, item.gpu.vertices.slice(..));
                 pass.set_index_buffer(item.gpu.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..item.gpu.index_count, 0, 0..1);
-            }
-            // The borders last, when the creatures' depths already hide
-            // nearly all of each enlarged copy.
-            pass.set_pipeline(&self.border_pipelines.built);
-            for (item, mirrored) in scene.items.iter().zip(&mirrored) {
+                // The border from the same buffers, once the creature's own
+                // depth hides nearly all of the enlarged copy.
                 if item.gpu.bordered.is_empty() {
                     continue;
                 }
-                pass.set_bind_group(1, &item.gpu.group, &[]);
-                pass.set_vertex_buffer(0, item.gpu.vertices.slice(..));
-                pass.set_index_buffer(item.gpu.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.set_pipeline(&self.border_pipelines.built);
                 if mirrored.is_empty() {
                     pass.draw_indexed(0..item.gpu.index_count, 0, 0..1);
                     continue;
@@ -1960,7 +1955,6 @@ impl Renderer {
                     pass.draw_indexed(start..end, 0, 0..1);
                     start = end;
                 }
-                pass.set_pipeline(&self.border_pipelines.built);
             }
         }
         if let Purpose::Image(alpha) = purpose {
