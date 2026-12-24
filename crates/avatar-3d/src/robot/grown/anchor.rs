@@ -50,7 +50,7 @@ pub fn span(mesh: &Mesh, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
     found
 }
 
-/// [`span`] at `x` and each of `heights`, for the work of one.
+/// [`span`] at `x` for each of `heights`, in one pass over the mesh.
 fn spans<const N: usize>(mesh: &Mesh, x: f64, heights: [f64; N]) -> [Option<[f64; 2]>; N] {
     // A hair off the middle, where many vertices lie.
     let x = x + 1.3e-7;
