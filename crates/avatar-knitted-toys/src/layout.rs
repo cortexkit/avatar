@@ -11,9 +11,28 @@
 //! mood, blinking and talking, at the size the toy is shown at, whole and
 //! split by the surface that carries each feature.
 //!
-//! Every value comes from the same built toy [`crate::render_tree`] and
-//! [`crate::render_tree_v2`] draw, so a layout always describes the drawn
+//! Every value comes from the same built toy [`crate::render_tree`] and the
+//! later versions' functions draw, so a layout always describes the drawn
 //! toy, and building a layout changes no drawing.
+//!
+//! # Lopsided toys
+//!
+//! Version 4 makes some toys lopsided. It builds such a toy even, its own
+//! mirror image, then bends it, and [`Layout::bend`] gives that bend. The
+//! two kinds of thing a toy is made of take it differently, and the layout
+//! gives each as the drawing makes it:
+//!
+//! - The stuffed pieces are worked in level rounds and slump afterwards, so
+//!   a [`Piece`] is given even, with the rows of the even piece, and the
+//!   bend takes each of its points to where it is drawn.
+//! - A sewn-on part keeps its shape and moves as a whole to where the spot
+//!   it is sewn to comes to lie. So every [`Part`] is given where it is
+//!   drawn, and nothing more has to be done to it. The joints and the eyes
+//!   are given where they are drawn as well, and the face layer is the drawn
+//!   toy's.
+//!
+//! A toy without a bend is drawn as it is laid out, and so is every toy of
+//! versions 1 to 3.
 //!
 //! # Canvas units
 //!
@@ -51,20 +70,20 @@
 
 use std::sync::Arc;
 
-use avatar_svg::wild::tog::TogColour;
 use avatar_svg::wild::Scheme;
 use avatar_svg::{Mood, Primitive, RenderTree, Rgb};
 
 pub use crate::ink::Bounds;
 
-use crate::build::{build, Toy};
-use crate::decode::{decode, decode_in};
+use crate::build::{build, build_grown, Toy};
+use crate::decode::{decode_grown, decode_in};
 use crate::draw::{draw_in, make_ctx, toy_ops, BUTTON_IDS};
 use crate::emit::m;
 use crate::face::{draw_eye, draw_features, draw_tear, Feature, TALK_STEPS};
 use crate::geom::{crossings, js_round, Pt};
+use crate::grow::lopsided::{Bend as ToyBend, On};
 use crate::ink::ink_bounds;
-use crate::knit::RowAt;
+use crate::knit::{even_rows, Row as KnitRow, RowAt};
 use crate::palette::Yarn as ToyYarn;
 use crate::{mood_index, CANVAS, DEFAULT_DETAIL_PX};
 
@@ -92,6 +111,9 @@ pub enum Version {
     /// [`crate::render_tree_v3`]: version 2's toy, drawing Blocked as
     /// worried waiting rather than anger.
     V3,
+    /// [`crate::render_tree_v4`]: version 3's toy with every part grown from
+    /// far more of the genome, some of them lopsided.
+    V4,
 }
 
 /// Which side of the toy's axis something lies on, as the viewer sees it:
@@ -141,7 +163,8 @@ pub struct Fit {
     /// (byte 1028) makes a toy up to a sixth smaller, less so when its box
     /// already leaves much of the frame empty.
     pub size_share: f64,
-    /// The size gene itself, from 0.83 to 1.
+    /// The size gene itself, from 0.83 to 1; version 4 moves it by up to
+    /// 0.012 either way.
     pub size_gene: f64,
     /// The box round the toy in every mood's pose, placed.
     pub pose_box: Bounds,
@@ -235,7 +258,8 @@ pub enum RowPlace {
     /// One point: a tube's tip, a piece's crown, a flat round's middle.
     Point((f64, f64)),
     /// The front of a piece's round: `(axis_x + half_width sin phi, y +
-    /// sag cos phi)`, an arc whose middle dips by `sag`.
+    /// sag cos phi)`, an arc whose middle dips by `sag`. Of a lopsided toy
+    /// this is the even piece's round.
     Round {
         axis_x: f64,
         y: f64,
@@ -252,9 +276,10 @@ pub enum RowPlace {
         half_width: f64,
         bulge: f64,
     },
-    /// A flat round at `share` of the outer round of the part's
-    /// [`Form::Round`]: `(centre_x + rx share cos phi, centre_y + ry share
-    /// sin phi)`.
+    /// A flat round at `share` of the way from the middle of the part's
+    /// [`Form::Round`] to its [`Part::outline`]. For an ellipse, as every
+    /// round of versions 1 to 3 is, that is `(centre_x + rx share cos phi,
+    /// centre_y + ry share sin phi)`.
     Ring { share: f64 },
 }
 
@@ -352,7 +377,8 @@ pub struct PieceShape {
     pub lump: f64,
 }
 
-/// One stuffed piece, at rest.
+/// One stuffed piece, at rest and, for a lopsided toy, before it is bent
+/// ([`Layout::bend`]).
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Piece {
@@ -542,7 +568,9 @@ pub enum Form {
         spine: Vec<(f64, f64)>,
         half_widths: Vec<f64>,
     },
-    /// A flat or stuffed round, an ellipse about `centre`.
+    /// A flat or stuffed round: an ellipse about `centre`, or on a grown toy
+    /// a slightly uneven round of about that size, which the part's
+    /// [`Part::outline`] gives.
     Round {
         centre: (f64, f64),
         rx: f64,
@@ -550,7 +578,8 @@ pub enum Form {
     },
     /// Felt cut to the part's outline.
     Cut,
-    /// A ball of cut yarn.
+    /// A ball of cut yarn. On a grown toy its yarn may stand out farther in
+    /// some places, as the part's [`Part::outline`] does.
     Pompom { centre: (f64, f64), radius: f64 },
     /// Strands of yarn along `spine`, `half_width` either side.
     Strand {
@@ -601,7 +630,7 @@ pub enum Placement {
     Behind,
 }
 
-/// One sewn-on part, at rest.
+/// One sewn-on part, at rest and where it is drawn, also on a lopsided toy.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Part {
@@ -611,7 +640,8 @@ pub struct Part {
     /// The class the drawing labels the part's main shape with.
     pub class: &'static str,
     pub kind: PartKind,
-    /// The side of the toy's axis the part grows on. A sprout's leaves are
+    /// The side of the toy's axis the part grows on, before a lopsided toy
+    /// is bent. A sprout's leaves are
     /// a pair about the tip of their stalk, which may lean and curl: each
     /// is on the side of the stalk it grows toward, as seen with the stalk
     /// pointing up.
@@ -784,6 +814,27 @@ pub const MOOD_MARKS: [MoodMark; 6] = [
         in_face_layer: false,
     },
 ];
+
+/// How a lopsided toy is bent: one smooth map of the plane for each of its
+/// stuffed pieces. A toy that leans leans as a whole, but only one piece of a
+/// stacked toy swells, so the two maps may differ. The ground stays where it
+/// is.
+#[derive(Clone, Copy, Debug)]
+pub struct Bend {
+    bend: ToyBend,
+    place: Place,
+}
+
+impl Bend {
+    /// Where the drawing has the point `p` of the even piece `piece`, an
+    /// index into [`Layout::pieces`].
+    pub fn at(&self, piece: usize, p: (f64, f64)) -> (f64, f64) {
+        let on = if piece == 0 { On::Body } else { On::Face };
+        let Place { scale, ox, oy } = self.place;
+        let q = self.bend.warp(on, [(p.0 - ox) / scale, (p.1 - oy) / scale]);
+        (ox + q[0] * scale, oy + q[1] * scale)
+    }
+}
 
 /// Places toy coordinates on the canvas as the drawing writes them.
 #[derive(Clone, Copy, Debug)]
@@ -1048,27 +1099,33 @@ fn row_place(at: RowAt, place: &Place) -> RowPlace {
     }
 }
 
-fn knit_of(p: &crate::build::Part, place: &Place) -> Option<Knit> {
+/// How the part `p` is knitted in the rows `rows`, each in its yarn of
+/// `yarns`.
+fn knit_of(
+    p: &crate::build::Part,
+    rows: &[KnitRow],
+    yarns: &[ToyYarn],
+    place: &Place,
+) -> Option<Knit> {
     let construction = match p.kind {
         "piece" => Construction::FromCrown,
         "tube" => Construction::FromTip,
         "ring" => Construction::FromMiddle,
         _ => return None,
     };
-    let rows = p
-        .rows
+    let front_columns = match construction {
+        Construction::FromMiddle => None,
+        _ => rows.first().map(|row| row.cols as u32),
+    };
+    let rows = rows
         .iter()
-        .zip(&p.yarns)
+        .zip(yarns)
         .map(|(row, yarn)| Row {
             place: row_place(row.at, place),
             stitches: row.n as u32,
             yarn: Yarn::of(yarn),
         })
         .collect();
-    let front_columns = match construction {
-        Construction::FromMiddle => None,
-        _ => p.rows.first().map(|row| row.cols as u32),
-    };
     Some(Knit {
         construction,
         yarn: Yarn::of(p.yarn()),
@@ -1111,6 +1168,7 @@ pub struct Layout {
     joints: Vec<Joint>,
     eyes: Vec<Eye>,
     owners: Vec<FaceOwner>,
+    bend: Option<Bend>,
 }
 
 impl std::fmt::Debug for Layout {
@@ -1132,19 +1190,18 @@ impl Layout {
     /// colours that version draws it in: version 1 in today's colours,
     /// later versions in the scheme bit 0 of byte 16,002 picks.
     pub fn from_genome(bytes: &[u8; 16_384], version: Version) -> Self {
-        let (traits, scheme) = match version {
-            Version::V1 => (decode(bytes), Scheme::Today),
-            Version::V2 | Version::V3 => {
-                let scheme = Scheme::of_genome(bytes);
-                let tog = match scheme {
-                    Scheme::Today => None,
-                    Scheme::Tog => Some(TogColour::from_hue_bytes(bytes[161], bytes[162])),
-                };
-                (decode_in(bytes, tog), scheme)
+        let (tog, scheme) = match version {
+            Version::V1 => (None, Scheme::Today),
+            Version::V2 | Version::V3 | Version::V4 => {
+                (crate::picked_tog(bytes), Scheme::of_genome(bytes))
             }
         };
-        let mut toy = build(traits);
-        toy.blocked_waits = version == Version::V3;
+        let traits = decode_in(bytes, tog);
+        let mut toy = match version {
+            Version::V1 | Version::V2 | Version::V3 => build(traits),
+            Version::V4 => build_grown(traits, &decode_grown(bytes, tog)),
+        };
+        toy.blocked_waits = matches!(version, Version::V3 | Version::V4);
         Self::of(toy, version, scheme)
     }
 
@@ -1193,8 +1250,11 @@ impl Layout {
                 .find(|p| p.id == id)
                 .expect("each piece is drawn as a part")
         };
-        let piece_of = |pc: &crate::piece::Piece, role: PieceRole, id: &str| {
+        let piece_of = |role: PieceRole, id: &str| {
             let part = piece_part(id);
+            // The part keeps its even piece when a lopsided toy is bent.
+            let pc = part.piece.as_ref().expect("a piece part has its piece");
+            let (rows, yarns) = even_rows(&g, part);
             let outline = place.points(&pc.outline);
             let axis_x = place.x(pc.c[0]);
             let ys = outline.iter().map(|q| q.1);
@@ -1228,13 +1288,13 @@ impl Layout {
                 },
                 rests_on: (role == PieceRole::Head).then_some(0),
                 joint: joint_of(part.rig),
-                knit: knit_of(part, &place).expect("a piece is knitted"),
+                knit: knit_of(part, &rows, &yarns, &place).expect("a piece is knitted"),
                 draw_order: order_of(id),
             }
         };
-        let mut pieces = vec![piece_of(&g.body, PieceRole::Body, "body")];
-        if let Some(head) = &g.head {
-            pieces.push(piece_of(head, PieceRole::Head, "head-piece"));
+        let mut pieces = vec![piece_of(PieceRole::Body, "body")];
+        if g.head.is_some() {
+            pieces.push(piece_of(PieceRole::Head, "head-piece"));
         }
         let face_piece = pieces.len() - 1;
 
@@ -1255,7 +1315,7 @@ impl Layout {
                 form: form_of(p, &place),
                 outline: place.points(&p.outline),
                 material: material_of(p),
-                knit: knit_of(p, &place),
+                knit: knit_of(p, &p.rows, &p.yarns, &place),
                 draw_order: order_of(&p.id),
             });
         }
@@ -1365,6 +1425,7 @@ impl Layout {
             joints,
             eyes,
             owners,
+            bend: g.bend.map(|bend| Bend { bend, place }),
             toy: Arc::new(g),
         }
     }
@@ -1410,9 +1471,27 @@ impl Layout {
         self.ground_y
     }
 
-    /// The stuffed pieces: the body, then a stacked toy's head.
+    /// The stuffed pieces: the body, then a stacked toy's head. A lopsided
+    /// toy's are given even, and [`Self::bend`] takes them to where they are
+    /// drawn.
     pub fn pieces(&self) -> &[Piece] {
         &self.pieces
+    }
+
+    /// How the drawing bends the even pieces [`Self::pieces`] gives, or
+    /// `None` for a toy drawn as it is laid out.
+    pub fn bend(&self) -> Option<&Bend> {
+        self.bend.as_ref()
+    }
+
+    /// The closed outline of the piece `piece` where it is drawn: its own, or
+    /// a lopsided toy's bent one.
+    pub fn drawn_outline(&self, piece: usize) -> Vec<(f64, f64)> {
+        let outline = &self.pieces[piece].outline;
+        match &self.bend {
+            None => outline.clone(),
+            Some(bend) => outline.iter().map(|&p| bend.at(piece, p)).collect(),
+        }
     }
 
     /// The index in [`Self::pieces`] of the piece that carries the face:
@@ -1421,8 +1500,8 @@ impl Layout {
         self.pieces.len() - 1
     }
 
-    /// Every sewn-on part, in the order the toy is built, then the joint
-    /// buttons.
+    /// Every sewn-on part where it is drawn, in the order the toy is built,
+    /// then the joint buttons.
     pub fn parts(&self) -> &[Part] {
         &self.parts
     }

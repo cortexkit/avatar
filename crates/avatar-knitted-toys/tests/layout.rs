@@ -8,7 +8,10 @@
 //! The cases are the committed corpus genomes at the versions the corpus
 //! draws them, and probe genomes at version 1 chosen so that every eye
 //! mount, snout, plan and kind of part is drawn at least once (each
-//! fixture's purpose is checked by `the_probes_cover_every_kind`).
+//! fixture's purpose is checked by `the_probes_cover_every_kind`). The same
+//! probes are drawn at version 4, which grows every part from the genome, as
+//! lopsided as their genomes make them and, a second time, as lopsided as a
+//! toy can be.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -20,7 +23,7 @@ use avatar_knitted_toys::layout::{
     LegKind, Material, PartKind, PatchKind, PieceRole, Placement, Plan, Side, SnoutKind, TailKind,
     Version, MOOD_MARKS,
 };
-use avatar_knitted_toys::{render_tree, render_tree_v2};
+use avatar_knitted_toys::{render_tree, render_tree_v2, render_tree_v3, render_tree_v4};
 use avatar_raster::{rasterize_tree, ImageOptions};
 use avatar_svg::wild::math::{cos, sin};
 use avatar_svg::{
@@ -143,6 +146,10 @@ const BESIDE: &[&str] = &["sweat-drop", "sparkle", "french-knot", "anger-mark", 
 /// The byte whose bit 0 picks version 2's colours.
 const SCHEME_BYTE: usize = 16_002;
 
+/// The bytes that say how lopsided version 4 makes a toy: the most with both
+/// at 255.
+const LOPSIDED_BYTES: [usize; 2] = [2304, 2305];
+
 /// One toy drawn at one version.
 struct Case {
     name: String,
@@ -155,7 +162,8 @@ impl Case {
         match self.version {
             Version::V1 => render_tree(&self.genome, mood, Some(detail)),
             Version::V2 => render_tree_v2(&self.genome, mood, Some(detail)),
-            Version::V3 => avatar_knitted_toys::render_tree_v3(&self.genome, mood, Some(detail)),
+            Version::V3 => render_tree_v3(&self.genome, mood, Some(detail)),
+            Version::V4 => render_tree_v4(&self.genome, mood, Some(detail)),
         }
     }
 
@@ -180,8 +188,8 @@ fn genome(project_id: &str) -> Box<[u8; 16_384]> {
     out
 }
 
-/// Every genome and version the corpus draws, version 4 excepted, then every
-/// probe at version 1.
+/// Every genome and version the corpus draws, then every probe at version 1
+/// and twice at version 4.
 fn cases() -> Vec<Case> {
     let text = fs::read_to_string(vectors().join("knitted-toys/corpus.tsv")).expect("corpus.tsv");
     let mut seen = BTreeSet::new();
@@ -202,18 +210,28 @@ fn cases() -> Vec<Case> {
                 "1" => Version::V1,
                 "2" => Version::V2,
                 "3" => Version::V3,
-                // `Layout` describes versions 1 to 3 only.
-                "4" => continue,
+                "4" => Version::V4,
                 other => panic!("corpus.tsv version {other}"),
             },
         });
     }
     for seed in probes() {
-        cases.push(Case {
-            name: format!("probe-{seed}"),
-            genome: Box::new(avatar_svg::wild::probe_genome(seed)),
-            version: Version::V1,
-        });
+        let genome = Box::new(avatar_svg::wild::probe_genome(seed));
+        let mut lopsided = genome.clone();
+        for at in LOPSIDED_BYTES {
+            lopsided[at] = 255;
+        }
+        for (what, genome, version) in [
+            ("v1", genome.clone(), Version::V1),
+            ("v4", genome, Version::V4),
+            ("v4 lopsided", lopsided, Version::V4),
+        ] {
+            cases.push(Case {
+                name: format!("probe-{seed} {what}"),
+                genome,
+                version,
+            });
+        }
     }
     cases
 }
@@ -535,9 +553,9 @@ fn the_face_layer_posed_is_the_drawn_face_ink() {
 }
 
 /// Every mood mark is either in the face layer or in no layer, as
-/// `MOOD_MARKS` lists it, and each is drawn by some case. Version 3 draws
-/// Blocked as waiting rather than anger, so its Blocked toy draws no anger
-/// mark, in its tree or in any layer.
+/// `MOOD_MARKS` lists it, and each is drawn by some case. Versions 3 and 4
+/// draw Blocked as waiting rather than anger, so their Blocked toy draws no
+/// anger mark, in its tree or in any layer.
 #[test]
 fn mood_marks_are_in_the_face_layer_only_where_listed() {
     let drawn = std::sync::Mutex::new(BTreeSet::new());
@@ -547,7 +565,8 @@ fn mood_marks_are_in_the_face_layer_only_where_listed() {
             let at = format!("{} {:?} {}", case.name, mark.mood, mark.class);
             let tree = case.tree(mark.mood, 256);
             let in_tree = tree.primitives.iter().any(|p| p.label == mark.class);
-            let drawn_here = !(case.version == Version::V3 && mark.mood == Mood::Blocked);
+            let waits = matches!(case.version, Version::V3 | Version::V4);
+            let drawn_here = !(waits && mark.mood == Mood::Blocked);
             assert_eq!(in_tree, drawn_here, "{at}: the mood draws its mark");
             if in_tree {
                 drawn.lock().expect("lock").insert(mark.class);
@@ -884,7 +903,7 @@ fn same_run(a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
 fn draws(p: &Primitive, form: &Form, outline: &[(f64, f64)]) -> bool {
     let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() <= 0.5 && (a.1 - b.1).abs() <= 0.5;
     match form {
-        Form::Pompom { centre, radius } | Form::Disc { centre, radius } => {
+        Form::Pompom { centre, radius } | Form::Disc { centre, radius } if circle(p).is_some() => {
             circle(p).is_some_and(|(c, r)| near(c, *centre) && (r - radius).abs() <= 0.5)
         }
         Form::Strand { spine, .. } => {
@@ -912,6 +931,19 @@ fn inside(q: (f64, f64), poly: &[(f64, f64)]) -> bool {
         }
     }
     odd
+}
+
+/// The middle between the outermost edges of the closed polygon `poly` at
+/// height `y`.
+fn middle_at(poly: &[(f64, f64)], y: f64) -> Option<f64> {
+    let crossings = (0..poly.len()).filter_map(|i| {
+        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+        ((a.1 > y) != (b.1 > y)).then(|| a.0 + (y - a.1) / (b.1 - a.1) * (b.0 - a.0))
+    });
+    let (lo, hi) = crossings.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+        (lo.min(x), hi.max(x))
+    });
+    (lo <= hi).then_some((lo + hi) / 2.0)
 }
 
 /// How far apart two closed polygons are: 0 where one reaches into the
@@ -973,7 +1005,8 @@ type Thing = (String, &'static str, Form, Vec<(f64, f64)>, usize);
 
 /// Every piece and part is drawn where the layout puts it, to half a
 /// canvas unit, and nothing the drawing draws as a part is missing from the
-/// layout. Each lies on its side of the axis, touches what it is sewn to,
+/// layout. Each lies on its side of the axis (of a lopsided toy, of the line
+/// the bend makes of the axis), touches what it is sewn to,
 /// is drawn over or behind it as the layout says, and in every mood is
 /// moved exactly as its joint's chain of poses moves it.
 #[test]
@@ -986,12 +1019,13 @@ fn pieces_and_parts_are_drawn_where_the_layout_puts_them() {
         let mut things: Vec<Thing> = layout
             .pieces()
             .iter()
-            .map(|pc| {
+            .enumerate()
+            .map(|(k, pc)| {
                 (
                     piece_class(pc.role).to_owned(),
                     piece_class(pc.role),
                     Form::Cut,
-                    pc.outline.clone(),
+                    layout.drawn_outline(k),
                     pc.joint,
                 )
             })
@@ -1033,10 +1067,38 @@ fn pieces_and_parts_are_drawn_where_the_layout_puts_them() {
             }
         }
         let pieces = layout.pieces().len();
-        let axis = layout.pieces()[0].axis_x;
+        let drawn: Vec<Vec<(f64, f64)>> = (0..pieces).map(|k| layout.drawn_outline(k)).collect();
+        let axis_x = layout.pieces()[0].axis_x;
         for (i, part) in layout.parts().iter().enumerate() {
             let at = format!("{} {}", case.name, part.name);
             let (x, y) = anchor(&part.form, part.material, &part.outline);
+            let mut on = part.host;
+            while let Host::Part(k) = on {
+                on = layout.parts()[k].host;
+            }
+            let axis = match (layout.bend(), on) {
+                (None, _) | (_, Host::Part(_)) => axis_x,
+                // What sits on the front in the middle of a lopsided toy sits
+                // halfway between its two edges, not where the bend takes the
+                // axis.
+                (Some(_), Host::Piece(k))
+                    if matches!(
+                        part.kind,
+                        PartKind::Snout(_) | PartKind::Patch(PatchKind::Belly)
+                    ) =>
+                {
+                    middle_at(&drawn[k], y).unwrap_or(axis_x)
+                }
+                (Some(bend), Host::Piece(k)) => bend.at(k, (axis_x, y)).0,
+            };
+            // Version 4 cuts its felt a little uneven and turns what stands
+            // on a leaning crown, so the middle of a part may lie a little to
+            // one side of where it is sewn on.
+            let off = if case.version == Version::V4 {
+                6.0
+            } else {
+                0.5
+            };
             // A sprout's leaves are a pair about the tip of its stalk, which
             // may lean and curl: each grows to its side of the stalk's
             // direction there.
@@ -1056,11 +1118,13 @@ fn pieces_and_parts_are_drawn_where_the_layout_puts_them() {
                 match part.side {
                     Side::Right => assert!(x > axis + 0.5, "{at}: not right of the axis"),
                     Side::Left => assert!(x < axis - 0.5, "{at}: not left of the axis"),
-                    Side::Centre => assert!((x - axis).abs() <= 0.5, "{at}: off the axis"),
+                    Side::Centre => {
+                        assert!((x - axis).abs() <= off, "{at}: {x} off the axis {axis}");
+                    }
                 }
             }
             let (host_outline, host_at) = match part.host {
-                Host::Piece(k) => (&layout.pieces()[k].outline, first[k]),
+                Host::Piece(k) => (&drawn[k], first[k]),
                 Host::Part(k) => (&layout.parts()[k].outline, first[pieces + k]),
             };
             assert!(
@@ -1138,15 +1202,22 @@ fn the_posture_names_the_joints_poses() {
             }
         }
         let fit = layout.fit();
+        // Version 4 moves the size gene by up to half its step either way.
+        let half_step = if case.version == Version::V4 {
+            0.17 / 14.0
+        } else {
+            0.0
+        };
         assert!(
-            fit.size_share > 0.8 && fit.size_share <= 1.0,
-            "{}",
-            case.name
+            fit.size_share > 0.83 - half_step - 1e-9 && fit.size_share < 1.0 + half_step + 1e-9,
+            "{}: {}",
+            case.name,
+            fit.size_share
         );
         assert!(fit.toy_height() > 0.0);
         assert!((fit.detail_px(fit.toy_height()) - 200.0).abs() < 1e-9);
-        for pc in layout.pieces() {
-            for &(x, y) in &pc.outline {
+        for k in 0..layout.pieces().len() {
+            for (x, y) in layout.drawn_outline(k) {
                 let b = fit.pose_box;
                 assert!(
                     x >= b.left - 0.5
@@ -1315,6 +1386,56 @@ fn version_2_lays_out_the_version_1_toy() {
             );
         }
     }
+}
+
+/// Only a lopsided toy has a bend. Its pieces are laid out even, each its own
+/// mirror image, and the bend moves them but leaves the base where it is.
+#[test]
+fn the_pieces_of_a_lopsided_toy_are_even_before_the_bend() {
+    let mut bent = 0;
+    each_case(|case| {
+        let layout = case.layout();
+        for pc in layout.pieces() {
+            let n = pc.outline.len();
+            for (i, &(x, y)) in pc.outline.iter().enumerate() {
+                let (mx, my) = pc.outline[(n - i) % n];
+                assert!(
+                    (x + mx - 2.0 * pc.axis_x).abs() < 1e-9 && y == my,
+                    "{}",
+                    case.name
+                );
+            }
+        }
+        let Some(bend) = layout.bend() else {
+            return;
+        };
+        assert_eq!(case.version, Version::V4, "{}", case.name);
+        let body = &layout.pieces()[0];
+        for dx in [-10.0, 0.0, 10.0] {
+            let foot = bend.at(0, (body.axis_x + dx, body.bottom));
+            // The drawing rounds the base it lays out to a tenth of a unit.
+            assert!(
+                (foot.1 - body.bottom).abs() < 0.05,
+                "{}: the base moves to {foot:?}",
+                case.name
+            );
+        }
+    });
+    for case in cases() {
+        let layout = case.layout();
+        let far = |k: usize| {
+            let even = &layout.pieces()[k].outline;
+            let drawn = layout.drawn_outline(k);
+            even.iter()
+                .zip(&drawn)
+                .map(|(p, q)| (p.0 - q.0).abs().max((p.1 - q.1).abs()))
+                .fold(0.0, f64::max)
+        };
+        let most = (0..layout.pieces().len()).map(far).fold(0.0, f64::max);
+        assert_eq!(most > 0.0, layout.bend().is_some(), "{}", case.name);
+        bent += usize::from(most > 5.0);
+    }
+    assert!(bent >= probes().len() / 2, "{bent} toys clearly lopsided");
 }
 
 /// The probes keep drawing what they are kept for.

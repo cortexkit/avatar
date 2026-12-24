@@ -515,6 +515,30 @@ fn row_yarns(g: &Toy, part: &Part, n_rows: usize) -> Vec<Yarn> {
     out
 }
 
+/// How the rounds of a grown stuffed piece are worked.
+fn hand_of(g: &Toy, part: &Part) -> Option<Rounds> {
+    // The body of a two-piece toy is the second piece; everything else that
+    // is stuffed carries the face.
+    let second = usize::from(g.head.is_some() && part.id == "body");
+    g.t.grown
+        .as_ref()
+        .filter(|_| part.kind == "piece")
+        .map(|grown| grown.rounds[second])
+}
+
+/// The rows of the stuffed piece `part` as it is before a lopsided toy is
+/// bent, and the yarn each is knitted in. An even toy's are its own rows.
+pub fn even_rows(g: &Toy, part: &Part) -> (Vec<Row>, Vec<Yarn>) {
+    if g.bend.is_none() {
+        return (part.rows.clone(), part.yarns.clone());
+    }
+    let piece = part.piece.as_ref().expect("a piece part has its piece");
+    let hand = hand_of(g, part);
+    let rows = piece_rows(piece, &piece.outline, hand.as_ref(), g.rh, g.sw, g.t.curve);
+    let yarns = row_yarns(g, part, rows.len());
+    (rows, yarns)
+}
+
 pub fn knit_all(g: &mut Toy) {
     let s = g.fit.s;
     let rh = 6.6 * g.t.gauge / s;
@@ -524,14 +548,7 @@ pub fn knit_all(g: &mut Toy) {
     for i in 0..g.parts.len() {
         let part = &g.parts[i];
         let mut rnd = Stream::new(hash_str(&part.id, HAND));
-        // The body of a two-piece toy is the second piece; everything else
-        // that is stuffed carries the face.
-        let second = usize::from(g.head.is_some() && part.id == "body");
-        let hand =
-            g.t.grown
-                .as_ref()
-                .filter(|_| part.kind == "piece")
-                .map(|grown| grown.rounds[second]);
+        let hand = hand_of(g, part);
         let rows = match part.kind {
             "piece" => piece_rows(
                 part.piece.as_ref().expect("a piece part has its piece"),
