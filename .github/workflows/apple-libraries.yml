@@ -29,7 +29,8 @@ env:
 jobs:
   build:
     name: Build and test the libraries
-    runs-on: macos-26
+    # Xcode 26's nm can't read what this Rust's LLVM writes.
+    runs-on: xcode-27
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
@@ -67,7 +68,7 @@ jobs:
   # lavapipe, Mesa's software driver.
   metal:
     name: 3D tests on Metal
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
