@@ -16,7 +16,7 @@ use avatar_small_robots::{Mood, GENOME_LEN};
 use crossbeam_queue::SegQueue;
 
 use crate::build::{Builds, Fitting, Job, Output, Work};
-use crate::camera::{picture_view, Orbit, PictureMargins, PictureSquare};
+use crate::camera::{picture_shadow, picture_view, Orbit, PictureMargins, PictureSquare};
 use crate::clock::{Clock, Tick};
 use crate::events::{CommandKind, Event, EventQueue};
 use crate::faces::{
@@ -565,6 +565,7 @@ impl<R: Renderer> Core<R> {
             let faces = &shown.body.faces;
             poses.push((as_drawn(robot, pose, faces.drawn(), faces), posed_face));
         }
+        self.place_shadows(&drawn);
         self.look_after(&drawn, &offsets, &poses, &talking, view.as_ref(), t);
         let (settled, at_rest) = self.holding_still(&drawn, &poses, t);
         if at_rest {
@@ -1420,6 +1421,34 @@ impl<R: Renderer> Core<R> {
                         });
                 Some(fitted.unwrap_or_else(|| self.orbit.view(robot, aspect)))
             }
+        }
+    }
+
+    /// Hands the renderer the ground shadow of each robot this frame draws:
+    /// its drawing's, and for a robot fitted to its picture the same one
+    /// where the picture has it.
+    fn place_shadows(&mut self, drawn: &[String]) {
+        let square = match self.drawn_view {
+            StageView::Stage { .. } => self.picture,
+            StageView::Plaza => None,
+        };
+        for key in drawn {
+            let shown = self.creatures.get_mut(key).and_then(|c| c.shown.as_mut());
+            let body = &mut shown.expect("drawn keys are shown").body;
+            let own = body.robot.ground_shadow;
+            let fitted = square.zip(body.fitting.as_deref());
+            let shadow = match own.zip(fitted) {
+                Some((own, (square, fit))) => Some(picture_shadow(
+                    fit,
+                    self.width_px,
+                    self.height_px,
+                    self.scale,
+                    square,
+                    own,
+                )),
+                None => own,
+            };
+            self.renderer.set_ground_shadow(&mut body.gpu, shadow);
         }
     }
 

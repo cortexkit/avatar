@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use avatar_3d::model::Model;
+use avatar_3d::model::{GroundShadow, Model};
 use avatar_3d_wgpu::view::View;
 use avatar_3d_wgpu::{
     readback_bytes, transparent_image_bytes, Alpha, Background, GpuRobot, Item,
@@ -637,6 +637,10 @@ impl Renderer for WgpuRenderer {
     fn retire(&mut self, robot: WgpuRobot) {
         self.held.remove(&robot.gpu);
         self.gpu.retire(robot.gpu);
+    }
+
+    fn set_ground_shadow(&mut self, robot: &mut WgpuRobot, shadow: Option<GroundShadow>) {
+        robot.gpu.ground_shadow = shadow;
     }
 
     fn submit(&mut self, frame: &Frame<'_, WgpuRobot>) -> Result<(), Failure> {

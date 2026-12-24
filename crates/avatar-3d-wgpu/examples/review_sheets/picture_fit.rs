@@ -32,7 +32,7 @@ use avatar_3d::model::fit::{Margins, PictureFit, Square};
 use avatar_3d::model::{BuildOptions, Model, MoodSet, NO_FACE};
 use avatar_3d::motion::{Actor, Pose, REACTIONS};
 use avatar_3d_wgpu::colour::{linear_to_srgb, srgb_to_linear};
-use avatar_3d_wgpu::frame::{rest_bounds, shadow};
+use avatar_3d_wgpu::frame::drawn_reach;
 use avatar_3d_wgpu::view::View;
 use avatar_3d_wgpu::{Background, GpuRobot, Image, Item, Renderer, Scene};
 use avatar_raster::{rasterize_tree, ImageOptions};
@@ -127,34 +127,14 @@ fn tree(kind: &str, genome: &[u8; GENOME_LEN], size: u32) -> RenderTree {
 
 /// The creature's fit to its picture as the stage works it out
 /// (`avatar_3d_stage::picture_fit`): facing front and level, as the
-/// picture is drawn, its reach the reach box's corners and the box its
-/// ground shadow may cover.
+/// picture is drawn, with its border and ground shadow in its reach.
 pub(crate) fn fit(model: &Model) -> PictureFit {
     fit_at(model, 0.0)
 }
 
 /// [`fit`] seen from `pitch` degrees above the floor instead of level.
 pub(crate) fn fit_at(model: &Model, pitch: f64) -> PictureFit {
-    let pose = Actor::new(model, Mood::Neutral)
-        .without_idle()
-        .evaluate(0.0);
-    let disc = shadow(model, &pose);
-    let [lo, hi] = rest_bounds(model);
-    let reach = model.reach();
-    let span = |k: usize, radius: f64| {
-        [
-            disc.centre[k] - radius + (reach.lo[k] - lo[k]).min(0.0),
-            disc.centre[k] + radius + (reach.hi[k] - hi[k]).max(0.0),
-        ]
-    };
-    let (x, z) = (span(0, disc.radii[0]), span(2, disc.radii[1]));
-    let corners = [
-        [x[0], 0.0, z[0]],
-        [x[1], 0.0, z[0]],
-        [x[0], 0.0, z[1]],
-        [x[1], 0.0, z[1]],
-    ];
-    PictureFit::new(model, 0.0, pitch, &corners).expect("every type has a picture")
+    PictureFit::new(model, 0.0, pitch, &drawn_reach(model)).expect("every type has a picture")
 }
 
 /// The first `COLUMNS` corpus genomes, without the flipped twins.

@@ -10,10 +10,11 @@ use avatar_3d::model::{
     STEP_LINE,
 };
 use avatar_3d::motion::math::{add, m_apply, m_mul, scale, M4, V3};
-use avatar_3d::motion::Pose;
+use avatar_3d::motion::{Actor, Pose};
 use avatar_3d::robot::LightKind;
-use avatar_small_robots::Rgb;
+use avatar_small_robots::{Mood, Rgb};
 
+use crate::border;
 use crate::colour::{dark_ratio, linear};
 use crate::view::View;
 
@@ -461,6 +462,61 @@ impl Shadow {
 /// and fades by `1 − 0.8 k`.
 pub fn shadow(robot: &Model, pose: &Pose) -> Shadow {
     shadow_within(robot, pose, &rest_bounds(robot), robot.ground_shadow)
+}
+
+/// Points whose hull holds everything drawn of a creature in any pose it
+/// takes from rest, seen from the front and level as its 2D picture is: the
+/// corners of its reach box ([`Model::reach`]) grown by its border, and of
+/// the box its ground shadow may cover. That box is the disc under the
+/// neutral rest pose, grown to the sides and in depth by as much as the
+/// reach box reaches past the rest vertices' box ([`rest_bounds`]) there,
+/// which holds the disc wherever the creature's motion carries it. Works
+/// out the model's reach box and picture if they are not yet.
+pub fn drawn_reach(model: &Model) -> Vec<V3> {
+    let reach = model.reach();
+    // The sharpest points move out by the most widths, all others by less.
+    let line = border::FARTHEST * model.border.unwrap_or(0.0);
+    let mut out = corners([
+        [reach.lo[0] - line, reach.hi[0] + line],
+        [reach.lo[1] - line, reach.hi[1] + line],
+        [reach.lo[2], reach.hi[2]],
+    ]);
+    let pose = Actor::new(model, Mood::Neutral)
+        .without_idle()
+        .evaluate(0.0);
+    let disc = shadow(model, &pose);
+    let [lo, hi] = rest_bounds(model);
+    let around = |k: usize, radius: f64| {
+        [
+            disc.centre[k] - radius + (reach.lo[k] - lo[k]).min(0.0),
+            disc.centre[k] + radius + (reach.hi[k] - hi[k]).max(0.0),
+        ]
+    };
+    out.extend(corners(if disc.rise == 0.0 {
+        // It lies flat on the floor.
+        [around(0, disc.radii[0]), [0.0; 2], around(2, disc.radii[1])]
+    } else {
+        // It stands upright, and shown over the picture it is the picture's
+        // ellipse with the creature as tall as its drawing, so a creature
+        // built taller than its drawing has a larger one.
+        let taller = model.picture().map_or(1.0, |picture| {
+            let drawn = picture.scale * (picture.ink[3] - picture.ink[1]);
+            ((hi[1] - lo[1]) / drawn).max(1.0)
+        });
+        [
+            around(0, taller * disc.radii[0]),
+            [-taller * (disc.drop + disc.rise), 0.0],
+            around(2, 0.0),
+        ]
+    }));
+    out
+}
+
+/// The corners of the box with these ends on each axis.
+fn corners(ends: [[f64; 2]; 3]) -> Vec<V3> {
+    (0..8)
+        .map(|i| [0, 1, 2].map(|k| ends[k][i >> k & 1]))
+        .collect()
 }
 
 /// The corners of the box holding every part's mesh at rest, lowest and

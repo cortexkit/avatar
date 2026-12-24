@@ -13,8 +13,9 @@ use avatar_3d::model::{
     TextureContent, TextureSurface, TEXTURE_PX_MIN,
 };
 use avatar_3d::motion::math::{M4, V3};
-use avatar_3d::motion::{Actor, Pose};
+use avatar_3d::motion::{Actor, Pose, REACTIONS};
 use avatar_3d_wgpu::colour::linear;
+use avatar_3d_wgpu::frame::drawn_reach;
 use avatar_3d_wgpu::view::View;
 use avatar_3d_wgpu::{Background, GpuRobot, Image, Item, Renderer, Scene};
 use avatar_small_robots::{Mood, Rgb, GENOME_LEN};
@@ -473,6 +474,65 @@ fn check_level_shadow(renderer: &Renderer, what: &str, model: &Model, edge: f64)
         }
     }
     assert!(shaded > 100 && clear > 1_000, "{what}: {shaded}, {clear}");
+}
+
+/// In the smallest view that holds a creature's margins nothing it is drawn
+/// with is cut off, its border and shadow included, whatever it does: with
+/// the frame larger by a strip on every side, the strip stays empty.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn everything_drawn_lies_within_the_margins() {
+    let renderer = renderer();
+    let (edge, strip) = (288.0, 16.0);
+    for seed in [3, 21] {
+        for (kind, model) in shadowed(&probe_genome(seed)) {
+            let fit = PictureFit::new(&model, 0.0, 0.0, &drawn_reach(&model)).expect("a picture");
+            let m = fit.margins.expect("fitted in every view");
+            let size = [
+                (1.0 + m.left + m.right) * edge + 2.0 * strip,
+                (1.0 + m.top + m.bottom) * edge + 2.0 * strip,
+            ]
+            .map(f64::ceil);
+            let square = Square {
+                x: m.left * edge + strip,
+                y: m.top * edge + strip,
+                edge,
+            };
+            let fitted = fit
+                .fit(size[0], size[1], square, Some(edge as u32))
+                .expect("the picture fits");
+            let mut gpu = renderer.upload(&model);
+            gpu.ground_shadow = model
+                .ground_shadow
+                .and_then(|s| fit.ground_shadow(s, &fitted, square));
+            for reaction in REACTIONS {
+                let mut actor = Actor::new(&model, Mood::Neutral).without_idle();
+                actor.play(0.0, reaction);
+                let clip = model.motion.reaction(reaction);
+                let pose = actor.evaluate(clip.peak.unwrap_or(0.5 * clip.duration));
+                let image = render(
+                    &renderer,
+                    View::from(&fitted.camera()),
+                    size.map(|v| v as u32),
+                    Background::Transparent,
+                    true,
+                    &model,
+                    &gpu,
+                    &pose,
+                );
+                let (w, h) = (image.width as usize, image.height as usize);
+                let s = strip as usize - 1;
+                for (x, y, p) in pixels(&image) {
+                    let outside = x < s || y < s || x >= w - s || y >= h - s;
+                    assert!(
+                        !outside || p[3] == 0,
+                        "{kind} probe/{seed}, {reaction:?}: {p:?} at {x}, {y} of {w} x {h}"
+                    );
+                }
+            }
+            renderer.retire(gpu);
+        }
+    }
 }
 
 /// A pink belly on a fully saturated red body stays pink in the shade: the

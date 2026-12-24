@@ -10,7 +10,7 @@ use std::ffi::c_void;
 use std::fmt;
 use std::time::Duration;
 
-use avatar_3d::model::Model;
+use avatar_3d::model::{GroundShadow, Model};
 use avatar_3d::motion::Pose;
 use avatar_3d_wgpu::view::View;
 use avatar_small_robots::Mood;
@@ -279,6 +279,13 @@ pub trait Renderer: Send + 'static {
     /// already submitted stay until those frames are done. Called at the
     /// start of a frame, before the frame is drawn.
     fn set_layers(&mut self, robot: &mut Self::Model, change: LayerChange) -> Result<(), Failure>;
+
+    /// Has the frames from the next one on draw this ground shadow under a
+    /// robot ([`Model::ground_shadow`]), which a frame shown over the
+    /// creature's own picture has where the picture has it. Called before
+    /// every frame that draws the robot; a renderer that draws no shadows
+    /// need not take it.
+    fn set_ground_shadow(&mut self, _robot: &mut Self::Model, _shadow: Option<GroundShadow>) {}
 
     /// Gives back a robot no later frame draws. Its resources are freed
     /// once the GPU has finished the frames already submitted with it.

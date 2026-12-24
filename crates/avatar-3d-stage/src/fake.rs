@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use avatar_3d::model::{Model, TextureContent};
+use avatar_3d::model::{GroundShadow, Model, TextureContent};
 use avatar_3d::motion::Pose;
 use avatar_3d_wgpu::view::View;
 use avatar_small_robots::Mood;
@@ -45,12 +45,15 @@ pub enum Step {
 }
 
 /// A robot as the fake holds it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FakeRobot {
     /// The creature's key.
     pub key: String,
     /// The build's generation.
     pub generation: u64,
+    /// The ground shadow the stage last had it drawn with
+    /// ([`Renderer::set_ground_shadow`]).
+    pub ground_shadow: Option<GroundShadow>,
 }
 
 /// One robot of a submitted frame.
@@ -95,6 +98,8 @@ pub struct FakeItem {
     /// The knit detail size a Knitted toy's faces in its layers were drawn
     /// at when drawn ([`FakeLayers::detail`]); 0 for every other type.
     pub detail: u32,
+    /// The ground shadow it was drawn with.
+    pub ground_shadow: Option<GroundShadow>,
 }
 
 /// The layers of one robot the fake holds.
@@ -120,7 +125,7 @@ impl FakeLayers {
 }
 
 /// A change the stage made to a robot's layers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FakeLayerChange {
     /// The robot.
     pub robot: FakeRobot,
@@ -426,6 +431,7 @@ impl Renderer for FakeRenderer {
         let gpu = FakeRobot {
             key: key.to_owned(),
             generation,
+            ground_shadow: robot.ground_shadow,
         };
         log.uploads.push(gpu.clone());
         log.resident.push(gpu.clone());
@@ -494,8 +500,9 @@ impl Renderer for FakeRenderer {
 
     fn retire(&mut self, robot: FakeRobot) {
         let mut log = self.shared.log();
-        log.resident.retain(|r| *r != robot);
         let id = (robot.key.clone(), robot.generation);
+        log.resident
+            .retain(|r| (&r.key, r.generation) != (&id.0, id.1));
         if let Some(layers) = log.layers.remove(&id) {
             log.retired_bytes += layers.bytes();
         }
@@ -503,6 +510,10 @@ impl Renderer for FakeRenderer {
             pixels.remove(&id);
         }
         log.retired.push(robot);
+    }
+
+    fn set_ground_shadow(&mut self, robot: &mut FakeRobot, shadow: Option<GroundShadow>) {
+        robot.ground_shadow = shadow;
     }
 
     fn submit(&mut self, frame: &Frame<'_, FakeRobot>) -> Result<(), Failure> {
@@ -541,6 +552,7 @@ impl Renderer for FakeRenderer {
                     framed: item.robot.framed(),
                     knit_detail_px: item.knit_detail_px,
                     detail: layers.detail,
+                    ground_shadow: item.gpu.ground_shadow,
                 }
             })
             .collect();

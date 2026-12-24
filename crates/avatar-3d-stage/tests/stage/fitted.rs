@@ -8,14 +8,11 @@
 
 use avatar_3d::model::camera::frame_box;
 use avatar_3d::model::fit::{rest_points, PictureFit, Square};
-use avatar_3d::model::Model;
-use avatar_3d::motion::Actor;
 use avatar_3d_stage::{
     picture_fit, picture_view, BuildMode, InvalidArgument, PictureSquare, StageView, Target, View,
     SMALL_ROBOTS, SMALL_ROBOTS_VERSION, WILD,
 };
-use avatar_3d_wgpu::frame::{rest_bounds, shadow};
-use avatar_small_robots::Mood;
+use avatar_3d_wgpu::frame::{drawn_reach, rest_bounds};
 use avatar_svg::wild::probe_genome;
 
 use crate::support::{genome, harness, model, spec, Harness};
@@ -182,6 +179,70 @@ fn a_creature_fitted_to_its_picture_is_seen_from_straight_on_whatever_its_type()
     }
 }
 
+/// Over its picture a creature's ground shadow lies where the picture has
+/// it, also when the view shrinks the creature toward its feet; without a
+/// picture, and in the plaza, it is the creature's own.
+#[test]
+fn the_ground_shadow_takes_the_pictures_place_while_a_square_is_set() {
+    let mut h = staged_harness();
+    let robot = model(SMALL_ROBOTS, SMALL_ROBOTS_VERSION, &genome(5));
+    let own = robot.ground_shadow;
+    assert!(own.is_some(), "a robot's drawing has a shadow");
+    assert_eq!(h.item("r").ground_shadow, own, "in the plaza");
+    h.stage.set_view(StageView::Stage { key: "r".into() });
+    h.until("r alone", |h| {
+        h.last()
+            .is_some_and(|f| f.items.len() == 1 && f.items[0].key == "r")
+    });
+    assert_eq!(h.item("r").ground_shadow, own, "without a square");
+
+    let picture = picture_fit(&robot).unwrap().picture;
+    let [cx, cy, rx, ry] = picture.shadow.unwrap();
+    let [lo, hi] = rest_bounds(&robot);
+    let ink = picture.ink_in_square(None);
+    let feet = [0.5 * (ink[0] + ink[2]), ink[3]];
+    for (square, shrinks) in [(SQUARE, false), (PictureSquare { y: 0.0, ..SQUARE }, true)] {
+        h.stage.set_picture(Some(square)).unwrap();
+        h.frame().unwrap();
+        let view = h.last().unwrap().view.unwrap();
+        let (in_px, picture_px) = in_pixels(square, FRAME.2);
+        let (width, height) = (f64::from(FRAME.0), f64::from(FRAME.1));
+        let fit = picture_fit(&robot).unwrap();
+        let scale = fit
+            .fit_within(width, height, in_px, picture_px)
+            .unwrap()
+            .scale();
+        assert_eq!(scale < 1.0, shrinks, "scale {scale}");
+        // Where the picture has the point `p` of its canvas, in pixels.
+        let there = |p: [f64; 2]| -> [f64; 2] {
+            let at = [in_px.x, in_px.y];
+            [0, 1].map(|k| {
+                let share = feet[k] + (p[k] / picture.canvas - feet[k]) * scale;
+                at[k] + share * in_px.edge
+            })
+        };
+        let placed = h.item("r").ground_shadow.unwrap();
+        let depth = 0.5 * (lo[2] + hi[2]);
+        for (dx, dy) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)] {
+            let p = [
+                placed.centre[0] + dx * placed.radii[0],
+                placed.centre[1] - dy * placed.radii[1],
+                depth,
+            ];
+            let got = view.to_screen(p, FRAME.0, FRAME.1).unwrap();
+            let want = there([cx + dx * rx, cy + dy * ry]);
+            assert!(
+                (got[0] - want[0]).abs() < 1e-6 && (got[1] - want[1]).abs() < 1e-6,
+                "{square:?}: {got:?} against {want:?}"
+            );
+        }
+    }
+
+    h.stage.set_picture(None).unwrap();
+    h.frame().unwrap();
+    assert_eq!(h.item("r").ground_shadow, own, "with the square cleared");
+}
+
 #[test]
 fn the_plaza_ignores_the_square() {
     let mut h = staged_harness();
@@ -189,6 +250,8 @@ fn the_plaza_ignores_the_square() {
     h.stage.set_picture(Some(SQUARE)).unwrap();
     h.frame().unwrap();
     assert_eq!(h.last().unwrap().view.unwrap(), plaza);
+    let own = model(SMALL_ROBOTS, SMALL_ROBOTS_VERSION, &genome(5)).ground_shadow;
+    assert_eq!(h.item("r").ground_shadow, own);
 }
 
 #[test]
@@ -277,8 +340,8 @@ struct Case {
     fit: PictureFit,
     /// Every vertex of its neutral rest pose.
     rest: Vec<[f64; 3]>,
-    /// The corners of its reach box and of the box its ground shadow may
-    /// cover.
+    /// The corners of its reach box with its border, and of the box its
+    /// ground shadow may cover ([`drawn_reach`]).
     reach: Vec<[f64; 3]>,
 }
 
@@ -299,7 +362,7 @@ fn cases() -> &'static [Case] {
                             name: name.clone(),
                             fit: picture_fit(&robot).expect("a robot has a picture"),
                             rest: rest_points(&robot),
-                            reach: reach_corners(&robot),
+                            reach: drawn_reach(&robot),
                         }
                     })
                 })
@@ -322,44 +385,6 @@ fn corpus_genome(name: &str) -> Vec<u8> {
         .step_by(2)
         .map(|i| u8::from_str_radix(&text[i..i + 2], 16).expect("hex"))
         .collect()
-}
-
-/// The corners of `robot`'s reach box and of the box the stage holds its
-/// ground shadow in when it fits it to its picture (`picture_fit`): the
-/// shadow's rest disc grown across and in depth by as much as the reach
-/// box reaches past the rest vertices' box on that side.
-fn reach_corners(robot: &Model) -> Vec<[f64; 3]> {
-    let reach = robot.reach();
-    let mut corners: Vec<[f64; 3]> = (0..8)
-        .map(|i| {
-            [0, 1, 2].map(|k| {
-                if i >> k & 1 == 0 {
-                    reach.lo[k]
-                } else {
-                    reach.hi[k]
-                }
-            })
-        })
-        .collect();
-    let pose = Actor::new(robot, Mood::Neutral)
-        .without_idle()
-        .evaluate(0.0);
-    let disc = shadow(robot, &pose);
-    let [lo, hi] = rest_bounds(robot);
-    let span = |k: usize, radius: f64| {
-        [
-            disc.centre[k] - radius + (reach.lo[k] - lo[k]).min(0.0),
-            disc.centre[k] + radius + (reach.hi[k] - hi[k]).max(0.0),
-        ]
-    };
-    let (x, z) = (span(0, disc.radii[0]), span(2, disc.radii[1]));
-    corners.extend([
-        [x[0], 0.0, z[0]],
-        [x[1], 0.0, z[0]],
-        [x[0], 0.0, z[1]],
-        [x[1], 0.0, z[1]],
-    ]);
-    corners
 }
 
 /// The box round `points` projected through `view` into a frame `width` by
@@ -561,9 +586,9 @@ fn a_square_at_the_views_edge_shrinks_the_creature_and_its_anchors_and_taps_foll
     let (in_px, picture_px) = in_pixels(square, FRAME.2);
     let (width, height) = (f64::from(FRAME.0), f64::from(FRAME.1));
     let unshrunk = View::from(&fit.fit(width, height, in_px, picture_px).unwrap().camera());
-    let [_, t, ..] = projected(&unshrunk, &reach_corners(&robot), FRAME.0, FRAME.1);
+    let [_, t, ..] = projected(&unshrunk, &drawn_reach(&robot), FRAME.0, FRAME.1);
     assert!(t < 0.0, "unshrunk, the robot reaches out of the view");
-    let [l, t, r, b] = projected(&view, &reach_corners(&robot), FRAME.0, FRAME.1);
+    let [l, t, r, b] = projected(&view, &drawn_reach(&robot), FRAME.0, FRAME.1);
     let slack = 1e-6;
     assert!(l >= -slack && t >= -slack && r <= width + slack && b <= height + slack);
 

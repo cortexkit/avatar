@@ -3,12 +3,10 @@
 //! or fitted to its 2D picture ([`crate::Stage::set_picture`]).
 
 use avatar_3d::model::camera::{frame_box, AZIMUTH, ELEVATION};
-use avatar_3d::model::fit::{Margins, PictureFit, Square};
-use avatar_3d::model::Model;
-use avatar_3d::motion::Actor;
-use avatar_3d_wgpu::frame::{rest_bounds, shadow};
+use avatar_3d::model::fit::{Fitted, Margins, PictureFit, Square};
+use avatar_3d::model::{GroundShadow, Model};
+use avatar_3d_wgpu::frame::drawn_reach;
 use avatar_3d_wgpu::view::View;
-use avatar_small_robots::Mood;
 
 /// The yaw in degrees a Wild creature shown alone is seen from until the
 /// host orbits the camera: further round than a robot's
@@ -145,36 +143,12 @@ const PICTURE_PITCH: f64 = 0.0;
 
 /// A creature shown alone fitted to its own 2D picture, as the stage fits
 /// it: [`PictureFit`] seen from straight on ([`PICTURE_YAW`]) and level
-/// ([`PICTURE_PITCH`]), as its picture is drawn, with its
-/// reach the corners of its reach box
-/// ([`Model::reach`]) and of the box its ground shadow may cover. That box
-/// is the shadow's rest disc ([`shadow`], under the neutral rest pose)
-/// grown across and in depth by as much as the reach box reaches past the
-/// rest vertices' box ([`rest_bounds`]) on that side, which holds the disc
-/// wherever the creature's motion carries it. Works out the model's
-/// picture and reach box if they are not yet, so it belongs on a worker.
-/// `None` for a model with no picture ([`Model::picture`]).
+/// ([`PICTURE_PITCH`]), as its picture is drawn, with everything it is
+/// drawn with within its reach, its border and ground shadow included
+/// ([`drawn_reach`]). Works out the model's picture and reach box if they
+/// are not yet, so it belongs on a worker. `None` for a model with no picture ([`Model::picture`]).
 pub fn picture_fit(model: &Model) -> Option<PictureFit> {
-    let pose = Actor::new(model, Mood::Neutral)
-        .without_idle()
-        .evaluate(0.0);
-    let disc = shadow(model, &pose);
-    let [lo, hi] = rest_bounds(model);
-    let reach = model.reach();
-    let span = |k: usize, radius: f64| {
-        [
-            disc.centre[k] - radius + (reach.lo[k] - lo[k]).min(0.0),
-            disc.centre[k] + radius + (reach.hi[k] - hi[k]).max(0.0),
-        ]
-    };
-    let (x, z) = (span(0, disc.radii[0]), span(2, disc.radii[1]));
-    let corners = [
-        [x[0], 0.0, z[0]],
-        [x[1], 0.0, z[0]],
-        [x[0], 0.0, z[1]],
-        [x[1], 0.0, z[1]],
-    ];
-    PictureFit::new(model, PICTURE_YAW, PICTURE_PITCH, &corners)
+    PictureFit::new(model, PICTURE_YAW, PICTURE_PITCH, &drawn_reach(model))
 }
 
 /// The stage camera of a creature fitted to its picture shown in `square`
@@ -197,6 +171,34 @@ pub fn picture_view(
     scale: f64,
     square: PictureSquare,
 ) -> Option<View> {
+    fitted(fit, width_px, height_px, scale, square).map(|(fitted, _)| View::from(&fitted.camera()))
+}
+
+/// The creature's ground shadow `drawn` ([`Model::ground_shadow`]) placed so
+/// that [`picture_view`]'s camera for the same frame and square shows it
+/// where the picture has it ([`PictureFit::ground_shadow`]), or `drawn`
+/// itself when that camera cannot.
+pub(crate) fn picture_shadow(
+    fit: &PictureFit,
+    width_px: u32,
+    height_px: u32,
+    scale: f64,
+    square: PictureSquare,
+    drawn: GroundShadow,
+) -> GroundShadow {
+    fitted(fit, width_px, height_px, scale, square)
+        .and_then(|(fitted, square)| fit.ground_shadow(drawn, &fitted, square))
+        .unwrap_or(drawn)
+}
+
+/// The fit [`picture_view`] shows, and `square` in device pixels.
+fn fitted(
+    fit: &PictureFit,
+    width_px: u32,
+    height_px: u32,
+    scale: f64,
+    square: PictureSquare,
+) -> Option<(Fitted, Square)> {
     let in_px = Square {
         x: square.x * scale,
         y: square.y * scale,
@@ -205,5 +207,5 @@ pub fn picture_view(
     let picture_px =
         (in_px.edge.round() >= 1.0).then(|| in_px.edge.round().min(f64::from(u32::MAX)) as u32);
     let fitted = fit.fit_within(f64::from(width_px), f64::from(height_px), in_px, picture_px)?;
-    Some(View::from(&fitted.camera()))
+    Some((fitted, in_px))
 }

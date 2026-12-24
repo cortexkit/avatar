@@ -15,6 +15,7 @@ use avatar_3d_stage::{
     PictureSquare, Stage, StageOptions, StageView, WgpuRenderer, KNITTED_TOYS, PIXEL_CRITTERS,
     SMALL_ROBOTS, SPROUTS, WILD, WILD_PLUS,
 };
+use avatar_3d_wgpu::frame::{border_reach, rest_bounds};
 use avatar_small_robots::{Mood, GENOME_LEN};
 
 use crate::frames::root;
@@ -70,6 +71,7 @@ fn a_fitted_creature_is_drawn_where_its_rest_silhouette_projects() {
         hi = [hi[0].max(x), hi[1].max(y)];
     }
     let silhouette = [lo[0], lo[1], hi[0], hi[1]];
+    let drawn_box = within(drawn_box, border_beyond(&model, &view, width, height));
     for k in 0..4 {
         assert!(
             (drawn_box[k] - silhouette[k]).abs() <= TOLERANCE_PX,
@@ -83,6 +85,46 @@ fn a_fitted_creature_is_drawn_where_its_rest_silhouette_projects() {
         (silhouette[3] - bottom).abs() < 1e-6,
         "{silhouette:?} against bottom {bottom}"
     );
+}
+
+/// How far the borders round `model`'s parts at rest reach past its
+/// silhouette, left, top, right and bottom, in pixels right and down, as
+/// the camera `view` shows it in a frame `width` by `height` pixels. A part
+/// the drawing strokes no line round, such as a whisker, has none.
+fn border_beyond(model: &Model, view: &avatar_3d_stage::View, width: u32, height: u32) -> [f64; 4] {
+    let [lo, hi] = rest_bounds(model);
+    let middle = [0, 1, 2].map(|k| 0.5 * (lo[k] + hi[k]));
+    let line = model.border.map_or(0.0, |border| {
+        border_reach(border, middle, view, height) * f64::from(height)
+            / (2.0 * view.projector().tan_half_fov())
+    });
+    let mut points = rest_points(model).into_iter();
+    let nothing = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    let (mut bare, mut bordered) = (nothing, nothing);
+    let hold =
+        |b: [f64; 4], [l, t, r, d]: [f64; 4]| [b[0].min(l), b[1].min(t), b[2].max(r), b[3].max(d)];
+    for part in &model.parts {
+        let own: Vec<[f64; 3]> = points.by_ref().take(part.mesh.positions.len()).collect();
+        let [l, t, r, d] = screen_box(view, &own, width, height);
+        let line = if model.materials[part.material].ink.is_some() {
+            line
+        } else {
+            0.0
+        };
+        bare = hold(bare, [l, t, r, d]);
+        bordered = hold(bordered, [l - line, t - line, r + line, d + line]);
+    }
+    std::array::from_fn(|k| bordered[k] - bare[k])
+}
+
+/// The box `drawn` less what the borders add to it.
+fn within(drawn: [f64; 4], beyond: [f64; 4]) -> [f64; 4] {
+    std::array::from_fn(|k| drawn[k] - beyond[k])
 }
 
 /// The box round the pixels of `image` covered above half: the creature,
@@ -242,7 +284,8 @@ fn until_settled(stage: &Stage<WgpuRenderer>, key: &str, t: &mut f64, step: f64)
 
 /// One frame of a fitted creature, measured: its drawn alpha box, the ink
 /// box mapped into the square and the rest pose's projected silhouette,
-/// each left, top, right and bottom in pixels.
+/// each left, top, right and bottom in pixels. The drawn box is the
+/// creature's own, without the border drawn round it.
 struct Measured {
     what: String,
     /// Whether the frame holds the settled pose, rather than the first
@@ -306,6 +349,7 @@ fn every_type_fitted_in_a_phone_square_is_drawn_on_its_pictures_ink_box() {
             let view = picture_view(&fit, width, height, PHONE_SCALE, PHONE_SQUARE)
                 .expect("the creature fits");
             let silhouette = screen_box(&view, &rest_points(&model), width, height);
+            let beyond = border_beyond(&model, &view, width, height);
             let ink = fit.picture.ink_in_square(Some(edge_px as u32));
             let ink = [
                 square_x + ink[0] * edge_px,
@@ -352,7 +396,7 @@ fn every_type_fitted_in_a_phone_square_is_drawn_on_its_pictures_ink_box() {
                 measured.push(Measured {
                     what,
                     settled: moment == "settled",
-                    drawn: alpha_box(image),
+                    drawn: within(alpha_box(image), beyond),
                     ink,
                     silhouette,
                 });
