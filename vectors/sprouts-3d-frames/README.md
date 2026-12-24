@@ -27,7 +27,7 @@ The genome is the wild reference genome of the same name in `vectors/wild/`, dra
 
 The texture was then copied out.
 
-Drawn on llvmpipe (LLVM 19.1.7, 256 bits): driver llvmpipe, Mesa 25.0.7-2+deb13u1 (LLVM 19.1.7).
+Drawn on llvmpipe (LLVM 20.1.2, 256 bits): driver llvmpipe, Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2).
 
 ## Tolerance
 
