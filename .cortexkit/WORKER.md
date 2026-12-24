@@ -4,9 +4,9 @@ Standing rules for every worker in this repository. A brief can tighten them but
 
 ## Build and test remotely
 
-- Run cargo builds and tests on the build server (`runon: "linux"`, or `linux,4c` for clippy on a crate). Only the two Apple libraries need Xcode; the head has them built on GitHub (`.github/workflows/candidate.yml`).
+- Run cargo builds and tests on the build server (`runon: "linux"`, which gives a job 2 processor cores, or `runon: "linux,4c"` for 4, as clippy on a crate needs), never on the machine you run on, which people work at. Only the two Apple libraries need Xcode; the head has them built on GitHub (`.github/workflows/candidate.yml`).
 - Keep the normal build directory. Never set your own `CARGO_TARGET_DIR`: a fresh one makes every run a cold build.
-- Build-server jobs cannot change tracked files. Edit tracked files in your worktree before you submit a job, and restore them there afterwards. That includes the temporary revert behind a failing-first test: a revert attempted inside the job fails, and the test then runs against the fix. Run anything that rewrites tracked files while it runs, such as the mint commands below, in your worktree, not on the build server.
+- Build-server jobs cannot change tracked files. Edit tracked files in your worktree before you submit a job, and restore them there afterwards. That includes the temporary revert behind a failing-first test: a revert attempted inside the job fails, and the test then runs against the fix. Run a command that rewrites files under `vectors/`, such as the mint commands below, through `scripts/mint-in-copy.sh`, ask for `mint-out.tgz` in `return_paths`, and unpack it in your worktree.
 - In a fresh worktree, install the TypeScript dependencies with `bun install --frozen-lockfile` (in `ports/ts`) before running anything that touches the TypeScript port.
 
 ## Test what you changed, nothing more
