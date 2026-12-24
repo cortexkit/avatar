@@ -154,7 +154,7 @@ decisions left in it.
 
 ```toml
 [dependencies]
-cortexkit-avatar = "0.2"
+cortexkit-avatar = "0.4"
 # or, before a crates.io release, straight from this repository:
 # cortexkit-avatar = { git = "https://github.com/cortexkit/avatar", rev = "<commit>" }
 ```

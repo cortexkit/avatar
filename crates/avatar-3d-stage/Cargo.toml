@@ -36,22 +36,22 @@ avatar-3d = { version = "0.1.0", path = "../avatar-3d", package = "cortexkit-ava
 # wgpu or naga.
 avatar-3d-wgpu = { version = "0.1.0", path = "../avatar-3d-wgpu", package = "cortexkit-avatar-3d-wgpu", default-features = false }
 # Moods, and the genome length the small robots store.
-avatar-small-robots = { version = "0.3.0", path = "../avatar-small-robots", package = "cortexkit-avatar-small-robots" }
+avatar-small-robots = { version = "0.4.0", path = "../avatar-small-robots", package = "cortexkit-avatar-small-robots" }
 # The Wild generations a row's version names, and the genome length Wild
 # creatures store. Default features only: the experimental colour schemes
 # change Wild colours and are never enabled for the stage.
-avatar-svg = { version = "0.3.0", path = "../avatar-svg", package = "cortexkit-avatar-svg" }
+avatar-svg = { version = "0.4.0", path = "../avatar-svg", package = "cortexkit-avatar-svg" }
 # The Wild++ versions a row's version names. avatar-3d builds from it
 # already, so it adds nothing to the build.
-avatar-wild-plus = { version = "0.3.1", path = "../avatar-wild-plus", package = "cortexkit-avatar-wild-plus" }
+avatar-wild-plus = { version = "0.4.0", path = "../avatar-wild-plus", package = "cortexkit-avatar-wild-plus" }
 # The genome length Pixel critters store, checked against the others'. As
 # avatar-wild-plus, avatar-3d builds from it already.
-avatar-pixel-critters = { version = "0.3.0", path = "../avatar-pixel-critters", package = "cortexkit-avatar-pixel-critters" }
+avatar-pixel-critters = { version = "0.4.0", path = "../avatar-pixel-critters", package = "cortexkit-avatar-pixel-critters" }
 # The Sprouts and Knitted toys versions a row's version names, and the
 # genome length Sprouts store. As avatar-wild-plus, avatar-3d builds from
 # both already.
-avatar-sprouts = { version = "0.3.1", path = "../avatar-sprouts", package = "cortexkit-avatar-sprouts" }
-avatar-knitted-toys = { version = "0.3.0", path = "../avatar-knitted-toys", package = "cortexkit-avatar-knitted-toys" }
+avatar-sprouts = { version = "0.4.0", path = "../avatar-sprouts", package = "cortexkit-avatar-sprouts" }
+avatar-knitted-toys = { version = "0.4.0", path = "../avatar-knitted-toys", package = "cortexkit-avatar-knitted-toys" }
 # The published frame data that reads load without a lock.
 arc-swap = "1.7"
 # The lock-free command queue and the bounded event queue.
@@ -88,7 +88,7 @@ objc2-quartz-core = { version = "0.3.2", optional = true, default-features = fal
 [dev-dependencies]
 # Checks that the type and version the stage accepts are the ones the 2D
 # dispatch names. The library itself does not link the 2D generators.
-avatar = { version = "0.3.0", path = "../avatar", package = "cortexkit-avatar" }
+avatar = { version = "0.4.0", path = "../avatar", package = "cortexkit-avatar" }
 # Derives the plaza's genomes in the examples and the GPU tests, the same
 # genomes avatar-3d-wgpu's review_sheets example draws.
 blake3 = "1.5"

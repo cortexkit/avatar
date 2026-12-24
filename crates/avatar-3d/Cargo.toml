@@ -13,25 +13,25 @@ name = "avatar_3d"
 
 [dependencies]
 # Portable sine and cosine, so every platform builds the same vertices.
-avatar-svg = { version = "0.3.0", path = "../avatar-svg", package = "cortexkit-avatar-svg" }
+avatar-svg = { version = "0.4.0", path = "../avatar-svg", package = "cortexkit-avatar-svg" }
 # The 2D robot type: its layout view is the single source of every robot's
 # parts, proportions, colours and faces.
-avatar-small-robots = { version = "0.3.0", path = "../avatar-small-robots", package = "cortexkit-avatar-small-robots" }
+avatar-small-robots = { version = "0.4.0", path = "../avatar-small-robots", package = "cortexkit-avatar-small-robots" }
 # The 2D Wild++ type: its layout view is the single source of every
 # Wild++ creature's outline, parts, colours, faces and skin paint.
-avatar-wild-plus = { version = "0.3.1", path = "../avatar-wild-plus", package = "cortexkit-avatar-wild-plus" }
+avatar-wild-plus = { version = "0.4.0", path = "../avatar-wild-plus", package = "cortexkit-avatar-wild-plus" }
 # The 2D Pixel critters type: its grid view is the single source of every
 # Pixel critter's cells, parts, colours and faces.
-avatar-pixel-critters = { version = "0.3.0", path = "../avatar-pixel-critters", package = "cortexkit-avatar-pixel-critters" }
+avatar-pixel-critters = { version = "0.4.0", path = "../avatar-pixel-critters", package = "cortexkit-avatar-pixel-critters" }
 # The 2D Sprouts type: its layout view is the single source of every
 # Sprout's body, shoots, organs, roots, coat, colours, faces and marks.
-avatar-sprouts = { version = "0.3.1", path = "../avatar-sprouts", package = "cortexkit-avatar-sprouts" }
+avatar-sprouts = { version = "0.4.0", path = "../avatar-sprouts", package = "cortexkit-avatar-sprouts" }
 # The 2D Knitted toys type: its layout view is the single source of every
 # toy's pieces, parts, yarns, knit, colours and faces.
-avatar-knitted-toys = { version = "0.3.0", path = "../avatar-knitted-toys", package = "cortexkit-avatar-knitted-toys" }
+avatar-knitted-toys = { version = "0.4.0", path = "../avatar-knitted-toys", package = "cortexkit-avatar-knitted-toys" }
 # Draws the face and marks layers into RGBA8 textures, the same way 2D
 # images are drawn.
-avatar-raster = { version = "0.3.0", path = "../avatar-raster", package = "cortexkit-avatar-raster" }
+avatar-raster = { version = "0.4.0", path = "../avatar-raster", package = "cortexkit-avatar-raster" }
 
 [dev-dependencies]
 # Hashes each solid's canonical bytes for the pinned digests.
@@ -40,4 +40,4 @@ sha2 = "0.10"
 # its genomes.
 blake3 = "1.5"
 # The identity colour a Wild creature's body must match.
-avatar = { version = "0.3.0", path = "../avatar", package = "cortexkit-avatar" }
+avatar = { version = "0.4.0", path = "../avatar", package = "cortexkit-avatar" }

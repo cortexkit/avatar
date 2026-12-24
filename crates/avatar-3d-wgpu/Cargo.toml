@@ -26,9 +26,9 @@ gpu = ["dep:wgpu", "dep:pollster"]
 # textures with their bindings, the skeleton, the stage camera and poses.
 avatar-3d = { version = "0.1.0", path = "../avatar-3d", package = "cortexkit-avatar-3d" }
 # Moods and statuses, which select textures and status colours.
-avatar-small-robots = { version = "0.3.0", path = "../avatar-small-robots", package = "cortexkit-avatar-small-robots" }
+avatar-small-robots = { version = "0.4.0", path = "../avatar-small-robots", package = "cortexkit-avatar-small-robots" }
 # The arctangent every platform computes alike.
-avatar-svg = { version = "0.3.0", path = "../avatar-svg", package = "cortexkit-avatar-svg" }
+avatar-svg = { version = "0.4.0", path = "../avatar-svg", package = "cortexkit-avatar-svg" }
 # Pinned to the 30.0 series, the version the desktop apps link, so a
 # desktop build carries one copy.
 wgpu = { version = "~30.0", optional = true }
@@ -39,17 +39,17 @@ pollster = { version = "1", optional = true }
 # Parses and validates the WGSL without a GPU.
 naga = { version = "~30.0", features = ["wgsl-in"] }
 # Rasterizes a 2D tree for the texture-upload model test.
-avatar-raster = { version = "0.3.0", path = "../avatar-raster", package = "cortexkit-avatar-raster" }
+avatar-raster = { version = "0.4.0", path = "../avatar-raster", package = "cortexkit-avatar-raster" }
 # Names the Wild++ version each review-sheet creature is built at.
-avatar-wild-plus = { version = "0.3.1", path = "../avatar-wild-plus", package = "cortexkit-avatar-wild-plus" }
+avatar-wild-plus = { version = "0.4.0", path = "../avatar-wild-plus", package = "cortexkit-avatar-wild-plus" }
 # Picks the Pixel critters review sheets' critters by their genes and
 # grid parts: eye plans, leg kinds and part kinds.
-avatar-pixel-critters = { version = "0.3.0", path = "../avatar-pixel-critters", package = "cortexkit-avatar-pixel-critters" }
+avatar-pixel-critters = { version = "0.4.0", path = "../avatar-pixel-critters", package = "cortexkit-avatar-pixel-critters" }
 # Picks the Sprouts review sheets' creatures by their body kind and coat.
-avatar-sprouts = { version = "0.3.1", path = "../avatar-sprouts", package = "cortexkit-avatar-sprouts" }
+avatar-sprouts = { version = "0.4.0", path = "../avatar-sprouts", package = "cortexkit-avatar-sprouts" }
 # Picks the Knitted toys review sheets' toys by their plan and eye mount,
 # and draws their 2D toys beside the 3D ones.
-avatar-knitted-toys = { version = "0.3.0", path = "../avatar-knitted-toys", package = "cortexkit-avatar-knitted-toys" }
+avatar-knitted-toys = { version = "0.4.0", path = "../avatar-knitted-toys", package = "cortexkit-avatar-knitted-toys" }
 # Derives the review genomes the way the random_sheet example does.
 blake3 = "1.5"
 # Writes the review sheets.
