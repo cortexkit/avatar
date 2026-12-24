@@ -152,8 +152,8 @@ fn trunk(shape: &Shape, bottom: i32) -> (f64, f64) {
     (f64::from(bottom - top), f64::from(widest))
 }
 
-/// Every Pixel critters corpus row at version 1, and every one at version 3
-/// in the Blocked mood, has the pose digests committed in
+/// Every Pixel critters corpus row at version 1, and every one at versions 3
+/// and 4 in the Blocked mood, has the pose digests committed in
 /// `vectors/pixel-critters-3d/poses.tsv`.
 #[test]
 fn the_poses_match_the_pins() {
