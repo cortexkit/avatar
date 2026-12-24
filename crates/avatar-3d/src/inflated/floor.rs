@@ -54,10 +54,11 @@ pub fn ground_cut_of(outline: &[(f64, f64)]) -> f64 {
 /// `solid` with everything below the floor at canvas height `cut` (y
 /// greater than it) cut away and the opening closed by a flat cap facing
 /// down, +y on the canvas, as a body's base is; `None` when nothing of it
-/// stands above the floor. The cap is a fan about its middle, or where its
-/// middle does not see all of its rim, as in the bow a bent toe leaves,
-/// it is cut into triangles from its corners inwards. The new vertices along the cut and the cap's are
-/// flagged rough, as a seam the smoothness checks leave out. A vertex within
+/// stands above the floor. The cap is a fan about its middle. Where its
+/// middle does not see all of its rim, as in the bow a bent toe leaves, a
+/// fan would fold, and the cap is cut into triangles from its corners
+/// inwards. The new vertices along the cut and the cap's are flagged rough,
+/// as a seam the smoothness checks leave out. A vertex within
 /// [`FLOOR_SNAP`] of the floor is moved onto it. The result's
 /// textured-front flags are worked out afresh: a triangle is tagged when
 /// its projection's signed area, (b − a) × (c − a) in canvas coordinates,

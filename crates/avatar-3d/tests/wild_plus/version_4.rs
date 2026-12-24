@@ -15,7 +15,7 @@ use avatar_wild_plus::layout::{DrawOrder, Geometry, OutlineStep, PartShape};
 use avatar_wild_plus::{Layout, Version};
 
 use crate::contact::apart;
-use crate::support::median;
+use crate::support::{degenerate, median};
 
 type Genome = Box<[u8; GENOME_LEN]>;
 
@@ -100,6 +100,14 @@ fn every_version_4_creature_is_sound() {
                 if let Err(e) = found {
                     out.push(format!("creature {i}, {}: {e}", part.name));
                 }
+            }
+            // Where a creature only just touches the floor, its sole can be
+            // hardly wider than a hair, but no triangle is a mere line.
+            if let Some(t) = degenerate(&part.mesh, 1e-8) {
+                out.push(format!(
+                    "creature {i}, {}: triangle {t} has no area",
+                    part.name
+                ));
             }
             if part.mesh.positions.iter().any(|p| p[1] < -1e-9) {
                 out.push(format!("creature {i}, {}: below the floor", part.name));

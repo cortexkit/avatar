@@ -434,6 +434,12 @@ pub(in crate::wild_plus) fn stood(mut solid: Solid, floor: f64) -> Option<Solid>
         return None;
     }
     if low - floor >= SLIVER {
+        // A cut close beside a corner would leave a splinter there.
+        for p in &mut solid.mesh.positions {
+            if (p[1] - floor).abs() < 0.6 * SLIVER {
+                p[1] = floor;
+            }
+        }
         return clip_floor(&solid, floor);
     }
     let up = (low - floor).max(0.0);

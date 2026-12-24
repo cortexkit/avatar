@@ -34,6 +34,7 @@ use avatar_3d_stage::{
     SPROUTS, WILD, WILD_PLUS,
 };
 use avatar_small_robots::Mood;
+use avatar_svg::wild::probe_genome;
 
 use crate::support::{fresh, genome};
 
@@ -862,6 +863,29 @@ fn wild_plus_v1_creatures_are_fitted_to_their_picture_and_their_margins_hold() {
 #[test]
 fn wild_plus_v2_creatures_are_fitted_to_their_picture_and_their_margins_hold() {
     holds_on_the_corpus(WILD_PLUS, 2);
+}
+
+/// Version 4 grows tails that reach far to one side: beside the corpus, the
+/// probe genomes whose tails reach farthest beyond the rest of the creature
+/// among the first 2,000, one of them bent as far as a creature gets.
+#[test]
+fn wild_plus_v4_creatures_are_fitted_to_their_picture_and_their_margins_hold() {
+    let (mut genomes, _) = corpus();
+    for (seed, strength) in [(336, None), (765, None), (1715, Some(255))] {
+        let mut genome = probe_genome(seed).to_vec();
+        if let Some(strength) = strength {
+            // The two bytes that say how lopsided a creature is.
+            genome[3072..3074].fill(strength);
+        }
+        genomes.push((format!("tail-{seed}"), genome));
+    }
+    holds(
+        WILD_PLUS,
+        4,
+        "corpus and tails",
+        &genomes,
+        &[POSED, "tail-336"],
+    );
 }
 
 #[test]

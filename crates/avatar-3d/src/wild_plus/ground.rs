@@ -142,7 +142,7 @@ pub(super) fn ground_cut(layout: &Layout, outline: &[(f64, f64)]) -> f64 {
         let [top, low] = ys.fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], y| {
             [lo.min(y), hi.max(y)]
         });
-        (top < low).then(|| top + FOOT_LEFT * (low - top))
+        (top < low).then_some(top + FOOT_LEFT * (low - top))
     });
     needed.fold(cut, f64::max)
 }

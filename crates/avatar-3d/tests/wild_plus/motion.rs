@@ -111,28 +111,32 @@ fn lowest(model: &Model, skins: &[M4], parts: impl Iterator<Item = usize>) -> f6
 }
 
 /// The 2D drawing's height above the ground cut `cut`, in canvas units:
-/// the welded outline's and every part shape's.
+/// the welded outline's and every part shape's, bent as a lopsided creature
+/// is drawn.
 fn drawn_height(layout: &Layout, cut: f64) -> f64 {
     let mut top: f64 = layout
         .outline()
         .polygon(OUTLINE_POINTS)
         .iter()
-        .map(|p| p.1)
+        .map(|&p| layout.bend().map_or(p, |b| b.at(p)).1)
         .fold(f64::INFINITY, f64::min);
-    for part in layout.parts() {
+    for (i, part) in layout.parts().iter().enumerate() {
         for shape in &part.shapes {
-            let ys: Vec<f64> = match &shape.geometry {
-                Geometry::Polygon(points) | Geometry::Line(points) => {
-                    points.iter().map(|p| p.1).collect()
-                }
-                Geometry::Polygons(rings) => rings.iter().flatten().map(|p| p.1).collect(),
-                Geometry::Tube { path, half_widths } => {
-                    path.iter().zip(half_widths).map(|(p, w)| p.1 - w).collect()
-                }
-                Geometry::Disc { centre, radius } => vec![centre.1 - radius],
+            // The box round what is drawn at each point of a path.
+            let box_round = |p: &(f64, f64), w: f64| [(p.0 - w, p.1 - w), (p.0 + w, p.1 + w)];
+            let points: Vec<(f64, f64)> = match &shape.geometry {
+                Geometry::Polygon(points) | Geometry::Line(points) => points.clone(),
+                Geometry::Polygons(rings) => rings.concat(),
+                Geometry::Tube { path, half_widths } => path
+                    .iter()
+                    .zip(half_widths)
+                    .flat_map(|(p, w)| box_round(p, *w))
+                    .collect(),
+                Geometry::Disc { centre, radius } => box_round(centre, *radius).to_vec(),
                 _ => Vec::new(),
             };
-            top = ys.into_iter().fold(top, f64::min);
+            let bent = |p: (f64, f64)| layout.bend().map_or(p, |b| b.part_at(i, p));
+            top = points.into_iter().map(|p| bent(p).1).fold(top, f64::min);
         }
     }
     cut - top
@@ -143,8 +147,8 @@ fn held(model: &Model, mood: Mood) -> Pose {
     Actor::new(model, mood).without_idle().evaluate(0.0)
 }
 
-/// Every Wild++ corpus row at version 1, and every one at version 3 in the
-/// Blocked mood, has the pose digests committed in
+/// Every Wild++ corpus row at version 1, and every one at versions 3 and 4 in
+/// the Blocked mood, has the pose digests committed in
 /// `vectors/wild-plus-3d/poses.tsv`.
 #[test]
 fn the_poses_match_the_pins() {
