@@ -117,7 +117,7 @@ impl Screen {
     fn tap_coarse(&self, x: f64, y: f64) -> Option<&str> {
         self.outlines
             .iter()
-            .filter(|o| contains(&o.hull, [x, y]))
+            .filter(|o| contains(&o.hull, [x, y], self.borders[o.key]))
             .min_by(|a, b| a.near.total_cmp(&b.near))
             .map(|o| self.keys[o.key].as_str())
     }

@@ -7,8 +7,9 @@ use avatar_3d_stage::{Alpha, Background, Stage, StageView, WgpuRenderer, MAX_PIT
 
 use crate::{drawn, inline_stage, pixel, renderer, robot_spec, until_ready, TICK};
 
-/// A stage over a transparent background showing robot `index` of the
-/// plaza's seed alone; with or without ground shadows.
+/// A stage over a transparent background showing one robot of the plaza's
+/// seed alone, with or without ground shadows: a robot whose shadow, as wide
+/// as its drawing's, is not all hidden under it from high above.
 fn stage(shadows: bool) -> Option<Stage<WgpuRenderer>> {
     let renderer = renderer(Background::Transparent, Alpha::Premultiplied)?;
     let renderer = if shadows {
@@ -17,7 +18,7 @@ fn stage(shadows: bool) -> Option<Stage<WgpuRenderer>> {
         renderer.without_shadows()
     };
     let stage = inline_stage(renderer, 240, 240);
-    stage.set_creatures(&[robot_spec("a", 4)]);
+    stage.set_creatures(&[robot_spec("a", 7)]);
     stage.set_view(StageView::Stage {
         key: "a".to_owned(),
     });

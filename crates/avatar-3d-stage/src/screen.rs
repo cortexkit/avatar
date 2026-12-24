@@ -147,6 +147,9 @@ impl Bounds {
 pub(crate) struct HitShape {
     parts: Vec<PartBox>,
     groups: Vec<Group>,
+    /// The border's width in model units, and the creature's middle at
+    /// rest, at whose distance the border is that wide.
+    border: Option<(f64, [f64; 3])>,
 }
 
 impl HitShape {
@@ -164,7 +167,13 @@ impl HitShape {
                 _ => parts.push(PartBox::of(part)),
             }
         }
-        Arc::new(Self { parts, groups })
+        let [lo, hi] = frame::rest_bounds(model);
+        let middle = [0, 1, 2].map(|k| 0.5 * (lo[k] + hi[k]));
+        Arc::new(Self {
+            parts,
+            groups,
+            border: model.border.map(|width| (width, middle)),
+        })
     }
 }
 
@@ -225,6 +234,9 @@ enum Refine {
 pub(crate) struct Screen {
     /// The drawn keys, in draw order.
     pub keys: Vec<String>,
+    /// How wide the border round each of them is, in view points: a tap
+    /// that far outside an outline still finds the creature.
+    borders: Vec<f64>,
     pub anchors: Vec<ScreenAnchor>,
     outlines: Vec<Outline>,
     /// The Wild creatures drawn, as posed.
@@ -279,6 +291,13 @@ impl Screen {
         for (index, d) in drawn.iter().enumerate() {
             screen.keys.push(d.key.to_owned());
             let placed = |p: [f64; 3]| [0, 1, 2].map(|k| p[k] + d.offset[k]);
+            screen
+                .borders
+                .push(d.shape.border.map_or(0.0, |(width, middle)| {
+                    let (view, height) = (&projection.view, projection.height_px);
+                    let ahead = frame::border_reach(width, placed(middle), view, height);
+                    ahead * h / (2.0 * projector.tan_half_fov())
+                }));
             for name in ANCHOR_NAMES {
                 let Some(at) = frame::anchor(d.robot, d.pose, name) else {
                     continue;
@@ -396,13 +415,14 @@ impl Screen {
         let p = [x, y];
         let mut front: Option<(f64, usize)> = None;
         for o in &self.outlines {
-            if !contains(&o.hull, p) {
+            let border = self.borders[o.key];
+            if !contains(&o.hull, p, border) {
                 continue;
             }
             let near = match o.group {
                 None => o.near,
                 Some((posed, group)) => match self.exact(posed, group) {
-                    Some((hull, near)) if contains(hull, p) => *near,
+                    Some((hull, near)) if contains(hull, p, border) => *near,
                     _ => continue,
                 },
             };
@@ -462,10 +482,14 @@ fn convex_hull(points: &mut Vec<[f64; 2]>) -> Vec<[f64; 2]> {
     hull
 }
 
-/// Whether `p` lies inside or on the convex polygon `hull`, wound as
-/// [`convex_hull`] winds it.
-fn contains(hull: &[[f64; 2]], p: [f64; 2]) -> bool {
-    (0..hull.len()).all(|i| cross(hull[i], hull[(i + 1) % hull.len()], p) >= 0.0)
+/// Whether `p` lies inside the convex polygon `hull`, wound as
+/// [`convex_hull`] winds it, or at most `past` outside each of its edges.
+fn contains(hull: &[[f64; 2]], p: [f64; 2], past: f64) -> bool {
+    (0..hull.len()).all(|i| {
+        let (a, b) = (hull[i], hull[(i + 1) % hull.len()]);
+        let d = [b[0] - a[0], b[1] - a[1]];
+        cross(a, b, p) >= -past * (d[0] * d[0] + d[1] * d[1]).sqrt()
+    })
 }
 
 #[cfg(test)]
@@ -483,10 +507,14 @@ mod tests {
             [1.0, 0.0],
         ]);
         assert_eq!(hull, [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]);
-        assert!(contains(&hull, [1.0, 1.0]));
-        assert!(contains(&hull, [2.0, 1.0]));
-        assert!(contains(&hull, [0.0, 0.0]));
-        assert!(!contains(&hull, [2.1, 1.0]));
-        assert!(!contains(&hull, [1.0, -0.1]));
+        assert!(contains(&hull, [1.0, 1.0], 0.0));
+        assert!(contains(&hull, [2.0, 1.0], 0.0));
+        assert!(contains(&hull, [0.0, 0.0], 0.0));
+        assert!(!contains(&hull, [2.1, 1.0], 0.0));
+        assert!(!contains(&hull, [1.0, -0.1], 0.0));
+        // With a border round it, that far outside too.
+        assert!(contains(&hull, [2.1, 1.0], 0.2));
+        assert!(!contains(&hull, [2.3, 1.0], 0.2));
+        assert!(!contains(&hull, [1.0, -0.3], 0.2));
     }
 }

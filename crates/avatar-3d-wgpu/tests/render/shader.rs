@@ -33,8 +33,10 @@ fn the_wgsl_parses_and_validates_with_naga() {
     assert_eq!(
         names,
         [
+            ("fs_border", naga::ShaderStage::Fragment),
             ("fs_robot", naga::ShaderStage::Fragment),
             ("fs_shadow", naga::ShaderStage::Fragment),
+            ("vs_border", naga::ShaderStage::Vertex),
             ("vs_robot", naga::ShaderStage::Vertex),
             ("vs_shadow", naga::ShaderStage::Vertex),
         ]
