@@ -11,21 +11,19 @@ import Metal
 /// The 3D stage: a scene of creatures keyed by the host's strings (an
 /// agent's id, say), their motion and a clock, drawn with the GPU onto a
 /// `CAMetalLayer` or read back as images. It draws six creature types,
-/// mixed freely in one plaza: the small robots (`creature.small-robots`
-/// versions 1 to 4), the Wild creatures (`creature.wild` versions 3 to 5),
-/// the Wild++ creatures (`creature.wild-plus` versions 1 to 3), the Pixel
-/// critters (`creature.pixel-critters` versions 1 to 3), the Sprouts
-/// (`creature.sprouts` versions 1 to 3) and the Knitted toys
-/// (`creature.knitted-toys` versions 1 to 3). Version 2 of the robots, the
-/// Wild++ creatures, the Pixel critters, the Sprouts and the Knitted toys
-/// and version 4 of the Wild creatures draw the same creature as the
+/// mixed freely in one plaza: the small robots (`creature.small-robots`),
+/// the Wild++ creatures (`creature.wild-plus`), the Pixel critters
+/// (`creature.pixel-critters`), the Sprouts (`creature.sprouts`) and the
+/// Knitted toys (`creature.knitted-toys`), each at versions 1 to 4, and the
+/// Wild creatures (`creature.wild`) at versions 3 to 6, which stand for the
+/// same four steps. Version 2 (Wild 4) draws the same creature as the
 /// version before it, in the colours bit 0 of genome byte 16,002 picks
 /// (today's colours when it is 0, the TOG colours when it is 1). Version 3
-/// of those five types and version 5 of the Wild creatures draw the version
-/// before, with the Blocked mood as worried waiting rather than anger.
-/// Version 4 of the robots shapes the same robot's parts from more of its
-/// genome. Rows of any other type or version are skipped and reported, so
-/// the app keeps drawing those creatures in 2D.
+/// (Wild 5) draws the version before, with the Blocked mood as worried
+/// waiting rather than anger. Version 4 (Wild 6) draws the same creature
+/// with its parts shaped from more of its genome, and can be lopsided. Rows
+/// of any other type or version are skipped and reported, so the app keeps
+/// drawing those creatures in 2D.
 ///
 /// Only the app links this library (the `AvatarStage` product). Extensions,
 /// such as notification and widget extensions, link only `AvatarKit`, which
@@ -190,12 +188,11 @@ public final class Stage: @unchecked Sendable {
 
     /// Replaces the cast. Rows are checked in order for their type, then
     /// version, then genome length; the accepted creatures are
-    /// `creature.small-robots` versions 1 to 4, `creature.wild` versions
-    /// 3 to 5, `creature.wild-plus` versions 1 to 3,
-    /// `creature.pixel-critters` versions 1 to 3, `creature.sprouts`
-    /// versions 1 to 3 and `creature.knitted-toys` versions 1 to 3, each
-    /// with a 16,384-byte genome (Wild versions 1 and 2 are skipped as
-    /// unknown versions). A row
+    /// `creature.wild` at versions 3 to 6, and `creature.small-robots`,
+    /// `creature.wild-plus`, `creature.pixel-critters`, `creature.sprouts`
+    /// and `creature.knitted-toys` at versions 1 to 4, each with a
+    /// 16,384-byte genome (Wild versions 1 and 2 are skipped as unknown
+    /// versions). A row
     /// failing a check, or a valid row whose key an earlier valid row
     /// already has, whatever its type, is skipped, reported once as
     /// `StageEvent.skipped` and
