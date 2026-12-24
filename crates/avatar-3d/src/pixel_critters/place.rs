@@ -152,9 +152,19 @@ impl<'a> Plan<'a> {
                 stand
             }
         };
+        // A grown tail curls where it likes, often up behind a big head, and
+        // still grows from the body it touches.
+        let on_stand = |part: &GridPart| {
+            let body = &parts[stand].mask;
+            part.mask
+                .iter()
+                .zip(body)
+                .any(|(tail, body)| *tail && *body)
+        };
         let host = parts
             .iter()
             .map(|p| match p.kind {
+                PartKind::Tail if grown && on_stand(p) => Some(stand),
                 PartKind::Arm | PartKind::Wing | PartKind::Tail => Some(mass_host(p)),
                 _ => p.host,
             })
@@ -264,8 +274,8 @@ struct MassShape<'a> {
     min_e: f64,
     /// The reference half-width.
     ref_half: f64,
-    /// Whether the front and the back are each rounded to whole voxels on
-    /// their own ([`mass_span`]).
+    /// Whether the back is rounded to whole voxels apart from the front
+    /// ([`mass_span`]).
     apart: bool,
 }
 
@@ -280,8 +290,8 @@ struct MassShape<'a> {
 /// the one steps and the other does not the back goes out and in again, a
 /// groove or a pit in the smooth round, and a belly in front dents the back.
 /// With `apart` set, as for a grown critter, whose uneven outline would
-/// scatter such pits all over its back, front and back are rounded each on
-/// its own and only ever draw in toward the sides.
+/// scatter such pits all over its back, the back is rounded on its own and
+/// only ever draws in toward the sides.
 fn mass_span(mask: &[bool], o: &MassShape) -> Span {
     let rows = Plan::rows(mask);
     let half = |a: i32, b: i32| f64::from(b - a + 1) / 2.0;
@@ -322,18 +332,17 @@ fn mass_span(mask: &[bool], o: &MassShape) -> Span {
             let s = (u / e).min(1.0);
             let t = d * pow((1.0 - pow(s, o.round)).max(0.0), 1.0 / o.round);
             let (tf, tb) = (t * o.share * kf, t * (1.0 - o.share) * kb);
-            if o.apart {
-                // Voxel z reaches half a voxel to either side of z. Each
-                // surface stands a fifth of a voxel further out than its
-                // depth, which makes up for the thickness below, always
-                // rounded up.
-                let lo = round_up(o.zc - tb + 0.3) as i32;
-                let hi = round_up(o.zc + tf - 0.3) as i32;
-                span.set(c, lo.min(hi), hi);
-                continue;
-            }
             let n = (tf + tb - 0.1).ceil().max(1.0);
             let lo = round_up(o.zc + (tf - tb) / 2.0 - (n - 1.0) / 2.0) as i32;
+            if o.apart {
+                // Voxel z reaches half a voxel to either side of z. The back
+                // stands a fifth of a voxel further out than its depth, since
+                // the thickness is always rounded up.
+                let hi = lo + n as i32 - 1;
+                let back = round_up(o.zc - tb + 0.3) as i32;
+                span.set(c, back.min(hi), hi);
+                continue;
+            }
             span.set(c, lo, lo + n as i32 - 1);
         }
     }
@@ -530,6 +539,12 @@ pub(super) fn place(plan: &Plan, depth: &Depth) -> Placed {
             &mut span,
             spans[plan.stand].as_ref().expect("the body"),
         );
+        if let Some(head) = plan
+            .head
+            .filter(|&h| plan.grown && parts[i].kind == PartKind::Tail && h != rule.host)
+        {
+            pass_behind(&mut span, spans[head].as_ref().expect("the head"));
+        }
         spans[i] = Some(span);
     }
     let mut spans: Vec<Span> = spans
@@ -1181,6 +1196,21 @@ fn parents(span: &Span, cells: &[usize], line: bool) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// Moves the cells of a tail that lie over `head` back until they clear it,
+/// so that a tail curling up from the body goes round the head and not
+/// through it.
+fn pass_behind(span: &mut Span, head: &Span) {
+    let cells = span.cells();
+    for &c in cells.iter().filter(|&&c| head.has(c)) {
+        let into = span.hi[c] - head.lo[c] + 1;
+        if into > 0 {
+            span.lo[c] -= into;
+            span.hi[c] -= into;
+        }
+    }
+    watertight(span, &cells, false);
+}
+
 /// Makes each cell's span reach its parent's ([`parents`]), so neighbouring
 /// cells share a face.
 fn watertight(span: &mut Span, cells: &[usize], line: bool) {
@@ -1488,6 +1518,11 @@ fn face_plane(plan: &Plan, spans: &mut [Span]) -> Vec<Option<usize>> {
         let Some(plane) = cells.iter().map(|&c| spans[f].hi[c]).max() else {
             continue;
         };
+        if plan.grown {
+            for c in plate(plan, f, &cells) {
+                spans[f].hi[c] = spans[f].hi[c].max(plane);
+            }
+        }
         for &c in &cells {
             spans[f].hi[c] = plane;
             for (j, span) in spans.iter_mut().enumerate() {
@@ -1499,6 +1534,24 @@ fn face_plane(plan: &Plan, spans: &mut [Span]) -> Vec<Option<usize>> {
         }
     }
     face_of
+}
+
+/// The cells of face host `f` that lie between two of its footprint cells
+/// `footprint`, in their row or in their column, and show the host. They
+/// come level with the footprint, so that the face lies on one flat plate:
+/// the rows of a grown head differ in width and so in depth, and where the
+/// face between the eyes lay a voxel deeper the eyes would stand out as
+/// boxes.
+fn plate(plan: &Plan, f: usize, footprint: &[usize]) -> Vec<usize> {
+    let on = |x: i32, y: i32| footprint.contains(&cell(x, y));
+    (0..AREA)
+        .filter(|&c| plan.owner[c] == Some(f) && !footprint.contains(&c))
+        .filter(|&c| {
+            let (x, y) = xy(c);
+            (0..x).any(|a| on(a, y)) && (x + 1..N).any(|a| on(a, y))
+                || (0..y).any(|a| on(x, a)) && (y + 1..N).any(|a| on(x, a))
+        })
+        .collect()
 }
 
 /// The voxels of every part, back parts first, so the part the sprite
