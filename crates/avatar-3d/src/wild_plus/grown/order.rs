@@ -28,8 +28,8 @@ struct Group {
     parts: Vec<usize>,
     bounds: [f64; 4],
     front: Front,
-    /// How far it can go back and still touch the body, and how far forward
-    /// and still be behind its front.
+    /// How far it can go back and how far forward and still touch the body and
+    /// be behind its front where that hides it.
     room: [f64; 2],
 }
 
@@ -42,7 +42,8 @@ impl Group {
     fn new(cx: &Context, all: &[Built], parts: Vec<usize>) -> Self {
         let own = || parts.iter().flat_map(|&i| meshes(&all[i]));
         let mut b = [f64::INFINITY, f64::INFINITY, -f64::INFINITY, -f64::INFINITY];
-        let mut room = [0.0_f64, f64::INFINITY];
+        let mut room = [0.0_f64; 2];
+        let mut hidden = f64::INFINITY;
         for p in own().flat_map(|m| &m.positions) {
             b = [
                 b[0].min(p[0]),
@@ -55,8 +56,9 @@ impl Group {
                 continue;
             };
             room[0] = room[0].max(p[2] + back - CONTACT);
+            room[1] = room[1].max(front - CONTACT - p[2]);
             if front > HIDES {
-                room[1] = room[1].min(front - BEHIND_FRONT - p[2]);
+                hidden = hidden.min(front - BEHIND_FRONT - p[2]);
             }
         }
         if b[0] > b[2] {
@@ -72,7 +74,10 @@ impl Group {
             parts,
             bounds: b,
             front,
-            room: [room[0].min(FARTHEST), room[1].clamp(0.0, FARTHEST)],
+            room: [
+                room[0].min(FARTHEST),
+                room[1].min(hidden).clamp(0.0, FARTHEST),
+            ],
         }
     }
 }

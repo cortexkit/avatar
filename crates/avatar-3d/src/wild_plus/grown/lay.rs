@@ -13,11 +13,11 @@ use avatar_wild_plus::layout::{AnatomyPart, DrawOrder, Geometry, PartShape, Run}
 use avatar_wild_plus::Layout;
 
 use super::solids::{ball, band, filled, settle, wire};
-use super::solids::{Detail, Limb, Patch, Section, STRETCHES};
+use super::solids::{Detail, Limb, Patch, Round, Section, STRETCHES};
 use crate::inflated::{clip_floor, front::Front, joined};
-use crate::mesh::{Mesh, Solid};
+use crate::mesh::{check, Mesh, Solid};
 use crate::wild_plus::depth::Depth;
-use crate::wild_plus::shapes::{colour_of, fit, samples, soft, Context, Plane, LIFT};
+use crate::wild_plus::shapes::{are_mirrored, colour_of, fit, samples, soft, Context, Plane, LIFT};
 
 /// How far a mark stands out of what it lies on, in canvas units.
 const MARK: f64 = 0.45;
@@ -102,10 +102,10 @@ pub(in crate::wild_plus) fn lay(
     let fallback = cx.layout.colours().body;
     let mut own = Front::new(extent(part, &place));
     let mut built: Vec<(usize, Rgb, Solid)> = Vec::new();
-    // How deep the limb a band goes round is, over its width, how far it
-    // reaches past the drawing's outline, and how far the feathers so far
-    // reach.
-    let (mut round, mut reached) = (None, 0.0);
+    // How the limb is made that a band goes round, how far it reaches past
+    // the drawing's outline, and how far forward the feathers so far reach.
+    let round = limb_of(cx.detail, cx.depth, part, &place).filter(|_| !over);
+    let mut reached = 0.0;
     for (k, shape) in part.shapes.iter().enumerate() {
         let ratio = ratio(cx.depth, part, shape);
         let way = Way::of(shape, over, round.is_some());
@@ -124,20 +124,19 @@ pub(in crate::wild_plus) fn lay(
                     let half = highest(&solid.mesh);
                     if !built.is_empty() {
                         reached += SHINGLE * half;
-                        shift(&mut solid.mesh, reached);
+                        fan(&mut solid.mesh, at((part.root.0, part.root.1)), reached);
                     }
                     reached += SHINGLE * half;
                 }
                 if let (Some(solid), "toes") = (&mut solid, shape.piece) {
-                    splay(solid, shape, &place);
+                    splay(solid, shape, &place, cx.cut);
                 }
                 solid
             }
-            Way::Band => {
-                let (thickness, reach) = round.unwrap_or((ratio, 0.0));
-                ends(shape, &place, reach)
-                    .and_then(|[from, to]| band(cx.detail, from, to, thickness, MARK))
-            }
+            Way::Band => round.and_then(|(round, reach)| {
+                let [from, to] = ends(shape, &place, reach)?;
+                band(round, from, to, MARK)
+            }),
             Way::Mark { round } => {
                 let (front, back): (&Front, Option<&Front>) = if over {
                     (cx.body, Some(cx.back))
@@ -158,16 +157,6 @@ pub(in crate::wild_plus) fn lay(
         let Some(solid) = solid else {
             continue;
         };
-        if way == Way::Solid && round.is_none() {
-            if let (Geometry::Polygon(ring), [Run::Limb { blunt }]) =
-                (&shape.geometry, &shape.runs[..])
-            {
-                let ring: Vec<[f64; 2]> = ring.iter().map(|&p| place(p)).collect();
-                let reach = reach(shape);
-                let limb = Limb::of(&ring, *blunt, reach);
-                round = limb.map(|limb| (limb.thickness(ratio), reach));
-            }
-        }
         if !over && !matches!(way, Way::Mark { .. }) {
             own.add(&solid.mesh);
         }
@@ -178,6 +167,16 @@ pub(in crate::wild_plus) fn lay(
         let forward = settle_on_body(cx, part, &plane, &built);
         for (_, _, solid) in &mut built {
             plane.turn(&mut solid.mesh, forward);
+        }
+        // A small foot can be drawn just below where the body ends.
+        let first = built.first().map(|(_, _, solid)| &solid.mesh.positions);
+        if let Some(by) = first.and_then(|p| beside(cx.body, p)) {
+            for (_, _, solid) in &mut built {
+                for p in &mut solid.mesh.positions {
+                    *p = [p[0] + 1.3 * by[0], p[1] + 1.3 * by[1], p[2]];
+                }
+                settle(&mut solid.mesh);
+            }
         }
         for (z, p) in spine_z.iter_mut().zip(spine) {
             *z = plane.height(at((p[0], p[1]))) + forward;
@@ -201,8 +200,10 @@ pub(super) fn triangles(layout: &Layout, depth: &Depth, detail: Detail) -> usize
             let (made, times) = match Way::of(shape, over, true) {
                 Way::Mark { round } => (mark(detail, shape, &place), 1 + usize::from(round)),
                 Way::Band => {
-                    let ends = ends(shape, &place, 0.0);
-                    (ends.and_then(|[a, b]| band(detail, a, b, ratio, MARK)), 1)
+                    let limb = limb_of(detail, depth, part, &place);
+                    let ends = limb.zip(ends(shape, &place, 0.0));
+                    let made = ends.and_then(|((round, _), [a, b])| band(round, a, b, MARK));
+                    (made, 1)
                 }
                 _ => (
                     solid(
@@ -223,16 +224,42 @@ pub(super) fn triangles(layout: &Layout, depth: &Depth, detail: Detail) -> usize
     };
     // The two parts of a mirrored pair have as many.
     let parts = layout.parts();
+    let axis = layout.axis_x();
     let mut count = 0;
     let mut k = 0;
     while k < parts.len() {
-        let twins = 1 + usize::from(parts.get(k + 1).is_some_and(|p| p.pair == parts[k].pair));
+        let twin = parts.get(k + 1).filter(|p| p.pair == parts[k].pair);
+        let twins = 1 + usize::from(twin.is_some_and(|p| are_mirrored(&parts[k], p, axis)));
         count += twins * of(&parts[k]);
         k += twins;
     }
     let eyes = layout.stalk_eyes().iter();
     let eyes = eyes.filter_map(|e| ball(detail, [0.0; 2], e.radius, 1.0));
     count + eyes.map(|e| e.mesh.triangles.len()).sum::<usize>()
+}
+
+/// How the limb is made that the bands of `part` go round, and how far it
+/// reaches past the outline drawn: the first solid of the part that is a
+/// single limb.
+fn limb_of(
+    detail: Detail,
+    depth: &Depth,
+    part: &AnatomyPart,
+    place: &dyn Fn((f64, f64)) -> [f64; 2],
+) -> Option<(Round, f64)> {
+    part.shapes.iter().find_map(|shape| {
+        let (Geometry::Polygon(ring), [Run::Limb { blunt }]) = (&shape.geometry, &shape.runs[..])
+        else {
+            return None;
+        };
+        if Way::of(shape, false, false) != Way::Solid {
+            return None;
+        }
+        let ring: Vec<[f64; 2]> = ring.iter().map(|&p| place(p)).collect();
+        let limb = Limb::of(&ring, *blunt, reach(shape))?;
+        let thickness = limb.thickness(ratio(depth, part, shape));
+        Some((limb.round(detail, thickness), reach(shape)))
+    })
 }
 
 /// How deep `shape` is over its width.
@@ -348,19 +375,27 @@ fn solid(
                 }
                 _ => None,
             };
-            let from = if let Some((arm, r)) = palm {
+            // Where a short, wide arm turns sharply into its palm, the two
+            // can't be one without a fold, and are two.
+            let palm = palm.and_then(|(arm, r)| {
                 let arm = arm.with_ball(r + reach);
-                solids.push(arm.solid(detail, arm.thickness(ratio), STRETCHES));
-                2
-            } else {
-                0
-            };
+                let made = arm.solid(detail, arm.thickness(ratio), STRETCHES);
+                check::outward(&made.mesh).is_ok().then_some(made)
+            });
+            let from = if palm.is_some() { 2 } else { 0 };
+            solids.extend(palm);
             for (i, ring) in rings.iter().enumerate().skip(from) {
                 solids.extend(filled(detail, ring, run(i), reach, ratio));
             }
             // Each is cut on its own: cut as one, solids that run into each
-            // other would share a sole.
-            joined(solids.iter().filter_map(|s| clip_floor(s, floor)).collect())
+            // other would share a sole. Each also lies a hair further forward
+            // than the one before, or two that start at one place would share
+            // an edge.
+            let cut = solids.into_iter().enumerate().filter_map(|(i, mut solid)| {
+                shift(&mut solid.mesh, 0.01 * i as f64);
+                stood(solid, floor)
+            });
+            joined(cut.collect())
         }
         Geometry::Tube { path, half_widths } => {
             let widest = half_widths.iter().copied().fold(0.0, f64::max);
@@ -384,6 +419,27 @@ fn solid(
         &Geometry::Disc { centre, radius } => ball(detail, place(centre), radius + reach, ratio),
         _ => None,
     }
+}
+
+/// `solid` cut off at the floor. What would leave a mere sliver above the
+/// floor or below it is left out or raised: the tip of a toe that hardly
+/// reaches the floor needs no sole. `None` for nothing left.
+pub(in crate::wild_plus) fn stood(mut solid: Solid, floor: f64) -> Option<Solid> {
+    const SLIVER: f64 = 0.4;
+    let ys = solid.mesh.positions.iter().map(|p| p[1]);
+    let [top, low] = ys.fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], y| {
+        [lo.min(y), hi.max(y)]
+    });
+    if floor - top < SLIVER {
+        return None;
+    }
+    if low - floor >= SLIVER {
+        return clip_floor(&solid, floor);
+    }
+    let up = (low - floor).max(0.0);
+    let positions = solid.mesh.positions.iter_mut();
+    positions.for_each(|p| p[1] = (p[1] - up).min(floor));
+    Some(solid)
 }
 
 /// Whether the pieces of `part` stand on the crown each on its own, as the
@@ -467,6 +523,20 @@ fn apart(a: [f64; 2], b: [f64; 2]) -> f64 {
     (d[0] * d[0] + d[1] * d[1]).sqrt()
 }
 
+/// The way from the points `positions` to the surface `on` where they come
+/// nearest to it. `None` when one of them lies over it.
+fn beside(on: &Front, positions: &[[f64; 3]]) -> Option<[f64; 2]> {
+    if positions.iter().any(|p| on.at([p[0], p[1]]).is_some()) {
+        return None;
+    }
+    let ways = positions.iter().filter_map(|p| {
+        let q = on.nearest([p[0], p[1]])?;
+        Some([q[0] - p[0], q[1] - p[1]])
+    });
+    let far = |by: &[f64; 2]| by[0] * by[0] + by[1] * by[1];
+    ways.min_by(|a, b| far(a).total_cmp(&far(b)))
+}
+
 /// The flat patch `flat` laid on the surface `on`: each of its points moved
 /// by how far the surface reaches there. With `side` −1 it lies on the back,
 /// `on` being the back turned over. One that would reach below the floor at
@@ -478,19 +548,11 @@ fn draped(flat: &Solid, on: &Front, side: f64, floor: f64) -> Solid {
     const LEAST: f64 = 0.05;
     let mut out = flat.clone();
     let positions = &mut out.mesh.positions;
-    if positions.iter().all(|p| on.at([p[0], p[1]]).is_none()) {
-        // A patch beside the surface, such as a sucker at the very tip of an
-        // arm, is moved until it lies on it.
-        let near = |p: &[f64; 3]| {
-            let q = on.nearest([p[0], p[1]])?;
-            let by = [q[0] - p[0], q[1] - p[1]];
-            Some((by[0] * by[0] + by[1] * by[1], by))
-        };
-        let nearest = positions.iter().filter_map(near);
-        if let Some((_, by)) = nearest.min_by(|a, b| a.0.total_cmp(&b.0)) {
-            for p in positions.iter_mut() {
-                *p = [p[0] + 1.3 * by[0], p[1] + 1.3 * by[1], p[2]];
-            }
+    // A patch beside the surface, such as a sucker at the very tip of an arm,
+    // is moved until it lies on it.
+    if let Some(by) = beside(on, positions) {
+        for p in positions.iter_mut() {
+            *p = [p[0] + 1.3 * by[0], p[1] + 1.3 * by[1], p[2]];
         }
     }
     let positions = &mut out.mesh.positions;
@@ -529,19 +591,37 @@ fn ends(
 }
 
 /// Brings the toes of a bird's foot forward, which the drawing shows from the
-/// front: the one that points at the viewer most.
-fn splay(solid: &mut Solid, shape: &PartShape, place: &dyn Fn((f64, f64)) -> [f64; 2]) {
-    let Geometry::Tube { path, .. } = &shape.geometry else {
+/// front: the one that points at the viewer most. They have been raised onto
+/// the floor at canvas height `floor`, and what has only been raised stays
+/// under the leg.
+fn splay(solid: &mut Solid, shape: &PartShape, place: &dyn Fn((f64, f64)) -> [f64; 2], floor: f64) {
+    let Geometry::Tube { path, half_widths } = &shape.geometry else {
         return;
     };
+    let radius = half_widths.iter().copied().fold(reach(shape), f64::max);
     let (ankle, by) = match path.len() {
         2 => (place(path[0]), TOES[0]),
         n => (place(path[n / 2]), TOES[1]),
     };
+    let raised = (ankle[1] - (floor - radius)).max(0.0);
     for p in &mut solid.mesh.positions {
-        p[2] += by * apart([p[0], p[1]], ankle);
+        p[2] += by * (apart([p[0], p[1]], ankle) - raised).max(0.0);
     }
     settle(&mut solid.mesh);
+}
+
+/// Moves a feather forward by `far`, but less near the wing's root at `root`,
+/// where all feathers grow out of one place.
+fn fan(mesh: &mut Mesh, root: [f64; 2], far: f64) {
+    /// The share of the way at the root, and how far from there, in canvas
+    /// units, a feather is moved all of it.
+    const AT_ROOT: f64 = 0.4;
+    const ALL: f64 = 14.0;
+    for p in &mut mesh.positions {
+        let away = (apart([p[0], p[1]], root) / ALL).min(1.0);
+        p[2] += far * (AT_ROOT + (1.0 - AT_ROOT) * away);
+    }
+    settle(mesh);
 }
 
 fn highest(mesh: &Mesh) -> f64 {

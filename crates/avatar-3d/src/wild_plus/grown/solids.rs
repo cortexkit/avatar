@@ -342,9 +342,8 @@ impl Limb {
 
     /// The limb with the inside of its sharp bends given way where one
     /// cross-section would cross the one before it: there each side goes on
-    /// at least a little of the way the middle does.
-    fn unfolded(mut self) -> Self {
-        const LEAST: f64 = 0.15;
+    /// at least the share `least` of the way the middle does.
+    fn unfolded(mut self, least: f64) -> Self {
         for k in 1..self.sections.len() {
             let (a, b) = (self.sections[k - 1], self.sections[k]);
             let way = [b.middle[0] - a.middle[0], b.middle[1] - a.middle[1]];
@@ -352,10 +351,10 @@ impl Limb {
             let sides = [1.0, -1.0].map(|sign| {
                 let (from, to) = (a.side(sign), b.side(sign));
                 let on = (to[0] - from[0]) * way[0] + (to[1] - from[1]) * way[1];
-                if on >= LEAST * far {
+                if on >= least * far {
                     return to;
                 }
-                let more = LEAST - on / far.max(1e-12);
+                let more = least - on / far.max(1e-12);
                 [to[0] + more * way[0], to[1] + more * way[1]]
             });
             let [l, r] = sides;
@@ -373,12 +372,33 @@ impl Limb {
         ratio.max((THINNEST / self.widest().max(1e-6)).min(1.0))
     }
 
+    /// How the limb is round when it is made `thickness` times as deep as
+    /// wide.
+    pub fn round(&self, detail: Detail, thickness: f64) -> Round {
+        Round {
+            segments: detail.limb(self.widest(), thickness),
+            thickness,
+        }
+    }
+
     /// The closed solid of the limb, at each cross-section `thickness` times
     /// as deep as it is wide, in at least `stretches` stretches.
     pub fn solid(&self, detail: Detail, thickness: f64, stretches: usize) -> Solid {
-        let limb = self.thinned(SLACK, stretches).unfolded();
-        let widest = limb.widest();
-        let segments = detail.limb(widest, thickness);
+        // Many cross-sections round a sharp bend of a wide limb fold into
+        // each other. With fewer, that keep farther apart, it is smooth.
+        let ways = [(SLACK, 0.15), (4.0 * SLACK, 0.15), (4.0 * SLACK, 0.4)];
+        let made = |(slack, least): (f64, f64)| {
+            let limb = self.thinned(slack, stretches).unfolded(least);
+            self.spanned(&limb, detail, thickness)
+        };
+        let smooth = |solid: &Solid| check::outward(&solid.mesh).is_ok();
+        let found = ways.into_iter().map(made).find(smooth);
+        found.unwrap_or_else(|| made(ways[0]))
+    }
+
+    /// The solid through the cross-sections of `limb`, which are some of this
+    /// limb's.
+    fn spanned(&self, limb: &Limb, detail: Detail, thickness: f64) -> Solid {
         let first = limb.sections[0];
         let last = limb.sections[limb.sections.len() - 1];
         // The root is closed by a low dome: it mostly lies inside what the
@@ -404,30 +424,47 @@ impl Limb {
             let (s, c) = quarter(k, steps);
             sections.push(last.moved(out.map(|v| v * s), c));
         }
-        let ring = |section: &Section| -> Vec<[f64; 3]> {
-            let deep = section.width() * thickness;
-            (0..segments)
-                .map(|k| {
-                    // Points whose surface turns by equal steps, so that a
-                    // flat limb has most of them at its edges.
-                    let a = std::f64::consts::TAU * k as f64 / segments as f64;
-                    let (s, c) = (math::sin(a), math::cos(a));
-                    let l = (c * c + thickness * thickness * s * s).sqrt();
-                    let (across, z) = (c / l, thickness * s / l);
-                    [
-                        section.middle[0] + across * section.half[0],
-                        section.middle[1] + across * section.half[1],
-                        z * deep,
-                    ]
-                })
-                .collect()
-        };
+        let round = self.round(detail, thickness);
+        let ring = |section: &Section| round.about(section, 0.0);
         let all: Vec<_> = sections.iter().map(ring).collect();
         rings(
             [first.middle[0] + back[0], first.middle[1] + back[1], 0.0],
             &all,
             [limb.end[0], limb.end[1], 0.0],
         )
+    }
+}
+
+/// How a limb is round: how many points there are round each of its
+/// cross-sections, and how many times as deep as wide it is.
+#[derive(Clone, Copy, Debug)]
+pub struct Round {
+    pub segments: usize,
+    pub thickness: f64,
+}
+
+impl Round {
+    /// The points round `section`, `out` farther out than the limb's own.
+    fn about(&self, section: &Section, out: f64) -> Vec<[f64; 3]> {
+        let w = section.width().max(1e-6);
+        let wide = ((w + out) / w).max(0.3);
+        let deep = (w * self.thickness + out).max(0.3 * w * self.thickness);
+        (0..self.segments)
+            .map(|k| {
+                // Points whose surface turns by equal steps, so that a flat
+                // limb has most of them at its edges.
+                let a = std::f64::consts::TAU * k as f64 / self.segments as f64;
+                let (s, c) = (math::sin(a), math::cos(a));
+                let t = self.thickness;
+                let l = (c * c + t * t * s * s).sqrt();
+                let across = wide * c / l;
+                [
+                    section.middle[0] + across * section.half[0],
+                    section.middle[1] + across * section.half[1],
+                    deep * t * s / l,
+                ]
+            })
+            .collect()
     }
 }
 
@@ -466,15 +503,19 @@ impl Patch {
             let back = (1..=across).rev().map(|k| point(k, 1));
             front.chain(back).collect()
         };
-        let first = limb.sections[0].middle;
-        // The very end is a point, and so is the root, half a narrow stretch
-        // before the first section.
+        // The very end is a point. The root is rounded off: a straight edge
+        // would have a fold where it crosses something round.
+        let first = limb.sections[0];
         let next = limb.sections.get(1).map_or(limb.end, |s| s.middle);
-        let l = apart(first, next).max(1e-9);
-        let root = [0, 1].map(|k| first[k] + (first[k] - next[k]) / l * 0.3);
+        let way = [first.middle[0] - next[0], first.middle[1] - next[1]];
+        let l = size(way).max(1e-9);
+        let out = way.map(|v| v / l * (0.35 * first.width()).clamp(0.4, 2.0));
+        let mut sections = vec![first.moved(out.map(|v| 0.65 * v), 0.6)];
+        sections.extend_from_slice(&limb.sections);
+        let root = [0, 1].map(|k| first.middle[k] + out[k]);
         rings(
             [root[0], root[1], 0.0],
-            &limb.sections.iter().map(ring).collect::<Vec<_>>(),
+            &sections.iter().map(ring).collect::<Vec<_>>(),
             [limb.end[0], limb.end[1], 0.0],
         )
     }
@@ -630,32 +671,17 @@ fn rings(first: [f64; 3], rings: &[Vec<[f64; 3]>], last: [f64; 3]) -> Solid {
     }
 }
 
-/// A band round a limb `thickness` times as deep as wide, between the
-/// cross-sections `from` and `to`, standing `out` out of it on every side.
-pub fn band(detail: Detail, from: Section, to: Section, thickness: f64, out: f64) -> Option<Solid> {
+/// A band on a limb that is `round`, between the cross-sections `from` and
+/// `to`, standing `out` out of it on every side. It has its corners where the
+/// limb has them: with fewer it would sink into the limb between them.
+pub fn band(round: Round, from: Section, to: Section, out: f64) -> Option<Solid> {
     /// How deep into the limb the ends of the band reach.
     const IN: f64 = 0.6;
     let widest = from.width().max(to.width());
     if widest < 1e-3 || apart(from.middle, to.middle) < 1e-3 {
         return None;
     }
-    let segments = detail.limb(widest, thickness);
-    let ring = |section: Section, by: f64| -> Vec<[f64; 3]> {
-        let w = section.width().max(1e-6);
-        let wide = ((w + by) / w).max(0.3);
-        let deep = (w * thickness + by).max(0.3 * w * thickness);
-        (0..segments)
-            .map(|k| {
-                let a = std::f64::consts::TAU * k as f64 / segments as f64;
-                let s = wide * math::cos(a);
-                [
-                    section.middle[0] + s * section.half[0],
-                    section.middle[1] + s * section.half[1],
-                    deep * math::sin(a),
-                ]
-            })
-            .collect()
-    };
+    let ring = |section: Section, by: f64| round.about(&section, by);
     Some(rings(
         [from.middle[0], from.middle[1], 0.0],
         &[

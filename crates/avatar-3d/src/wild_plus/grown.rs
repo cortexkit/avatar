@@ -24,7 +24,7 @@ mod solids;
 
 pub(super) use body::{body, Inside};
 pub(super) use coat::grow as grow_coat;
-pub(super) use lay::{lay, perched};
+pub(super) use lay::{lay, perched, stood};
 pub(super) use order::order;
 pub(super) use solids::Detail;
 
@@ -37,7 +37,7 @@ use crate::mesh::Solid;
 
 /// The most triangles a grown creature should have, a little less than the
 /// 12,000 any creature may.
-const MOST_TRIANGLES: usize = 11_600;
+const MOST_TRIANGLES: usize = 11_500;
 
 /// About how many of them its parts may take before they are made coarser.
 const PARTS_TRIANGLES: f64 = 4_200.0;

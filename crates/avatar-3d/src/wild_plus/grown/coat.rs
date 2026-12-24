@@ -14,10 +14,11 @@
 use avatar_wild_plus::layout::{CoatTuft, TuftKind};
 use avatar_wild_plus::Layout;
 
+use super::lay::stood;
 use super::solids::{settle, spanned_from};
 use super::Plan;
 use crate::inflated::front::Front;
-use crate::inflated::{clip_floor, joined};
+use crate::inflated::joined;
 use crate::mesh::{mirror_pair, MeshError, Solid};
 
 /// How far a tuft reaches into the skin, over the width it has there.
@@ -41,7 +42,7 @@ const INSET: [f64; 2] = [1.05, 0.8];
 const LARGER: f64 = 1.3;
 
 /// The most triangles the tufts on the rim may have.
-const RIM_TRIANGLES: usize = 4_400;
+const RIM_TRIANGLES: usize = 5_000;
 
 /// How finely the tufts of a coat are made: how many of the drawing's points
 /// of a round edge go to one of the solid's, and in how many steps its front
@@ -199,13 +200,16 @@ pub(in crate::wild_plus) fn grow(
         if plan.on_back && !second {
             let far = if k % 4 == 0 { 0.0 } else { INSET[1] };
             let inset = seat.width * (INSET[0] + far);
-            solids.extend(behind(tuft, &flat, &seat, inset, deep, back));
+            let tuft = behind(tuft, &flat, &seat, inset, deep, back);
+            // One that lies half on the floor would be cut to a splinter.
+            let stands = |s: &Solid| s.mesh.positions.iter().all(|p| p[1] < cut);
+            solids.extend(tuft.filter(stands));
         }
     }
     // Cut each at the floor on its own, and let one that ends on the axis
     // reach a little over it: it would share that edge with its mirror image.
-    let cut_off = solids.iter().filter_map(|solid| {
-        let mut solid = clip_floor(solid, cut)?;
+    let cut_off = solids.into_iter().filter_map(|solid| {
+        let mut solid = stood(solid, cut)?;
         for p in &mut solid.mesh.positions {
             if (p[0] - axis).abs() < 0.03 {
                 p[0] = axis - 0.03;
@@ -253,9 +257,7 @@ fn behind(
     // front on it where it came out of the skin.
     let mut flat = flat.clone();
     flat.mesh.positions.iter_mut().for_each(|p| {
-        if p[2] > 0.0 {
-            p[2] *= 0.25;
-        }
+        p[2] *= if p[2] > 0.0 { 0.25 } else { 1.2 };
     });
     let by = seat.inwards.map(|v| v * inset);
     let way = [tuft.tip.0 - seat.middle[0], tuft.tip.1 - seat.middle[1]];
@@ -263,8 +265,8 @@ fn behind(
     // How far off the skin a tuft's middle plane lies at its root and how
     // much farther at its tip, over its half-depth.
     let (from, rise) = match tuft.kind {
-        TuftKind::Bump => (0.35, 0.0),
-        _ => (-0.35, 1.1),
+        TuftKind::Bump => (-0.15, 0.0),
+        _ => (-0.4, 1.1),
     };
     let mut out = flat;
     for p in &mut out.mesh.positions {

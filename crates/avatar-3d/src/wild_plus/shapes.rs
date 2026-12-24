@@ -1310,7 +1310,12 @@ fn build_one(cx: &Context, index: usize) -> Result<Built, MeshError> {
         .collect();
     let mut pieces = Vec::new();
     for (shape, colour, solid) in built {
-        let Some(solid) = clip_floor(&solid, cx.cut) else {
+        let solid = if layout.version() == Version::V4 {
+            grown::stood(solid, cx.cut)
+        } else {
+            clip_floor(&solid, cx.cut)
+        };
+        let Some(solid) = solid else {
             continue;
         };
         pieces.push(Piece {
@@ -1406,7 +1411,7 @@ fn mirrored(
 
 /// Whether the parts `a` and `b` are each other's mirror image about `axis`,
 /// to what the drawing's rounding leaves.
-fn are_mirrored(a: &AnatomyPart, b: &AnatomyPart, axis: f64) -> bool {
+pub(super) fn are_mirrored(a: &AnatomyPart, b: &AnatomyPart, axis: f64) -> bool {
     const NEAR: f64 = 0.25;
     let points = |part: &AnatomyPart| {
         let mut points = vec![[part.root.0, part.root.1]];
@@ -1415,11 +1420,12 @@ fn are_mirrored(a: &AnatomyPart, b: &AnatomyPart, axis: f64) -> bool {
         }
         points
     };
+    // A mirrored shape can have its points in another order.
     let (a, b) = (points(a), points(b));
-    a.len() == b.len()
-        && a.iter()
-            .zip(&b)
-            .all(|(p, q)| (2.0 * axis - p[0] - q[0]).abs() < NEAR && (p[1] - q[1]).abs() < NEAR)
+    let mirrored = |p: &[f64; 2], q: &[f64; 2]| {
+        (2.0 * axis - p[0] - q[0]).abs() < NEAR && (p[1] - q[1]).abs() < NEAR
+    };
+    a.len() == b.len() && a.iter().all(|p| b.iter().any(|q| mirrored(p, q)))
 }
 
 /// Every anatomy part as built, in layout order; see the module

@@ -18,13 +18,14 @@ const SPARE: f64 = 300.0;
 /// The finest grid a body is inflated on, in canvas units.
 const FINEST: f64 = 3.2;
 
-/// How much finer the grid is on which a body is inflated again after a part
-/// of it came off on the first.
-const FINER: f64 = 0.92;
-
-/// How much coarser it is after the outline passed too near a node of the
-/// first for a sound mesh.
+/// How much coarser the second grid is after the outline passed too near a
+/// node of the first for a sound mesh.
 const OTHER: f64 = 1.05;
+
+/// The least half-width a thin stretch of the outline is given on the first
+/// and on the second grid, over the cell. On the first a stretch that runs
+/// between two rows of nodes may still break; the second must hold it.
+const LEAST: [f64; 2] = [0.7, 0.9];
 
 /// The fewest triangles of a piece of a body that is a part of the creature
 /// rather than the last bit of a tip.
@@ -56,7 +57,7 @@ pub(in crate::wild_plus) fn body(
     let left = inside.triangles as f64;
     let wanted = left.clamp(BODY_TRIANGLES[0], BODY_TRIANGLES[1]);
     let most = (left + SPARE).max(1.04 * wanted);
-    let inflate = |cell: f64| -> Result<(Body, Option<Bounds>), MeshError> {
+    let inflate = |cell: f64, least: f64| -> Result<(Body, Option<Bounds>), MeshError> {
         let band = layout.face_ground().map(|b| {
             let m = BAND_CELLS * cell;
             Bounds {
@@ -66,7 +67,7 @@ pub(in crate::wild_plus) fn body(
                 bottom: b.bottom + m,
             }
         });
-        let outline = widened(outline, cell);
+        let outline = widened(outline, cell, least);
         let silhouette = Silhouette {
             outline: &outline,
             trunk: inside.trunk,
@@ -77,18 +78,19 @@ pub(in crate::wild_plus) fn body(
         Ok((inflate_body(&silhouette, &BodySpec { cell, ..spec })?, band))
     };
     let cell = cell_for(outline, wanted);
-    let first = inflate(cell)?;
+    let first = inflate(cell, LEAST[0])?;
     let triangles = first.0.solid.mesh.triangles.len() as f64;
     let again = if triangles > most {
         cell * 1.02 * (triangles / wanted).sqrt()
     } else if pieces(&first.0) > 1 {
-        cell * FINER
+        // The wider stretches alone hold it together.
+        cell
     } else if !sound(&first.0) {
         cell * OTHER
     } else {
         return Ok(first);
     };
-    let second = inflate(again)?;
+    let second = inflate(again, LEAST[1])?;
     let better = pieces(&second.0) <= pieces(&first.0) || triangles > most;
     Ok(if better { second } else { first })
 }
@@ -128,12 +130,11 @@ fn cell_for(outline: &[(f64, f64)], most: f64) -> f64 {
 /// `√(w² − cell²/3)`. On a broad body that is nothing, but it takes the tips
 /// of the tentacles and the tufts of the coat off a creature. So a thin
 /// stretch is made as much wider here, and the thinnest a little wider than
-/// they are drawn, or they would fall between the nodes.
-fn widened(ring: &[(f64, f64)], cell: f64) -> Vec<(f64, f64)> {
-    /// The widest stretch that is widened and the least half-width one is
-    /// given, over the cell.
+/// they are drawn, or they would fall between the nodes: at least `least`
+/// cells to either side of the middle.
+fn widened(ring: &[(f64, f64)], cell: f64, least: f64) -> Vec<(f64, f64)> {
+    /// The widest stretch that is widened, over the cell.
     const WIDEST: f64 = 2.0;
-    const LEAST: f64 = 0.7;
     let n = ring.len();
     let edges = Edges::new([ring], WIDEST * cell);
     let twice: f64 = (0..n)
@@ -172,7 +173,7 @@ fn widened(ring: &[(f64, f64)], cell: f64) -> Vec<(f64, f64)> {
                 return 0.0;
             }
             let wanted = (half * half + cell * cell / 3.0).sqrt();
-            wanted.max(LEAST * cell) - half
+            wanted.max(least * cell) - half
         })
         .collect();
     if push.iter().all(|p| *p == 0.0) {
