@@ -1,0 +1,49 @@
+# The creatures in a web page, in 2D and in 3D: the shipped generators and the
+# 3D renderer compiled to WebAssembly, so a page draws exactly what the apps
+# draw. build.sh builds it into one classic script that works offline; see
+# README.md for how a page uses it. Not shipped. It is its own workspace so
+# that its release profile, its target and the web bindings stay out of the
+# shipped crates.
+[package]
+name = "avatar-browser"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+avatar = { path = "../../crates/avatar", package = "cortexkit-avatar" }
+avatar-svg = { path = "../../crates/avatar-svg", package = "cortexkit-avatar-svg" }
+avatar-wild-plus = { path = "../../crates/avatar-wild-plus", package = "cortexkit-avatar-wild-plus" }
+avatar-sprouts = { path = "../../crates/avatar-sprouts", package = "cortexkit-avatar-sprouts" }
+avatar-knitted-toys = { path = "../../crates/avatar-knitted-toys", package = "cortexkit-avatar-knitted-toys" }
+avatar-3d = { path = "../../crates/avatar-3d", package = "cortexkit-avatar-3d" }
+avatar-3d-wgpu = { path = "../../crates/avatar-3d-wgpu", package = "cortexkit-avatar-3d-wgpu" }
+# build.sh needs the wasm-bindgen command of exactly this version.
+wasm-bindgen = "=0.2.130"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1"
+web-sys = { version = "0.3", features = ["OffscreenCanvas"] }
+wgpu = "~30.0"
+
+[workspace]
+
+# As small as it gets without a slower first picture: a page loads the whole
+# module before it draws anything. Optimisation does not change what the
+# generators draw: Rust never reorders or fuses floating-point operations
+# unless asked to.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+# Building a creature is mostly these crates' arithmetic, and a page waits
+# for it.
+[profile.release.package.cortexkit-avatar-3d]
+opt-level = 3
+[profile.release.package.cortexkit-avatar-svg]
+opt-level = 3

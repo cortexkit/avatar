@@ -1,0 +1,88 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Creatures in a page</title>
+<style>
+  body { margin: 0; font: 15px/1.4 system-ui, sans-serif; background: #f4f4f1; color: #222; text-align: center }
+  #types, #tools { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 12px }
+  button { font: inherit; border: 1px solid #ccc; border-radius: 10px; background: #fff; padding: 6px 12px }
+  #types button { width: 92px; padding: 6px } #types canvas { display: block; margin: auto }
+  #types button[aria-pressed=true] { border-color: #222 }
+  #stage { width: 640px; height: 520px; border-radius: 24px } #genome { width: 256px; height: 256px; image-rendering: pixelated }
+</style>
+<div id="types"></div>
+<canvas id="stage"></canvas>
+<div id="tools"></div>
+<label>Turn <input id="yaw" type="range" min="-180" max="180" value="0"></label>
+<label>Above <input id="pitch" type="range" min="0" max="60" value="0"></label>
+<p id="note">Loading…</p>
+<canvas id="genome" width="128" height="128"></canvas>
+<script src="fonso-avatars.js"></script>
+<script>
+(async () => {
+  const $ = (id) => document.getElementById(id);
+  const avatars = await FonsoAvatars.start();
+  const scale = devicePixelRatio;
+  const stage = $("stage");
+  stage.width = 640 * scale; stage.height = 520 * scale;
+  let type = avatars.types[0].type, genome = avatars.roll(), fonso = null;
+  const now = () => performance.now() / 1000;
+  const buttons = avatars.types.map((t) => {
+    const button = document.createElement("button"), canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 72 * scale; canvas.style.width = canvas.style.height = "72px";
+    button.append(canvas, t.label);
+    button.onclick = () => { type = t.type; show(); };
+    $("types").append(button);
+    return { ...t, button, canvas };
+  });
+  const tool = (label, act) => {
+    const button = document.createElement("button"); button.textContent = label; button.onclick = act; $("tools").append(button);
+  };
+  tool("Roll", () => { genome = avatars.roll(); show(); });
+  for (const name of ["hello", "ask", "done", "blocked", "poke"]) tool(name, () => fonso?.react(now(), name));
+  for (const name of ["neutral", "working", "happy", "waiting", "blocked", "sad", "sleepy"]) tool("mood: " + name, () => fonso?.mood(now(), name));
+
+  async function show() {
+    for (const b of buttons) {
+      b.button.setAttribute("aria-pressed", b.type === type);
+      avatars.image(b.type, genome, { px: 72 * scale }).then((bitmap) => {
+        const context = b.canvas.getContext("2d");
+        context.clearRect(0, 0, b.canvas.width, b.canvas.height);
+        context.drawImage(bitmap, 0, 0);
+      });
+    }
+    const reads = avatars.reads(type), dots = new ImageData(128, 128);
+    genome.forEach((byte, i) => {
+      const v = reads[i] ? 40 + byte * 0.6 : 215 + byte / 12;
+      dots.data.set([v, v, v, 255], 4 * i);
+    });
+    $("genome").getContext("2d").putImageData(dots, 0, 0);
+    stage.style.background = (await avatars.colours(type, genome)).background;
+    const began = performance.now();
+    const next = avatars.webgpu && buttons.find((b) => b.type === type).in3d ? await avatars.prepare(type, genome) : null;
+    const old = fonso; fonso = next; old?.dispose();
+    $("note").textContent = next ? `Built in ${Math.round(performance.now() - began)} ms`
+      : avatars.webgpu ? "This type is a drawing only." : `Drawings only: ${avatars.whyNot}.`;
+    if (!next) {
+      const flat = await avatars.image(type, genome, { px: Math.round(400 * scale) });
+      const context = stage.getContext("2d");
+      context.clearRect(0, 0, stage.width, stage.height);
+      context.drawImage(flat, (stage.width - flat.width) / 2, 60 * scale);
+    }
+  }
+  await show();
+  window.ready = true;
+  (async function draw() {
+    if (fonso) {
+      const { bitmap } = await fonso.frame(now(), {
+        width: stage.width, height: stage.height, square: 300 * scale, feet: [stage.width / 2, stage.height * 0.86],
+        yaw: +$("yaw").value, pitch: +$("pitch").value,
+      });
+      const context = stage.getContext("2d");
+      context.clearRect(0, 0, stage.width, stage.height);
+      context.drawImage(bitmap, 0, 0);
+      bitmap.close();
+    }
+    requestAnimationFrame(draw);
+  })();
+})();
+</script>

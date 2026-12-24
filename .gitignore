@@ -8,3 +8,4 @@ __pycache__/
 
 # What scripts/mint-in-copy.sh packs.
 /mint-out.tgz
+/playground/browser/dist/
