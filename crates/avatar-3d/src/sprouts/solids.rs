@@ -6,7 +6,8 @@
 use avatar_sprouts::layout::{Blade, Lens, Spline};
 use avatar_svg::wild::math;
 
-use crate::inflated::clip_floor;
+use crate::inflated::edges::segment_distance;
+use crate::inflated::{clip_floor, thin_spine, thinned};
 use crate::mesh::{
     check, inflate, sphere, spine_tube, Inflation, Mesh, MeshError, Region, Solid, SpineTube,
 };
@@ -15,26 +16,76 @@ use crate::mesh::{
 /// finest; each level after it coarsens what costs the most triangles
 /// first (the tubes' sides and points, the sheets' rows and the balls'
 /// rings), and a creature over [`super::TRIANGLE_CAP`] is built again
-/// at the next level, up to [`Density::COARSEST`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Density(pub u8);
+/// at the next level, up to the coarsest: 2, or 3 for a grown creature.
+///
+/// A grown creature, one of version 4 or later, spends its triangles where
+/// they show: its tubes and balls get as many points round as their size
+/// needs to look round, and its tubes a cross-section only where they bend
+/// or swell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Density {
+    level: u8,
+    grown: bool,
+}
 
 impl Density {
-    /// The coarsest level.
-    pub const COARSEST: Density = Density(2);
+    /// The finest level, for a creature that is `grown` or not.
+    pub fn finest(grown: bool) -> Self {
+        Self { level: 0, grown }
+    }
+
+    /// The next coarser level, if there is one.
+    pub fn coarser(self) -> Option<Self> {
+        let coarsest = if self.grown { 3 } else { 2 };
+        (self.level < coarsest).then_some(Self {
+            level: self.level + 1,
+            ..self
+        })
+    }
+
+    /// The level, 0 for the finest.
+    pub fn level(self) -> u8 {
+        self.level
+    }
+
+    /// Whether the creature is grown.
+    pub fn grown(self) -> bool {
+        self.grown
+    }
 
     fn pick<T: Copy>(self, values: [T; 3]) -> T {
-        values[usize::from(self.0.min(2))]
+        values[usize::from(self.level.min(2))]
+    }
+
+    /// The least multiple of 4, from 8 to `most`, of points round a circle
+    /// of `radius` between which its edge strays at most `slack` from the
+    /// circle.
+    fn round(radius: f64, slack: f64, most: u32) -> u32 {
+        (2..most / 4)
+            .map(|k| 4 * k)
+            .find(|&n| radius * (1.0 - math::cos(std::f64::consts::PI / f64::from(n))) <= slack)
+            .unwrap_or(most)
     }
 
     /// Points round a tube of `radius`: [`TUBE_SEGMENTS`] for one at least
-    /// [`THIN_TUBE`] in radius at level 0, else [`LINE_SEGMENTS`].
+    /// [`THIN_TUBE`] in radius at level 0, else [`LINE_SEGMENTS`]. Round a
+    /// grown creature's, as many as keep within [`Self::tube_slack`].
     pub fn tube_segments(self, radius: f64) -> u32 {
-        if radius < THIN_TUBE || self.0 > 0 {
+        if self.grown {
+            return Self::round(radius, self.tube_slack(), 24);
+        }
+        if radius < THIN_TUBE || self.level > 0 {
             LINE_SEGMENTS
         } else {
             TUBE_SEGMENTS
         }
+    }
+
+    /// How far, in canvas units, a grown creature's tube may stray from the
+    /// drawn one: 0.14, half a pixel where the creature is 860 pixels tall,
+    /// then more.
+    pub fn tube_slack(self) -> f64 {
+        self.pick([0.14, 0.3, 0.6])
     }
 
     /// The most points of its spine a tube follows: 12, 8, 6.
@@ -42,14 +93,35 @@ impl Density {
         self.pick([TUBE_POINTS, 8, 6])
     }
 
-    /// Stations along a lens sheet: 9, 6, 4.
+    /// Stations along a lens sheet: 9, 6, 4, 3.
     pub fn lens_stations(self) -> usize {
+        if self.level > 2 {
+            return 3;
+        }
         self.pick([LENS_STATIONS, 6, 4])
     }
 
-    /// Points round a ball at least [`SMALL_BALL`] across: 16, 12, 8.
-    pub fn ball_segments(self) -> u32 {
-        self.pick([BALL_SEGMENTS, 12, 8])
+    /// Points round a lens sheet's section: [`LENS_SECTION`], then 6.
+    pub fn lens_section(self) -> usize {
+        if self.level > 2 {
+            6
+        } else {
+            LENS_SECTION
+        }
+    }
+
+    /// Points round a ball of `radius`: 16, 12 or 8 at least
+    /// [`SMALL_BALL`] across, 8 round a smaller one. Round a grown
+    /// creature's, as many as its size needs, up to 32.
+    pub fn ball_segments(self, radius: f64) -> u32 {
+        if self.grown {
+            return Self::round(radius, self.pick([0.07, 0.16, 0.4]), 32);
+        }
+        if radius < 0.5 * SMALL_BALL {
+            BALL_SEGMENTS / 2
+        } else {
+            self.pick([BALL_SEGMENTS, 12, 8])
+        }
     }
 
     /// How much coarser than level 0's an outline sheet's grid is: 1,
@@ -279,6 +351,9 @@ pub(super) fn tube(
     thickness: f64,
     density: Density,
 ) -> Option<Solid> {
+    if density.grown() {
+        return grown_tube(spine, half_widths, thickness, density);
+    }
     let most = density.tube_points();
     let mut points: Vec<([f64; 2], f64)> = Vec::new();
     for (p, w) in spine.iter().zip(half_widths) {
@@ -327,7 +402,87 @@ pub(super) fn tube(
             k += 1;
         }
     }
+    swept(points, thickness, density.tube_segments(widest))
+}
+
+/// A tube of a grown creature along `spine`: as [`tube`], with the points
+/// that keep its edges within the density's slack of the drawn ones.
+///
+/// Where the spine bends more tightly than the tube is wide, as at the end
+/// of a coil, no tube may follow it. The drawing has a round blob there, and
+/// so has this: a ball at each place the tube leaves out.
+fn grown_tube(
+    spine: &[[f64; 2]],
+    half_widths: &[f64],
+    thickness: f64,
+    density: Density,
+) -> Option<Solid> {
+    /// The longest stretch between two cross-sections, in canvas units, so
+    /// that a tube bends smoothly when its bones turn, and the most such
+    /// stretches.
+    const STRETCH: f64 = 10.0;
+    const STRETCHES: f64 = 6.0;
+    /// The most a tube strays from its line, over its half-width: a coil
+    /// needs its points close together however thin it is.
+    const STRAY: f64 = 0.15;
+    /// How far from the tube's middle line a drawn point is left out, and
+    /// how far apart the balls that stand for such points lie, over the
+    /// half-width there.
+    const LEFT_OUT: f64 = 0.5;
+    const BEADS: f64 = 0.7;
+    let (mut points, mut widths): (Vec<[f64; 2]>, Vec<f64>) = (Vec::new(), Vec::new());
+    for (p, w) in spine.iter().zip(half_widths) {
+        if points.last().is_none_or(|q| len2(*q, *p) > 1e-6) {
+            points.push(*p);
+            widths.push(w.max(0.05));
+        }
+    }
+    if points.len() < 2 {
+        return None;
+    }
+    let length: f64 = points.windows(2).map(|w| len2(w[0], w[1])).sum();
+    let least = (length / STRETCH).ceil().clamp(1.0, STRETCHES) as usize;
+    let widest = widths.iter().copied().fold(0.0, f64::max);
+    let slack = density.tube_slack().min(STRAY * widest);
+    // The tube's own line, and the places it leaves out.
+    type Line = (Vec<[f64; 2]>, Vec<f64>);
+    let left_out = |(points, widths): Line, (kept, _): &Line| -> Vec<([f64; 2], f64)> {
+        let mut out: Vec<([f64; 2], f64)> = Vec::new();
+        for (p, w) in points.into_iter().zip(widths) {
+            let far = kept
+                .windows(2)
+                .map(|k| segment_distance(p, k[0], k[1]))
+                .fold(f64::INFINITY, f64::min);
+            if far > LEFT_OUT * w && out.last().is_none_or(|b| len2(b.0, p) > BEADS * w) {
+                out.push((p, w));
+            }
+        }
+        out
+    };
+    // A bend like a knee's needs its inside drawn out to the corner the
+    // drawing has there; a coil, which bends as tightly all the way, has no
+    // such corner and needs its inside held back.
+    let fan = super::round::fanned(&points, &widths);
+    let mut line = thinned(&fan.0, &fan.1, slack, least);
+    let mut beads = left_out(fan, &line);
+    if !beads.is_empty() {
+        let held = thin_spine(&points, &widths, slack, least);
+        let fewer = left_out((points, widths), &held);
+        if fewer.len() < beads.len() {
+            (line, beads) = (held, fewer);
+        }
+    }
     let segments = density.tube_segments(widest);
+    let mut solids = vec![super::round::stem(&line.0, &line.1, thickness, segments)?];
+    for (p, w) in beads {
+        solids.extend(ball_of(p, w, thickness, segments));
+    }
+    joined(&solids)
+}
+
+/// A tube through `points`, each with its half-width, with `segments` points
+/// round; points it cannot be swept through are left out.
+fn swept(mut points: Vec<([f64; 2], f64)>, thickness: f64, segments: u32) -> Option<Solid> {
     loop {
         let path: Vec<[f64; 2]> = points.iter().map(|p| p.0).collect();
         let widths: Vec<f64> = points.iter().map(|p| p.1).collect();
@@ -350,18 +505,17 @@ pub(super) fn tube(
     }
 }
 
-/// The half-width profile of a lens along its length: for stations along
-/// its first side, how far along the lens from its base each lies and how
-/// far from its middle line.
-fn lens_profile(lens: &Lens) -> Vec<(f64, f64)> {
-    const SAMPLES: usize = 36;
+/// The half-width profile of a lens along its length: for the inner ones of
+/// `samples` + 1 stations along its first side, how far along the lens from
+/// its base each lies and how far from its middle line.
+fn lens_profile(lens: &Lens, samples: usize) -> Vec<(f64, f64)> {
     let [[c1, c2, tip], _] = lens.cubics();
     let base = lens.base;
     let d = lens.direction;
     let n = (-d.1, d.0);
-    (1..SAMPLES)
+    (1..samples)
         .map(|k| {
-            let t = k as f64 / SAMPLES as f64;
+            let t = k as f64 / samples as f64;
             let u = 1.0 - t;
             let (a, b, c, e) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
             let p = (
@@ -372,6 +526,9 @@ fn lens_profile(lens: &Lens) -> Vec<(f64, f64)> {
         })
         .collect()
 }
+
+/// How many stations a lens's profile is measured at.
+const LENS_SAMPLES: usize = 36;
 
 /// Points round a lens sheet's section.
 pub const LENS_SECTION: usize = 8;
@@ -394,8 +551,11 @@ pub(super) fn lens_sheet(
     if length <= 0.0 || lens.half_width <= 0.0 {
         return None;
     }
-    let profile = lens_profile(lens);
-    let count = density.lens_stations();
+    let (count, section) = (density.lens_stations(), density.lens_section());
+    // A grown creature's lens has its stations where its outline turns, so
+    // that a blunt tip is round.
+    let own = density.grown().then(|| lens_profile(lens, count + 1));
+    let profile = lens_profile(lens, LENS_SAMPLES);
     let d = lens.direction;
     let across = [-d.1, d.0];
     let widest = lens.half_width + extra;
@@ -421,21 +581,26 @@ pub(super) fn lens_sheet(
     };
     let mut positions = vec![at(0.0, 0.0, 0.0)];
     for i in 0..count {
-        let s = length * (0.06 + 0.88 * i as f64 / (count - 1) as f64);
-        let w = width_at(s) + extra;
+        let (s, w) = match &own {
+            Some(own) => (own[i].0, own[i].1 + extra),
+            None => {
+                let s = length * (0.06 + 0.88 * i as f64 / (count - 1) as f64);
+                (s, width_at(s) + extra)
+            }
+        };
         if w <= 0.0 {
             return None;
         }
-        for j in 0..LENS_SECTION {
-            let a = 2.0 * std::f64::consts::PI * j as f64 / LENS_SECTION as f64;
+        for j in 0..section {
+            let a = 2.0 * std::f64::consts::PI * j as f64 / section as f64;
             positions.push(at(s, w * math::cos(a), ratio * w * math::sin(a)));
         }
     }
     let tip = positions.len();
     positions.push(at(length, 0.0, 0.0));
-    let ring = |i: usize, j: usize| (1 + i * LENS_SECTION + j % LENS_SECTION) as u32;
+    let ring = |i: usize, j: usize| (1 + i * section + j % section) as u32;
     let mut triangles = Vec::new();
-    for j in 0..LENS_SECTION {
+    for j in 0..section {
         triangles.push([0, ring(0, j + 1), ring(0, j)]);
         for i in 0..count - 1 {
             triangles.push([ring(i, j), ring(i, j + 1), ring(i + 1, j + 1)]);
@@ -452,19 +617,24 @@ pub(super) fn lens_sheet(
         pixel_finish: None,
         knit: None,
     };
-    if check::signed_volume(&mesh) < 0.0 {
-        for t in &mut mesh.triangles {
-            t.swap(1, 2);
-        }
-    }
+    oriented(&mut mesh);
     face_normals_into_vertices(&mut mesh);
     let rough = vec![false; mesh.positions.len()];
     Some(Solid { mesh, rough })
 }
 
+/// Turns every triangle of a closed mesh round if they wind inward.
+pub(super) fn oriented(mesh: &mut Mesh) {
+    if check::signed_volume(mesh) < 0.0 {
+        for t in &mut mesh.triangles {
+            t.swap(1, 2);
+        }
+    }
+}
+
 /// Gives each vertex of `mesh` the area-weighted mean of its triangles'
 /// normals, mended where that faces away from one of them.
-fn face_normals_into_vertices(mesh: &mut Mesh) {
+pub(super) fn face_normals_into_vertices(mesh: &mut Mesh) {
     let mut sums = vec![[0.0; 3]; mesh.positions.len()];
     for t in &mesh.triangles {
         let f = face_normal(mesh, *t);
@@ -574,7 +744,13 @@ const SQRT_HALF: f64 = std::f64::consts::FRAC_1_SQRT_2;
 /// the base to the tip) of a blade outline traced into `poly`, `n` pieces
 /// to a side, or of its left side, which the outline traces back from the
 /// tip to the base.
-fn blade_side(poly: &[[f64; 2]], n: usize, j: usize, s: usize, right: bool) -> [f64; 2] {
+pub(super) fn outline_side(
+    poly: &[[f64; 2]],
+    n: usize,
+    j: usize,
+    s: usize,
+    right: bool,
+) -> [f64; 2] {
     let i = if right {
         j * BLADE_SAMPLES + s
     } else {
@@ -640,7 +816,72 @@ fn turn(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
 /// the radius of a disc about as large as fits in the blade, times the
 /// station's half-width over the widest's (as an inflated sheet is), with
 /// the base and the tip closed by single points.
+///
+/// A grown blade may be so wide for how it bends that the lines across it
+/// cross on the inside of the bend. It is then built along the middle
+/// between its two edges instead, and where that crosses itself too, without
+/// the stations that do.
 pub(super) fn blade_sheet(blade: &Blade, ratio: f64, density: Density) -> Option<Solid> {
+    let sheet = |along| sheet_along(blade, along, ratio, density);
+    let made = sheet(Along::Midrib);
+    if made.is_some() || !density.grown() {
+        return made;
+    }
+    sheet(Along::Middle).or_else(|| sheet(Along::Uncrossed))
+}
+
+/// The stations of a blade whose two halves both go on in their own sense
+/// from each to the next: the others are left out. `None` when too few are
+/// left.
+fn uncrossed(stations: &[[[f64; 2]; 3]]) -> Option<Vec<[[f64; 2]; 3]>> {
+    // How far each half goes on from station `a` to `b`, as areas.
+    let goes_on = |a: &[[f64; 2]; 3], b: &[[f64; 2]; 3]| {
+        [1, 2].map(|side| {
+            let (one, two) = (turn(a[0], b[0], b[side]), turn(a[0], b[side], a[side]));
+            [one, two]
+        })
+    };
+    let mut sense = [0.0; 2];
+    for w in stations.windows(2) {
+        for (s, areas) in sense.iter_mut().zip(goes_on(&w[0], &w[1])) {
+            *s += areas[0] + areas[1];
+        }
+    }
+    let whole = sense[0].abs().max(sense[1].abs());
+    let fits = |a: &[[f64; 2]; 3], b: &[[f64; 2]; 3]| {
+        goes_on(a, b)
+            .iter()
+            .zip(&sense)
+            .all(|(areas, s)| areas.iter().all(|area| area * s.signum() >= -1e-9 * whole))
+    };
+    let (first, last) = (stations.first()?, stations.last()?);
+    let mut kept = vec![*first];
+    for s in &stations[1..stations.len() - 1] {
+        if fits(&kept[kept.len() - 1], s) {
+            kept.push(*s);
+        }
+    }
+    while kept.len() > 1 && !fits(&kept[kept.len() - 1], last) {
+        kept.pop();
+    }
+    kept.push(*last);
+    (kept.len() > 4).then_some(kept)
+}
+
+/// The line a blade's sheet is built along.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Along {
+    /// Its midrib, as drawn.
+    Midrib,
+    /// The middle between its edges.
+    Middle,
+    /// That middle, without the stations whose lines across it cross the one
+    /// before.
+    Uncrossed,
+}
+
+/// [`blade_sheet`] along one line.
+fn sheet_along(blade: &Blade, line: Along, ratio: f64, density: Density) -> Option<Solid> {
     let n = blade.midrib.len().checked_sub(1)?;
     if n < 2 || !blade.outline.closed || blade.outline.points.len() != 2 * n {
         return None;
@@ -661,8 +902,8 @@ pub(super) fn blade_sheet(blade: &Blade, ratio: f64, density: Density) -> Option
     let mut stations: Vec<[[f64; 2]; 3]> = Vec::new();
     for j in 0..n {
         let steps = piece_steps(
-            &[&|s| blade_side(&poly, n, j, s, true), &|s| {
-                blade_side(&poly, n, j, s, false)
+            &[&|s| outline_side(&poly, n, j, s, true), &|s| {
+                outline_side(&poly, n, j, s, false)
             }],
             tolerance,
         );
@@ -671,14 +912,20 @@ pub(super) fn blade_sheet(blade: &Blade, ratio: f64, density: Density) -> Option
             let s = q * stride;
             let t = s as f64 / BLADE_SAMPLES as f64;
             let (a, b) = (mid[j], mid[j + 1]);
-            stations.push([
-                [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])],
-                blade_side(&poly, n, j, s, true),
-                blade_side(&poly, n, j, s, false),
-            ]);
+            let right = outline_side(&poly, n, j, s, true);
+            let left = outline_side(&poly, n, j, s, false);
+            let middle = if line == Along::Midrib {
+                [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]
+            } else {
+                [0.5 * (right[0] + left[0]), 0.5 * (right[1] + left[1])]
+            };
+            stations.push([middle, right, left]);
         }
     }
     stations.push([mid[n]; 3]);
+    if line == Along::Uncrossed {
+        stations = uncrossed(&stations)?;
+    }
     let last = stations.len() - 1;
     let halves: Vec<[f64; 2]> = stations
         .iter()
@@ -784,11 +1031,19 @@ const STAR_RING: f64 = 0.6;
 ///
 /// Each cubic piece of the outline is cut at the fewest of [`BLADE_STEPS`]
 /// points that keep it within [`BLADE_TOLERANCE`] of the rim, as a blade's
-/// is. A ring of those points drawn toward the centroid ([`STAR_RING`])
+/// is. A ring of those points drawn toward the centre ([`STAR_RING`])
 /// stand off the plane, front and back, as an ellipsoid's do, as deep at
 /// the centre as `ratio` times the radius of a disc about as large as fits
 /// in the outline, as an inflated sheet is.
-pub(super) fn star_sheet(outline: &Spline, ratio: f64, density: Density) -> Option<Solid> {
+///
+/// `centres` are more points to try as the centre where the outline is not
+/// star-shaped about its centroid.
+pub(super) fn star_sheet(
+    outline: &Spline,
+    centres: &[[f64; 2]],
+    ratio: f64,
+    density: Density,
+) -> Option<Solid> {
     let m = outline.points.len();
     if m < 3 || !outline.closed {
         return None;
@@ -822,12 +1077,14 @@ pub(super) fn star_sheet(outline: &Spline, ratio: f64, density: Density) -> Opti
     }
     let c = [c[0] / (6.0 * area), c[1] / (6.0 * area)];
     let n = ring.len();
-    let biggest = (0..n)
-        .map(|i| turn(c, ring[i], ring[(i + 1) % n]).abs())
-        .fold(0.0, f64::max);
-    if (0..n).any(|i| turn(c, ring[i], ring[(i + 1) % n]) * area <= 1e-3 * biggest) {
-        return None;
-    }
+    let sees_all = |c: [f64; 2]| {
+        let biggest = (0..n)
+            .map(|i| turn(c, ring[i], ring[(i + 1) % n]).abs())
+            .fold(0.0, f64::max);
+        (0..n).all(|i| turn(c, ring[i], ring[(i + 1) % n]) * area > 1e-3 * biggest)
+    };
+    let mut centres = std::iter::once(&c).chain(centres);
+    let c = *centres.find(|c| sees_all(**c))?;
     let depth = ratio * inside_radius(&ring);
     let shares: &[f64] = &[STAR_RING];
     // Front centre, back centre, then for each ring its front and back
@@ -896,16 +1153,15 @@ pub(super) fn star_sheet(outline: &Spline, ratio: f64, density: Density) -> Opti
 /// as deep as wide: [`BALL_SEGMENTS`] points round, or half as many for a
 /// ball under [`SMALL_BALL`] units across.
 pub(super) fn ball(centre: [f64; 2], radius: f64, ratio: f64, density: Density) -> Option<Solid> {
+    ball_of(centre, radius, ratio, density.ball_segments(radius))
+}
+
+/// As [`ball`], with `segments` points round.
+pub(super) fn ball_of(centre: [f64; 2], radius: f64, ratio: f64, segments: u32) -> Option<Solid> {
     if radius <= 0.0 {
         return None;
     }
-    let (segments, rings) = if radius < 0.5 * SMALL_BALL {
-        (BALL_SEGMENTS / 2, BALL_SEGMENTS / 4)
-    } else {
-        let n = density.ball_segments();
-        (n, n / 2)
-    };
-    let mut mesh = sphere(radius, segments, rings).ok()?;
+    let mut mesh = sphere(radius, segments, segments / 2).ok()?;
     for p in &mut mesh.positions {
         *p = [p[0] + centre[0], p[1] + centre[1], p[2] * ratio].map(|v| v + 0.0);
     }
@@ -1061,17 +1317,35 @@ pub(super) fn cup(solid: &mut Solid, middle: &[[f64; 2]], half_width: f64, amoun
 /// solid is cut again moved a hundredth of a unit further down, up to
 /// [`CLIP_TRIES`] times.
 pub(super) fn clip(solid: &Solid, ground: f64) -> Option<Solid> {
+    clip_until(solid, ground, 0.01, |mesh| !degenerate(mesh))
+}
+
+/// [`clip`] for a leg of a grown creature. One that bends sharply right at
+/// the floor may be cut along a line that crosses itself, and part of the cut
+/// then faces up: it is cut again too, in steps of a twentieth of a unit.
+pub(super) fn clip_leg(solid: &Solid, ground: f64) -> Option<Solid> {
+    clip_until(solid, ground, 0.05, sound)
+}
+
+/// `solid` cut at the floor, and again moved `step` further down each time,
+/// until the cut is `good`.
+fn clip_until(
+    solid: &Solid,
+    ground: f64,
+    step: f64,
+    good: impl Fn(&Mesh) -> bool,
+) -> Option<Solid> {
     let mut out = clip_floor(solid, ground)?;
     for k in 1..=CLIP_TRIES {
-        if !degenerate(&out.mesh) {
+        if good(&out.mesh) {
             break;
         }
         let mut moved = solid.clone();
         for p in &mut moved.mesh.positions {
-            p[1] += 0.01 * k as f64;
+            p[1] += step * k as f64;
         }
         for q in &mut moved.mesh.projection {
-            q[1] += 0.01 * k as f64;
+            q[1] += step * k as f64;
         }
         match clip_floor(&moved, ground) {
             Some(c) => out = c,
@@ -1128,7 +1402,7 @@ mod tests {
             half_width: 5.0,
             roundness: 0.5,
         };
-        let s = lens_sheet(&lens, 0.0, 0.18, 0.2, Density(0)).expect("a sheet");
+        let s = lens_sheet(&lens, 0.0, 0.18, 0.2, Density::finest(false)).expect("a sheet");
         assert!(sound(&s.mesh));
         let top = s.mesh.positions.iter().map(|p| p[1]).fold(0.0, f64::min);
         assert_eq!(top, -20.0);

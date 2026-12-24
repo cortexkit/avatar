@@ -114,6 +114,7 @@
 mod body;
 mod coat;
 mod depth;
+mod grown;
 mod hands;
 mod materials;
 mod moods;
@@ -121,6 +122,7 @@ mod motion;
 mod organs;
 mod plan;
 mod rig;
+mod round;
 mod shoots;
 mod solids;
 mod textures;
@@ -405,8 +407,8 @@ pub fn build_with(
         let tree = match version {
             Version::V1 => avatar_sprouts::render_tree(&genome, Mood::Neutral),
             Version::V2 => avatar_sprouts::render_tree_v2(&genome, Mood::Neutral),
-            // Version 3, the one other version the 3D type draws.
-            _ => avatar_sprouts::render_tree_v3(&genome, Mood::Neutral),
+            Version::V3 => avatar_sprouts::render_tree_v3(&genome, Mood::Neutral),
+            Version::V4 => avatar_sprouts::render_tree_v4(&genome, Mood::Neutral),
         };
         Picture::from_tree(&tree, SCALE, [axis, ground])
     })))
@@ -445,10 +447,13 @@ pub fn build_within(
 
 /// The body as inflated, in canvas units (x across, y down, z toward the
 /// viewer) before it is moved to model space: the solid the model's `body`
-/// part is made from, mirror-symmetric about the layout's axis.
+/// part is made from, mirror-symmetric about the layout's axis. A lopsided
+/// creature's is not yet bent, and one whose plant takes most of the
+/// triangles has a body on larger cells in its model.
 pub fn body_solid(layout: &Layout, depth: &Depth) -> Result<crate::mesh::Solid, SproutsError> {
     let canvas = face_canvas(layout);
-    Ok(body::body(layout, depth, layout.ground_y(), canvas.map(|c| c.bounds()))?.solid)
+    let bounds = canvas.map(|c| c.bounds());
+    Ok(body::body(layout, depth, layout.ground_y(), bounds, TRIANGLE_CAP)?.solid)
 }
 
 /// Rasterizes one mood's face set at `px` pixels a side from the genome

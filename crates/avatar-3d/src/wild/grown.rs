@@ -103,7 +103,7 @@ pub(super) fn grown_body(
 /// whiskers and the ends of the horns off a creature. So a thin stretch is
 /// made as much wider here. The thinnest whiskers get a little wider than
 /// they are drawn, or they would fall between the nodes.
-fn thickened(ring: &[(f64, f64)], cell: f64) -> Vec<(f64, f64)> {
+pub(crate) fn thickened(ring: &[(f64, f64)], cell: f64) -> Vec<(f64, f64)> {
     /// The widest stretch that is widened, and the least half-width one is
     /// given, over the cell.
     const WIDEST: f64 = 4.0;

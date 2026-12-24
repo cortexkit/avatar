@@ -84,8 +84,6 @@ pub(super) struct BoneReq {
 /// How a piece's skin follows the skeleton, by requested bones.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Weights {
-    /// The trunk's skin by height, as the body's.
-    Trunk,
     /// Wholly `body`.
     Body,
     /// Wholly `root`.

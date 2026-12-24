@@ -114,7 +114,7 @@
 mod body;
 mod depth;
 mod ground;
-mod grown;
+pub(crate) mod grown;
 mod materials;
 mod motion;
 mod rig;

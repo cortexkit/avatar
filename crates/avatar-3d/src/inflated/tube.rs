@@ -174,6 +174,17 @@ pub fn thin_spine(
     least: usize,
 ) -> (Vec<[f64; 2]>, Vec<f64>) {
     let (spine, half_widths) = curbed(spine, half_widths);
+    thinned(&spine, &half_widths, slack, least)
+}
+
+/// [`thin_spine`] for a spine whose sharp bends the caller has already taken
+/// care of.
+pub(crate) fn thinned(
+    spine: &[[f64; 2]],
+    half_widths: &[f64],
+    slack: f64,
+    least: usize,
+) -> (Vec<[f64; 2]>, Vec<f64>) {
     let n = spine.len();
     let mut along = vec![0.0];
     for w in spine.windows(2) {
@@ -181,7 +192,7 @@ pub fn thin_spine(
     }
     let edges: Vec<[[f64; 2]; 2]> = (0..n)
         .map(|k| {
-            let ([x, y], p, w) = (across(&spine, k), spine[k], half_widths[k]);
+            let ([x, y], p, w) = (across(spine, k), spine[k], half_widths[k]);
             [[p[0] + w * x, p[1] + w * y], [p[0] - w * x, p[1] - w * y]]
         })
         .collect();

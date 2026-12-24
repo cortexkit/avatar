@@ -3,14 +3,15 @@
 //! them in depth ([`super::shoots`]).
 
 use avatar_sprouts::layout::{
-    Blade, Colours, Crozier, Flower, Fruit, Leaflets, Lens, Line, Needles, Organ, OrganShape,
-    Spline,
+    Blade, Colours, Crozier, Disc, Flower, Fruit, Leaflets, Lens, Line, Needles, Organ, OrganShape,
+    Spline, SplinePoint,
 };
 use avatar_svg::Rgb;
 
 use super::depth::Depth;
 use super::materials::Look;
 use super::plan::{Class, Parent, Plan, Weights};
+use super::round::{blob, plump, spike};
 use super::solids::{
     ball, blade_sheet, cone, cup, lens_sheet, outline_sheet, shift_z, star_sheet, tube, z_range,
     Density,
@@ -116,7 +117,25 @@ fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
 }
 
 fn line_tube(line: &Line, extra: f64, thickness: f64, density: Density) -> Option<Solid> {
-    let spine: Vec<[f64; 2]> = line.points.iter().map(|p| pt(*p)).collect();
+    /// Points along each curve of a grown creature's line. The 2D draws the
+    /// line as one smooth curve through its points, and a grown tendril may
+    /// turn by more than a right angle from one point to the next but one.
+    const STEPS: usize = 4;
+    let spine: Vec<[f64; 2]> = if density.grown() && line.points.len() > 2 {
+        let points = line.points.iter();
+        let curve = Spline {
+            points: points
+                .map(|&point| SplinePoint {
+                    point,
+                    tension: 1.0,
+                })
+                .collect(),
+            closed: false,
+        };
+        curve.polygon(STEPS).iter().map(|p| pt(*p)).collect()
+    } else {
+        line.points.iter().map(|p| pt(*p)).collect()
+    };
     let half = vec![0.5 * line.width + extra; spine.len()];
     tube(&spine, &half, thickness, density)
 }
@@ -171,7 +190,17 @@ pub(super) fn organ(cx: &mut OrganContext, plan: &mut Plan, organ: &Organ) -> Ve
             );
             // Built out from its middle, so its rim is the 2D outline; an
             // outline that cannot be is inflated on a grid instead.
-            let sheet = star_sheet(&f.outline, cx.depth.sheet, cx.density)
+            // A grown one's middle may be notched so deep that only a place
+            // near its foot sees all of its edge.
+            let near = |k: f64| {
+                [
+                    organ.base.0 + f.direction.0 * k * f.length,
+                    organ.base.1 + f.direction.1 * k * f.length,
+                ]
+            };
+            let feet = [0.45, 0.35, 0.25, 0.15, 0.08].map(near);
+            let feet = if cx.density.grown() { &feet[..] } else { &[] };
+            let sheet = star_sheet(&f.outline, feet, cx.depth.sheet, cx.density)
                 .or_else(|| outline_sheet(&polygon(&f.outline), cx.depth.sheet, cx.density));
             if let Some(mut solid) = sheet {
                 let tip = [
@@ -201,15 +230,19 @@ pub(super) fn organ(cx: &mut OrganContext, plan: &mut Plan, organ: &Organ) -> Ve
             let [a, tip, b] = t.outline;
             let base = [0.5 * (a.0 + b.0), 0.5 * (a.1 + b.1)];
             let radius = 0.5 * ((b.0 - a.0) * (b.0 - a.0) + (b.1 - a.1) * (b.1 - a.1)).sqrt();
-            cone(base, pt(tip), radius, CONE_DEPTH)
-                .map(|solid| OrganSolid {
-                    colour: fill,
-                    look: Look::Vinyl,
-                    solid,
-                    weights: Weights::Follow(cx.parent),
-                })
-                .into_iter()
-                .collect()
+            let cone = if cx.density.grown() {
+                spike(pt(a), pt(tip), pt(b), CONE_DEPTH, cx.density)
+            } else {
+                cone(base, pt(tip), radius, CONE_DEPTH)
+            };
+            cone.map(|solid| OrganSolid {
+                colour: fill,
+                look: Look::Vinyl,
+                solid,
+                weights: Weights::Follow(cx.parent),
+            })
+            .into_iter()
+            .collect()
         }
         OrganShape::Tendril(line) => {
             let bone = plan.req(
@@ -322,7 +355,12 @@ fn blade(
     }));
     // Built along the midrib, so its rim is the 2D outline; an outline
     // that sheet cannot follow is inflated on a grid instead.
+    let star = || {
+        let grown = cx.density.grown();
+        grown.then(|| star_sheet(&b.outline, &[], cx.depth.sheet, cx.density))?
+    };
     let sheet = blade_sheet(b, cx.depth.sheet, cx.density)
+        .or_else(star)
         .or_else(|| outline_sheet(&polygon(&b.outline), cx.depth.sheet, cx.density));
     if let Some(mut solid) = sheet {
         if midrib.len() >= 2 {
@@ -555,6 +593,10 @@ fn flower(
     if f.heads.is_empty() {
         seats.push(f.base);
     }
+    if cx.density.grown() {
+        // A bud sits on the flower's own base.
+        seats.dedup();
+    }
     let half = f
         .heads
         .first()
@@ -585,7 +627,7 @@ fn flower(
         return out;
     }
     if let Some(bell) = &f.bell {
-        let sheet = star_sheet(bell, cx.depth.soft, cx.density)
+        let sheet = star_sheet(bell, &[], cx.depth.soft, cx.density)
             .or_else(|| outline_sheet(&polygon(bell), cx.depth.soft, cx.density));
         if let Some(solid) = sheet {
             out.push(OrganSolid {
@@ -597,7 +639,7 @@ fn flower(
         }
     }
     if let Some(rose) = &f.rose {
-        if let Some(solid) = ball(pt(rose.ball.centre), rose.ball.radius, 0.85, cx.density) {
+        if let Some(solid) = round_ball(&rose.ball, f.rim.as_ref(), 0.85, cx.density) {
             out.push(OrganSolid {
                 colour: fill,
                 look: Look::Petal,
@@ -649,6 +691,13 @@ fn flower(
     out
 }
 
+/// The ball the 2D draws as `disc`, `ratio` times as deep as wide, or with
+/// the outline `rim` where it has one of its own.
+fn round_ball(disc: &Disc, rim: Option<&Spline>, ratio: f64, density: Density) -> Option<Solid> {
+    let own = rim.and_then(|rim| blob(pt(disc.centre), disc.radius, rim, ratio, density));
+    own.or_else(|| ball(pt(disc.centre), disc.radius, ratio, density))
+}
+
 /// A stalk in the leaves' dark colour from an organ's node to where it
 /// sits, where the two lie apart.
 fn seat_stalk(
@@ -698,7 +747,7 @@ fn fruit(
         half,
         Weights::Rigid(bone),
     ));
-    for berry in &f.berries {
+    for (k, berry) in f.berries.iter().enumerate() {
         let half = (0.12 * berry.ball.radius).max(STALK_MIN);
         if let Some(solid) = tube(
             &[pt(berry.stalk[0]), pt(berry.stalk[1])],
@@ -713,12 +762,7 @@ fn fruit(
                 weights: Weights::Rigid(bone),
             });
         }
-        if let Some(solid) = ball(
-            pt(berry.ball.centre),
-            berry.ball.radius,
-            cx.depth.berry,
-            cx.density,
-        ) {
+        if let Some(solid) = round_ball(&berry.ball, f.rims.get(k), cx.depth.berry, cx.density) {
             out.push(OrganSolid {
                 colour: fill,
                 look: Look::Vinyl,
@@ -728,7 +772,13 @@ fn fruit(
         }
     }
     if let Some(outline) = &f.outline {
-        if let Some(solid) = outline_sheet(&polygon(outline), cx.depth.soft, cx.density) {
+        let turned = if cx.density.grown() {
+            plump(outline, cx.depth.soft, cx.density)
+        } else {
+            None
+        };
+        let solid = turned.or_else(|| outline_sheet(&polygon(outline), cx.depth.soft, cx.density));
+        if let Some(solid) = solid {
             out.push(OrganSolid {
                 colour: fill,
                 look: Look::Vinyl,

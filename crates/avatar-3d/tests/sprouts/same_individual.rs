@@ -5,7 +5,7 @@
 
 use avatar_3d::mesh::Mesh;
 use avatar_3d::sprouts::{self, to_model, SCALE};
-use avatar_sprouts::layout::Side;
+use avatar_sprouts::layout::{Side, Version};
 use avatar_svg::wild::math;
 use avatar_svg::Mood;
 
@@ -57,6 +57,10 @@ fn distance(ring: &[(f64, f64)], p: (f64, f64)) -> f64 {
         })
         .fold(f64::INFINITY, f64::min)
 }
+
+/// How far beyond the outline of a grown body, in canvas units, a tip in a
+/// notch may still be hidden.
+const NOTCH: f64 = 2.0;
 
 #[test]
 fn the_parts_are_the_2d_creatures() {
@@ -146,7 +150,7 @@ fn the_parts_are_the_2d_creatures() {
             ));
             continue;
         }
-        let b = layout.body();
+        let b = layout.drawn_body();
         let mut masses: Vec<Vec<(f64, f64)>> = vec![b.outline.polygon(6)];
         for d in &b.discs {
             masses.push(
@@ -203,10 +207,17 @@ fn the_parts_are_the_2d_creatures() {
                 }
                 // A 2D tip under the ink of the body's masses (its outline,
                 // weld discs and lobes) is hidden in the 2D too; one beyond
-                // it shows, as the 3D tip must.
+                // it shows, as the 3D tip must. A grown body has knobs with
+                // notches between them narrower than its mesh's cells, which
+                // the mesh fills: a tip that hardly leaves one is hidden.
+                let under = if case.version == Version::V4 {
+                    NOTCH
+                } else {
+                    sprouts::INK
+                };
                 let beyond = masses
                     .iter()
-                    .all(|m| !inside(m, element.tip) && distance(m, element.tip) > sprouts::INK);
+                    .all(|m| !inside(m, element.tip) && distance(m, element.tip) > under);
                 if beyond && covers(body, [tip[0], tip[1]]) {
                     failures.push(format!(
                         "{label} coat site {i} element {e}: tip inside body"
