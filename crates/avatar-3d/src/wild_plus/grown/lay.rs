@@ -314,7 +314,10 @@ fn extent(part: &AnatomyPart, place: &dyn Fn((f64, f64)) -> [f64; 2]) -> [f64; 4
 }
 
 /// How far the outline drawn round a shape reaches past it. The solid is as
-/// wide as the ink, so that shapes whose ink meets in the drawing touch.
+/// wide as the ink, so that shapes whose ink meets in the drawing touch. Only
+/// a tube is as wide as its colour: its ink is a wider stroke all round it,
+/// and the border puts that round the solid. As wide as the ink, a thin
+/// stalk would be twice as thick as it is drawn, and hide its own barbs.
 fn reach(shape: &PartShape) -> f64 {
     shape.outline.map_or(0.0, |o| 0.5 * o.width)
 }
@@ -403,17 +406,18 @@ fn solid(
             if shape.piece == "toes" {
                 // A bird's toes lie on the floor.
                 for p in &mut path {
-                    p[1] = p[1].min(floor - widest.max(reach));
+                    p[1] = p[1].min(floor - widest);
                 }
             }
-            wire(
-                detail,
-                &path,
-                widest.max(reach),
-                tube,
-                f64::INFINITY,
-                STRETCHES,
-            )
+            if shape.piece == "tail" {
+                // What a tail ends in is drawn against its ink, so the tail
+                // reaches as far as that does.
+                if let [.., a, b] = path[..] {
+                    let k = (reach - widest).max(0.0) / apart(a, b).max(1e-9);
+                    path.push([b[0] + k * (b[0] - a[0]), b[1] + k * (b[1] - a[1])]);
+                }
+            }
+            wire(detail, &path, widest, tube, f64::INFINITY, STRETCHES)
         }
         Geometry::Line(path) => wire(detail, &placed(path, place), reach, 1.0, f64::INFINITY, 1),
         &Geometry::Disc { centre, radius } => ball(detail, place(centre), radius + reach, ratio),
@@ -510,7 +514,7 @@ fn mark(
         }
         Geometry::Tube { path, half_widths } => {
             let widest = half_widths.iter().copied().fold(0.0, f64::max);
-            let limb = Limb::along(&placed(path, place), widest.max(reach));
+            let limb = Limb::along(&placed(path, place), widest);
             limb.map(|limb| patch.limb(&limb))
         }
         Geometry::Line(path) => {
