@@ -3,7 +3,7 @@
 
 use avatar_knitted_toys::layout::{
     ArmKind, CrownKind, EarKind, FaceOwner, Host, Layout, LegKind, PartKind, PatchKind, Plan, Side,
-    SnoutKind, TailKind,
+    SnoutKind, TailKind, Version,
 };
 use avatar_raster::{rasterize_tree, ImageOptions};
 use avatar_small_robots::MOODS;
@@ -12,10 +12,11 @@ use avatar_svg::wild::Scheme;
 use avatar_svg::Mood;
 
 use super::depth::Depth;
+use super::grown;
 use super::moods::{self, MoodPart};
 use super::motion::{motion, Rig, RigLimb};
 use super::parts::{self, Heights, Ink, KnitRows, PieceSeen};
-use super::pieces::{self, Fineness, Flatten, Press, Profile, Section};
+use super::pieces::{self, Cover, Fineness, Flatten, Press, Profile, Section};
 use super::rings::{dot, sub};
 use super::textures::{self, Canvases, CANVAS_DETAIL};
 use super::{
@@ -42,6 +43,12 @@ pub const TRIANGLE_CAP: usize = 12_000;
 /// over as far again.
 pub const PLANT_FLOOR: f64 = 3.0;
 
+/// How high over the floor a grown body follows `root` wholly at least, over
+/// its half-width. Grown hips may be wide right above the floor, and when the
+/// toy leans or bows in a mood their far side dips by up to about a twelfth
+/// of that.
+const GROWN_PLANT: f64 = 0.07;
+
 /// A closed outline on the canvas.
 type Outline<'a> = &'a [(f64, f64)];
 
@@ -67,9 +74,9 @@ pub const HANDS: [HandKind; 4] = [
     HandKind::Sprout,
 ];
 
-/// How finely a toy is meshed, from the finest: a piece's ring and column
-/// steps, a tube's column step, its spine's stride, and a sewn-on layer's
-/// step between rounds and columns.
+/// How finely a toy of versions 1 to 3 is meshed, from the finest: a piece's
+/// ring and column steps, a tube's column step, its spine's stride, and a
+/// sewn-on layer's step between rounds and columns.
 const DENSITIES: [(f64, f64, f64, usize, f64); 5] = [
     (4.0, 7.0, 4.5, 1, 2.5),
     (5.0, 8.5, 6.0, 1, 3.0),
@@ -105,11 +112,14 @@ struct Trunk {
     chest_y: f64,
     head_y: f64,
     head_full: f64,
+    /// The height up to which the toy follows `root` wholly: [`PLANT_FLOOR`],
+    /// or more under wide grown hips ([`GROWN_PLANT`]).
+    plant: f64,
 }
 
 impl Trunk {
     fn planted(&self, y: f64) -> f64 {
-        1.0 - smoothstep(PLANT_FLOOR, 2.0 * PLANT_FLOOR, y)
+        1.0 - smoothstep(self.plant, 2.0 * self.plant, y)
     }
 
     fn shares(&self, y: f64) -> [f64; 3] {
@@ -350,11 +360,33 @@ pub(super) fn build(
             full,
         }
     };
-    let flatten = canvases.head_ink.map(|b| Flatten {
-        half: (space.axis - b.left).max(b.right - space.axis),
-        top: b.top,
-        bottom: b.bottom,
+    let bend = layout.bend();
+    let flatten = canvases.head_ink.map(|b| {
+        // A lopsided toy's face lies in the middle of its bent piece.
+        let (middle, half) = match bend {
+            None => (0.0, (space.axis - b.left).max(b.right - space.axis)),
+            Some(_) => (
+                0.5 * (b.left + b.right) - space.axis,
+                0.5 * (b.right - b.left),
+            ),
+        };
+        Flatten {
+            middle,
+            half,
+            top: b.top,
+            bottom: b.bottom,
+        }
     });
+    let bent = |piece: usize| {
+        move |[x, y]: [f64; 2]| {
+            let (x, y) = bend.map_or((x, y), |bend| bend.at(piece, (x, y)));
+            [x, y]
+        }
+    };
+    let (body_bend, face_bend) = (bent(0), bent(face_piece));
+    let body_bend = bend.map(|_| &body_bend as pieces::Bend);
+    let face_bend = bend.map(|_| &face_bend as pieces::Bend);
+    let face_outline = layout.drawn_outline(face_piece);
     let bounds = [
         -20.0 - space.axis,
         space.ground - 220.0,
@@ -367,6 +399,18 @@ pub(super) fn build(
         if let Host::Part(k) = p.host {
             hosts[k] = true;
         }
+    }
+    // What a grown toy has drawn over a patch lies over it, and its ears lie
+    // over its arms where the two meet.
+    let is_grown = layout.version() == Version::V4;
+    let frames = lparts.iter().any(|p| matches!(p.kind, PartKind::Ear(_)));
+    for (seen, p) in hosts.iter_mut().zip(lparts) {
+        *seen |= is_grown
+            && match p.kind {
+                PartKind::Patch(_) => matches!(p.host, Host::Piece(_)),
+                PartKind::Arm(_) => frames,
+                _ => false,
+            };
     }
     // Hosts before what is sewn on them.
     let depth_of = |mut i: usize| {
@@ -381,14 +425,25 @@ pub(super) fn build(
         d
     };
     let mut order: Vec<usize> = (0..lparts.len()).collect();
-    order.sort_by_key(|&i| (depth_of(i), i));
+    order.sort_by_key(|&i| {
+        // A grown toy's parts also after what the 2D draws under them.
+        let nth = if is_grown { lparts[i].draw_order } else { i };
+        (depth_of(i), nth)
+    });
 
     let mut level = 0;
+    let mut fine = grown::Mesh::FINE;
     let (built_pieces, built_parts) = loop {
-        let (ring_step, column_step, tube_step, stride, layer_step) = DENSITIES[level];
+        let slack = is_grown.then_some(fine.slack);
+        let (ring_step, column_step, tube_step, stride, layer_step) = if is_grown {
+            (fine.ring_step, fine.column_step, 0.0, 1, fine.layer_step)
+        } else {
+            DENSITIES[level]
+        };
         let fineness = Fineness {
             ring_step,
             column_step,
+            slack,
         };
         let mut built_pieces: Vec<Option<pieces::Built>> = vec![None; lp.len()];
         if stacked {
@@ -400,13 +455,19 @@ pub(super) fn build(
                 None,
                 fineness,
                 row_height,
+                face_bend,
             )?;
             let head_heights = Heights::of_piece(&head.mesh, bounds, head.section.zoff);
             let press = Press {
-                profile: &head.profile,
+                cover: match bend {
+                    None => Cover::Even(&head.profile),
+                    Some(_) => Cover::Drawn(&face_outline),
+                },
                 section: head.section,
                 margin: ring_step.max(column_step),
                 heights: &head_heights,
+                axis: space.axis,
+                back_free: is_grown,
             };
             let body = pieces::build(
                 &space,
@@ -416,6 +477,7 @@ pub(super) fn build(
                 Some(&press),
                 fineness,
                 row_height,
+                body_bend,
             )?;
             built_pieces[0] = Some(body);
             built_pieces[face_piece] = Some(head);
@@ -428,6 +490,7 @@ pub(super) fn build(
                 None,
                 fineness,
                 row_height,
+                body_bend,
             )?);
         }
         let built_pieces: Vec<pieces::Built> = built_pieces
@@ -462,6 +525,7 @@ pub(super) fn build(
             column_step: tube_step,
             stride,
             layer_step,
+            slack,
         };
         let mut built: Vec<Option<parts::Built>> = (0..lparts.len()).map(|_| None).collect();
         for &i in &order {
@@ -484,6 +548,7 @@ pub(super) fn build(
             break (built_pieces, built);
         }
         level += 1;
+        fine = fine.coarser(triangles, TRIANGLE_CAP);
     };
 
     // The trunk.
@@ -512,8 +577,19 @@ pub(super) fn build(
     };
     let root = add("root".into(), None, [0.0; 3]);
     let body_bone = add("body".into(), Some(root), [0.0; 3]);
-    let chest = add("chest".into(), Some(body_bone), scaled([0.0, chest_y, 0.0]));
-    let head = add("head".into(), Some(chest), scaled([0.0, head_y, 0.0]));
+    // The trunk's joints lie in the middle of the body's rounds, which on a
+    // lopsided toy leave the axis.
+    let middle = |y: f64| built_pieces[0].middle_at(y);
+    let chest = add(
+        "chest".into(),
+        Some(body_bone),
+        scaled([middle(chest_y), chest_y, 0.0]),
+    );
+    let head = add(
+        "head".into(),
+        Some(chest),
+        scaled([middle(head_y), head_y, 0.0]),
+    );
     let trunk = Trunk {
         root,
         body: body_bone,
@@ -524,6 +600,11 @@ pub(super) fn build(
         chest_y,
         head_y,
         head_full,
+        plant: if is_grown {
+            PLANT_FLOOR.max(GROWN_PLANT * lp[0].half_width)
+        } else {
+            PLANT_FLOOR
+        },
     };
 
     // Each part's bones, hosts first.
@@ -725,7 +806,7 @@ pub(super) fn build(
     // head's outline, which covers it).
     let mut face_surfaces = vec![face_part];
     face_surfaces.extend(snout.map(|k| part_index[k]));
-    let head_outline = lp[face_piece].outline.as_slice();
+    let head_outline = face_outline.as_slice();
     let mut also: Vec<(usize, Option<Outline>)> = piece_parts
         .iter()
         .copied()
@@ -744,6 +825,28 @@ pub(super) fn build(
             })
             .map(|(i, _)| (part_index[i], None)),
     );
+    if is_grown {
+        // An arm or a fin over the face piece that reaches into the ink.
+        let reaches_ink = |i: usize| {
+            let over = lparts[i].draw_order > lp[face_piece].draw_order;
+            let mesh = &built_parts[i].mesh;
+            let on_ink = |t: usize| {
+                let [a, b, c] = mesh.triangles[t].map(|v| space.canvas(mesh.positions[v as usize]));
+                let middle = [0, 1].map(|k| (a[k] + b[k] + c[k]) / 3.0);
+                crate::model::facing(mesh, t) == crate::model::Facing::Front
+                    && [a, b, c, middle].iter().any(|p| ink.at(p[0], p[1]))
+            };
+            over && matches!(
+                lparts[i].kind,
+                PartKind::Arm(_) | PartKind::Ear(_) | PartKind::InnerEar | PartKind::Crown(_)
+            ) && (0..mesh.triangles.len()).any(on_ink)
+        };
+        also.extend(
+            (0..lparts.len())
+                .filter(|&i| reaches_ink(i))
+                .map(|i| (part_index[i], None)),
+        );
+    }
     for (k, except) in also {
         let part = &mut model_parts[k];
         tag(&mut part.mesh, face_square, except);
@@ -858,14 +961,34 @@ pub(super) fn build(
     let face_point = {
         let b = canvases.head_ink.unwrap_or(canvases.face.bounds());
         let y = 0.5 * (b.top + b.bottom);
-        let at = space.at(space.axis, y, 0.0);
+        let x = flatten.map_or(0.0, |f| f.middle);
+        let at = space.at(space.axis + x, y, 0.0);
         let heights = Heights::of(&built_pieces[face_piece].mesh, bounds);
         let z = heights
             .front([at[0], at[1]])
             .unwrap_or(built_pieces[face_piece].section.zoff);
         scaled([at[0], at[1], z])
     };
-    let anchors = inflated::anchors(&bones, head, top_model, face_point, &HANDS, &candidates);
+    // Over the middle of the head, which leans or swells on a lopsided toy.
+    let head_x = match bend {
+        None => 0.0,
+        Some(_) => {
+            let (lo, hi) = face_outline
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                    (lo.min(p.0), hi.max(p.0))
+                });
+            SCALE * (0.5 * (lo + hi) - space.axis)
+        }
+    };
+    let anchors = inflated::anchors_under(
+        &bones,
+        head,
+        [head_x, top_model],
+        face_point,
+        &HANDS,
+        &candidates,
+    );
 
     let pose_box = layout.fit().pose_box;
     let drawn = [
@@ -914,7 +1037,7 @@ pub(super) fn build(
         postures,
         follow,
         talks: layout.talks(),
-        blocked_waits: (layout.version() == avatar_knitted_toys::layout::Version::V3)
+        blocked_waits: matches!(layout.version(), Version::V3 | Version::V4)
             .then(|| avatar_knitted_toys::decode(genome).mood_side),
     });
     let grounded: Vec<usize> = model_parts

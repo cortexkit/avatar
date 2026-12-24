@@ -17,9 +17,15 @@
 //! under its head, wherever it would show in front of or behind the head
 //! within the head's outline, with a soft collar outside it, so the body
 //! never shows through the head and rises again smoothly round it.
+//!
+//! A lopsided toy's piece is laid out even and bent. Its rounds keep their
+//! place in the knitting, but each lies where the bend takes its two ends
+//! ([`super::grown::Chord`]); the flattening and the press are worked out
+//! there, over the face as it is drawn and under the bent head.
 
 use avatar_knitted_toys::layout::Piece;
 
+use super::grown::{self, Chord};
 use super::parts::Heights;
 use super::rings::{columns, ellipse_perimeter, loop_of, surface, Ring, Shape};
 use super::Space;
@@ -45,6 +51,10 @@ const PRESS_SOFT: f64 = 2.0;
 /// (less the gaps) the press keeps the body within; where the head leaves
 /// less, the body is held only behind its front.
 const PRESS_THICK: f64 = 1.0;
+
+/// The least half-width, in canvas units, of the first round of a grown body
+/// under its head.
+const HIDDEN_ROUND: f64 = 5.0;
 
 /// A piece's outline as half-widths by height.
 #[derive(Clone, Debug)]
@@ -157,9 +167,18 @@ pub(super) struct Section {
     pub full: f64,
 }
 
+/// The head's outline as its body is pressed by it.
+pub(super) enum Cover<'a> {
+    /// An even head's, mirrored about the axis.
+    Even(&'a Profile),
+    /// A lopsided toy's head's, as it is drawn: a closed run of canvas
+    /// points.
+    Drawn(&'a [(f64, f64)]),
+}
+
 /// What a stacked toy's head presses its body by.
 pub(super) struct Press<'a> {
-    pub profile: &'a Profile,
+    pub cover: Cover<'a>,
     pub section: Section,
     /// How far, in canvas units, round each body vertex the head's front
     /// and back are read, and how far outside the head's outline the press
@@ -167,6 +186,14 @@ pub(super) struct Press<'a> {
     pub margin: f64,
     /// The head's front and back as built.
     pub heights: &'a Heights,
+    /// The canvas x of the toy's axis.
+    pub axis: f64,
+    /// Whether the press leaves the body's back alone, as a grown toy's does.
+    /// Its back is round under the head and goes up into it, as two stuffed
+    /// pieces sewn together are. Pressed in at the back too, a body whose
+    /// neck is as wide as its head stands out behind it in a sharp ledge
+    /// where the head is too thin to hold it.
+    pub back_free: bool,
 }
 
 impl Press<'_> {
@@ -176,19 +203,27 @@ impl Press<'_> {
     /// The head's front and back are its mesh's, the nearest and farthest
     /// within the margin (its rim's where the margin straddles its rim), so
     /// a body triangle, which reaches no further than the margin from its
-    /// corners, keeps behind the head; they are read on the right of the
-    /// axis alone, so the press is mirror-exact.
+    /// corners, keeps behind the head; an even head's are read on the right
+    /// of the axis alone, so the press is mirror-exact.
     fn range(&self, p: [f64; 3], y: f64) -> (f64, f64) {
         let s = self.section;
         let half = p[0].abs();
         let m = self.margin;
+        let (x, least) = match self.cover {
+            Cover::Even(_) => (half, 0.0),
+            Cover::Drawn(_) => (p[0], f64::NEG_INFINITY),
+        };
+        let distance = match self.cover {
+            Cover::Even(profile) => profile.signed_distance(half, y),
+            Cover::Drawn(outline) => outside(outline, (p[0] + self.axis, y)),
+        };
         let steps = [-1.0, -0.5, 0.0, 0.5, 1.0];
         let mut fronts = Vec::new();
         let mut backs = Vec::new();
         let mut missed = false;
         for dy in steps {
             for dx in steps {
-                let q = [(half + dx * m).max(0.0), p[1] + dy * m];
+                let q = [(x + dx * m).max(least), p[1] + dy * m];
                 match (self.heights.front(q), self.heights.back(q)) {
                     (Some(f), Some(b)) => {
                         fronts.push(f);
@@ -198,10 +233,10 @@ impl Press<'_> {
                 }
             }
         }
-        let inside = self.profile.signed_distance(half, y) < 0.0;
+        let inside = distance < 0.0;
         let (mut lo, hi) = if fronts.is_empty() && !inside {
             // Beyond the margin the body rises again in a collar.
-            let sd = (self.profile.signed_distance(half, y) - m).max(0.0);
+            let sd = (distance - m).max(0.0);
             (
                 s.zoff + PRESS_GAP - PRESS_SLOPE * sd,
                 s.zoff - PRESS_GAP + PRESS_SLOPE * sd,
@@ -215,7 +250,7 @@ impl Press<'_> {
             let back = backs.into_iter().fold(f64::NEG_INFINITY, f64::max);
             (back + PRESS_GAP, front - PRESS_GAP)
         };
-        if lo > hi - PRESS_THICK {
+        if self.back_free || lo > hi - PRESS_THICK {
             // The head is too thin here to hold the body: the body keeps
             // behind the head's front and lets its back show behind the
             // head's, rather than be flattened into a sheet.
@@ -227,6 +262,26 @@ impl Press<'_> {
     fn apply(&self, p: [f64; 3], y: f64) -> f64 {
         let (lo, hi) = self.range(p, y);
         squeeze(p[2], lo, hi, PRESS_SOFT)
+    }
+}
+
+/// How far canvas point `p` lies outside the closed outline `poly`, negative
+/// inside it.
+fn outside(poly: &[(f64, f64)], p: (f64, f64)) -> f64 {
+    let n = poly.len();
+    let mut best = f64::INFINITY;
+    let mut odd = false;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        best = best.min(grown::off(p, a, b));
+        if (a.1 > p.1) != (b.1 > p.1) && p.0 < a.0 + (p.1 - a.1) / (b.1 - a.1) * (b.0 - a.0) {
+            odd = !odd;
+        }
+    }
+    if odd {
+        -best
+    } else {
+        best
     }
 }
 
@@ -247,20 +302,22 @@ fn squeeze(z: f64, lo: f64, hi: f64, soft: f64) -> f64 {
     }
 }
 
-/// The face piece's flattening: the half-width across the axis and the
-/// heights of the box it flattens under.
+/// The face piece's flattening: the half-width and the heights of the box it
+/// flattens under, and how far to the right of the axis that box has its
+/// middle, which it only has on a lopsided toy.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Flatten {
+    pub middle: f64,
     pub half: f64,
     pub top: f64,
     pub bottom: f64,
 }
 
 impl Flatten {
-    /// The share of the flattening at `half` across and height `y`: whole
-    /// in the box, fading to none [`FLAT_MARGIN`] beyond it.
-    fn weight(&self, half: f64, y: f64) -> f64 {
-        let dx = (half - self.half).max(0.0);
+    /// The share of the flattening `x` from the axis at height `y`: whole in
+    /// the box, fading to none [`FLAT_MARGIN`] beyond it.
+    fn weight(&self, x: f64, y: f64) -> f64 {
+        let dx = ((x - self.middle).abs() - self.half).max(0.0);
         let dy = (self.top - y).max(0.0).max(y - self.bottom);
         let d = (dx * dx + dy * dy).sqrt();
         1.0 - smoothstep(0.0, FLAT_MARGIN, d)
@@ -274,6 +331,9 @@ pub(super) struct Fineness {
     pub ring_step: f64,
     /// The most canvas units between columns round the widest round.
     pub column_step: f64,
+    /// For a grown piece, by how much its rounds may cut off a turn of its
+    /// outline ([`grown::rounds`]). An earlier version's are spaced evenly.
+    pub slack: Option<f64>,
 }
 
 /// A piece as built: its mesh in toy space and what its knitting needs.
@@ -284,9 +344,34 @@ pub(super) struct Built {
     pub profile: Profile,
     /// The half-width of the round each 3D row lies on, from the crown.
     pub row_radii: Vec<f64>,
+    /// The middle of each round in toy space, from the crown down.
+    pub middles: Vec<[f64; 3]>,
 }
 
-/// Builds `piece` in `space`.
+impl Built {
+    /// How far from the axis the middle of the round at height `y` over the
+    /// floor lies. On an even toy every one lies on it.
+    pub fn middle_at(&self, y: f64) -> f64 {
+        let below = self
+            .middles
+            .iter()
+            .position(|m| m[1] <= y)
+            .unwrap_or(self.middles.len() - 1);
+        let (a, b) = (self.middles[below.max(1) - 1], self.middles[below.max(1)]);
+        let t = if a[1] - b[1] > 1e-9 {
+            ((a[1] - y) / (a[1] - b[1])).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        a[0] + (b[0] - a[0]) * t
+    }
+}
+
+/// A piece's bend: where it takes a canvas point of the even piece.
+pub(super) type Bend<'a> = &'a dyn Fn([f64; 2]) -> [f64; 2];
+
+/// Builds `piece` in `space`, bent by `bend` when the toy is lopsided.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build(
     space: &Space,
     profile: Profile,
@@ -295,44 +380,29 @@ pub(super) fn build(
     press: Option<&Press>,
     fineness: Fineness,
     row_height: f64,
+    bend: Option<Bend>,
 ) -> Result<Built, MeshError> {
     let points = &profile.points;
     if points.len() < 3 {
         return Err(MeshError::TooFewPoints { needed: 3 });
     }
-    let length = profile.length();
-    let rings_n = ((length / fineness.ring_step).round() as usize).clamp(10, 72);
     let widest = points.iter().map(|p| p.1).fold(0.0, f64::max);
     let around = ellipse_perimeter(widest, 0.5 * (section.front + section.back) * widest);
     let n = 4 * ((around / (4.0 * fineness.column_step)).round() as usize).clamp(6, 24);
     let table = columns(n);
-    // The outline resampled at even steps of its length.
-    let mut along = vec![0.0];
-    for w in points.windows(2) {
-        let (dy, dw) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
-        let d = (dy * dy + dw * dw).sqrt();
-        along.push(along[along.len() - 1] + d);
-    }
-    let at = |s: f64| -> (f64, f64) {
-        let k = along
-            .iter()
-            .rposition(|&a| a <= s)
-            .unwrap_or(0)
-            .min(points.len() - 2);
-        let span = along[k + 1] - along[k];
-        let t = if span > 0.0 {
-            ((s - along[k]) / span).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        (
-            points[k].0 + (points[k + 1].0 - points[k].0) * t,
-            points[k].1 + (points[k + 1].1 - points[k].1) * t,
-        )
+    let samples = match fineness.slack {
+        Some(slack) => {
+            let mut samples = grown::rounds(points, fineness.ring_step, slack);
+            // The press flattens a body's crown, which its head hides. Small
+            // rounds there would come out as slivers.
+            while press.is_some() && samples.len() > 8 && samples[1].1 < HIDDEN_ROUND {
+                samples.remove(1);
+            }
+            samples
+        }
+        None => even_samples(&profile, fineness.ring_step),
     };
-    let samples: Vec<(f64, f64)> = (0..=rings_n)
-        .map(|k| at(length * k as f64 / rings_n as f64))
-        .collect();
+    let rings_n = samples.len() - 1;
     // Rows along the front's middle line, from the crown.
     let mut front_along = vec![0.0];
     for w in samples.windows(2) {
@@ -340,8 +410,20 @@ pub(super) fn build(
         front_along.push(front_along[front_along.len() - 1] + (dy * dy + dz * dz).sqrt());
     }
     let mut rings = Vec::with_capacity(samples.len());
+    let mut middles = Vec::with_capacity(samples.len());
     for (k, &(y, a)) in samples.iter().enumerate() {
-        let centre = space.at(space.axis, y, section.zoff);
+        let (centre, across, half) = match bend {
+            None => (space.at(space.axis, y, section.zoff), [1.0, 0.0, 0.0], a),
+            Some(bend) => {
+                let c = Chord::new(bend, space.axis, y, a);
+                (
+                    space.at(c.middle[0], c.middle[1], section.zoff),
+                    [c.across[0], -c.across[1], 0.0],
+                    c.half,
+                )
+            }
+        };
+        middles.push(centre);
         let row = front_along[k] / row_height;
         let perimeter = ellipse_perimeter(a, 0.5 * (section.front + section.back) * a) / row_height;
         let shape = if k == 0 || k == rings_n || a <= 0.0 {
@@ -349,20 +431,26 @@ pub(super) fn build(
         } else {
             let mut ring = loop_of(
                 centre,
-                [1.0, 0.0, 0.0],
+                across,
                 [0.0, 0.0, 1.0],
-                [a, section.front * a, section.back * a],
+                [half, section.front * half, section.back * half],
                 section.full,
                 &table,
             );
             for (p, &[_, c]) in ring.iter_mut().zip(&table) {
-                let half = p[0].abs();
+                // A lopsided piece's round tilts, so each of its points has a
+                // height of its own.
+                let y = if bend.is_some() {
+                    space.canvas(*p)[1]
+                } else {
+                    y
+                };
                 if let Some(f) = flatten {
                     if c > 0.0 {
                         // Faded out toward the rim, so the side keeps its
                         // round and the front never folds over it.
-                        let w = f.weight(half, y) * smoothstep(0.0, 0.5, c);
-                        let foremost = section.zoff + section.front * a;
+                        let w = f.weight(p[0], y) * smoothstep(0.0, 0.5, c);
+                        let foremost = section.zoff + section.front * half;
                         p[2] += w * FLATTENING * (foremost - p[2]);
                     }
                 }
@@ -412,5 +500,40 @@ pub(super) fn build(
         section,
         profile,
         row_radii,
+        middles,
     })
+}
+
+/// The outline of `profile` resampled at even steps of its length, about
+/// `step` long: a height and a half-width each.
+fn even_samples(profile: &Profile, step: f64) -> Vec<(f64, f64)> {
+    let points = &profile.points;
+    let length = profile.length();
+    let rings_n = ((length / step).round() as usize).clamp(10, 72);
+    let mut along = vec![0.0];
+    for w in points.windows(2) {
+        let (dy, dw) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
+        let d = (dy * dy + dw * dw).sqrt();
+        along.push(along[along.len() - 1] + d);
+    }
+    let at = |s: f64| -> (f64, f64) {
+        let k = along
+            .iter()
+            .rposition(|&a| a <= s)
+            .unwrap_or(0)
+            .min(points.len() - 2);
+        let span = along[k + 1] - along[k];
+        let t = if span > 0.0 {
+            ((s - along[k]) / span).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (
+            points[k].0 + (points[k + 1].0 - points[k].0) * t,
+            points[k].1 + (points[k + 1].1 - points[k].1) * t,
+        )
+    };
+    (0..=rings_n)
+        .map(|k| at(length * k as f64 / rings_n as f64))
+        .collect()
 }

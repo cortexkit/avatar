@@ -81,7 +81,7 @@ pub(super) struct Rig<'a> {
     /// The idle's sway and follow-through on the soft parts.
     pub follow: Vec<IdleExtra>,
     pub talks: bool,
-    /// For version 3, which draws Blocked as worried waiting rather than
+    /// From version 3 on, which draws Blocked as worried waiting rather than
     /// anger, the side, ±1 in x, its Blocked face glances to: the toy's mood side (`Traits::mood_side`);
     /// `None` for the earlier versions ([`Gestures::blocked_waits`]).
     pub blocked_waits: Option<f64>,

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use avatar_3d::knitted_toys;
-use avatar_3d::knitted_toys::GENOME_LEN;
+use avatar_3d::knitted_toys::{GENOME_LEN, SCALE};
 use avatar_3d::mesh::Mesh;
 use avatar_3d::model::{BuildOptions, Model};
 use avatar_knitted_toys::layout::{Layout, Version};
@@ -14,6 +14,10 @@ use avatar_svg::wild::probe_genome;
 
 /// The byte whose bit 0 picks the colours version 2 draws in.
 pub const SCHEME_BYTE: usize = 16_002;
+
+/// The bytes that say how lopsided version 4 makes a toy, the most with both
+/// at 255.
+pub const LOPSIDED_BYTES: [usize; 2] = [2304, 2305];
 
 /// How many probe genomes, from seed 0, are built beside the corpus: the
 /// 64 random genomes of the budget workload.
@@ -72,9 +76,7 @@ pub fn corpus() -> Vec<(String, Version, Box<[u8; GENOME_LEN]>)> {
             "1" => Version::V1,
             "2" => Version::V2,
             "3" => Version::V3,
-            // 3D has no version 4 of Knitted toys yet, so its rows are skipped.
-            // When 3D builds version 4, map these rows to it here.
-            "4" => continue,
+            "4" => Version::V4,
             v => panic!("unknown version {v}"),
         };
         if out.iter().any(|(seen, v, _)| seen == id && *v == version) {
@@ -92,8 +94,18 @@ pub fn with_scheme(genome: &[u8; GENOME_LEN], tog: bool) -> Box<[u8; GENOME_LEN]
     out
 }
 
+/// `genome` as lopsided as version 4 makes a toy.
+pub fn lopsided(genome: &[u8; GENOME_LEN]) -> Box<[u8; GENOME_LEN]> {
+    let mut out = Box::new(*genome);
+    for at in LOPSIDED_BYTES {
+        out[at] = 255;
+    }
+    out
+}
+
 /// Every case: the corpus rows at their own versions, then each probe
-/// genome at version 1 and at version 2 with the bit clear and set.
+/// genome at version 1, at version 2 with the bit clear and set, and at
+/// version 4 as it is and as lopsided as a toy can be.
 pub fn cases() -> &'static [Case] {
     static CASES: OnceLock<Vec<Case>> = OnceLock::new();
     CASES.get_or_init(|| {
@@ -117,6 +129,13 @@ pub fn cases() -> &'static [Case] {
                     label: format!("probe/{seed}/V2/{}", if tog { "tog" } else { "today" }),
                     genome: with_scheme(&genome, tog),
                     version: Version::V2,
+                });
+            }
+            for (what, genome) in [("", Box::new(genome)), ("/lopsided", lopsided(&genome))] {
+                out.push(Case {
+                    label: format!("probe/{seed}/V4{what}"),
+                    genome,
+                    version: Version::V4,
                 });
             }
         }
@@ -337,6 +356,19 @@ fn distance_to_triangle(p: [f64; 3], a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f
     };
     let d = sub(p, closest);
     dot(d, d).sqrt()
+}
+
+/// How near, in canvas units, a part's vertex must come to its host's
+/// surface to count as touching it.
+const REACH: f64 = 0.5;
+
+/// Whether some vertex of `part` lies inside `host` or within a hair of its
+/// surface.
+pub fn touches(part: &Mesh, host: &Mesh) -> bool {
+    let solid = Solid::of(host, (0..host.triangles.len()).collect());
+    part.positions
+        .iter()
+        .any(|p| solid.contains(*p) || solid.near(*p, REACH * SCALE))
 }
 
 /// The median of `values`.

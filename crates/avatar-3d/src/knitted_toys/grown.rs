@@ -1,0 +1,397 @@
+//! What only version 4 asks of the builder. Its toys grew from the genome:
+//! their pieces turn more often down their sides, their limbs swell, bend
+//! and end in points, blunt ends or balls, and some toys are lopsided.
+//!
+//! The solids are made as the earlier versions' are, rounds about an axis
+//! and tubes along a spine. The earlier versions' meshes must stay what they
+//! are, so how finely a grown toy is meshed, and how a round of a lopsided
+//! one lies, is here.
+//!
+//! # Lopsided rounds
+//!
+//! The 2D bends the outline of a piece point by point and then lays its
+//! rounds across the bent outline, each straight from edge to edge, with the
+//! face in the middle between the edges. [`Chord`] does the same: a round
+//! goes from where the bend takes its left end to where it takes its right
+//! end. It stays round, about the middle between the two, and as deep for its
+//! new width as the even toy's rounds are, so a side that swells does so all
+//! the way round and the face stays on the foremost part of it. What the bend
+//! would make of a point inside the outline is never drawn and is not used.
+
+use avatar_svg::wild::math;
+
+use super::rings::{add, cross, dot, scale, sub, unit};
+use crate::inflated::thin_spine;
+use crate::mesh::MeshError;
+
+/// How far, in canvas units, the sides of a finely meshed grown toy's round
+/// parts may cut inside the circle they stand for: about a quarter of a pixel
+/// of a toy that fills a phone's screen.
+pub const SLACK: f64 = 0.06;
+
+/// The fewest stretches a tube has down its length, so that it bends
+/// smoothly between its bones.
+const STRETCHES: usize = 8;
+
+/// The least half-width, in canvas units, of the first and the last round of
+/// a piece. A smaller one would make slivers of its triangles.
+const LEAST_ROUND: f64 = 2.0;
+
+/// The least way, in canvas units, along a piece's side from one round to the
+/// next. The profile is given to a tenth of a unit, and round a crown its
+/// points can lie so close that rounding turns them back on one another.
+const LEAST_STEP: f64 = 0.8;
+
+/// How finely a grown toy is meshed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mesh {
+    /// The most canvas units between a piece's rounds.
+    pub ring_step: f64,
+    /// The most canvas units between columns round a piece's widest round.
+    pub column_step: f64,
+    /// The most canvas units between a sewn-on layer's rounds and columns.
+    pub layer_step: f64,
+    /// How far a round's sides may cut inside its circle: see [`SLACK`].
+    pub slack: f64,
+}
+
+impl Mesh {
+    /// The finest.
+    pub const FINE: Self = Self {
+        ring_step: 4.5,
+        column_step: 7.0,
+        layer_step: 2.5,
+        slack: SLACK,
+    };
+
+    /// The meshing that makes about `most` triangles of a toy that has
+    /// `triangles` with this one.
+    pub fn coarser(self, triangles: usize, most: usize) -> Self {
+        // A count goes with the square of the lengths, and a circle's slack
+        // with the square of its sides' length. A little is taken off
+        // because no part has fewer than a few rounds.
+        let over = 1.08 * triangles as f64 / most.max(1) as f64;
+        let k = over.sqrt();
+        Self {
+            ring_step: self.ring_step * k,
+            column_step: self.column_step * k,
+            layer_step: self.layer_step * k,
+            slack: self.slack * over,
+        }
+    }
+}
+
+/// How many columns a round of radius `r` has whose sides cut no more than
+/// `slack` inside it: a multiple of 4 from 8 to 32.
+pub fn columns_round(r: f64, slack: f64) -> usize {
+    // The sagitta of a side of a regular n-gon is r (1 - cos(pi / n)),
+    // nearly r pi^2 / (2 n^2).
+    let n = std::f64::consts::PI * (r.max(0.0) / (2.0 * slack)).sqrt();
+    4 * ((n / 4.0).round() as usize).clamp(2, 8)
+}
+
+/// The heights and half-widths of a grown piece's rounds, crown and base
+/// included: points of its profile `points`, no more than `step` apart, and
+/// so many of them that no turn of the profile is cut by more than `slack`.
+pub fn rounds(points: &[(f64, f64)], step: f64, slack: f64) -> Vec<(f64, f64)> {
+    let last = points.len() - 1;
+    let first_wide = (1..last).find(|&i| points[i].1 >= LEAST_ROUND).unwrap_or(1);
+    let last_wide = (1..last)
+        .rev()
+        .find(|&i| points[i].1 >= LEAST_ROUND)
+        .unwrap_or(last - 1);
+    let mut out = vec![points[0], points[first_wide]];
+    let mut from = first_wide;
+    while from < last_wide {
+        let mut to = from + 1;
+        while to < last_wide {
+            let next = to + 1;
+            let (a, b) = (points[from], points[next]);
+            let far = apart(a, b) > step;
+            let near = apart(a, points[to]) < LEAST_STEP;
+            if !near && (far || points[from + 1..next].iter().any(|&p| off(p, a, b) > slack)) {
+                break;
+            }
+            to = next;
+        }
+        if to == last_wide && out.len() > 3 && apart(points[from], points[to]) < LEAST_STEP {
+            out.pop();
+        }
+        out.push(points[to]);
+        from = to;
+    }
+    out.push(points[last]);
+    out
+}
+
+fn apart(a: (f64, f64), b: (f64, f64)) -> f64 {
+    length((b.0 - a.0, b.1 - a.1))
+}
+
+fn length((a, b): (f64, f64)) -> f64 {
+    (a * a + b * b).sqrt()
+}
+
+/// How far `p` lies from the segment from `a` to `b`.
+pub fn off(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (d, q) = ((b.0 - a.0, b.1 - a.1), (p.0 - a.0, p.1 - a.1));
+    let l = d.0 * d.0 + d.1 * d.1;
+    let t = if l > 0.0 {
+        ((q.0 * d.0 + q.1 * d.1) / l).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    length((q.0 - d.0 * t, q.1 - d.1 * t))
+}
+
+/// Where a round of a lopsided piece lies in the plane: straight from its
+/// bent left end to its bent right end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Chord {
+    pub middle: [f64; 2],
+    /// The unit direction from the left end to the right.
+    pub across: [f64; 2],
+    pub half: f64,
+}
+
+impl Chord {
+    /// The round `half` wide to either side of the axis `x` at height `y` of
+    /// an even piece that `bend` bends.
+    pub fn new(bend: &dyn Fn([f64; 2]) -> [f64; 2], x: f64, y: f64, half: f64) -> Self {
+        let (l, r) = (bend([x - half, y]), bend([x + half, y]));
+        let d = [r[0] - l[0], r[1] - l[1]];
+        let long = (d[0] * d[0] + d[1] * d[1]).sqrt();
+        Self {
+            middle: [0.5 * (l[0] + r[0]), 0.5 * (l[1] + r[1])],
+            across: if long > 1e-9 {
+                [d[0] / long, d[1] / long]
+            } else {
+                [1.0, 0.0]
+            },
+            half: 0.5 * long,
+        }
+    }
+}
+
+/// A grown tube's spine and half-widths, curbed where the tube would cross
+/// itself on the inside of a sharp bend ([`thin_spine`]) and otherwise with
+/// all its points: where it lies in depth is worked out on them before
+/// [`thinned`] drops those it doesn't need.
+pub fn line(spine: &[(f64, f64)], widths: &[f64]) -> (Vec<(f64, f64)>, Vec<f64>) {
+    let spine: Vec<[f64; 2]> = spine.iter().map(|&(x, y)| [x, y]).collect();
+    let (spine, widths) = thin_spine(&spine, widths, 0.0, spine.len());
+    (spine.into_iter().map(|[x, y]| (x, y)).collect(), widths)
+}
+
+/// The points of a tube in space it needs: the fewest between which its
+/// middle and its half-widths across (`ws`) and in depth (`ds`) run straight
+/// within `slack`, no more than `step` apart and in at least [`STRETCHES`]
+/// stretches of about one length. A point whose round would cut into a
+/// neighbour's is left out.
+pub fn thinned(
+    points: &mut Vec<[f64; 3]>,
+    ws: &mut Vec<f64>,
+    ds: &mut Vec<f64>,
+    slack: f64,
+    step: f64,
+) -> Result<(), MeshError> {
+    let n = points.len();
+    let mut along = vec![0.0];
+    for w in points.windows(2) {
+        let d = sub(w[1], w[0]);
+        along.push(along[along.len() - 1] + dot(d, d).sqrt());
+    }
+    let longest = (1.01 * along[n - 1] / STRETCHES as f64).min(step);
+    let mut keep = vec![false; n];
+    (keep[0], keep[n - 1]) = (true, true);
+    let mut open = vec![(0, n - 1)];
+    while let Some((a, b)) = open.pop() {
+        if b - a < 2 {
+            continue;
+        }
+        let stray = |k: usize| {
+            let t = (along[k] - along[a]) / (along[b] - along[a]).max(1e-9);
+            let on = add(points[a], scale(sub(points[b], points[a]), t));
+            let d = sub(points[k], on);
+            let width = ws[k] - (ws[a] + (ws[b] - ws[a]) * t);
+            let depth = ds[k] - (ds[a] + (ds[b] - ds[a]) * t);
+            dot(d, d).sqrt() + width.abs().max(depth.abs())
+        };
+        let worst = (a + 1..b)
+            .max_by(|&i, &j| stray(i).total_cmp(&stray(j)))
+            .unwrap_or(a + 1);
+        let split = if stray(worst) > slack {
+            worst
+        } else if along[b] - along[a] > longest {
+            let middle = 0.5 * (along[a] + along[b]);
+            let from = |k: usize| (along[k] - middle).abs();
+            (a + 1..b)
+                .min_by(|&i, &j| from(i).total_cmp(&from(j)))
+                .unwrap_or(worst)
+        } else {
+            continue;
+        };
+        keep[split] = true;
+        open.extend([(a, split), (split, b)]);
+    }
+    let kept = |k: &usize| keep[*k];
+    *points = (0..n).filter(kept).map(|k| points[k]).collect();
+    *ws = (0..n).filter(kept).map(|k| ws[k]).collect();
+    *ds = (0..n).filter(kept).map(|k| ds[k]).collect();
+    while points.len() > 2 {
+        let Some(k) = crossed(points, ws, ds)? else {
+            break;
+        };
+        points.remove(k);
+        ws.remove(k);
+        ds.remove(k);
+    }
+    Ok(())
+}
+
+/// The frame of a tube's round at its spine point `i`: along the tube, in
+/// depth across it, and to its side.
+pub fn frame(points: &[[f64; 3]], i: usize) -> Result<[[f64; 3]; 3], MeshError> {
+    let n = points.len();
+    let up = [0.0, 0.0, 1.0];
+    let t = unit(sub(points[(i + 1).min(n - 1)], points[i.saturating_sub(1)]))
+        .ok_or(MeshError::Degenerate)?;
+    let v = unit(sub(up, scale(t, dot(t, up)))).unwrap_or([0.0, 1.0, 0.0]);
+    Ok([t, v, cross(t, v)])
+}
+
+/// The first point of a tube whose round cuts into a neighbour's, or nearly.
+fn crossed(points: &[[f64; 3]], ws: &[f64], ds: &[f64]) -> Result<Option<usize>, MeshError> {
+    /// The least way a side of the tube goes on over the way its middle does.
+    const ROOM: f64 = 0.1;
+    let n = points.len();
+    for k in 0..n - 1 {
+        let d = sub(points[k + 1], points[k]);
+        let l = dot(d, d).sqrt();
+        let (a, b) = (frame(points, k)?, frame(points, k + 1)?);
+        for j in 0..8 {
+            let turn = std::f64::consts::FRAC_PI_4 * f64::from(j);
+            let (s, c) = (math::sin(turn), math::cos(turn));
+            let rim = |f: &[[f64; 3]; 3], w: f64, deep: f64| {
+                add(scale(f[2], w * s), scale(f[1], deep * c))
+            };
+            let way = add(d, sub(rim(&b, ws[k + 1], ds[k + 1]), rim(&a, ws[k], ds[k])));
+            if dot(way, d) <= ROOM * l * l {
+                return Ok(Some(if k + 2 < n { k + 1 } else { k.max(1) }));
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::knitted_toys::pieces::Profile;
+    use avatar_knitted_toys::layout::{Layout, Version};
+    use avatar_svg::wild::probe_genome;
+
+    /// The bytes that say how lopsided a toy is, the most with both at 255.
+    const LOPSIDED: [usize; 2] = [2304, 2305];
+
+    /// Larger rounds have more columns, 32 at most, and their sides keep
+    /// within the slack until then.
+    #[test]
+    fn a_round_has_as_many_columns_as_it_needs() {
+        assert_eq!(columns_round(0.5, SLACK), 8);
+        assert_eq!(columns_round(12.0, SLACK), 32);
+        assert_eq!(columns_round(40.0, SLACK), 32);
+        for r in [1.0, 2.0, 4.0, 6.0, 9.0] {
+            let n = columns_round(r, SLACK) as f64;
+            let cut = r * (1.0 - math::cos(std::f64::consts::PI / n));
+            assert!(cut < 1.6 * SLACK, "{r}: {cut}");
+        }
+    }
+
+    /// No turn of a grown piece's profile is cut off by its rounds.
+    #[test]
+    fn the_rounds_follow_every_turn_of_a_profile() {
+        let mut most: f64 = 0.0;
+        for seed in 0..200 {
+            let layout = Layout::from_genome(&probe_genome(seed), Version::V4);
+            for piece in layout.pieces() {
+                let profile = Profile::new(piece, 0.0).points;
+                let kept = rounds(&profile, Mesh::FINE.ring_step, SLACK);
+                assert!(kept.len() >= 12, "{seed}: {} rounds", kept.len());
+                for &p in &profile {
+                    let away = kept
+                        .windows(2)
+                        .map(|w| off(p, w[0], w[1]))
+                        .fold(f64::INFINITY, f64::min);
+                    if p.1 >= 3.0 * LEAST_ROUND {
+                        assert!(away <= SLACK + 1e-9, "{seed}: {away} at {p:?}");
+                    }
+                    if away > most {
+                        println!("seed {seed}: {away} cut off at {p:?}");
+                        most = away;
+                    }
+                }
+            }
+        }
+        assert!(most < 1.5, "{most} cut off at a crown or a base");
+    }
+
+    /// However lopsided a toy is, no round of a piece cuts into the next: on
+    /// the narrow side of the bend too, each round's end lies past the last.
+    #[test]
+    fn the_rounds_of_a_lopsided_piece_keep_apart() {
+        let mut nearest = f64::INFINITY;
+        let mut steepest: f64 = 0.0;
+        for seed in 0..300 {
+            let mut genome = probe_genome(seed);
+            for at in LOPSIDED {
+                genome[at] = 255;
+            }
+            let layout = Layout::from_genome(&genome, Version::V4);
+            let bend = layout.bend().expect("a lopsided toy");
+            for (k, piece) in layout.pieces().iter().enumerate() {
+                let at = |[x, y]: [f64; 2]| {
+                    let (x, y) = bend.at(k, (x, y));
+                    [x, y]
+                };
+                let profile = Profile::new(piece, 0.0).points;
+                let even = rounds(&profile, Mesh::FINE.ring_step, SLACK);
+                let chords: Vec<Chord> = even
+                    .iter()
+                    .map(|&(y, half)| Chord::new(&at, piece.axis_x, y, half))
+                    .collect();
+                for (i, w) in chords.windows(2).enumerate() {
+                    steepest = steepest.max(w[1].across[1].abs());
+                    // Each round is a flat disc that holds the way into the
+                    // picture, so two meet only where their chords cross. How
+                    // far each end of the lower one lies below the upper, or
+                    // the crown above the first.
+                    let across = if i == 0 { w[1].across } else { w[0].across };
+                    let below = |s: f64| {
+                        let end =
+                            |c: &Chord| [0, 1].map(|j| c.middle[j] + s * c.half * c.across[j]);
+                        let (p, q) = (end(&w[0]), end(&w[1]));
+                        across[0] * (q[1] - p[1]) - across[1] * (q[0] - p[0])
+                    };
+                    let least = below(-1.0).min(below(1.0));
+                    // Where the even piece's base turns up again to its middle
+                    // the rounds lie one inside the other.
+                    let step = even[i + 1].0 - even[i].0;
+                    let far = step > 0.05;
+                    assert!(
+                        least > if far { 0.0 } else { 1.5 * step.min(0.0) - 0.05 },
+                        "seed {seed}, piece {k}, rounds {i} and {}: {least} after {step}",
+                        i + 1
+                    );
+                    if far && least / step < nearest {
+                        nearest = least / step;
+                    }
+                }
+            }
+        }
+        println!(
+            "two rounds' ends come as near as {nearest:.3} of the even piece's step; \
+             the steepest round rises {steepest:.3} of its length"
+        );
+    }
+}
