@@ -476,6 +476,7 @@ mod tests {
                     Kind::KnittedToys(KnittedToysVersion::V1),
                     Kind::KnittedToys(KnittedToysVersion::V2),
                     Kind::KnittedToys(KnittedToysVersion::V3),
+                    Kind::KnittedToys(KnittedToysVersion::V4),
                 ],
             ),
         ] {
