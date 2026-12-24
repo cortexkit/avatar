@@ -35,8 +35,8 @@ const SEEDS: u64 = 600;
 /// The genome length of a toy.
 const GENOME_LEN: usize = knitted_toys::GENOME_LEN;
 
-/// Every Knitted toys corpus row at version 1, and every one at version 3
-/// in the Blocked mood, has the pose digests committed in
+/// Every Knitted toys corpus row at version 1, and every one at versions 3
+/// and 4 in the Blocked mood, has the pose digests committed in
 /// `vectors/knitted-toys-3d/poses.tsv`.
 #[test]
 fn the_poses_match_the_pins() {

@@ -58,7 +58,7 @@ pub const POSE_PINS: &str = "knitted-toys-3d/poses.tsv";
 /// The poses pins file's comment lines.
 pub const POSE_HEADER: &str = "# Poses of the Knitted toys corpus rows at version 1, each \
 built without textures, in every mood and motion script, then of the corpus rows at \
-version 3 in the Blocked mood alone\n# (crates/avatar-3d/examples/shared/scripts.rs) \
+versions 3 and 4 in the Blocked mood alone\n# (crates/avatar-3d/examples/shared/scripts.rs) \
 at its pinned times. Written only by \
 `cargo run -p cortexkit-avatar-3d --example knitted_toys_pins -- --write`.";
 
@@ -69,9 +69,10 @@ pub fn posed(label: &str) -> bool {
 
 /// Whether a pinned case's Blocked poses are pinned too: a corpus row at
 /// version 3, which draws Blocked as worried waiting rather than anger and
-/// differs from version 2 in no other mood.
+/// differs from version 2 in no other mood, or at version 4, whose own
+/// skeleton is posed in that mood.
 pub fn blocked_posed(label: &str) -> bool {
-    label.starts_with("corpus/") && label.ends_with("/V3")
+    label.starts_with("corpus/") && (label.ends_with("/V3") || label.ends_with("/V4"))
 }
 
 /// How many probe genomes, from seed 0, are pinned beside the corpus.
@@ -107,7 +108,7 @@ fn read_genome(id: &str) -> Box<[u8; GENOME_LEN]> {
 }
 
 /// Every pinned case, in pin order: the corpus rows, each id and version
-/// once in `corpus.tsv` order, labelled `corpus/<id>/<V1|V2>`, then each
+/// once in `corpus.tsv` order, labelled `corpus/<id>/<V1|V2|V3|V4>`, then each
 /// probe genome labelled `probe/<seed>/V1` and `probe/<seed>/V2/tog`.
 pub fn cases() -> Vec<Case> {
     let list = vectors().join("knitted-toys/corpus.tsv");
@@ -123,9 +124,7 @@ pub fn cases() -> Vec<Case> {
             "1" => Version::V1,
             "2" => Version::V2,
             "3" => Version::V3,
-            // 3D has no version 4 of Knitted toys yet, so its rows are skipped.
-            // When 3D builds version 4, map these rows to it here.
-            "4" => continue,
+            "4" => Version::V4,
             v => panic!("unknown version {v}"),
         };
         let label = format!("corpus/{id}/{version:?}");
