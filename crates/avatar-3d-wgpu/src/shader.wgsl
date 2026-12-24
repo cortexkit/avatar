@@ -53,6 +53,19 @@
 // whose rows are too small for stitches is exactly its plain yarn.
 // Each vertex carries its angle round its round in turns, its row and
 // its round's perimeter in rows.
+//
+// The border round a creature, the dark line its 2D drawing strokes round
+// each part, is the creature drawn a second time, every vertex moved
+// outward and only the triangles that face away from the viewer kept, in
+// each part's one flat colour. The copy lies behind the part, so what
+// shows of it is what sticks out past the part's edge. The line has one
+// width in pixels all over the creature, so it reads as ink and not as a
+// tube round the part.
+//
+// The ground shadow is the drawing's ellipse as a disc on the floor. The
+// 2D mixes it with the page in sRGB, and blending here mixes in linear
+// light, so over a known background the shader works out the colour and
+// the opacity that give the 2D's mix.
 
 // Lights in view space, fixed to the camera: the key from above right in
 // front, the fill from the left.
@@ -104,12 +117,21 @@ const TONE_DARK: u32 = 4u;
 const TONES: u32 = 5u;
 const PI: f32 = 3.14159265;
 
-// The ground shadow's colour: sRGB (0.18, 0.14, 0.2) in linear terms.
-const SHADOW_COLOUR = vec3<f32>(0.027212, 0.017389, 0.033105);
+// The furthest a vertex moves outward for the border, in border widths:
+// what a full share of the way outward it carries stands for.
+const FARTHEST_PUSH: f32 = 3.0;
+
+// How a ground shadow's opacity runs to its rim: hard, or falling in
+// proportion to the radius (soft), or the curve of the spot under a
+// creature whose drawing has no shadow.
+const EDGE_SOFT: f32 = 1.0;
+const EDGE_SPOT: f32 = 2.0;
 
 struct Frame {
     view: mat4x4<f32>,
     projection: mat4x4<f32>,
+    // The page's sRGB colour with 1 in w, or zeros over nothing.
+    background: vec4<f32>,
 };
 
 struct RobotUniform {
@@ -118,8 +140,9 @@ struct RobotUniform {
     // The texture shown in each face slot this frame, or -1: slot 1 is the
     // head's face, slots 2 and 3 the left and right stalk eyes.
     faces: vec4<i32>,
-    // In x, the creature's knit detail size in pixels.
-    knit: vec4<f32>,
+    // In x, the creature's knit detail size in pixels; in y, how far its
+    // border reaches out for each unit of distance ahead of the camera.
+    sizes: vec4<f32>,
 };
 
 struct Joint {
@@ -170,6 +193,9 @@ struct PixelColours {
 // tables, four rows an entry, each its yarn's index in the low 16 bits
 // and its column divisor (1, 2 or 4) above.
 @group(1) @binding(8) var<storage, read> yarns: array<vec4<u32>>;
+// Per material, the linear colour of the border round its parts, and in w
+// whether they have one.
+@group(1) @binding(9) var<storage, read> inks: array<vec4<f32>>;
 
 struct VertexIn {
     @location(0) position: vec3<f32>,
@@ -458,7 +484,7 @@ fn knit_surface(
     let r = i32(floor(v));
     let fv = v - floor(v);
     let px_per_row = 1.0 / max(length(vec2<f32>(kdx.y, kdy.y)), 1e-4);
-    let size = robot.knit.x;
+    let size = robot.sizes.x;
     var stitch = 0.0;
     if (size >= STITCHES_FROM) {
         stitch = smoothstep(STITCH_FADE.x, STITCH_FADE.y, px_per_row);
@@ -637,18 +663,82 @@ fn fs_robot(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) v
     return shade(in, m, m.base.rgb, m.dark.rgb, n, 1.0, dx, dy);
 }
 
+struct BorderIn {
+    @location(0) position: vec3<f32>,
+    @location(3) joints: vec4<u32>,
+    @location(4) weights: vec4<f32>,
+    @location(5) info: vec4<u32>,
+    // The way outward for a border one unit wide, as shares of
+    // FARTHEST_PUSH.
+    @location(8) push: vec4<f32>,
+};
+
+struct BorderOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) @interpolate(flat) ink: vec3<f32>,
+};
+
+@vertex
+fn vs_border(v: BorderIn) -> BorderOut {
+    var out: BorderOut;
+    let ink = inks[v.info.x];
+    out.ink = ink.rgb;
+    if (ink.w == 0.0) {
+        // A part with no border: every corner at one point past the frame.
+        out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        return out;
+    }
+    var p = vec3<f32>(0.0);
+    var n = vec3<f32>(0.0);
+    for (var i = 0u; i < 4u; i++) {
+        let w = v.weights[i];
+        if (w > 0.0) {
+            let j = joints[v.joints[i]];
+            p += w * (j.skin * vec4<f32>(v.position, 1.0)).xyz;
+            n += w * (j.normal * vec4<f32>(v.push.xyz, 0.0)).xyz;
+        }
+    }
+    var view = (frame.view * robot.model * vec4<f32>(p, 1.0)).xyz;
+    // The way outward turns with the skin, as a normal does, and keeps its
+    // length however the skin stretches.
+    let way = (frame.view * robot.model * vec4<f32>(n, 0.0)).xyz;
+    let far = length(way);
+    if (far > 1e-6) {
+        let widths = FARTHEST_PUSH * length(v.push.xyz);
+        view += way / far * widths * robot.sizes.y * max(-view.z, 0.0);
+    }
+    out.clip = frame.projection * vec4<f32>(view, 1.0);
+    // Where one part stands in another, as a leg does in its foot, the
+    // copy of the buried end reaches out through the outer part's surface
+    // by up to the border's width, and would draw a stray line on it. Taken
+    // as that much further off, it stays hidden.
+    let deeper = frame.projection * vec4<f32>(view.xy, view.z * (1.0 + robot.sizes.y), 1.0);
+    out.clip.z = deeper.z / deeper.w * out.clip.w;
+    return out;
+}
+
+@fragment
+fn fs_border(in: BorderOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(in.ink, 1.0);
+}
+
 struct ShadowIn {
-    // The disc's centre on the floor.
-    @location(0) centre: vec3<f32>,
-    // Its half extents along x and z.
-    @location(1) radii: vec2<f32>,
-    @location(2) opacity: f32,
+    // The disc's middle, and the vectors from it to its rim that span it.
+    @location(0) middle: vec3<f32>,
+    @location(1) across: vec3<f32>,
+    @location(2) down: vec3<f32>,
+    // Its colour, in sRGB (linear for the spot), and its opacity.
+    @location(3) colour: vec4<f32>,
+    // How its opacity runs to the rim (EDGE_SOFT, EDGE_SPOT, or 0 for a
+    // hard rim), and how far past the rim it is drawn, over the radius.
+    @location(4) edge: vec2<f32>,
 };
 
 struct ShadowOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) offset: vec2<f32>,
-    @location(1) opacity: f32,
+    @location(1) @interpolate(flat) colour: vec4<f32>,
+    @location(2) @interpolate(flat) edge: f32,
 };
 
 @vertex
@@ -661,18 +751,52 @@ fn vs_shadow(@builtin(vertex_index) i: u32, s: ShadowIn) -> ShadowOut {
         vec2<f32>(-1.0, 1.0),
         vec2<f32>(1.0, 1.0),
     );
-    let c = corners[i];
-    let world = vec4<f32>(s.centre.x + c.x * s.radii.x, s.centre.y, s.centre.z + c.y * s.radii.y, 1.0);
+    let c = corners[i] * (1.0 + s.edge.y);
+    let world = vec4<f32>(s.middle + c.x * s.across + c.y * s.down, 1.0);
     var out: ShadowOut;
     out.clip = frame.projection * frame.view * world;
     out.offset = c;
-    out.opacity = s.opacity;
+    out.colour = s.colour;
+    out.edge = s.edge.x;
     return out;
 }
 
-// A soft disc: full at the centre, fading to nothing at the rim.
+fn to_linear(c: vec3<f32>) -> vec3<f32> {
+    let low = c / 12.92;
+    let high = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(high, low, c <= vec3<f32>(0.04045));
+}
+
 @fragment
 fn fs_shadow(in: ShadowOut) -> @location(0) vec4<f32> {
-    let a = 1.0 - smoothstep(0.0, 1.0, length(in.offset));
-    return vec4<f32>(SHADOW_COLOUR, a * a * in.opacity);
+    let r = length(in.offset);
+    // The share of the radius a pixel takes, over which a hard rim runs
+    // out.
+    let pixel = max(fwidth(r), 1e-6);
+    if (in.edge == EDGE_SPOT) {
+        let a = 1.0 - smoothstep(0.0, 1.0, r);
+        return vec4<f32>(in.colour.rgb, a * a * in.colour.a);
+    }
+    var a = in.colour.a;
+    if (in.edge == EDGE_SOFT) {
+        a *= max(1.0 - r, 0.0);
+    } else {
+        a *= clamp(0.5 + (1.0 - r) / pixel, 0.0, 1.0);
+    }
+    if (frame.background.w == 0.0) {
+        return vec4<f32>(to_linear(in.colour.rgb), a);
+    }
+    // What the 2D's mix over the page looks like, in linear light, and the
+    // least opacity at which some colour blended over the page gives it.
+    let page = to_linear(frame.background.rgb);
+    let mixed = to_linear(mix(frame.background.rgb, in.colour.rgb, a));
+    let darker = (page - mixed) / max(page, vec3<f32>(1e-6));
+    let lighter = (mixed - page) / max(1.0 - page, vec3<f32>(1e-6));
+    let each = max(darker, lighter);
+    let cover = clamp(max(each.x, max(each.y, each.z)), 0.0, 1.0);
+    if (cover <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let colour = clamp(page + (mixed - page) / cover, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(colour, cover);
 }

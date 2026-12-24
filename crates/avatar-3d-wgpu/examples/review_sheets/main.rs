@@ -80,7 +80,9 @@
 //! square its picture sits in (see the `picture_fit` module), and with
 //! `--picture-pitch` each type fitted to its picture in a phone's view at
 //! several camera pitches, showing where its face lands against the
-//! drawing's face (see the `picture_pitch` module).
+//! drawing's face (see the `picture_pitch` module), and with `--border`
+//! each type with the border and the ground shadow of its drawing (see the
+//! `border` module).
 //!
 //! The sheets:
 //!
@@ -106,6 +108,7 @@
 //! Single-robot frames are 288 px square.
 
 mod blocked;
+mod border;
 mod desk;
 mod film;
 mod grown_robots;
@@ -471,6 +474,7 @@ fn main() -> ExitCode {
     let mut picture_fit_dir: Option<PathBuf> = None;
     let mut picture_pitch_dir: Option<PathBuf> = None;
     let mut blocked_dir: Option<PathBuf> = None;
+    let mut border_dir: Option<PathBuf> = None;
     let mut grown_dir: Option<PathBuf> = None;
     let mut seed = grown_robots::SEED;
     let mut only: Option<Vec<String>> = None;
@@ -498,6 +502,7 @@ fn main() -> ExitCode {
             "--picture-fit" => picture_fit_dir = args.next().map(PathBuf::from),
             "--picture-pitch" => picture_pitch_dir = args.next().map(PathBuf::from),
             "--blocked" => blocked_dir = args.next().map(PathBuf::from),
+            "--border" => border_dir = args.next().map(PathBuf::from),
             "--small-robots-4" => grown_dir = args.next().map(PathBuf::from),
             "--seed" => match args.next().and_then(|s| s.parse().ok()) {
                 Some(s) => seed = s,
@@ -547,6 +552,15 @@ fn main() -> ExitCode {
     }
     if let Some(dir) = film {
         return match film::run(&dir, &wanted) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("review_sheets: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let Some(dir) = border_dir {
+        return match border::run(&dir, &wanted) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("review_sheets: {e}");

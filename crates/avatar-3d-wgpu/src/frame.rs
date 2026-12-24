@@ -6,14 +6,16 @@
 //! can be checked here without a GPU.
 
 use avatar_3d::model::{
-    talk_opening, talk_slot, Columns, Emission, Material, Model, TextureContent, STEP_LINE,
+    talk_opening, talk_slot, Columns, Emission, GroundShadow, Material, Model, TextureContent,
+    STEP_LINE,
 };
-use avatar_3d::motion::math::{m_apply, m_mul, M4};
+use avatar_3d::motion::math::{add, m_apply, m_mul, scale, M4, V3};
 use avatar_3d::motion::Pose;
 use avatar_3d::robot::LightKind;
 use avatar_small_robots::Rgb;
 
 use crate::colour::{dark_ratio, linear};
+use crate::view::View;
 
 /// The blink amount from which the blinking face and stalk-eye textures
 /// show instead of the open ones.
@@ -182,6 +184,19 @@ pub fn material_lanes(robot: &Model, material: usize, pose: &Pose) -> [f64; 12] 
     ]
 }
 
+/// The colour of each material's border as the renderer uploads it, in
+/// material order: the linear colour of its ink ([`Material::ink`]) and a
+/// 1, or zeros for a material whose parts have no border.
+pub fn ink_lanes(robot: &Model) -> Vec<[f64; 4]> {
+    let lane = |m: &Material| {
+        m.ink.map_or([0.0; 4], |ink| {
+            let [r, g, b] = linear(ink);
+            [r, g, b, 1.0]
+        })
+    };
+    robot.materials.iter().map(lane).collect()
+}
+
 /// The number of values [`pixel_lanes`] gives for one material.
 pub const PIXEL_LANES: usize = 28;
 
@@ -287,27 +302,159 @@ pub fn anchor(robot: &Model, pose: &Pose, name: &str) -> Option<[f64; 3]> {
     Some(m_apply(&skin, rest))
 }
 
-/// The ground shadow: a soft disc on the floor under a robot.
+/// Whether a bone's skin matrix mirrors what hangs on it, which turns the
+/// way its triangles wind round.
+pub fn mirrors(skin: &M4) -> bool {
+    let a = |r: usize, c: usize| skin[c * 4 + r];
+    let minor = |c0: usize, c1: usize| a(1, c0) * a(2, c1) - a(1, c1) * a(2, c0);
+    a(0, 0) * minor(1, 2) - a(0, 1) * minor(0, 2) + a(0, 2) * minor(0, 1) < 0.0
+}
+
+/// How far a creature's border reaches out from its parts, in model units
+/// for each unit of distance ahead of the camera, in a frame `height`
+/// pixels tall: `border` model units ([`Model::border`]) at the distance
+/// of `middle`, the creature's middle in the scene, but at least one
+/// pixel. Taken in proportion to each point's own distance, the border has
+/// one width in pixels all over the creature.
+pub fn border_reach(border: f64, middle: V3, view: &View, height: u32) -> f64 {
+    let [_, _, forward] = view.basis();
+    let ahead = (0..3)
+        .map(|k| (middle[k] - view.eye[k]) * forward[k])
+        .sum::<f64>();
+    let pixel = 2.0 * view.projector().tan_half_fov() / f64::from(height.max(1));
+    if ahead > 0.0 {
+        (border / ahead).max(pixel)
+    } else {
+        pixel
+    }
+}
+
+/// How the ground shadow's opacity runs from its middle to its rim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShadowEdge {
+    /// The same everywhere, up to a hard rim.
+    Hard,
+    /// Falling to nothing at the rim in proportion to the share of the
+    /// radius.
+    Soft,
+    /// Falling to nothing at the rim along a smooth curve, blended in
+    /// linear light: the spot under a creature whose drawing has no
+    /// shadow.
+    Spot,
+}
+
+/// The sRGB colour of a [`ShadowEdge::Spot`], each channel from 0 to 1.
+const SPOT_COLOUR: [f64; 3] = [0.18, 0.14, 0.2];
+
+/// The ground shadow: a disc on the floor under a creature.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shadow {
     /// The disc's centre, on the floor.
     pub centre: [f64; 3],
     /// Its half extents along x and z.
     pub radii: [f64; 2],
+    /// Half the height the disc is seen at when the camera looks level, as
+    /// the drawing shows it; 0 for a disc that stays flat on the floor.
+    pub rise: f64,
+    /// How far under the creature's feet the drawing puts its middle.
+    pub drop: f64,
+    /// Its sRGB colour, each channel from 0 to 1.
+    pub colour: [f64; 3],
     /// Its opacity at the centre.
     pub opacity: f64,
+    /// How the opacity runs to the rim.
+    pub edge: ShadowEdge,
 }
 
-/// The ground shadow of a model in a pose. At rest it is an ellipse under
-/// the middle of the rest bounds, 0.42 of their width across and at least
-/// 0.5 of their depth deep (and never under 0.6 of its own width), at
-/// opacity 0.26, or 0.16 under a robot's hover gear, which floats above
-/// its shadow. When the root rises to height `h` above its rest height,
-/// with `k = h / (h + height / 2)`, where `height` is the model's rest
-/// height ([`avatar_3d::motion::Motion::height`]), the disc shrinks by
-/// `1 − k/2` and fades by `1 − 0.8 k`.
+/// A ground shadow as one camera shows it: the disc's middle and the two
+/// vectors from it that span the disc, `middle + u · across + v · down`
+/// over `u² + v² ≤ 1`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Disc {
+    /// The disc's middle.
+    pub middle: V3,
+    /// From the middle to the rim, toward the camera's right.
+    pub across: V3,
+    /// From the middle to the rim, toward the viewer or, tipped, down.
+    pub down: V3,
+}
+
+impl Shadow {
+    /// The disc as the camera `view` shows it. Seen from high enough it
+    /// lies on the floor. Seen from lower, where it would look flatter than
+    /// in the drawing ([`Shadow::rise`]), it tips toward the viewer just as
+    /// far as keeps it as high as in the drawing, while its depth shrinks
+    /// away, so that seen level it is the drawing's ellipse, upright. There
+    /// is no step anywhere between the two.
+    pub fn disc(&self, view: &View) -> Disc {
+        let [right, up, forward] = view.basis();
+        // The sine and cosine of the camera's height over the floor's
+        // plane, and the way along the floor to the viewer: down the
+        // screen where the camera looks straight down.
+        let (sin, cos) = ((-forward[1]).max(0.0), up[1].max(0.0));
+        let level = |v: V3| {
+            let l = (v[0] * v[0] + v[2] * v[2]).sqrt();
+            (l > 1e-6).then(|| [v[0] / l, 0.0, v[2] / l])
+        };
+        let near = level(scale(forward, -1.0))
+            .or_else(|| level(scale(up, -1.0)))
+            .unwrap_or([0.0, 0.0, 1.0]);
+        // The ellipse on the floor measured across the view and toward the
+        // viewer: `wide` to either side, where it lies `skew` nearer, and
+        // `deep` at its middle, `reach` nearer at the most.
+        let [rx, rz] = self.radii;
+        let (a, b) = (rx * right[0], rz * right[2]);
+        let (c, d) = (rx * near[0], rz * near[2]);
+        let wide = (a * a + b * b).sqrt().max(1e-9);
+        let skew = (a * c + b * d) / wide;
+        let reach = (c * c + d * d).sqrt();
+        let deep = (reach * reach - skew * skew).max(0.0).sqrt();
+        // How much of its depth it keeps, and how far down its near rim
+        // then has to hang for it to be seen `rise` high.
+        let flat = if self.rise > 0.0 {
+            (reach * sin / self.rise).min(1.0)
+        } else {
+            1.0
+        };
+        let hang = if flat < 1.0 {
+            let slant = flat * skew * sin;
+            let height = (self.rise * self.rise - slant * slant).max(0.0).sqrt();
+            (height - flat * deep * sin) / cos.max(1e-3)
+        } else {
+            0.0
+        };
+        let down = |along: f64, under: f64| {
+            let p = scale(near, along);
+            [p[0], p[1] - under, p[2]]
+        };
+        Disc {
+            middle: add(
+                self.centre,
+                down(self.drop * flat, self.drop * (1.0 - flat)),
+            ),
+            across: add(scale(right, wide), down(flat * skew, 0.0)),
+            down: down(flat * deep, hang),
+        }
+    }
+}
+
+/// The ground shadow of a model in a pose. At rest it is the drawing's
+/// ([`Model::ground_shadow`]): a disc as wide as the drawing's ellipse, in
+/// its colour and at its opacity.
+///
+/// A model whose drawing has none gets a soft spot, an ellipse under the
+/// middle of the rest bounds, 0.42 of their width across, at opacity 0.26,
+/// or 0.16 under a robot's hover gear, which floats above its shadow.
+/// Every shadow's depth follows the creature's: the spot is 0.5 of the
+/// rest bounds' depth deep and never under 0.6 of its own width, and the
+/// drawing's shadow has the spot's proportions.
+///
+/// When the root rises to height `h` above its rest height, with
+/// `k = h / (h + height / 2)`, where `height` is the model's rest height
+/// ([`avatar_3d::motion::Motion::height`]), the disc shrinks by `1 − k/2`
+/// and fades by `1 − 0.8 k`.
 pub fn shadow(robot: &Model, pose: &Pose) -> Shadow {
-    shadow_within(robot, pose, &rest_bounds(robot))
+    shadow_within(robot, pose, &rest_bounds(robot), robot.ground_shadow)
 }
 
 /// The corners of the box holding every part's mesh at rest, lowest and
@@ -326,8 +473,13 @@ pub fn rest_bounds(robot: &Model) -> [[f64; 3]; 2] {
 }
 
 /// [`shadow`] with the robot's rest bounds given, as [`rest_bounds`]
-/// returns them.
-pub fn shadow_within(robot: &Model, pose: &Pose, bounds: &[[f64; 3]; 2]) -> Shadow {
+/// returns them, and with `drawn` as the drawing's shadow.
+pub fn shadow_within(
+    robot: &Model,
+    pose: &Pose,
+    bounds: &[[f64; 3]; 2],
+    drawn: Option<GroundShadow>,
+) -> Shadow {
     let [lo, hi] = *bounds;
     let rx = 0.42 * (hi[0] - lo[0]);
     let rz = (0.5 * (hi[2] - lo[2])).max(0.6 * rx);
@@ -335,17 +487,38 @@ pub fn shadow_within(robot: &Model, pose: &Pose, bounds: &[[f64; 3]; 2]) -> Shad
     let h = (pose.bones[root][13] - robot.bones[root].joint[1]).max(0.0);
     let height = robot.motion.height.max(1e-9);
     let k = h / (h + 0.5 * height);
-    let scale = 1.0 - 0.5 * k;
+    let size = 1.0 - 0.5 * k;
     let hovers = robot.robot.as_ref().is_some_and(|r| r.gear.hover);
     let base = if hovers { 0.16 } else { 0.26 };
-    Shadow {
-        centre: [
-            0.5 * (lo[0] + hi[0]) + pose.bones[root][12] - robot.bones[root].joint[0],
-            0.0,
-            0.5 * (lo[2] + hi[2]) + pose.bones[root][14] - robot.bones[root].joint[2],
-        ],
-        radii: [rx * scale, rz * scale],
-        opacity: base * (1.0 - 0.8 * k),
+    let (dx, dz) = (
+        pose.bones[root][12] - robot.bones[root].joint[0],
+        pose.bones[root][14] - robot.bones[root].joint[2],
+    );
+    let z = 0.5 * (lo[2] + hi[2]) + dz;
+    let fade = 1.0 - 0.8 * k;
+    match drawn {
+        Some(s) => Shadow {
+            centre: [s.centre[0] + dx, 0.0, z],
+            radii: [s.radii[0] * size, s.radii[0] * rz / rx.max(1e-9) * size],
+            rise: s.radii[1] * size,
+            drop: -s.centre[1],
+            colour: [s.colour.r, s.colour.g, s.colour.b].map(|v| f64::from(v) / 255.0),
+            opacity: s.opacity * fade,
+            edge: if s.soft {
+                ShadowEdge::Soft
+            } else {
+                ShadowEdge::Hard
+            },
+        },
+        None => Shadow {
+            centre: [0.5 * (lo[0] + hi[0]) + dx, 0.0, z],
+            radii: [rx * size, rz * size],
+            rise: 0.0,
+            drop: 0.0,
+            colour: SPOT_COLOUR,
+            opacity: base * fade,
+            edge: ShadowEdge::Spot,
+        },
     }
 }
 

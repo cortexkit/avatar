@@ -177,6 +177,12 @@ pub struct Projector {
 }
 
 impl Projector {
+    /// The tangent of half the vertical field of view: half the frame's
+    /// height in model units at one unit ahead of the camera.
+    pub fn tan_half_fov(&self) -> f64 {
+        self.tan_half_fov
+    }
+
     /// As [`View::project`].
     pub fn project(&self, p: [f64; 3]) -> Option<[f64; 3]> {
         let [r, u, f] = self.basis;

@@ -27,6 +27,8 @@ gpu = ["dep:wgpu", "dep:pollster"]
 avatar-3d = { version = "0.1.0", path = "../avatar-3d", package = "cortexkit-avatar-3d" }
 # Moods and statuses, which select textures and status colours.
 avatar-small-robots = { version = "0.3.0", path = "../avatar-small-robots", package = "cortexkit-avatar-small-robots" }
+# The arctangent every platform computes alike.
+avatar-svg = { version = "0.3.0", path = "../avatar-svg", package = "cortexkit-avatar-svg" }
 # Pinned to the 30.0 series, the version the desktop apps link, so a
 # desktop build carries one copy.
 wgpu = { version = "~30.0", optional = true }
@@ -38,7 +40,6 @@ pollster = { version = "1", optional = true }
 naga = { version = "~30.0", features = ["wgsl-in"] }
 # Rasterizes a 2D tree for the texture-upload model test.
 avatar-raster = { version = "0.3.0", path = "../avatar-raster", package = "cortexkit-avatar-raster" }
-avatar-svg = { version = "0.3.0", path = "../avatar-svg", package = "cortexkit-avatar-svg" }
 # Names the Wild++ version each review-sheet creature is built at.
 avatar-wild-plus = { version = "0.3.1", path = "../avatar-wild-plus", package = "cortexkit-avatar-wild-plus" }
 # Picks the Pixel critters review sheets' critters by their genes and

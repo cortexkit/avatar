@@ -86,10 +86,11 @@
 //! # Without a GPU
 //!
 //! The renderer sits behind the default `gpu` feature. Without it, the
-//! crate keeps only the modules that work on the CPU ([`colour`],
-//! [`frame`], [`layers`], [`plaza`], [`upload`] and [`view`]) and the WGSL
+//! crate keeps only the modules that work on the CPU ([`border`],
+//! [`colour`], [`frame`], [`layers`], [`plaza`], [`upload`] and [`view`]) and the WGSL
 //! sources, and depends on no wgpu or naga.
 
+pub mod border;
 pub mod colour;
 pub mod frame;
 #[cfg(feature = "gpu")]

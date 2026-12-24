@@ -13,12 +13,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 
 use avatar_3d::mesh::{KnitCoord, QuadCorner};
-use avatar_3d::model::{facing, texture_slots, Facing, Model, TextureSurface};
+use avatar_3d::model::{facing, texture_slots, Facing, GroundShadow, Model, Skin, TextureSurface};
 use avatar_3d::motion::Pose;
 use avatar_small_robots::Rgb;
 
-use crate::colour::linear;
-use crate::frame::{self, Shadow};
+use crate::border;
+use crate::colour::{linear, srgb_to_linear};
+use crate::frame::{self, Shadow, ShadowEdge};
 use crate::layers::{self, Residency};
 use crate::upload::{convert, mip_chain, mip_levels};
 use crate::view::View;
@@ -177,6 +178,7 @@ pub struct Renderer {
     transient: bool,
     robot_layout: wgpu::BindGroupLayout,
     robot_pipeline: wgpu::RenderPipeline,
+    border_pipelines: BorderPipelines,
     shadow_pipeline: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     /// The nearest-neighbour sampler the pixel finish's textures are read
@@ -208,6 +210,16 @@ pub struct Renderer {
     /// Set by [`Renderer::submit_as`] until [`Renderer::read_image`] reads
     /// that frame back.
     image_waiting: AtomicBool,
+}
+
+/// What draws the creatures' borders: each creature once more, enlarged by
+/// its border's width, keeping only the triangles that face away from the
+/// viewer.
+struct BorderPipelines {
+    /// For parts as built, whose triangles wind outward.
+    built: wgpu::RenderPipeline,
+    /// For parts a bone mirrors, whose triangles wind the other way.
+    mirrored: wgpu::RenderPipeline,
 }
 
 /// Whether a renderer's device is lost, and why.
@@ -303,6 +315,13 @@ pub struct GpuRobot {
     /// The knitted materials' yarns ([`frame::yarn_words`]), written once
     /// at upload.
     yarns: wgpu::Buffer,
+    /// Per material, the colour of the border round its parts
+    /// ([`frame::ink_lanes`]), written once at upload.
+    inks: wgpu::Buffer,
+    /// Where each part's indices end, and the bone that decides whether the
+    /// part is mirrored: its own, or a skinned part's strongest. Empty for
+    /// a creature without a border.
+    bordered: Vec<(u32, usize)>,
     /// Per texture, its canvas and its layer ([`layers::binding_data`]).
     bindings: wgpu::Buffer,
     /// Per texture, its canvas as `bindings` holds it.
@@ -317,11 +336,16 @@ pub struct GpuRobot {
     /// The robot's rest bounds ([`frame::rest_bounds`]), which place its
     /// ground shadow in every frame.
     rest_bounds: [[f64; 3]; 2],
+    /// The ground shadow under the robot: its drawing's
+    /// ([`Model::ground_shadow`]) unless a host places it otherwise, as one
+    /// does that lays the robot over its own 2D picture and wants the
+    /// shadow exactly where the picture has it.
+    pub ground_shadow: Option<GroundShadow>,
     /// Bytes of the array texture holding the resident textures, mip
     /// levels included.
     pub texture_bytes: u64,
-    /// Bytes of vertex and index memory, and of the pixel-finish colours
-    /// and yarns written with them.
+    /// Bytes of vertex and index memory, and of the pixel-finish colours,
+    /// yarns and border colours written with them.
     pub geometry_bytes: u64,
     /// Bytes of the buffers rewritten every frame (placement, skin
     /// matrices, material colours) and of the texture bindings.
@@ -426,9 +450,16 @@ fn grow(
 }
 
 /// One vertex as the robot pipeline reads it.
-const VERTEX_BYTES: u64 = 100;
-/// One shadow instance: centre, radii, opacity.
-const SHADOW_BYTES: u64 = 24;
+const VERTEX_BYTES: u64 = 108;
+/// One shadow instance: the disc's middle and its two spans, its colour and
+/// opacity, how its edge runs and how far past the rim it is drawn.
+const SHADOW_BYTES: u64 = 60;
+/// The bytes of the frame's uniform: the view and projection matrices and
+/// the background.
+const FRAME_BYTES: u64 = 144;
+/// Where a vertex holds the way it moves outward for the border: after its
+/// place in the knitting.
+const PUSH_OFFSET: u64 = 100;
 /// The no-texture marker of a vertex's shaded-layer slot.
 const NO_TEXTURE: u32 = u32::MAX;
 /// A vertex flag: its triangle is tagged textured front.
@@ -455,7 +486,8 @@ const FLAG_KNIT: u32 = 1 << 12;
 /// part ([`Model::through_layer`]): one more than its index, or 0 for none.
 const THROUGH_SHIFT: u32 = 16;
 /// The bytes of the uniform each robot's per-frame data starts with: its
-/// placement matrix, its face slots and its knit detail size.
+/// placement matrix, its face slots, and its knit detail size with its
+/// border's reach.
 const UNIFORM_BYTES: u64 = 96;
 /// The format a frame with a transparent background is converted into
 /// before it is read back: plain RGBA8, as the alpha pass encodes sRGB
@@ -832,6 +864,7 @@ impl Renderer {
             entries: &[
                 uniform(0, both),
                 storage(1, wgpu::ShaderStages::VERTEX),
+                storage(9, wgpu::ShaderStages::VERTEX),
                 storage(2, frag),
                 storage(3, frag),
                 wgpu::BindGroupLayoutEntry {
@@ -882,10 +915,25 @@ impl Renderer {
             6 => Uint16x4,
             7 => Float32x3,
         ];
+        // The border reads the same buffer: the position, the joints and
+        // their weights, the material and, last, the way outward.
+        let border_attributes = [
+            robot_attributes[0],
+            robot_attributes[3],
+            robot_attributes[4],
+            robot_attributes[5],
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Snorm16x4,
+                offset: PUSH_OFFSET,
+                shader_location: 8,
+            },
+        ];
         let shadow_attributes = wgpu::vertex_attr_array![
             0 => Float32x3,
-            1 => Float32x2,
-            2 => Float32,
+            1 => Float32x3,
+            2 => Float32x3,
+            3 => Float32x4,
+            4 => Float32x2,
         ];
         let multisample = wgpu::MultisampleState {
             count: SAMPLE_COUNT,
@@ -933,6 +981,53 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
+        let border_pipeline = |label, near: wgpu::Face| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&robot_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_border"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: VERTEX_BYTES,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &border_attributes,
+                    })],
+                },
+                // Only the far side of the enlarged copy is kept: it lies
+                // behind the part, so all of it that shows is what sticks
+                // out round the part's edge.
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: Some(near),
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample,
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_border"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: TARGET_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let border_pipelines = BorderPipelines {
+            built: border_pipeline("border", wgpu::Face::Front),
+            mirrored: border_pipeline("mirrored border", wgpu::Face::Back),
+        };
         let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("shadow"),
             layout: Some(&shadow_pipeline_layout),
@@ -950,8 +1045,8 @@ impl Renderer {
                 cull_mode: None,
                 ..Default::default()
             },
-            // The shadow lies on the floor behind whatever stands on it and
-            // writes no depth, so overlapping shadows blend.
+            // The shadows are drawn first and write no depth, so they lie
+            // behind every creature and overlapping ones blend.
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
                 depth_write_enabled: Some(false),
@@ -999,7 +1094,7 @@ impl Renderer {
         });
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("frame"),
-            size: 128,
+            size: FRAME_BYTES,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1050,6 +1145,7 @@ impl Renderer {
             transient,
             robot_layout,
             robot_pipeline,
+            border_pipelines,
             shadow_pipeline,
             sampler,
             texel_sampler,
@@ -1202,6 +1298,7 @@ impl Renderer {
                 &gpu.bindings,
                 &gpu.pixel_colours,
                 &gpu.yarns,
+                &gpu.inks,
             ],
             &texture,
         );
@@ -1315,6 +1412,14 @@ impl Renderer {
             wgpu::BufferUsages::STORAGE,
             &bytes_u32(&frame::yarn_words(robot).concat()),
         );
+        // A binding needs an entry even on a model without materials.
+        let mut lanes = frame::ink_lanes(robot).concat();
+        lanes.resize(lanes.len().max(4), 0.0);
+        let lanes: Vec<u8> = lanes
+            .iter()
+            .flat_map(|v| (*v as f32).to_le_bytes())
+            .collect();
+        let inks = self.buffer_with("robot inks", wgpu::BufferUsages::STORAGE, &lanes);
         let group = self.robot_group(
             [
                 &uniform,
@@ -1323,6 +1428,7 @@ impl Renderer {
                 &bindings,
                 &pixel_colours,
                 &yarns,
+                &inks,
             ],
             &texture,
         );
@@ -1330,7 +1436,8 @@ impl Renderer {
             index_count: indices.len() as u32,
             geometry_bytes: (vertices.len() + 4 * indices.len()) as u64
                 + pixel_colours.size()
-                + yarns.size(),
+                + yarns.size()
+                + inks.size(),
             frame_bytes: uniform.size() + joints.size() + materials.size() + bindings.size(),
             triangles: (indices.len() / 3) as u32,
             vertices: vertex_buffer,
@@ -1340,12 +1447,15 @@ impl Renderer {
             materials,
             pixel_colours,
             yarns,
+            inks,
+            bordered: bordered(robot),
             bindings,
             canvases,
             group,
             bones: robot.bones.len(),
             material_count: robot.materials.len(),
             rest_bounds: frame::rest_bounds(robot),
+            ground_shadow: robot.ground_shadow,
             texture_bytes: residency.texture_bytes(),
             texture,
             residency,
@@ -1385,12 +1495,12 @@ impl Renderer {
     /// A robot's bind group over its uniform, joints, materials, bindings,
     /// pixel-colour and yarn buffers, in that order, its array texture and
     /// the two samplers.
-    fn robot_group(&self, buffers: [&wgpu::Buffer; 6], texture: &wgpu::Texture) -> wgpu::BindGroup {
+    fn robot_group(&self, buffers: [&wgpu::Buffer; 7], texture: &wgpu::Texture) -> wgpu::BindGroup {
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         });
-        let [uniform, joints, materials, bindings, pixel_colours, yarns] = buffers;
+        let [uniform, joints, materials, bindings, pixel_colours, yarns, inks] = buffers;
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("robot"),
             layout: &self.robot_layout,
@@ -1430,6 +1540,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 8,
                     resource: yarns.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: inks.as_entire_binding(),
                 },
             ],
         })
@@ -1658,27 +1772,34 @@ impl Renderer {
         let mut upload = Vec::with_capacity(4096);
         push_matrix(&mut upload, &scene.view.view_matrix());
         push_matrix(&mut upload, &scene.view.projection_matrix(near, far));
+        // The background as the shadows mix with it: its sRGB colour, and 0
+        // where there is none.
+        let behind = match scene.background {
+            Background::Opaque(c) => [c.r, c.g, c.b, 255].map(|v| f32::from(v) / 255.0),
+            Background::Transparent => [0.0; 4],
+        };
+        for v in behind {
+            upload.extend_from_slice(&v.to_le_bytes());
+        }
         let mut copies: Vec<(u64, &wgpu::Buffer, u64)> =
             vec![(0, &self.frame_buffer, upload.len() as u64)];
+        let mut mirrored: Vec<Vec<bool>> = Vec::with_capacity(scene.items.len());
         for item in scene.items {
-            item_data(item, &mut upload, &mut copies);
+            mirrored.push(item_data(item, scene, &mut upload, &mut copies));
         }
         let shadows_at = upload.len() as u64;
         if scene.shadows {
             for item in scene.items {
-                let Shadow {
-                    centre,
-                    radii,
-                    opacity,
-                } = frame::shadow_within(item.robot, item.pose, &item.gpu.rest_bounds);
-                for v in [
-                    centre[0] + item.offset[0],
-                    centre[1] + item.offset[1],
-                    centre[2] + item.offset[2],
-                    radii[0],
-                    radii[1],
-                    opacity,
-                ] {
+                let mut shadow = frame::shadow_within(
+                    item.robot,
+                    item.pose,
+                    &item.gpu.rest_bounds,
+                    item.gpu.ground_shadow,
+                );
+                for (at, by) in shadow.centre.iter_mut().zip(item.offset) {
+                    *at += by;
+                }
+                for v in shadow_data(&shadow, scene) {
                     upload.extend_from_slice(&(v as f32).to_le_bytes());
                 }
             }
@@ -1800,19 +1921,46 @@ impl Renderer {
                 }),
                 ..Default::default()
             });
-            pass.set_pipeline(&self.robot_pipeline);
             pass.set_bind_group(0, &self.frame_group, &[]);
+            // The shadows first, so that none of them covers a foot or a
+            // border.
+            if let Some(buffer) = shadow_buffer {
+                pass.set_pipeline(&self.shadow_pipeline);
+                pass.set_vertex_buffer(0, buffer.slice(..shadow_bytes));
+                pass.draw(0..6, 0..scene.items.len() as u32);
+            }
+            pass.set_pipeline(&self.robot_pipeline);
             for item in scene.items {
                 pass.set_bind_group(1, &item.gpu.group, &[]);
                 pass.set_vertex_buffer(0, item.gpu.vertices.slice(..));
                 pass.set_index_buffer(item.gpu.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..item.gpu.index_count, 0, 0..1);
             }
-            if let Some(buffer) = shadow_buffer {
-                pass.set_pipeline(&self.shadow_pipeline);
-                pass.set_bind_group(0, &self.frame_group, &[]);
-                pass.set_vertex_buffer(0, buffer.slice(..shadow_bytes));
-                pass.draw(0..6, 0..scene.items.len() as u32);
+            // The borders last, when the creatures' depths already hide
+            // nearly all of each enlarged copy.
+            pass.set_pipeline(&self.border_pipelines.built);
+            for (item, mirrored) in scene.items.iter().zip(&mirrored) {
+                if item.gpu.bordered.is_empty() {
+                    continue;
+                }
+                pass.set_bind_group(1, &item.gpu.group, &[]);
+                pass.set_vertex_buffer(0, item.gpu.vertices.slice(..));
+                pass.set_index_buffer(item.gpu.indices.slice(..), wgpu::IndexFormat::Uint32);
+                if mirrored.is_empty() {
+                    pass.draw_indexed(0..item.gpu.index_count, 0, 0..1);
+                    continue;
+                }
+                let mut start = 0;
+                for &(end, bone) in &item.gpu.bordered {
+                    pass.set_pipeline(if mirrored[bone] {
+                        &self.border_pipelines.mirrored
+                    } else {
+                        &self.border_pipelines.built
+                    });
+                    pass.draw_indexed(start..end, 0, 0..1);
+                    start = end;
+                }
+                pass.set_pipeline(&self.border_pipelines.built);
             }
         }
         if let Purpose::Image(alpha) = purpose {
@@ -2071,6 +2219,10 @@ fn watch(device: &wgpu::Device, lost: &Arc<Lost>) {
 /// and the angle runs on across the triangle; such a corner is a copy of
 /// its own.
 ///
+/// Last, every vertex has the way it moves outward for its part's border
+/// ([`border::pushes`]), as three signed 16-bit shares of
+/// [`border::FARTHEST`] and a zero.
+///
 /// # Panics
 ///
 /// When a part's pixel-finish data does not have one entry per vertex, a
@@ -2139,6 +2291,11 @@ pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
         // of the triangles that share the copy, whether it carries its
         // angle a turn further on, and its new index.
         let mut split: Vec<Vec<(u32, u32, bool, u32)>> = vec![Vec::new(); mesh.positions.len()];
+        let pushes = if robot.border.is_some() {
+            border::pushes(mesh)
+        } else {
+            vec![[0.0; 3]; mesh.positions.len()]
+        };
         for (t, tri) in mesh.triangles.iter().enumerate() {
             let facing = facing(mesh, t);
             let layer = layers
@@ -2212,6 +2369,9 @@ pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
                 for f in place {
                     vertices.extend_from_slice(&(f as f32).to_le_bytes());
                 }
+                for f in border::packed(pushes[v]) {
+                    vertices.extend_from_slice(&f.to_le_bytes());
+                }
             }
         }
     }
@@ -2281,10 +2441,75 @@ fn push_matrix(out: &mut Vec<u8>, m: &[f64; 16]) {
     }
 }
 
+/// Each part's last index and the bone that decides whether it is mirrored,
+/// as [`GpuRobot::bordered`] keeps them, for a model with a border.
+fn bordered(robot: &Model) -> Vec<(u32, usize)> {
+    if robot.border.is_none() || robot.materials.iter().all(|m| m.ink.is_none()) {
+        return Vec::new();
+    }
+    let mut end = 0;
+    robot
+        .parts
+        .iter()
+        .map(|part| {
+            end += 3 * part.mesh.triangles.len() as u32;
+            let bone = match &part.skin {
+                Skin::Rigid { bone } => *bone,
+                Skin::Skinned { joints, weights } => {
+                    let mut pull = vec![0.0; robot.bones.len().max(1)];
+                    for (joints, weights) in joints.iter().zip(weights) {
+                        for (j, w) in joints.iter().zip(weights) {
+                            pull[*j as usize] += w;
+                        }
+                    }
+                    let strongest = pull.iter().copied().fold(0.0, f64::max);
+                    pull.iter().position(|p| *p == strongest).unwrap_or(0)
+                }
+                _ => 0,
+            };
+            (end, bone)
+        })
+        .collect()
+}
+
+/// One shadow instance as the shader's `ShadowIn` reads it: the disc as the
+/// scene's camera shows it ([`Shadow::disc`]), its colour and opacity, how
+/// its edge runs (0 hard, 1 soft, 2 the spot), and how far past the rim it
+/// is drawn, as a share of the radius: a pixel or two, over which a hard
+/// rim is smoothed.
+fn shadow_data(shadow: &Shadow, scene: &Scene<'_>) -> [f64; 15] {
+    let disc = shadow.disc(&scene.view);
+    let (edge, colour) = match shadow.edge {
+        ShadowEdge::Hard => (0.0, shadow.colour),
+        ShadowEdge::Soft => (1.0, shadow.colour),
+        // Mixed in linear light, so its colour is handed over so.
+        ShadowEdge::Spot => (2.0, shadow.colour.map(srgb_to_linear)),
+    };
+    let past = if shadow.edge == ShadowEdge::Hard {
+        let pixel = 2.0 * scene.view.projector().tan_half_fov() / f64::from(scene.height.max(1));
+        let away = |k: usize| disc.middle[k] - scene.view.eye[k];
+        let far = (0..3).map(|k| away(k) * away(k)).sum::<f64>().sqrt();
+        let size = |v: [f64; 3]| v.iter().map(|c| c * c).sum::<f64>().sqrt();
+        let radius = size(disc.across).min(size(disc.down)).max(1e-9);
+        (2.0 * pixel * far / radius).min(4.0)
+    } else {
+        0.0
+    };
+    let mut out = [0.0; 15];
+    out[0..3].copy_from_slice(&disc.middle);
+    out[3..6].copy_from_slice(&disc.across);
+    out[6..9].copy_from_slice(&disc.down);
+    out[9..12].copy_from_slice(&colour);
+    out[12..].copy_from_slice(&[shadow.opacity, edge, past]);
+    out
+}
+
 /// Appends one item's per-frame data to a frame's `upload` (placement,
-/// face textures and knit detail size, skin matrices, material colours),
-/// and to `copies` where each share goes: its offset in the upload, the
-/// robot's buffer and its length.
+/// face textures and knit detail size with the border's reach, skin
+/// matrices, material colours), and to `copies` where each share goes: its
+/// offset in the upload, the robot's buffer and its length. Returns which
+/// bones mirror their parts, or nothing when none does, as in every pose of
+/// a creature this crate's builders make.
 ///
 /// # Panics
 ///
@@ -2292,9 +2517,10 @@ fn push_matrix(out: &mut Vec<u8>, m: &[f64; 16]) {
 /// materials or textures, or the pose on the bones.
 fn item_data<'a>(
     item: &Item<'a>,
+    scene: &Scene<'_>,
     upload: &mut Vec<u8>,
     copies: &mut Vec<(u64, &'a wgpu::Buffer, u64)>,
-) {
+) -> Vec<bool> {
     let robot = item.robot;
     let pose = item.pose;
     assert_eq!(
@@ -2346,15 +2572,21 @@ fn item_data<'a>(
     ] {
         upload.extend_from_slice(&v.to_le_bytes());
     }
-    for v in [item.knit_detail_px as f32, 0.0, 0.0, 0.0] {
+    let [lo, hi] = item.gpu.rest_bounds;
+    let middle = [0, 1, 2].map(|k| 0.5 * (lo[k] + hi[k]) + item.offset[k]);
+    let border = robot.border.map_or(0.0, |border| {
+        frame::border_reach(border, middle, &scene.view, scene.height)
+    });
+    for v in [item.knit_detail_px as f32, border as f32, 0.0, 0.0] {
         upload.extend_from_slice(&v.to_le_bytes());
     }
     copy_into(upload, start, &item.gpu.uniform);
 
     let start = upload.len();
-    for skin in frame::skin_matrices(robot, pose) {
-        push_matrix(upload, &skin);
-        push_matrix(upload, &frame::normal_matrix(&skin));
+    let skins = frame::skin_matrices(robot, pose);
+    for skin in &skins {
+        push_matrix(upload, skin);
+        push_matrix(upload, &frame::normal_matrix(skin));
     }
     copy_into(upload, start, &item.gpu.joints);
 
@@ -2365,6 +2597,13 @@ fn item_data<'a>(
         }
     }
     copy_into(upload, start, &item.gpu.materials);
+
+    let mirrored: Vec<bool> = skins.iter().map(frame::mirrors).collect();
+    if mirrored.contains(&true) {
+        mirrored
+    } else {
+        Vec::new()
+    }
 }
 
 fn bytes_u32(values: &[u32]) -> Vec<u8> {
