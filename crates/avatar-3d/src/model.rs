@@ -163,6 +163,13 @@ pub const NO_FACE: u32 = 0;
 /// face. Slots 2 and 3 are a small robot's left (−x) and right stalk eyes.
 pub const FACE: u32 = 1;
 
+/// How wide a creature's border is, as a share of its 2D drawing's stroke.
+/// Half of a drawing's stroke covers the shape it runs round, while the
+/// border lies wholly outside its part, and a solid's shading already sets
+/// it off from the page, so a border as wide as the stroke looks much
+/// heavier than the drawing's line.
+pub const BORDER_SHARE: f64 = 0.45;
+
 /// A creature built from a genome, as plain data.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -187,7 +194,8 @@ pub struct Model {
     /// [`crate::motion::Actor`] to pose the model with.
     pub motion: Motion,
     /// How wide the border round the creature's parts is, in model units:
-    /// the 2D drawing's stroke width, on the drawing's own scale. `None`
+    /// [`BORDER_SHARE`] of the 2D drawing's stroke width, on the drawing's
+    /// own scale. `None`
     /// for a creature with no border, whose drawing has none to show round
     /// a part or shows it in the parts themselves.
     pub border: Option<f64>,

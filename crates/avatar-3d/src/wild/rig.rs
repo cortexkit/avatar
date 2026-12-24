@@ -30,7 +30,7 @@ use crate::inflated::{
     self, faceless_face, front_z, mend, smoothstep, tag_textured_front, Bend, Edges,
 };
 use crate::mesh::Mesh;
-use crate::model::{Bone, BuildOptions, GroundShadow, Model, Part, Skin, FACE};
+use crate::model::{Bone, BuildOptions, GroundShadow, Model, Part, Skin, BORDER_SHARE, FACE};
 
 /// The planted band's share of the rest height.
 const PLANT: f64 = 0.16;
@@ -517,7 +517,7 @@ pub(super) fn build(
     let motion = motion(&rig);
     let grounded = vec![0];
     let mut model = Model::new(parts, materials, bones, anchors, grounded, textures, motion);
-    model.border = Some(SCALE * layout.outline_width());
+    model.border = Some(BORDER_SHARE * SCALE * layout.outline_width());
     model.ground_shadow = Some(GroundShadow::new(
         layout.ground_shadow(),
         SCALE,

@@ -33,7 +33,7 @@ use crate::inflated::{
     self, faceless_face, front_z, mend, smoothstep, Bend, HandCandidate, HandSide,
 };
 use crate::mesh::{Mesh, Solid};
-use crate::model::{Bone, BuildOptions, GroundShadow, Model, Part, Skin, FACE};
+use crate::model::{Bone, BuildOptions, GroundShadow, Model, Part, Skin, BORDER_SHARE, FACE};
 
 /// The most bones a Sprout has: the renderer's joint palette is a storage
 /// buffer, so this is a budget every genome is built within.
@@ -973,7 +973,7 @@ pub(super) fn build(
         textures,
         motion,
     );
-    model.border = Some(SCALE * layout.outline_width());
+    model.border = Some(BORDER_SHARE * SCALE * layout.outline_width());
     model.ground_shadow = Some(GroundShadow::new(
         layout.ground_shadow(),
         SCALE,

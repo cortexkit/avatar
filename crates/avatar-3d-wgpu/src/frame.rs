@@ -311,10 +311,13 @@ pub fn mirrors(skin: &M4) -> bool {
     a(0, 0) * minor(1, 2) - a(0, 1) * minor(0, 2) + a(0, 2) * minor(0, 1) < 0.0
 }
 
-/// The least width of a creature's border, in pixels. Thinner, it shimmers
-/// while the creature moves; a full pixel closes the gaps between thin
-/// legs on a creature 48 pixels across.
-pub const LEAST_BORDER_PX: f64 = 0.7;
+/// The least width of a creature's border, in pixels. A frame has four
+/// samples a pixel, a quarter pixel apart both across and down, so an
+/// upright or level line half a pixel wide always covers two of them.
+/// Thinner, it covers now one and now two and shimmers while the creature
+/// moves; a full pixel closes the gaps between thin legs on a creature 48
+/// pixels across, and at that size looks heavier than the drawing's line.
+pub const LEAST_BORDER_PX: f64 = 0.5;
 
 /// How far a creature's border reaches out from its parts, in model units
 /// for each unit of distance ahead of the camera, in a frame `height`
