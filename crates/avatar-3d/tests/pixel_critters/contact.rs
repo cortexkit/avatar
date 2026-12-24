@@ -112,6 +112,21 @@ fn all_steps() -> Vec<[i32; 3]> {
     out
 }
 
+/// How many pairs of voxels, one of `piece` and one that is not, share an
+/// edge.
+fn edges(voxels: &[([i32; 3], usize)], piece: &[([i32; 3], usize)]) -> usize {
+    let own: HashSet<[i32; 3]> = piece.iter().map(|(v, _)| *v).collect();
+    let all: HashSet<[i32; 3]> = voxels.iter().map(|(v, _)| *v).collect();
+    let steps: Vec<[i32; 3]> = all_steps()
+        .into_iter()
+        .filter(|d| d.iter().filter(|a| **a != 0).count() == 2)
+        .collect();
+    own.iter()
+        .flat_map(|v| steps.iter().map(|d| step(*v, *d)))
+        .filter(|q| all.contains(q) && !own.contains(q))
+        .count()
+}
+
 /// A part is a line when the sprite draws it as one (an antler or an
 /// antenna) or its mask has no two-by-two block.
 fn line(shape: &Shape, p: usize) -> bool {
@@ -127,9 +142,11 @@ fn line(shape: &Shape, p: usize) -> bool {
 /// voxels), with sprite-detached parts left out: the voxels are one piece
 /// joined by faces, edges and corners; every piece joined by faces alone,
 /// other than the one holding the lobe the critter stands on (the grid
-/// part with no host), is under four voxels or part of a line; detached
-/// parts are reported; the lowest voxel's bottom is at y = 0. In every
-/// mood's posture the lowest posed vertex is at y = 0.
+/// part with no host), is under four voxels or part of a line, or on a grown
+/// critter a limb that goes on diagonally, as the sprite draws it, along
+/// edges of two voxels or more; detached parts are reported; the lowest
+/// voxel's bottom is at y = 0. In every mood's posture the lowest posed
+/// vertex is at y = 0.
 #[test]
 fn a_critter_is_one_piece_apart_from_detached_parts() {
     let faces = [
@@ -186,7 +203,9 @@ fn a_critter_is_one_piece_apart_from_detached_parts() {
                 if piece.iter().any(|(_, p)| *p == stand) {
                     continue;
                 }
-                let loose = piece.len() >= 4 && !piece.iter().any(|(_, p)| line(shape, *p));
+                let loose = piece.len() >= 4
+                    && !piece.iter().any(|(_, p)| line(shape, *p))
+                    && !(case.version.grown() && edges(&voxels, &piece) >= 2);
                 assert!(
                     !loose,
                     "{label}: a piece of {} voxels hangs by an edge",

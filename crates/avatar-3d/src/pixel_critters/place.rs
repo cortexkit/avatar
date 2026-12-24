@@ -27,7 +27,7 @@
 //! - **The face plane.** Each face host's footprint columns end at one
 //!   plane: the host's frontmost voxel front over them ([`face_plane`]).
 
-use avatar_pixel_critters::{Creature, Grid, GridPart, PartKind, SideKind, WingKind};
+use avatar_pixel_critters::{Creature, Grid, GridPart, LegKind, PartKind, SideKind, WingKind};
 
 use super::depth::{Depth, Has};
 use super::math::{exp, pow, round_up};
@@ -109,10 +109,15 @@ impl<'a> Plan<'a> {
             }
         }
         let axis = f64::from(x0 + x1 + 1) / 2.0;
+        // A bird's or a crab's legs are lines whatever cells they cover: a
+        // grown one may turn into a block behind the body, where nobody sees
+        // it, and its fellow may not.
+        let thin_legs = grown && matches!(creature.genes.legs.kind, LegKind::Bird | LegKind::Crab);
         let line = parts
             .iter()
             .map(|p| {
                 matches!(p.kind, PartKind::Antler | PartKind::Antenna)
+                    || thin_legs && p.kind == PartKind::Leg
                     || !(0..N - 1).any(|y| {
                         (0..N - 1).any(|x| {
                             [(0, 0), (1, 0), (0, 1), (1, 1)]
@@ -589,6 +594,9 @@ pub(super) fn place(plan: &Plan, depth: &Depth) -> Placed {
     for &i in &order {
         let host = rules[i].expect("a rule").host;
         let mut span = std::mem::replace(&mut spans[i], Span::new());
+        if plan.grown {
+            reach_host(&mut span, &spans[host]);
+        }
         let others: Vec<&Span> = attached.iter().map(|&j| &spans[j]).collect();
         reconnect(&mut span, &spans[host], &others);
         spans[i] = span;
@@ -598,7 +606,13 @@ pub(super) fn place(plan: &Plan, depth: &Depth) -> Placed {
     let face_of = face_plane(plan, &mut spans);
     if plan.grown {
         for &i in &order {
-            mend(plan, &mut spans, i, rules[i].expect("a rule").line);
+            let rule = rules[i].expect("a rule");
+            if rule.back.is_some() {
+                let mut span = std::mem::replace(&mut spans[i], Span::new());
+                tuck_root(&mut span, &spans[rule.host]);
+                spans[i] = span;
+            }
+            mend(plan, &mut spans, i, rule.line);
         }
     }
     Placed {
@@ -1127,6 +1141,77 @@ fn watertight(span: &mut Span, cells: &[usize], line: bool) {
     }
 }
 
+/// How far, in cells along the part, the root of a tail or a wing shows on
+/// its host's back.
+const ROOT_SHOWN: i32 = 1;
+
+/// Keeps the root of a tail or a wing inside its host but for the cells next
+/// to where the part leaves the host's outline. A grown part's cells behind
+/// its host are as uneven as the rest of it, though the sprite never shows
+/// them, and where they reach just past the host's back they litter it with
+/// loose bumps. A part no cell of which leaves the outline is left as it is.
+fn tuck_root(span: &mut Span, host: &Span) {
+    let cells = span.cells();
+    let mut near: Vec<usize> = cells.iter().copied().filter(|&c| !host.has(c)).collect();
+    if near.is_empty() {
+        return;
+    }
+    let mut shown = near.clone();
+    for _ in 0..ROOT_SHOWN {
+        let mut next = Vec::new();
+        for &c in &near {
+            let (x, y) = xy(c);
+            for (dx, dy) in NB4 {
+                if !in_grid(x + dx, y + dy) {
+                    continue;
+                }
+                let n = cell(x + dx, y + dy);
+                if span.has(n) && !shown.contains(&n) {
+                    shown.push(n);
+                    next.push(n);
+                }
+            }
+        }
+        near = next;
+    }
+    for c in cells.into_iter().filter(|c| !shown.contains(c)) {
+        span.lo[c] = span.lo[c].max(host.lo[c]);
+        span.hi[c] = span.hi[c].max(span.lo[c]);
+    }
+}
+
+/// Lets an appendage that stands clear in front of its host, held off by
+/// another part between them (a foot under an arm, say), reach back to it
+/// where the two are nearest, so that it hangs from its host and not from
+/// that part alone.
+fn reach_host(span: &mut Span, host: &Span) {
+    let cells = span.cells();
+    let touching = |&c: &usize| {
+        let (x, y) = xy(c);
+        touches(span, host, c, c)
+            || NB4.iter().any(|(dx, dy)| {
+                in_grid(x + dx, y + dy) && touches(span, host, c, cell(x + dx, y + dy))
+            })
+    };
+    if cells.iter().any(touching) {
+        return;
+    }
+    let gaps: Vec<(usize, i32)> = cells
+        .into_iter()
+        .filter(|&c| host.has(c))
+        .map(|c| (c, span.lo[c] - host.hi[c] - 1))
+        .filter(|&(_, gap)| gap > 0)
+        .collect();
+    let Some(least) = gaps.iter().map(|&(_, gap)| gap).min() else {
+        return;
+    };
+    for (c, gap) in gaps {
+        if gap <= least + 1 {
+            span.lo[c] = host.hi[c] + 1;
+        }
+    }
+}
+
 /// Joins the cells of appendage `i` to their parents ([`parents`]) where
 /// cutting it back behind other parts took one away from the other, and
 /// makes the joints between cells that meet only at a corner of the sprite
@@ -1143,28 +1228,33 @@ fn watertight(span: &mut Span, cells: &[usize], line: bool) {
 /// Nothing comes forward and no empty column is filled, so the front view
 /// stays the sprite.
 fn mend(plan: &Plan, spans: &mut [Span], i: usize, line: bool) {
+    // Lets the one of two neighbouring cells that lies further forward reach
+    // back to the other.
+    fn join(span: &mut Span, a: usize, b: usize) {
+        span.lo[a] = span.lo[a].min(span.hi[b]);
+        span.lo[b] = span.lo[b].min(span.hi[a]);
+    }
     let cells = spans[i].cells();
     for (c, par) in parents(&spans[i], &cells, line) {
-        let span = &mut spans[i];
-        if span.lo[c] > span.hi[par] {
-            span.lo[c] = span.hi[par];
-        }
-        if span.lo[par] > span.hi[c] {
-            span.lo[par] = span.hi[c];
-        }
+        join(&mut spans[i], c, par);
         let ((x, y), (px, py)) = (xy(c), xy(par));
+        if x == px || y == py {
+            continue;
+        }
         let corners = [cell(x, py), cell(px, y)];
-        if x == px || y == py || corners.iter().any(|&k| spans[i].has(k)) {
+        if let Some(k) = corners.into_iter().find(|&k| spans[i].has(k)) {
+            join(&mut spans[i], c, k);
+            join(&mut spans[i], k, par);
             continue;
         }
         let (lo, hi) = (
             spans[i].lo[c].max(spans[i].lo[par]),
             spans[i].hi[c].min(spans[i].hi[par]),
         );
-        let behind = corners.iter().copied().find(|&k| {
-            plan.owner[k].is_some_and(|o| o != i && spans[o].has(k) && spans[o].hi[k] > hi)
-        });
-        match behind {
+        let covered = |k: &usize| {
+            plan.owner[*k].is_some_and(|o| o != i && spans[o].has(*k) && spans[o].hi[*k] > hi)
+        };
+        match corners.into_iter().find(covered) {
             Some(k) => spans[i].set(k, lo, hi),
             None => {
                 for k in [c, par] {

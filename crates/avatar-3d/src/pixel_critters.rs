@@ -319,7 +319,7 @@ impl Shape {
             // A part turns with whatever hangs on it, such as an antenna's
             // knob or the tuft at a tail's end.
             let follows = |p: usize| p == i || (!moving[p] && plan.host[p] == Some(i));
-            hinges[i] = Some(caps::hinge(&occ, i, host, &follows));
+            hinges[i] = Some(caps::hinge(&occ, i, host, &follows, plan.grown));
             if bridged.detached[i] {
                 continue;
             }
