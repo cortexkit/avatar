@@ -169,8 +169,7 @@ pub fn cases() -> Vec<Case> {
             "1" => Version::V1,
             "2" => Version::V2,
             "3" => Version::V3,
-            // 3D has no version 4 of Pixel critters yet, so its rows are skipped.
-            // When 3D builds version 4, map these rows to it here.
+            // The pins hold versions 1 to 3 only.
             "4" => continue,
             v => panic!("unknown version {v}"),
         };
