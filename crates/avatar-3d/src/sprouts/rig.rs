@@ -7,14 +7,16 @@
 //! Whatever lies within [`PLANT_FLOOR`] of the floor follows `root`, so a
 //! body that sits on the floor keeps its base there.
 
-use avatar_sprouts::layout::{Layout, Side};
+use avatar_sprouts::layout::{Layout, Side, Version};
 use avatar_sprouts::GENOME_LEN;
 use avatar_svg::wild::Scheme;
 use avatar_svg::Mood;
 
+use super::berry::{self, is_berry, Drupelets};
 use super::body;
 use super::coat;
 use super::depth::Depth;
+use super::grown::{Lopside, LEAST_TRIANGLES};
 use super::hands::{self, HandKind, Pick};
 use super::materials::{Look, Materials};
 use super::moods;
@@ -27,8 +29,10 @@ use super::{
     to_model, Source, SproutAxis, SproutCoatSite, SproutHand, SproutOrgan, SproutRoot, SproutShoot,
     SproutsError, SproutsExtension, SCALE,
 };
-use crate::inflated::{self, faceless_face, front_z, smoothstep, HandCandidate, HandSide};
-use crate::mesh::Mesh;
+use crate::inflated::{
+    self, faceless_face, front_z, mend, smoothstep, Bend, HandCandidate, HandSide,
+};
+use crate::mesh::{Mesh, Solid};
 use crate::model::{Bone, BuildOptions, GroundShadow, Model, Part, Skin, FACE};
 
 /// The most bones a Sprout has: the renderer's joint palette is a storage
@@ -270,7 +274,7 @@ impl Trunk {
 }
 
 /// The share of a polyline's length at its point nearest `p`.
-fn nearest_fraction(spine: &[[f64; 2]], along: &[f64], p: [f64; 2]) -> f64 {
+pub(super) fn nearest_fraction(spine: &[[f64; 2]], along: &[f64], p: [f64; 2]) -> f64 {
     let length = along[along.len() - 1];
     let mut best = (f64::INFINITY, 0.0);
     for k in 0..spine.len().saturating_sub(1) {
@@ -291,6 +295,21 @@ fn nearest_fraction(spine: &[[f64; 2]], along: &[f64], p: [f64; 2]) -> f64 {
         }
     }
     best.1
+}
+
+/// Which span of a blade carries the place at share `f` of its midrib, cut
+/// at `splits`, and how much the next span does. The blade is handed from one
+/// span's pair of bones to the next, evenly, between the spans' middles, so
+/// that it bends along its length.
+pub(super) fn span_at(splits: &[f64], f: f64) -> (usize, f64) {
+    let middles: Vec<f64> = splits.windows(2).map(|w| 0.5 * (w[0] + w[1])).collect();
+    let k = middles.iter().rposition(|m| *m <= f).unwrap_or(0);
+    let u = if k + 1 < middles.len() && f > middles[k] {
+        (f - middles[k]) / (middles[k + 1] - middles[k])
+    } else {
+        0.0
+    };
+    (k, u)
 }
 
 /// The signed distance of `p` from the polyline `midrib` in the plane,
@@ -327,22 +346,66 @@ pub(super) fn build(
     let ground = layout.ground_y();
     let axis = layout.axis_x();
     let canvas = face_canvas(layout);
-    let body = body::body(layout, &depth, ground, canvas.map(|c| c.bounds()))?;
     let rest_shoots = layout.shoots(Mood::Neutral);
     let rest_roots = layout.roots(Mood::Neutral);
     let rest_coat = layout.coat(Mood::Neutral);
-    let hand_plan = hands::plan(layout, &rest_shoots);
+    // Where the drawing has a point of the even body, and the point of the
+    // even body the drawing has somewhere: the same, unless the creature is
+    // lopsided. The trunk is laid out by the even body's heights.
+    let lopside = Lopside::of(layout);
+    let drawn = |p: [f64; 2]| lopside.as_ref().map_or(p, |l| l.at(p));
+    let even = |p: [f64; 2]| lopside.as_ref().map_or(p, |l| l.even(p));
+    let grown = layout.version() == Version::V4;
+    let hand_plan = hands::plan(layout, lopside.as_ref(), &rest_shoots);
     // The shoots, curls, roots and coat, meshed again more coarsely while
-    // the creature is over the triangle cap.
-    let body_triangles = body.solid.mesh.triangles.len();
-    let mut density = Density(0);
-    let (plan, shoot_reqs, coat_reqs) = loop {
+    // the creature is over the triangle cap. A grown creature's body is made
+    // last, to fit in what they leave, except a berry's, as its drupelets need
+    // it.
+    let body_in = |room| body::body(layout, &depth, ground, canvas.map(|c| c.bounds()), room);
+    let berry = is_berry(layout);
+    let first = if berry {
+        Some(body_in(berry::TRIANGLES)?)
+    } else {
+        (!grown).then(|| body_in(TRIANGLE_CAP)).transpose()?
+    };
+    // The body where the drawing has it.
+    let bent = |body: &Mesh| {
+        let mut out = match &lopside {
+            Some(_) => Bend::new(&drawn, 1.0).mesh(body),
+            None => body.clone(),
+        };
+        if grown {
+            mend(&mut out);
+            // A lump the bend moves down still stands on the floor.
+            for p in &mut out.positions {
+                p[1] = p[1].min(ground);
+            }
+        }
+        out
+    };
+    // A berry's drupelets lie on its finished body.
+    let drupelets = match &first {
+        Some(body) if berry => Some(Drupelets::new(layout, &bent(&body.solid.mesh))),
+        _ => None,
+    };
+    let knobs_in = |room: usize| {
+        let solids = drupelets.as_ref().map(|d| d.solids(room, ground));
+        solids.unwrap_or_default()
+    };
+    let count = |knobs: &[Solid]| -> usize { knobs.iter().map(|k| k.mesh.triangles.len()).sum() };
+    let mut knobs = knobs_in(Drupelets::TRIANGLES);
+    let body_triangles = first.as_ref().map_or(LEAST_TRIANGLES, |b| {
+        b.solid.mesh.triangles.len() + count(&knobs)
+    });
+    let mut density = Density::finest(grown);
+    let (plan, shoot_reqs, coat_reqs, room) = loop {
         let mut plan = Plan::default();
         let cx = Ctx {
             layout,
             depth: &depth,
             ground,
             hands: &hand_plan,
+            lopside: lopside.as_ref(),
             density,
         };
         let shoot_reqs = shoots::shoots(&cx, &mut plan, &rest_shoots);
@@ -350,16 +413,7 @@ pub(super) fn build(
         shoots::roots(&cx, &mut plan, &rest_roots);
         let coat_reqs = rest_coat
             .as_ref()
-            .map(|c| {
-                coat::coat(
-                    &mut plan,
-                    c,
-                    layout.colours().thorn,
-                    depth.sheet,
-                    ground,
-                    density,
-                )
-            })
+            .map(|c| coat::coat(&cx, &mut plan, c))
             .unwrap_or_default();
         let triangles = body_triangles
             + plan
@@ -367,11 +421,32 @@ pub(super) fn build(
                 .iter()
                 .map(|p| p.solid.mesh.triangles.len())
                 .sum::<usize>();
-        if triangles <= TRIANGLE_CAP || density >= Density::COARSEST {
-            break (plan, shoot_reqs, coat_reqs);
+        match density.coarser() {
+            Some(coarser) if triangles > TRIANGLE_CAP => density = coarser,
+            _ => {
+                let room = TRIANGLE_CAP.saturating_sub(triangles - body_triangles);
+                if let Some(b) = first.as_ref().filter(|_| triangles > TRIANGLE_CAP) {
+                    knobs = knobs_in(room.saturating_sub(b.solid.mesh.triangles.len()));
+                }
+                break (plan, shoot_reqs, coat_reqs, room.max(LEAST_TRIANGLES));
+            }
         }
-        density = Density(density.0 + 1);
     };
+    let body = match first {
+        Some(body) => body,
+        None => body_in(room)?,
+    };
+    let mut drawn_body = bent(&body.solid.mesh);
+    let mut body_heights: Vec<f64> = body.solid.mesh.positions.iter().map(|p| p[1]).collect();
+    let trunk_only = drawn_body.clone();
+    if !knobs.is_empty() {
+        let all: Vec<Mesh> = std::iter::once(drawn_body)
+            .chain(knobs.into_iter().map(|k| k.mesh))
+            .collect();
+        drawn_body = all_of(all);
+        let more = &drawn_body.positions[body_heights.len()..];
+        body_heights.extend(more.iter().map(|p| even([p[0], p[1]])[1]));
+    }
 
     // The trunk's heights, from the extent of the outline the body was
     // inflated from, so neither the depth bytes nor the colours move a
@@ -394,6 +469,11 @@ pub(super) fn build(
     h.chest = (h.head_from * 0.6).max(0.1);
 
     let point = |p: [f64; 3]| to_model([p[0], p[1]], p[2], axis, ground);
+    // A joint of the trunk, on the axis of the even body.
+    let on_axis = |y: f64| {
+        let [x, y] = drawn([axis, y]);
+        point([x, y, 0.0])
+    };
     let mut bones: Vec<Bone> = Vec::new();
     let mut add = |name: String, parent: Option<usize>, joint: [f64; 3]| {
         bones.push(Bone::new(name, parent, joint));
@@ -404,12 +484,12 @@ pub(super) fn build(
     let chest = add(
         "chest".into(),
         Some(body_bone),
-        point([axis, bottom - h.chest * height, 0.0]),
+        on_axis(bottom - h.chest * height),
     );
     let head = add(
         "head".into(),
         Some(chest),
-        point([axis, bottom - h.head_from * height, 0.0]),
+        on_axis(bottom - h.head_from * height),
     );
     let trunk = Trunk {
         root,
@@ -448,7 +528,6 @@ pub(super) fn build(
     };
     let influences = |w: &Weights, p: [f64; 3]| -> Vec<(usize, f64)> {
         match w {
-            Weights::Trunk => trunk.skin(&h, p[1]),
             Weights::Body => vec![(body_bone, 1.0)],
             Weights::Root => vec![(root, 1.0)],
             Weights::Rigid(r) => vec![(bone_of[*r], 1.0)],
@@ -487,7 +566,7 @@ pub(super) fn build(
                     return own;
                 }
                 let base = match from {
-                    Parent::Trunk(_) => trunk.skin(&h, p[1]),
+                    Parent::Trunk(_) => trunk.skin(&h, even([p[0], p[1]])[1]),
                     other => follow(*other),
                 };
                 own.into_iter()
@@ -520,15 +599,7 @@ pub(super) fn build(
                 } else {
                     0.0
                 };
-                // Handed from one span's pair to the next, evenly, between
-                // the spans' middles, so the blade bends along its length.
-                let middles: Vec<f64> = splits.windows(2).map(|w| 0.5 * (w[0] + w[1])).collect();
-                let k = middles.iter().rposition(|m| *m <= f).unwrap_or(0);
-                let u = if k + 1 < middles.len() && f > middles[k] {
-                    (f - middles[k]) / (middles[k + 1] - middles[k])
-                } else {
-                    0.0
-                };
+                let (k, u) = span_at(splits, f);
                 let pair = |k: usize, share: f64| {
                     [
                         (bone_of[folds[k][0]], (1.0 - r) * share),
@@ -560,18 +631,14 @@ pub(super) fn build(
         }
         out
     };
-    let skinned = |canvas: &Mesh, model: &Mesh, w: &Weights| -> Skin {
-        let pulls: Vec<Vec<(usize, f64)>> =
-            canvas.positions.iter().map(|p| influences(w, *p)).collect();
-        Skin::blended(&model.positions, &pulls)
-    };
 
     let mut materials = Materials::new(layout.colours(), depth.gloss);
     let mut parts = Vec::new();
     let mut sources = Vec::new();
-    let mut body_mesh = to_model_mesh(&body.solid.mesh);
+    let mut body_mesh = to_model_mesh(&drawn_body);
     inflated::tag_textured_front(&mut body_mesh, canvas.map(|c| c.bounds()));
-    let skin = skinned(&body.solid.mesh, &body_mesh, &Weights::Trunk);
+    let pulls: Vec<Vec<(usize, f64)>> = body_heights.iter().map(|y| trunk.skin(&h, *y)).collect();
+    let skin = Skin::blended(&body_mesh.positions, &pulls);
     let mut body_part = Part::new("body", 0, body_mesh, skin);
     if canvas.is_some() {
         body_part = body_part.with_face_slot(FACE);
@@ -598,7 +665,7 @@ pub(super) fn build(
         } else {
             format!("{stem}#{before}")
         };
-        let solids: Vec<crate::mesh::Solid> = members
+        let solids: Vec<Solid> = members
             .iter()
             .map(|&i| plan.pieces[i].solid.clone())
             .collect();
@@ -617,6 +684,9 @@ pub(super) fn build(
             })
             .collect();
         let mut mesh = to_model_mesh(&canvas);
+        if grown {
+            mend(&mut mesh);
+        }
         mesh.textured_front.fill(false);
         let one = pulls[0].first().map(|p| p.0);
         let rigid = pulls
@@ -669,7 +739,7 @@ pub(super) fn build(
                 .map(|(oi, o)| SproutOrgan {
                     kind: o.kind,
                     axis: o.axis,
-                    side: side_of(o.base.0, axis),
+                    side: side_of(even([o.base.0, o.base.1])[0], axis),
                     parts: sources
                         .iter()
                         .enumerate()
@@ -775,11 +845,20 @@ pub(super) fn build(
     let face = layout
         .face_box()
         .and_then(|b| {
-            let p = [axis, 0.5 * (b.top + b.bottom)];
-            front_z(&body.solid.mesh, p).map(|z| point([p[0], p[1], z]))
+            let p = [layout.face_x(), 0.5 * (b.top + b.bottom)];
+            front_z(&trunk_only, p).map(|z| point([p[0], p[1], z]))
         })
         .unwrap_or_else(|| faceless_face(&parts[0].mesh));
-    let anchors = inflated::anchors(&bones, head, top_model, face, &super::HANDS, &candidates);
+    // The label stands over the crown, which a lopsided body has to one side.
+    let crown = on_axis(top)[0];
+    let anchors = inflated::anchors_under(
+        &bones,
+        head,
+        [crown, top_model],
+        face,
+        &super::HANDS,
+        &candidates,
+    );
     let textures = textures::build(layout, 0, options);
 
     // The floor chains: every stem, welded axis and flower stalk, and every
@@ -824,7 +903,7 @@ pub(super) fn build(
             }
         }
     }
-    let drawn = drawn_build(layout, ground);
+    let extent = drawn_build(layout, ground);
     let coat_list: Vec<usize> = coat_reqs.iter().map(|(r, _)| *r).collect();
     let mood_input = moods::Input {
         layout,
@@ -860,7 +939,7 @@ pub(super) fn build(
         parts: &parts,
         bones: &bones,
         height: top_model,
-        drawn,
+        drawn: extent,
         root,
         body: body_bone,
         chest,
@@ -871,7 +950,7 @@ pub(super) fn build(
         breeze,
         face: canvas.is_some(),
         talks: canvas.is_some() && layout.talks(),
-        blocked_waits: (layout.version() == avatar_sprouts::layout::Version::V3).then(|| {
+        blocked_waits: matches!(layout.version(), Version::V3 | Version::V4).then(|| {
             if layout.pose(Mood::Blocked).gaze.0 < 0.0 {
                 -1.0
             } else {
@@ -916,12 +995,24 @@ pub(super) fn build(
         coat: coat_ext,
         hands: hand_ext,
         joined: body.joined,
-        density: density.0,
+        density: density.level(),
         frozen: hand_plan.frozen.clone(),
         bones_wanted,
         reductions,
     });
     Ok(model)
+}
+
+/// The meshes `meshes` as one, each keeping its own vertices.
+fn all_of(meshes: Vec<Mesh>) -> Mesh {
+    let solids: Vec<Solid> = meshes
+        .into_iter()
+        .map(|mesh| Solid {
+            rough: vec![false; mesh.positions.len()],
+            mesh,
+        })
+        .collect();
+    joined(&solids).expect("a mesh to join").mesh
 }
 
 fn side_of(x: f64, axis: f64) -> Side {
@@ -1029,7 +1120,7 @@ fn hand_of(
 /// the body outline's and every shoot's and root's extent at rest. The 2D
 /// drawing reads no depth byte, so neither does this.
 fn drawn_build(layout: &Layout, ground: f64) -> [f64; 2] {
-    let mut points: Vec<(f64, f64)> = layout.body().outline.polygon(body::OUTLINE_POINTS);
+    let mut points: Vec<(f64, f64)> = layout.drawn_body().outline.polygon(body::OUTLINE_POINTS);
     for s in layout.shoots(Mood::Neutral) {
         for a in &s.axes {
             points.extend(a.tube.points.iter().copied());

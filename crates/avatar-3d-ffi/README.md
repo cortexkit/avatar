@@ -4,25 +4,27 @@
 (`avatar-3d-stage`): a scene of creatures keyed by the host's strings,
 their motion and a clock, drawn with wgpu on a `CAMetalLayer` or read back
 as images. It draws six creature types, mixed freely in one plaza: the
-small robots (`"creature.small-robots"` versions 1 to 4), the Wild
-creatures (`"creature.wild"` versions 3 to 5), the Wild++ creatures
-(`"creature.wild-plus"` versions 1 to 3), the Pixel critters
-(`"creature.pixel-critters"` versions 1 to 3), the Sprouts
-(`"creature.sprouts"` versions 1 to 3) and the Knitted toys
-(`"creature.knitted-toys"` versions 1 to 3). Robot, Wild++, Pixel
-critter, Sprouts and Knitted toys version 2 and Wild version 4 are the
-same creatures in the colours
-bit 0 of genome byte 16,002 picks: today's colours when it is 0, the TOG
-colours when it is 1. Robot version 2, Wild version 4 and Sprouts version
-2 also wait with the creature's resting mouth where robot version 1, Wild
-version 3 and Sprouts version 1 can show a small round o. Robot, Wild++,
-Pixel critter, Sprouts and Knitted toys version 3 and Wild version 5 are
-the version before, with the Blocked mood drawn as worried waiting rather
-than anger, in the face and in the creature's posture. Robot version 4
-shapes the same robot's parts from more of its genome. A row of
-any other type or version, Wild versions 1 and 2 included,
-is skipped and reported, and the app keeps
-drawing that creature in 2D. It is built into the Swift package's
+small robots (`"creature.small-robots"`), the Wild++ creatures
+(`"creature.wild-plus"`), the Pixel critters
+(`"creature.pixel-critters"`), the Sprouts (`"creature.sprouts"`) and the
+Knitted toys (`"creature.knitted-toys"`), each at versions 1 to 4, and the
+Wild creatures (`"creature.wild"`) at versions 3 to 6, which stand for the
+same four steps:
+
+- **Version 1, Wild 3:** the creature in today's colours.
+- **Version 2, Wild 4:** the same creature in the colours bit 0 of genome
+  byte 16,002 picks: today's colours when it is 0, the TOG colours when it
+  is 1. It also waits with its resting mouth where the version before can
+  show a small round o (Pixel critters and Knitted toys always did).
+- **Version 3, Wild 5:** the version before, with the Blocked mood drawn as
+  worried waiting rather than anger, in the face and in the posture.
+- **Version 4, Wild 6:** the same creature, its parts shaped from more of
+  its genome; it can also be lopsided.
+
+A row of any other type or version, Wild versions 1 and 2 included, is
+skipped and reported, and the app keeps drawing that creature in 2D.
+
+The crate is built into the Swift package's
 `AvatarStageCore` binary target, which the `AvatarStage` Swift wrapper
 links.
 
@@ -180,13 +182,8 @@ the status.
   `INVALID_ARGUMENT` and leaves the cast untouched. Otherwise it returns
   `OK`, and each row refused for its type, version, genome length or a
   duplicate key arrives once as an `AVATAR_EVENT_SKIPPED` event. The
-  accepted rows are type `"creature.small-robots"` versions 1 to 4, type
-  `"creature.wild"` versions 3 to 5, type `"creature.wild-plus"` versions
-  1 to 3, type `"creature.pixel-critters"` versions 1 to 3, type
-  `"creature.sprouts"` versions 1 to 3 and type `"creature.knitted-toys"`
-  versions 1 to 3, each with a 16,384-byte genome;
-  the first
-  valid row of a key wins whatever its type. A key whose new row is
+  accepted rows are the types and versions listed at the top of this file,
+  each with a 16,384-byte genome; the first valid row of a key wins whatever its type. A key whose new row is
   skipped is removed; one whose type or version changes keeps its old
   creature drawn until the new one is built.
 - The stage camera shows a creature alone from its own type's yaw (11° for

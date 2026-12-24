@@ -218,7 +218,7 @@ fn crossed(a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64)) -> Option
 /// across a notch from it: past an edge the field falls as steeply as it does
 /// all round there, and beside a broad part that is steeply enough to cut the
 /// whisker through.
-fn thickened(ring: &[(f64, f64)], cell: f64) -> Vec<(f64, f64)> {
+pub(crate) fn thickened(ring: &[(f64, f64)], cell: f64) -> Vec<(f64, f64)> {
     /// The widest stretch that is widened, over the cell.
     const WIDEST: f64 = 4.0;
     /// The least half-width of a stretch, and that beside a broad part, over

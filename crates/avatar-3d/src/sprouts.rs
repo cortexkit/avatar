@@ -1,6 +1,6 @@
 //! Sprouts in 3D: the shipped 2D type `creature.sprouts` built as a
 //! [`Model`] from its layout ([`avatar_sprouts::layout::Layout`]), at
-//! versions 1 to 3.
+//! versions 1 to 4.
 //!
 //! A 3D Sprout is the same individual as its 2D drawing. Its body outline,
 //! its shoots and organs, its roots, its coat, its colours, its face and its
@@ -12,7 +12,9 @@
 //! face; with the bit set its colours change. Version 3 is version 2's
 //! Sprout with its Blocked face and pose drawn as worried waiting rather
 //! than anger; the region flattened under the face covers every mood's
-//! face, so the new Blocked face can change the body's front.
+//! face, so the new Blocked face can change the body's front. Version 4 is
+//! version 3's Sprout with every part grown from the genome, so that no two
+//! are alike, and some creatures are lopsided (see "Version 4" below).
 //!
 //! # Space and units
 //!
@@ -84,6 +86,25 @@
 //! creature that would need more than [`MAX_BONES`] bones is reduced as
 //! [`Reduction`] lists, until it fits.
 //!
+//! # Version 4
+//!
+//! A grown Sprout is built as above, except that:
+//!
+//! - its body is built even and then bent as the 2D bends its drawing, and
+//!   the knobs of a tuber and the lobes of a rosette move as the 2D moves
+//!   each of them. Everything that grows on the body is built where the
+//!   layout has it after the bend, because the 2D grows it there, each part
+//!   in a shape of its own;
+//! - a berry's drupelets are solid round knobs that carry on from the
+//!   outline round its sides and its back; the front, where the drawing
+//!   paints them, stays smooth, and the back wears no marks;
+//! - a tube reaches into the inside corner of a sharp bend, as the drawn
+//!   limb does; balls, tubes and knobs have as many sides as their size
+//!   needs to look round; a thorn is a cone on its drawn triangle;
+//! - a flower has a bone where it sits (`flower.<i>`), and its stalk
+//!   stretches from the stem to there; a simple blade has three or four
+//!   spans.
+//!
 //! # Textures
 //!
 //! A Sprout lists, in the order [`crate::inflated::bind`] gives: for each
@@ -111,9 +132,11 @@
 //! (`sprouts/motion.rs`).
 #![deny(missing_docs)]
 
+mod berry;
 mod body;
 mod coat;
 mod depth;
+mod grown;
 mod hands;
 mod materials;
 mod moods;
@@ -121,6 +144,7 @@ mod motion;
 mod organs;
 mod plan;
 mod rig;
+mod round;
 mod shoots;
 mod solids;
 mod textures;
@@ -405,8 +429,8 @@ pub fn build_with(
         let tree = match version {
             Version::V1 => avatar_sprouts::render_tree(&genome, Mood::Neutral),
             Version::V2 => avatar_sprouts::render_tree_v2(&genome, Mood::Neutral),
-            // Version 3, the one other version the 3D type draws.
-            _ => avatar_sprouts::render_tree_v3(&genome, Mood::Neutral),
+            Version::V3 => avatar_sprouts::render_tree_v3(&genome, Mood::Neutral),
+            Version::V4 => avatar_sprouts::render_tree_v4(&genome, Mood::Neutral),
         };
         Picture::from_tree(&tree, SCALE, [axis, ground])
     })))
@@ -445,10 +469,13 @@ pub fn build_within(
 
 /// The body as inflated, in canvas units (x across, y down, z toward the
 /// viewer) before it is moved to model space: the solid the model's `body`
-/// part is made from, mirror-symmetric about the layout's axis.
+/// part is made from, mirror-symmetric about the layout's axis. A lopsided
+/// creature's is not yet bent, and one whose plant takes most of the
+/// triangles has a body on larger cells in its model.
 pub fn body_solid(layout: &Layout, depth: &Depth) -> Result<crate::mesh::Solid, SproutsError> {
     let canvas = face_canvas(layout);
-    Ok(body::body(layout, depth, layout.ground_y(), canvas.map(|c| c.bounds()))?.solid)
+    let bounds = canvas.map(|c| c.bounds());
+    Ok(body::body(layout, depth, layout.ground_y(), bounds, TRIANGLE_CAP)?.solid)
 }
 
 /// Rasterizes one mood's face set at `px` pixels a side from the genome

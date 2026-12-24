@@ -94,6 +94,21 @@ pub struct Body {
 /// holds the welded parts to their width and flattens the band under the
 /// silhouette's region.
 pub fn inflate_body(silhouette: &Silhouette, spec: &BodySpec) -> Result<Body, MeshError> {
+    inflate_about(silhouette, spec, Some(silhouette.axis))
+}
+
+/// [`inflate_body`] for an outline that is not its own mirror image, though
+/// its trunk is: the whole outline is meshed rather than its right half. The
+/// depth scale is still the same on both sides of the axis.
+pub(crate) fn inflate_uneven(silhouette: &Silhouette, spec: &BodySpec) -> Result<Body, MeshError> {
+    inflate_about(silhouette, spec, None)
+}
+
+fn inflate_about(
+    silhouette: &Silhouette,
+    spec: &BodySpec,
+    axis: Option<f64>,
+) -> Result<Body, MeshError> {
     let ring: Vec<[f64; 2]> = silhouette.outline.iter().map(|&(x, y)| [x, y]).collect();
     let region = Region::new(&[ring])?;
     let cut = spec.cut;
@@ -111,7 +126,7 @@ pub fn inflate_body(silhouette: &Silhouette, spec: &BodySpec) -> Result<Body, Me
         front,
         back,
         base: Some(cut),
-        axis: Some(silhouette.axis),
+        axis,
         cap: None,
         scale: None,
         levels: Some(spec.levels),

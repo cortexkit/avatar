@@ -1,5 +1,7 @@
 //! The silhouette protocol: each corpus genome at its own version, in the
-//! neutral mood, seen from the front, against its 2D drawing.
+//! neutral mood, seen from the front, against its 2D drawing; and version 4
+//! of random genomes, as they are and as lopsided as they get, against
+//! version 3 of the same.
 //!
 //! Both are rastered at [`PX`] pixels on the 2D canvas: the 2D drawing
 //! without its ground shadow, a pixel set where its alpha is at least one
@@ -14,6 +16,7 @@ use avatar_3d::model::Model;
 use avatar_3d::sprouts::{self, Source, SCALE};
 use avatar_raster::{rasterize_tree, ImageOptions};
 use avatar_sprouts::layout::{DrawOrder, Layout, Version};
+use avatar_sprouts::GENOME_LEN;
 use avatar_svg::{Mood, RenderTree, Role};
 
 use crate::support::{corpus_cases, median};
@@ -48,7 +51,9 @@ fn eroded(mask: &[bool]) -> Vec<bool> {
 }
 
 /// The front view of `model`: each pixel's nearest part, if any, and
-/// whether the body alone covers it.
+/// whether the front half of the body alone covers it. In a notch of the
+/// outline of a berry a drupelet of the back shows behind a stem, which the
+/// drawing has there as well.
 fn front(model: &Model) -> (Vec<Option<usize>>, Vec<bool>) {
     let ext = sprouts::extension(model);
     let to_px = |p: [f64; 3]| {
@@ -86,7 +91,7 @@ fn front(model: &Model) -> (Vec<Option<usize>>, Vec<bool>) {
                     }
                     let z = wa * a[2] + wb * b[2] + wc * c[2];
                     let i = y * PX + x;
-                    if index == 0 {
+                    if index == 0 && z >= 0.0 {
                         body[i] = true;
                     }
                     if z > depth[i] {
@@ -115,48 +120,70 @@ fn behind(model: &Model, layout: &Layout, index: usize) -> bool {
     }
 }
 
+/// What the front view of a creature shares with its 2D drawing.
+pub struct Front {
+    /// The overlap of the two silhouettes over their union.
+    pub iou: f64,
+    /// Pixels of the face's ink that something other than the body covers.
+    pub covered: usize,
+    /// Pixels where something the 2D paints behind the body shows in front
+    /// of it.
+    pub poke: usize,
+}
+
+/// Compares `model`, the creature of `genome` at `version`, with its 2D
+/// drawing from the front.
+pub fn compare(genome: &[u8; GENOME_LEN], version: Version, model: &Model) -> Front {
+    let layout = Layout::from_genome(genome, version);
+    let mut tree = match version {
+        Version::V1 => avatar_sprouts::render_tree(genome, Mood::Neutral),
+        Version::V2 => avatar_sprouts::render_tree_v2(genome, Mood::Neutral),
+        Version::V3 => avatar_sprouts::render_tree_v3(genome, Mood::Neutral),
+        Version::V4 => avatar_sprouts::render_tree_v4(genome, Mood::Neutral),
+    };
+    tree.primitives
+        .retain(|p| p.role != Some(Role::GroundShadow));
+    let drawn = eroded(&mask(&tree));
+    let (top, body) = front(model);
+    let (mut both, mut either) = (0, 0);
+    for (d, t) in drawn.iter().zip(&top) {
+        let built = t.is_some();
+        both += usize::from(*d && built);
+        either += usize::from(*d || built);
+    }
+    // Growth over the face ink.
+    let mut covered = 0;
+    if let Some(face) = layout.face_layer(Mood::Neutral, 0, false) {
+        for (ink, t) in mask(&face).iter().zip(&top) {
+            if *ink && t.is_some_and(|i| i != 0) {
+                covered += 1;
+            }
+        }
+    }
+    // Parts painted behind the body showing in front of it.
+    let mut poke = 0;
+    for (i, t) in top.iter().enumerate() {
+        if let Some(index) = t {
+            if body[i] && *index != 0 && behind(model, &layout, *index) {
+                poke += 1;
+            }
+        }
+    }
+    Front {
+        iou: both as f64 / either.max(1) as f64,
+        covered,
+        poke,
+    }
+}
+
 #[test]
 fn the_front_view_matches_the_2d_silhouette() {
     let mut ious = Vec::new();
     let mut failures = Vec::new();
     let mut report = Vec::new();
     for (case, model) in corpus_cases() {
-        let layout = case.layout();
-        let mut tree = match case.version {
-            Version::V1 => avatar_sprouts::render_tree(&case.genome, Mood::Neutral),
-            Version::V2 => avatar_sprouts::render_tree_v2(&case.genome, Mood::Neutral),
-            Version::V3 => avatar_sprouts::render_tree_v3(&case.genome, Mood::Neutral),
-        };
-        tree.primitives
-            .retain(|p| p.role != Some(Role::GroundShadow));
-        let drawn = eroded(&mask(&tree));
-        let (top, body) = front(model);
-        let (mut both, mut either) = (0, 0);
-        for (d, t) in drawn.iter().zip(&top) {
-            let built = t.is_some();
-            both += usize::from(*d && built);
-            either += usize::from(*d || built);
-        }
-        let iou = both as f64 / either.max(1) as f64;
+        let Front { iou, covered, poke } = compare(&case.genome, case.version, model);
         ious.push(iou);
-        // Growth over the face ink.
-        let mut covered = 0;
-        if let Some(face) = layout.face_layer(Mood::Neutral, 0, false) {
-            for (ink, t) in mask(&face).iter().zip(&top) {
-                if *ink && t.is_some_and(|i| i != 0) {
-                    covered += 1;
-                }
-            }
-        }
-        // Parts painted behind the body showing in front of it.
-        let mut poke = 0;
-        for (i, t) in top.iter().enumerate() {
-            if let Some(index) = t {
-                if body[i] && *index != 0 && behind(model, &layout, *index) {
-                    poke += 1;
-                }
-            }
-        }
         report.push(format!(
             "{}\tIoU {iou:.4}\tface covered {covered}\tpoke-through {poke}",
             case.label

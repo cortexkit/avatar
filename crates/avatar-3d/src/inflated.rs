@@ -30,7 +30,7 @@
 
 mod bend;
 mod body;
-mod edges;
+pub(crate) mod edges;
 mod floor;
 pub(crate) mod front;
 mod hands;
@@ -38,6 +38,8 @@ pub(crate) mod islands;
 pub mod scale;
 mod textures;
 mod tube;
+
+pub(crate) use body::inflate_uneven;
 
 pub use bend::{mend, Bend, Carry};
 pub use body::{front_z, half_width, inflate_body, thickness, Body, BodySpec, Silhouette, Welded};
@@ -52,3 +54,4 @@ pub use tube::{joined, sweep, sweep_about, thin_spine, tilt, Hinge, Sweep, Swept
 
 pub(crate) use edges::Edges;
 pub(crate) use scale::smoothstep;
+pub(crate) use tube::thinned;

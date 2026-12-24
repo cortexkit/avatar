@@ -58,6 +58,16 @@
 //!   and faded out round the face; [`Layout::skin_pattern`] gives them
 //!   without the fade, for the back of a 3D body.
 //!
+//! # Lopsided creatures
+//!
+//! From version 4 on a sprout may be lopsided. The 2D builds it even, its
+//! own mirror image, and then bends it: the outline goes through one smooth
+//! map of the plane ([`Layout::bend`]), each lump and lobe welded to it moves
+//! as one piece and gets a size of its own, and the place each shoot, root
+//! and coat site grows from goes along. The plant then grows again from its
+//! new place. [`Layout::body`] is the even body and [`Layout::drawn_body`]
+//! the bent one. Everything else, the drawings among it, is as drawn.
+//!
 //! The 2D's other mood marks lie beside the head rather than on the face
 //! and are in no drawing: the bead of sweat while working and the letters of
 //! sleep.
@@ -81,21 +91,21 @@ pub use self::shapes::{
     OrganKind, OrganShape, Point, Root, RootPiece, Rose, Shoot, Side, Spline, SplinePoint,
     SupportSpan, Thorn, Tube,
 };
-use crate::body::Weld;
+use crate::body::{Body as BuiltBody, Weld};
 use crate::creature::{body_tf, creature, shoot_side, Creature};
 use crate::face::{face_groups, talk_depth, FaceDraw, FaceMark, TALK_STEPS};
 use crate::geometry::{group, smooth_axis, Node};
-use crate::maths::{r3, rot, DEG};
+use crate::grow::lopsided::Lopsided;
+use crate::growth::SiteName;
+use crate::maths::{hyp, r3, rot, DEG};
 use crate::mood::{mood_of, Version as Drawn, BLOCKED, MOODS, NEUTRAL, WAITING};
-use crate::organs::lobe_parts;
+use crate::organs::{lobe_layout, lobe_shapes, Lobes as BuiltLobes};
 use crate::reader::GENOME_LEN;
 use crate::render::{draw_nodes, draw_skin, posed_ops, shadow_ellipse, SHADOW_OPACITY, WEIGHT};
 use crate::roots::leg_parts;
 use crate::skin::coat_parts;
 
-/// The versions of `creature.sprouts` a [`Layout`] describes. Version 4 is
-/// not among them: nothing builds a 3D creature from it yet, and its body
-/// need not be symmetric.
+/// The versions of `creature.sprouts` a [`Layout`] describes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Version {
     /// Version 1: a waiting sprout opens its mouth in a small oval o.
@@ -107,6 +117,9 @@ pub enum Version {
     /// on something rather than anger: no gritted teeth, knit brows or
     /// bristling.
     V3,
+    /// Version 4: version 3's sprout, grown from far more of its genome, with
+    /// a shape of its own for every part, and perhaps lopsided.
+    V4,
 }
 
 impl From<Version> for Drawn {
@@ -115,6 +128,7 @@ impl From<Version> for Drawn {
             Version::V1 => Drawn::V1,
             Version::V2 => Drawn::V2,
             Version::V3 => Drawn::V3,
+            Version::V4 => Drawn::V4,
         }
     }
 }
@@ -132,6 +146,25 @@ pub struct Fit {
     pub scale: f64,
     pub x: f64,
     pub y: f64,
+}
+
+/// How the drawing bends an even creature into a lopsided one: one smooth map
+/// of the whole canvas, in the rest frame. The foot of the body stays at its
+/// height.
+#[derive(Clone, Debug)]
+pub struct Bend {
+    form: Lopsided,
+    /// The body's own coordinates to the canvas, at rest.
+    rest: Frame,
+}
+
+impl Bend {
+    /// Where the drawing has the point `p` of the even body's outline.
+    pub fn at(&self, p: Point) -> Point {
+        let (origin, scale) = (self.rest.origin, self.rest.scale);
+        let q = [(p.0 - origin.0) / scale, (p.1 - origin.1) / scale];
+        self.rest.point(self.form.map(q))
+    }
 }
 
 /// What a mood does to the posture and to the plant.
@@ -255,6 +288,8 @@ pub struct Layout {
     ground: Frame,
     rest_ops: Vec<TransformOp>,
     body: Body,
+    /// The body as drawn and how it was bent, when the creature is lopsided.
+    lopsided: Option<(Body, Bend)>,
     colours: Colours,
     talks: bool,
     face_box: Option<Bounds>,
@@ -275,11 +310,11 @@ impl fmt::Debug for Layout {
 impl Layout {
     /// The layout of the creature `bytes` decodes to at `version`, in the
     /// colours that version draws it in: version 1 in today's colours,
-    /// versions 2 and 3 in the scheme bit 0 of byte 16,002 picks.
+    /// later versions in the scheme bit 0 of byte 16,002 picks.
     pub fn from_genome(bytes: &[u8; GENOME_LEN], version: Version) -> Self {
         let (scheme, tog) = match version {
             Version::V1 => (Scheme::Today, None),
-            Version::V2 | Version::V3 => match Scheme::of_genome(bytes) {
+            Version::V2 | Version::V3 | Version::V4 => match Scheme::of_genome(bytes) {
                 Scheme::Today => (Scheme::Today, None),
                 Scheme::Tog => (
                     Scheme::Tog,
@@ -304,32 +339,17 @@ impl Layout {
             ),
             scale: fit.s,
         };
-        let b = &c.b;
-        let mut discs = Vec::new();
-        let mut curls = Vec::new();
-        for weld in &b.welds {
-            match weld {
-                Weld::Disc(d) => discs.push(rest.disc([d[0], d[1]], d[2])),
-                Weld::Axis(axis) => curls.push(Curl {
-                    side: Side::of(axis.last().map_or(0.0, |p| p[0])),
-                    tube: rest.tube(&smooth_axis(axis, 4)),
-                }),
+        let drawn = body_of(&c.b, c.lobes.as_ref(), &neutral.mood, &rest);
+        let (body, lopsided) = match (&c.even, &c.lopsided) {
+            (Some(even), Some(form)) => {
+                let bend = Bend {
+                    form: form.clone(),
+                    rest,
+                };
+                let even = body_of(&even.b, even.lobes.as_ref(), &neutral.mood, &rest);
+                (even, Some((drawn, bend)))
             }
-        }
-        let lobes = c
-            .lobes
-            .is_some()
-            .then(|| lobe_parts(&c, &neutral.mood, Some(&rest)).2)
-            .flatten();
-        let body = Body {
-            kind: b.kind.name(),
-            outline: rest.spline(&b.ctrl, true),
-            axis_x: rest.point([0.0, 0.0]).0,
-            top: rest.point([0.0, b.top]).1,
-            bottom: rest.point([0.0, b.bottom]).1,
-            discs,
-            curls,
-            lobes,
+            _ => (drawn, None),
         };
         let p = &c.p;
         let colours = Colours {
@@ -359,12 +379,16 @@ impl Layout {
             ground,
             rest_ops,
             body,
+            lopsided,
             colours,
             talks,
             face_box: None,
             c: Arc::new(c),
         };
-        layout.face_box = layout.measure_face_box();
+        let marks = layout.measure_face_marks();
+        layout.face_box = marks
+            .into_iter()
+            .fold(None, |all, b| bounds::union(all, Some(b)));
         layout
     }
 
@@ -418,9 +442,32 @@ impl Layout {
         self.body.axis_x
     }
 
-    /// The body at rest.
+    /// The canvas x of the middle of the face at rest: where the point
+    /// between the eyes of a pair lies. It is [`Self::axis_x`] unless the
+    /// creature is lopsided.
+    pub fn face_x(&self) -> f64 {
+        self.rest.point([self.c.f.dx, 0.0]).0
+    }
+
+    /// The body at rest, its own mirror image: a lopsided creature's before
+    /// the 2D bends it.
     pub fn body(&self) -> &Body {
         &self.body
+    }
+
+    /// The body at rest where the 2D draws it: [`Self::body`], bent on a
+    /// lopsided creature. The two have the same discs, curls and lobes, one
+    /// by one.
+    pub fn drawn_body(&self) -> &Body {
+        self.lopsided
+            .as_ref()
+            .map_or(&self.body, |(drawn, _)| drawn)
+    }
+
+    /// How the 2D bends [`Self::body`]; `None` for a creature that is not
+    /// lopsided.
+    pub fn bend(&self) -> Option<&Bend> {
+        self.lopsided.as_ref().map(|(_, bend)| bend)
     }
 
     /// The colours of the creature's parts.
@@ -467,6 +514,17 @@ impl Layout {
                     .iter()
                     .position(|a| a.from.is_none())
                     .map(|i| (i, grown.axes[i].pts.len() - 1));
+                // A grown plant's organ may leave its stem a little below
+                // the node it is counted at.
+                let at_tip = |o: &crate::growth::Organ| {
+                    o.on.map(|a| (a, o.at)) == tip
+                        && tip.is_some_and(|(axis, node)| {
+                            let p = grown.axes[axis].pts[node];
+                            hyp(o.p[0] - p[0], o.p[1] - p[1]) < 1e-9
+                        })
+                };
+                let held = grown.placed.iter().enumerate();
+                let held = held.filter(|(_, o)| at_tip(o)).map(|(i, _)| i).collect();
                 let axes = grown
                     .axes
                     .iter()
@@ -478,12 +536,7 @@ impl Layout {
                     })
                     .collect();
                 let mut organs = Vec::new();
-                let mut held = Vec::new();
-                for (i, (o, (_, shape, order))) in grown.placed.iter().zip(grown.organs).enumerate()
-                {
-                    if tip.is_some() && o.on.map(|a| (a, o.at)) == tip {
-                        held.push(i);
-                    }
+                for (o, (_, shape, order)) in grown.placed.iter().zip(grown.organs) {
                     let (kind, fill) = match o.kind {
                         'L' => (OrganKind::Leaf, Some(c.p.leaf)),
                         'U' => (OrganKind::Flower, Some(c.p.petal)),
@@ -505,10 +558,12 @@ impl Layout {
                 }
                 out.push(Shoot {
                     place: site.name.name(),
-                    side: if site.pair {
-                        Side::of(side)
-                    } else {
-                        Side::of(site.root[0])
+                    side: match site.name {
+                        _ if site.pair => Side::of(side),
+                        // They grow from the top of the axis, wherever a
+                        // lopsided creature's top is.
+                        SiteName::Apex | SiteName::Stalk => Side::Centre,
+                        _ => Side::of(site.root[0]),
                     },
                     paired: site.pair,
                     welded: site.weld,
@@ -555,8 +610,8 @@ impl Layout {
     pub fn lobes(&self, mood: Mood2d) -> Option<Lobes> {
         let c = &*self.c;
         let m = c.poses[mood_index(mood)].mood;
-        c.lobes.as_ref()?;
-        lobe_parts(c, &m, Some(&self.rest)).2
+        let lobes = c.lobes.as_ref()?;
+        Some(lobe_layout(lobes, c.b.w, &m, &self.rest))
     }
 
     /// The eyes as `mood` draws them, in the rest frame.
@@ -623,7 +678,7 @@ impl Layout {
         let m = c.poses[mood_index(mood)].mood;
         let mut nodes: Vec<Node> = Vec::new();
         if c.lobes.is_some() {
-            nodes.push(lobe_parts(c, &c.poses[NEUTRAL].mood, None).1);
+            nodes.push(lobe_shapes(c, &c.poses[NEUTRAL].mood).1);
         }
         nodes.extend(face_groups(c, &m, FaceDraw::default()).cheeks);
         canvas_tree(draw_nodes(c, &nodes, &self.rest_ops))
@@ -642,16 +697,30 @@ impl Layout {
         canvas_tree(draw_skin(&self.c, &self.rest_ops, false))
     }
 
-    /// The box every face drawing lies in, over every mood of this version
-    /// and version 1's and 2's (version 3's box holds version 2's), every
-    /// talking opening and both blink states: each primitive's control
-    /// points, grown by its stroke's reach (half its width, four times that
-    /// at a miter join). `None` for a face that draws nothing.
+    /// The box every face drawing lies in, over every mood of this version,
+    /// every talking opening and both blink states, and up to version 3 also
+    /// over version 1's and 2's moods (version 3's box holds version 2's):
+    /// each primitive's control points, grown by its stroke's reach (half its
+    /// width, four times that at a miter join). `None` for a face that draws
+    /// nothing.
     pub fn face_box(&self) -> Option<Bounds> {
         self.face_box
     }
 
-    fn measure_face_box(&self) -> Option<Bounds> {
+    /// The box of each thing drawn on the front of the face: every primitive
+    /// [`Self::face_box`] holds, one by one, and every cheek in every mood.
+    pub fn face_marks(&self) -> Vec<Bounds> {
+        let c = &*self.c;
+        let cheeks = c.poses.iter().flat_map(|pose| {
+            let cheeks = face_groups(c, &pose.mood, FaceDraw::default()).cheeks;
+            draw_nodes(c, &cheeks.into_iter().collect::<Vec<_>>(), &self.rest_ops)
+        });
+        let mut marks = self.measure_face_marks();
+        marks.extend(cheeks.filter_map(|p| bounds::ink_bounds(&p)));
+        marks
+    }
+
+    fn measure_face_marks(&self) -> Vec<Bounds> {
         let c = &*self.c;
         let mut moods: Vec<crate::mood::Mood> = (0..MOODS.len()).map(|i| c.poses[i].mood).collect();
         let mood_at =
@@ -666,19 +735,45 @@ impl Layout {
                 moods.push(mood_at(WAITING, Drawn::V1));
                 moods.push(mood_at(BLOCKED, Drawn::V2));
             }
+            Version::V4 => {}
         }
-        let mut all: Option<Bounds> = None;
+        let mut marks = Vec::new();
         for m in &moods {
             for opening in 0..=self.talking_steps() {
                 for blinking in [false, true] {
                     let nodes = face_nodes(c, m, opening, blinking);
-                    for p in draw_nodes(c, &nodes, &self.rest_ops) {
-                        all = bounds::union(all, bounds::ink_bounds(&p));
-                    }
+                    let drawn = draw_nodes(c, &nodes, &self.rest_ops);
+                    marks.extend(drawn.iter().filter_map(bounds::ink_bounds));
                 }
             }
         }
-        all
+        marks
+    }
+}
+
+/// The body `b` with a rosette's `lobes` in the neutral mood `m`, on the
+/// canvas.
+fn body_of(b: &BuiltBody, lobes: Option<&BuiltLobes>, m: &crate::mood::Mood, rest: &Frame) -> Body {
+    let mut discs = Vec::new();
+    let mut curls = Vec::new();
+    for weld in &b.welds {
+        match weld {
+            Weld::Disc(d) => discs.push(rest.disc([d[0], d[1]], d[2])),
+            Weld::Axis(axis) => curls.push(Curl {
+                side: Side::of(axis.last().map_or(0.0, |p| p[0])),
+                tube: rest.tube(&smooth_axis(axis, 4)),
+            }),
+        }
+    }
+    Body {
+        kind: b.kind.name(),
+        outline: rest.spline(&b.ctrl, true),
+        axis_x: rest.point([0.0, 0.0]).0,
+        top: rest.point([0.0, b.top]).1,
+        bottom: rest.point([0.0, b.bottom]).1,
+        discs,
+        curls,
+        lobes: lobes.map(|x| lobe_layout(x, b.w, m, rest)),
     }
 }
 

@@ -34,5 +34,6 @@ mod same_individual;
 mod silhouette;
 mod soundness;
 mod support;
+mod version_4;
 mod versions;
 mod worst;

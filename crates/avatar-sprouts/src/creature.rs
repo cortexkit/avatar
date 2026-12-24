@@ -65,6 +65,14 @@ pub(crate) struct Fit {
     pub(crate) y: f64,
 }
 
+/// The body and a rosette's lobes of a lopsided creature as they were built:
+/// even, before the bend.
+#[derive(Clone, Debug)]
+pub(crate) struct Even {
+    pub(crate) b: Body,
+    pub(crate) lobes: Option<Lobes>,
+}
+
 /// A built creature.
 pub(crate) struct Creature {
     pub(crate) lone: bool,
@@ -72,6 +80,8 @@ pub(crate) struct Creature {
     pub(crate) plant: Option<Plant>,
     /// How it is lopsided, or `None` when it is even.
     pub(crate) lopsided: Option<Lopsided>,
+    /// What it was bent from, or `None` when it is even.
+    pub(crate) even: Option<Even>,
     pub(crate) p: Palette,
     pub(crate) b: Body,
     pub(crate) hb: Habit,
@@ -201,6 +211,7 @@ fn build(
         lone,
         plant: old.map(|_| Plant::read(&gr)),
         lopsided: None,
+        even: None,
         p,
         b,
         hb,
@@ -234,6 +245,10 @@ fn build(
         keep_clear(&mut c);
         c.lopsided = Lopsided::read(&gr, &c.b, c.f.ey);
         if let Some(l) = c.lopsided.clone() {
+            c.even = Some(Even {
+                b: c.b.clone(),
+                lobes: c.lobes.clone(),
+            });
             lopsided::bend(&mut c, &l);
             // A side that swells may have grown over its arm.
             plant::free_arms(&mut c);
