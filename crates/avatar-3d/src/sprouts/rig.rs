@@ -274,7 +274,7 @@ impl Trunk {
 }
 
 /// The share of a polyline's length at its point nearest `p`.
-fn nearest_fraction(spine: &[[f64; 2]], along: &[f64], p: [f64; 2]) -> f64 {
+pub(super) fn nearest_fraction(spine: &[[f64; 2]], along: &[f64], p: [f64; 2]) -> f64 {
     let length = along[along.len() - 1];
     let mut best = (f64::INFINITY, 0.0);
     for k in 0..spine.len().saturating_sub(1) {
@@ -295,6 +295,21 @@ fn nearest_fraction(spine: &[[f64; 2]], along: &[f64], p: [f64; 2]) -> f64 {
         }
     }
     best.1
+}
+
+/// Which span of a blade carries the place at share `f` of its midrib, cut
+/// at `splits`, and how much the next span does. The blade is handed from one
+/// span's pair of bones to the next, evenly, between the spans' middles, so
+/// that it bends along its length.
+pub(super) fn span_at(splits: &[f64], f: f64) -> (usize, f64) {
+    let middles: Vec<f64> = splits.windows(2).map(|w| 0.5 * (w[0] + w[1])).collect();
+    let k = middles.iter().rposition(|m| *m <= f).unwrap_or(0);
+    let u = if k + 1 < middles.len() && f > middles[k] {
+        (f - middles[k]) / (middles[k + 1] - middles[k])
+    } else {
+        0.0
+    };
+    (k, u)
 }
 
 /// The signed distance of `p` from the polyline `midrib` in the plane,
@@ -584,15 +599,7 @@ pub(super) fn build(
                 } else {
                     0.0
                 };
-                // Handed from one span's pair to the next, evenly, between
-                // the spans' middles, so the blade bends along its length.
-                let middles: Vec<f64> = splits.windows(2).map(|w| 0.5 * (w[0] + w[1])).collect();
-                let k = middles.iter().rposition(|m| *m <= f).unwrap_or(0);
-                let u = if k + 1 < middles.len() && f > middles[k] {
-                    (f - middles[k]) / (middles[k + 1] - middles[k])
-                } else {
-                    0.0
-                };
+                let (k, u) = span_at(splits, f);
                 let pair = |k: usize, share: f64| {
                     [
                         (bone_of[folds[k][0]], (1.0 - r) * share),

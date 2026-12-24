@@ -51,7 +51,9 @@ fn eroded(mask: &[bool]) -> Vec<bool> {
 }
 
 /// The front view of `model`: each pixel's nearest part, if any, and
-/// whether the body alone covers it.
+/// whether the front half of the body alone covers it. In a notch of the
+/// outline of a berry a drupelet of the back shows behind a stem, which the
+/// drawing has there as well.
 fn front(model: &Model) -> (Vec<Option<usize>>, Vec<bool>) {
     let ext = sprouts::extension(model);
     let to_px = |p: [f64; 3]| {
@@ -89,7 +91,7 @@ fn front(model: &Model) -> (Vec<Option<usize>>, Vec<bool>) {
                     }
                     let z = wa * a[2] + wb * b[2] + wc * c[2];
                     let i = y * PX + x;
-                    if index == 0 {
+                    if index == 0 && z >= 0.0 {
                         body[i] = true;
                     }
                     if z > depth[i] {

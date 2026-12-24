@@ -46,7 +46,10 @@
 //!   chord, toward the other half, until the span's widest point (whose
 //!   cup has already brought its edge toward the viewer) shows the mood's
 //!   half-width (the 2D's shut). A blade whose fold bones a reduction
-//!   merged turns on its base bone as its midrib's chord does;
+//!   merged turns on its base bone as its midrib's chord does. The halves of
+//!   a grown blade have an edge each, and its midrib bows: each half folds
+//!   along the lines its own edge is drawn with, and turns and moves by what
+//!   brings its edge and its midrib nearest to the mood's ([`fitted_fold`]);
 //! - a pinnate leaf's rachis bones go to the same shares of the mood's
 //!   rachis as of the rest one, each turned as the rachis turns from it to
 //!   the next, as a stem's do;
@@ -77,6 +80,12 @@
 //!   offset, so they blend together. The flower's centre, which has no
 //!   bone, stays where its stem carries it, and the 2D bud's two sepals
 //!   have no 3D counterpart on a flower open at rest;
+//! - a grown flower has a bone where it sits, which its heads' centres and
+//!   petal hinges hang on: it goes to where the mood's flower sits and turns
+//!   as the flower's heading does. The stalk between the stem and the flower
+//!   stretches from one's bone to the other's, because some moods hang a
+//!   flower on the other side of its stem or lift it clear of the ground.
+//!   Where the mood draws a bud, the flower's round centre goes inside it;
 //! - a fruit's bone goes to the mood's fruit base and turns as the fruit
 //!   hangs; a tendril's turns as its first stroke does;
 //! - a coat site's bone is scaled uniformly about the site by the mood's
@@ -97,14 +106,14 @@
 
 use avatar_small_robots::MOODS;
 use avatar_sprouts::layout::{
-    Blade, Coat, Layout, Lens, Organ, OrganKind, OrganShape, Point, Shoot,
+    Blade, Coat, Layout, Lens, Organ, OrganKind, OrganShape, Point, Shoot, Version,
 };
 use avatar_svg::wild::math::{atan2, cos, sin};
 use avatar_svg::Mood;
 
-use super::organs::{along, blade_splits, CROZIER_AT, HAND_BONE_AT, RACHIS_AT};
+use super::organs::{along, blade_splits, flower_seat, CROZIER_AT, HAND_BONE_AT, RACHIS_AT};
 use super::plan::{BoneReq, Class, Parent};
-use super::rig::Fate;
+use super::rig::{nearest_fraction, span_at, Fate};
 use super::shoots::{arclengths, bone_at, ShootReqs};
 use super::SCALE;
 use crate::motion::math::{q_from_axis_angle, q_to_euler, DEG, V3};
@@ -114,6 +123,11 @@ use crate::motion::{BoneOffset, IdleExtra, TrackPath};
 /// of how much narrower than the bud one petal scaled to its length is: the
 /// spread that best fills the bud's outline with the petals' own.
 pub const BUD_SPREAD: f64 = 1.35;
+
+/// Where along a closed bud the round centre of its flower goes, over the
+/// bud's length, and how much of the bud's width there it takes up at most.
+const BUD_MIDDLE: f64 = 0.45;
+const BUD_ROOM: f64 = 0.8;
 
 /// The breeze's sway of a shoot's own axis, in degrees.
 pub const MAIN_SWAY: f64 = 1.6;
@@ -183,6 +197,11 @@ enum Role {
         organ: usize,
         head: usize,
         k: usize,
+    },
+    /// A grown flower.
+    Flower {
+        shoot: usize,
+        organ: usize,
     },
     Fruit {
         shoot: usize,
@@ -445,6 +464,10 @@ fn roles(input: &Input) -> Vec<Role> {
                         shoot: si,
                         organ: oi,
                     },
+                    Class::Base if organ.kind == OrganKind::Flower => Role::Flower {
+                        shoot: si,
+                        organ: oi,
+                    },
                     Class::Base => Role::Tendril {
                         shoot: si,
                         organ: oi,
@@ -556,6 +579,78 @@ fn span_reach(blade: &Blade, from: f64, to: f64) -> f64 {
     }
 }
 
+/// A point of one half of a span of a blade, at rest: where it is, how far
+/// it is raised, where it would have to go for the mood to have it where it
+/// does once the span is laid along the mood's, and how much it counts: by
+/// how much of it the span carries.
+struct Carried {
+    at: [f64; 2],
+    raised: f64,
+    to: [f64; 2],
+    weight: f64,
+}
+
+/// The fold of one half of a span of a grown blade about a line through
+/// `joint` across the unit direction `across`: the turn, in radians, and the
+/// way the half then moves, that bring its `points` nearest to where they
+/// have to go.
+fn fitted_fold(points: &[Carried], joint: [f64; 2], across: [f64; 2]) -> (f64, [f64; 2]) {
+    /// Turns tried at first, and how often the best one's neighbourhood is
+    /// halved.
+    const TRIED: u32 = 45;
+    const HALVINGS: usize = 20;
+    let most = std::f64::consts::FRAC_PI_2;
+    let all: f64 = points.iter().map(|p| p.weight).sum();
+    // How far off the points are with a turn, squared and added up, and the
+    // move that makes that least.
+    let miss = |theta: f64| -> (f64, [f64; 2]) {
+        let (s, c) = (sin(theta), cos(theta));
+        let off = |p: &Carried| {
+            let v = sub(p.at, joint);
+            let y = v[0] * across[0] + v[1] * across[1];
+            let gone = y * c - p.raised * s - y;
+            let at = [p.at[0] + gone * across[0], p.at[1] + gone * across[1]];
+            sub(p.to, at)
+        };
+        let mean = points.iter().fold([0.0, 0.0], |m, p| {
+            let o = off(p);
+            [
+                m[0] + p.weight * o[0] / all.max(1e-9),
+                m[1] + p.weight * o[1] / all.max(1e-9),
+            ]
+        });
+        let rest = points.iter().map(|p| {
+            let o = sub(off(p), mean);
+            p.weight * (o[0] * o[0] + o[1] * o[1])
+        });
+        (rest.sum(), mean)
+    };
+    let better = |a: &f64, b: &f64| miss(*a).0.total_cmp(&miss(*b).0);
+    let mut step = most / f64::from(TRIED);
+    let tried = (0..=TRIED).map(|k| f64::from(k) * step);
+    let mut best = tried.min_by(better).unwrap_or(0.0);
+    for _ in 0..HALVINGS {
+        step *= 0.5;
+        let near = [best, best - step, best + step].into_iter();
+        let near = near.filter(|t| (0.0..=most).contains(t));
+        best = near.min_by(better).unwrap_or(best);
+    }
+    (best, miss(best).1)
+}
+
+/// The middle of the points of a polyline between shares `from` and `to` of
+/// its length.
+fn middle_of(line: &[[f64; 2]], from: f64, to: f64) -> [f64; 2] {
+    let mut sum = [0.0, 0.0];
+    for i in 0..=SPAN_SAMPLES {
+        let f = from + (to - from) * i as f64 / SPAN_SAMPLES as f64;
+        let p = along(line, f);
+        sum = [sum[0] + p[0], sum[1] + p[1]];
+    }
+    let n = (SPAN_SAMPLES + 1) as f64;
+    [sum[0] / n, sum[1] / n]
+}
+
 /// How many pieces a span of a blade's midrib is cut into when its middle
 /// is found.
 const SPAN_SAMPLES: usize = 8;
@@ -568,9 +663,22 @@ struct Roll {
     heading: [f64; 2],
     angle: f64,
     flat: f64,
+    /// How far the middle of what one sees moves aside when the lens rolls,
+    /// because its edges are raised, in canvas units.
+    aside: f64,
 }
 
 impl Roll {
+    /// The way that brings the middle of the view back, in model units of
+    /// the rest creature.
+    fn back(&self) -> V3 {
+        let u = model_unit(self.heading);
+        // Across the heading, on the side that the roll raises.
+        let across = [-u[1], u[0]];
+        let far = -SCALE * self.aside;
+        [far * across[0], far * across[1], 0.0]
+    }
+
     fn offset(self, bone: usize) -> BoneOffset {
         BoneOffset {
             bone,
@@ -608,7 +716,7 @@ const ROLL_HALVINGS: usize = 40;
 /// half-width deep either side, its edges raised toward the viewer by
 /// `cup` of it, so the roll that shows `share` of the width is not simply
 /// the arccosine of `share`.
-fn rolled(share: f64, depth: f64, cup: f64) -> f64 {
+fn rolled(share: f64, depth: f64, cup: f64) -> [f64; 2] {
     let section: Vec<[f64; 2]> = (0..ROLL_SAMPLES)
         .map(|i| {
             let phi = 2.0 * std::f64::consts::PI * i as f64 / ROLL_SAMPLES as f64;
@@ -616,8 +724,8 @@ fn rolled(share: f64, depth: f64, cup: f64) -> f64 {
             [c, depth * s + cup * c * c]
         })
         .collect();
-    // The front view's half-width, rolled by `theta`.
-    let view = |theta: f64| {
+    // The front view's half-width and its middle, rolled by `theta`.
+    let seen = |theta: f64| {
         let (s, c) = (sin(theta), cos(theta));
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
         for p in &section {
@@ -625,11 +733,12 @@ fn rolled(share: f64, depth: f64, cup: f64) -> f64 {
             lo = lo.min(x);
             hi = hi.max(x);
         }
-        0.5 * (hi - lo)
+        [0.5 * (hi - lo), 0.5 * (hi + lo)]
     };
+    let view = |theta: f64| seen(theta)[0];
     let (mut a, mut b) = (0.0, std::f64::consts::FRAC_PI_2);
     if view(b) >= share {
-        return b;
+        return [b, seen(b)[1]];
     }
     for _ in 0..ROLL_HALVINGS {
         let m = 0.5 * (a + b);
@@ -639,7 +748,8 @@ fn rolled(share: f64, depth: f64, cup: f64) -> f64 {
             b = m;
         }
     }
-    0.5 * (a + b)
+    let theta = 0.5 * (a + b);
+    [theta, seen(theta)[1]]
 }
 
 /// The roll about a lens's own rest heading that makes `from`, scaled by
@@ -654,11 +764,37 @@ fn narrowing(from: &Lens, to: &Lens, k: f64, depth: f64, cup: f64) -> Option<Rol
         return None;
     }
     let flat = flattened(share);
+    let [angle, aside] = rolled(share, depth * flat, cup * flat);
     Some(Roll {
         heading: pt(from.direction),
-        angle: rolled(share, depth * flat, cup * flat),
+        angle,
         flat,
+        aside: aside * from.half_width,
     })
+}
+
+/// The offset of `bone` that turns one half of a blade by `theta` toward the
+/// viewer, its depth flattened to `flat`: the half reaches out in the
+/// direction `across`, and the blade runs along `chord`, about square to it.
+fn folded(bone: usize, chord: [f64; 2], across: [f64; 2], theta: f64, flat: f64) -> BoneOffset {
+    // The line it turns about: square to where it reaches, along the blade.
+    let ahead = -chord[0] * across[1] + chord[1] * across[0];
+    let u = if ahead >= 0.0 {
+        model_unit([-across[1], across[0]])
+    } else {
+        model_unit([across[1], -across[0]])
+    };
+    let d = model_unit(across);
+    // The turn that brings the half's edge toward the viewer: u × d points
+    // along ±z.
+    let z = u[0] * d[1] - u[1] * d[0];
+    let sign = if z >= 0.0 { 1.0 } else { -1.0 };
+    BoneOffset {
+        bone,
+        rotation: axis_turn(u, sign * theta),
+        translation: [0.0; 3],
+        scale: [0.0, 0.0, flat - 1.0],
+    }
 }
 
 /// The bone offsets of each mood, in `MOODS` order; see the module
@@ -703,7 +839,7 @@ pub(super) fn offsets(input: &Input) -> Vec<Vec<BoneOffset>> {
                 // offset: a leaflet or petal the mood draws narrower rolls
                 // until it shows that width, and a blade's half folds.
                 let mut roll: Option<Roll> = None;
-                let mut fold: Option<BoneOffset> = None;
+                let mut fold: Option<(BoneOffset, V3)> = None;
                 let target = match roles[r] {
                     Role::Fold {
                         shoot,
@@ -763,10 +899,25 @@ pub(super) fn offsets(input: &Input) -> Vec<Vec<BoneOffset>> {
                         scale: [k - 1.0; 3],
                     });
                 }
+                // A way across the rest creature, as its target turns and
+                // scales it.
+                let turned_with = |v: V3| {
+                    let [x, y] = turned([v[0], v[1]], -d);
+                    [k * x, k * y, k * v[2]].map(|v| v + 0.0)
+                };
                 if let Some(roll) = roll {
-                    out.push(roll.offset(bone));
+                    let mut offset = roll.offset(bone);
+                    if input.layout.version() == Version::V4 {
+                        offset.translation = turned_with(roll.back());
+                    }
+                    out.push(offset);
                 }
-                out.extend(fold);
+                if let Some((mut offset, back)) = fold {
+                    if input.layout.version() == Version::V4 {
+                        offset.translation = turned_with(back);
+                    }
+                    out.push(offset);
+                }
                 targets[r] = Some(target);
             }
             out
@@ -956,6 +1107,27 @@ impl Mooded<'_> {
                 let p = if k == 0 { pt(m.base) } else { p };
                 Some(self.at(p, turn_between(h1, h0), 1.0))
             }
+            Role::Flower { shoot, organ } => {
+                let (r, m) = self.organs(shoot, organ)?;
+                let (OrganShape::Flower(a), OrganShape::Flower(b)) = (&r.shape, &m.shape) else {
+                    return None;
+                };
+                let d = turn_between(angle(pt(b.direction)), angle(pt(a.direction)));
+                let centre = a.heads.iter().filter_map(|h| h.disc).map(|c| c.radius);
+                let centre = centre.fold(0.0, f64::max);
+                match &b.bud {
+                    // The round centre goes into the closed bud, where it is
+                    // widest, and shrinks to fit there.
+                    Some(bud) if centre > 0.0 => {
+                        let (from, along) = (pt(bud.bud.base), pt(bud.bud.direction));
+                        let far = BUD_MIDDLE * bud.bud.length;
+                        let inside = [from[0] + far * along[0], from[1] + far * along[1]];
+                        let k = (BUD_ROOM * bud.bud.half_width / centre).min(1.0);
+                        Some(self.at(inside, d, k))
+                    }
+                    _ => Some(self.at(flower_seat(b), d, 1.0)),
+                }
+            }
             Role::Fruit { shoot, organ } => {
                 let (r, m) = self.organs(shoot, organ)?;
                 let (OrganShape::Fruit(a), OrganShape::Fruit(b)) = (&r.shape, &m.shape) else {
@@ -973,6 +1145,13 @@ impl Mooded<'_> {
         }
     }
 
+    /// Where the simple blade `rest` is cut into spans.
+    fn splits(&self, shoot: usize, organ: usize, rest: &Blade) -> Vec<f64> {
+        let hand = self.input.hands.contains(&(shoot, organ));
+        let grown = self.input.layout.version() == Version::V4;
+        blade_splits(hand, rest, grown)
+    }
+
     /// A simple blade's span of the midrib, from its start to its end, at
     /// rest and in the mood, as shares of the midrib's length between the
     /// splits its fold bones carry.
@@ -984,7 +1163,7 @@ impl Mooded<'_> {
         if a.midrib.len() < 2 || b.midrib.len() < 2 {
             return None;
         }
-        let splits = blade_splits(self.input.hands.contains(&(shoot, organ)), a);
+        let splits = self.splits(shoot, organ, a);
         let (from, to) = (*splits.get(segment)?, *splits.get(segment + 1)?);
         let (ra, rb) = (spine(&a.midrib), spine(&b.midrib));
         let rest = [along(&ra, from), along(&ra, to)];
@@ -1011,24 +1190,86 @@ impl Mooded<'_> {
         let (d, k) = (turn_between(angle(cm), angle(cr)), norm(cm) / norm(cr));
         let (a, b) = (s.rest_blade, s.mood_blade);
         let (ra, rb) = (spine(&a.midrib), spine(&b.midrib));
-        let middle = |line: &[[f64; 2]]| {
-            let mut sum = [0.0, 0.0];
-            for i in 0..=SPAN_SAMPLES {
-                let f = s.from + (s.to - s.from) * i as f64 / SPAN_SAMPLES as f64;
-                let p = along(line, f);
-                sum = [sum[0] + p[0], sum[1] + p[1]];
-            }
-            let n = (SPAN_SAMPLES + 1) as f64;
-            [sum[0] / n, sum[1] / n]
-        };
+        let middle = |line: &[[f64; 2]]| middle_of(line, s.from, s.to);
         let (mr, mm) = (middle(&ra), middle(&rb));
         let v = turned(sub(s.rest[0], mr), d);
         Some(self.at([mm[0] + k * v[0], mm[1] + k * v[1]], d, k))
     }
 
+    /// The points of one half of a span of a blade that the span carries, its
+    /// midrib's and its edge's, the cup flattened to `flat`, and the direction
+    /// the half reaches out in: that of the lines the 2D draws its edge along,
+    /// which need not be square to the chord of a blade that bends. The span
+    /// is number `segment` of those cut at `splits`.
+    fn half(
+        &self,
+        s: &Spans,
+        (splits, segment): (&[f64], usize),
+        right: bool,
+        flat: f64,
+    ) -> (Vec<Carried>, [f64; 2]) {
+        /// How much an edge point counts in the fit, over a point of the
+        /// midrib: the edge is the outline one sees.
+        const EDGE: f64 = 3.0;
+        let (rest, mood) = (s.rest_blade, s.mood_blade);
+        let (from, to) = (sub(s.rest[1], s.rest[0]), sub(s.mood[1], s.mood[0]));
+        let laid = Similar {
+            j: middle_of(&spine(&rest.midrib), s.from, s.to),
+            p: middle_of(&spine(&mood.midrib), s.from, s.to),
+            d: turn_between(angle(to), angle(from)),
+            k: norm(to) / norm(from),
+        };
+        let edges = [rest, mood].map(|b| if right { &b.right_edge } else { &b.left_edge });
+        let raised = self.input.leaf_cup * flat / rest.half_width;
+        let midrib = spine(&rest.midrib);
+        let lengths = arclengths(&midrib);
+        let mut points = Vec::new();
+        let mut out = [0.0, 0.0];
+        let mut add = |at: [f64; 2], to: Point, raised: f64, weight: f64| -> f64 {
+            // As the builder hands the blade from span to span.
+            let (first, next) = span_at(splits, nearest_fraction(&midrib, &lengths, at));
+            let share = match segment {
+                n if n == first => 1.0 - next,
+                n if n == first + 1 => next,
+                _ => 0.0,
+            };
+            if share > 0.0 {
+                points.push(Carried {
+                    at,
+                    raised,
+                    to: laid.invert(pt(to)),
+                    weight: weight * share,
+                });
+            }
+            share
+        };
+        for (i, (p, q)) in midrib.iter().zip(&mood.midrib).enumerate() {
+            add(*p, *q, 0.0, 1.0);
+            let at = |edge: &[Point]| i.checked_sub(1).and_then(|i| edge.get(i)).copied();
+            if let (Some(e), Some(f)) = (at(edges[0]), at(edges[1])) {
+                let reach = sub(pt(e), *p);
+                let far = norm(reach);
+                let share = add(pt(e), f, raised * far * far, EDGE);
+                out = [out[0] + share * reach[0], out[1] + share * reach[1]];
+            }
+        }
+        // A half with no edge point of its own reaches out square to the
+        // chord.
+        if norm(out) <= 1e-6 {
+            out = if right {
+                [-from[1], from[0]]
+            } else {
+                [from[1], -from[0]]
+            };
+        }
+        let l = norm(out);
+        (points, [out[0] / l, out[1] / l])
+    }
+
     /// A simple blade's fold bone's offset after its target: its half of
     /// its span turned forward about the span's rest chord; see the module
-    /// documentation.
+    /// documentation. With it comes how far that carries the half off its
+    /// place, to be taken back, in model units of the rest creature.
     fn fold(
         &self,
         shoot: usize,
@@ -1036,7 +1277,7 @@ impl Mooded<'_> {
         right: bool,
         segment: usize,
         bone: usize,
-    ) -> Option<BoneOffset> {
+    ) -> Option<(BoneOffset, V3)> {
         let s = self.spans(shoot, organ, segment)?;
         let (a, b) = (s.rest_blade, s.mood_blade);
         if a.half_width <= 0.0 {
@@ -1050,13 +1291,29 @@ impl Mooded<'_> {
         // span's own widest, where the built rim lies on the 2D outline, it
         // has brought the edge toward the viewer by the span's reach over
         // the blade's half-width of its own reach.
+        let grown = self.input.layout.version() == Version::V4;
         let flat = flattened(share.min(1.0));
+        if grown {
+            let splits = self.splits(shoot, organ, a);
+            let (points, across) = self.half(&s, (&splits, segment), right, flat);
+            let (theta, moved) = fitted_fold(&points, s.rest[0], across);
+            if theta == 0.0 && norm(moved) == 0.0 {
+                return None;
+            }
+            // Where the midrib bows away from the line it folds about the
+            // turn raises it, for each half to the other side: the two would
+            // come apart there.
+            let bow = sub(middle_of(&spine(&a.midrib), s.from, s.to), s.rest[0]);
+            let bow = bow[0] * across[0] + bow[1] * across[1];
+            let [x, y, _] = model_vector(moved);
+            let offset = folded(bone, chord, across, theta, flat);
+            return Some((offset, [x, y, -SCALE * bow * sin(theta)]));
+        }
         let reach = span_reach(a, s.from, s.to) / a.half_width;
         let theta = fold_turn(share, self.input.leaf_cup * reach * flat);
         if theta == 0.0 {
             return None;
         }
-        let u = model_unit(chord);
         // The half on the right of the midrib (clockwise from its heading
         // on the page) or on its left.
         let across = if right {
@@ -1064,17 +1321,7 @@ impl Mooded<'_> {
         } else {
             [chord[1], -chord[0]]
         };
-        let d = model_unit(across);
-        // The turn that brings the half's edge toward the viewer: u × d
-        // points along ±z.
-        let z = u[0] * d[1] - u[1] * d[0];
-        let sign = if z >= 0.0 { 1.0 } else { -1.0 };
-        Some(BoneOffset {
-            bone,
-            rotation: axis_turn(u, sign * theta),
-            translation: [0.0; 3],
-            scale: [0.0, 0.0, flat - 1.0],
-        })
+        Some((folded(bone, chord, across, theta, flat), [0.0; 3]))
     }
 
     /// A petal hinge's target where the mood draws petals, or its offset
@@ -1186,6 +1433,7 @@ impl Mooded<'_> {
             heading: pt(a.direction),
             angle: acos(share),
             flat: flattened(share),
+            aside: 0.0,
         })
     }
 

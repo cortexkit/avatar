@@ -31,15 +31,18 @@ pub const HAND_BONE_AT: f64 = 0.45;
 /// a hand leaf and else halfway, and on a long blade one more span for each
 /// [`LONG_BLADE`] times its half-width it is long past the first, up to
 /// [`MOST_SPANS`], the spans past the hand bone or past the base cut evenly.
+/// A grown blade has at least three: even a broad one may bend sharply, and
+/// its edges are far from the midrib.
 /// Each span turns as the 2D turns that span's chord, so the blade bends as
 /// the 2D bends its midrib by mood.
-pub fn blade_splits(hand: bool, blade: &Blade) -> Vec<f64> {
+pub fn blade_splits(hand: bool, blade: &Blade, grown: bool) -> Vec<f64> {
     let long = if blade.half_width > 0.0 {
         blade.length / (LONG_BLADE * blade.half_width)
     } else {
         0.0
     };
-    let spans = (long.floor() as usize + 1).clamp(2, MOST_SPANS);
+    let least = if grown { 3 } else { 2 };
+    let spans = (long.floor() as usize + 1).clamp(least, MOST_SPANS);
     let (first, rest) = if hand {
         (HAND_BONE_AT, spans - 1)
     } else {
@@ -72,6 +75,9 @@ const CONE_DEPTH: f64 = 0.9;
 /// half-width, and its least, in canvas units.
 const STALK: f64 = 0.12;
 const STALK_MIN: f64 = 0.6;
+/// Half the width of the line the 2D draws a leaf's stalk with, in canvas
+/// units: a grown leaf may be so broad that a share of it is far too much.
+const DRAWN_STALK: f64 = 1.1;
 
 /// One solid of an organ, at z = 0, before it is placed.
 pub(super) struct OrganSolid {
@@ -314,7 +320,7 @@ fn blade(
     };
     // A pair of fold bones to each span of the midrib, at the span's start:
     // the spans past the hand bone hang on it.
-    let splits = blade_splits(hand, b);
+    let splits = blade_splits(hand, b, cx.density.grown());
     let mut folds = Vec::new();
     for (segment, &from) in splits[..splits.len() - 1].iter().enumerate() {
         let parent = match hinge {
@@ -340,7 +346,11 @@ fn blade(
     // The stalk, or where there is none a short one from the leaf's node,
     // reaches into the blade along its midrib, so the blade, whose pointed
     // base its sheet rounds off, stays joined to what it grows from.
-    let half = (STALK * b.half_width).max(STALK_MIN);
+    let half = if cx.density.grown() && b.stalk.is_some() {
+        DRAWN_STALK
+    } else {
+        (STALK * b.half_width).max(STALK_MIN)
+    };
     let from = b.stalk.map_or(pt(organ.base), |s| pt(s[0]));
     let into = if midrib.len() >= 2 {
         along(&midrib, JOIN)
@@ -574,6 +584,20 @@ fn crozier(
     out
 }
 
+/// Where a flower sits: the middle of its heads, or where its bud or its bell
+/// or rose starts.
+pub(super) fn flower_seat(f: &Flower) -> [f64; 2] {
+    let n = f.heads.len() as f64;
+    if f.heads.is_empty() {
+        return pt(f.bud.as_ref().map_or(f.base, |b| b.bud.base));
+    }
+    let sum = f
+        .heads
+        .iter()
+        .fold([0.0, 0.0], |s, h| [s[0] + h.centre.0, s[1] + h.centre.1]);
+    [sum[0] / n, sum[1] / n]
+}
+
 fn flower(
     cx: &mut OrganContext,
     plan: &mut Plan,
@@ -582,7 +606,21 @@ fn flower(
     fill: Rgb,
 ) -> Vec<OrganSolid> {
     let mut out = Vec::new();
-    let follow = Weights::Follow(cx.parent);
+    // A grown flower has a bone of its own: some moods hang it on the other
+    // side of its stem, or lift it clear of the ground, further from the
+    // stem's tip than its petals could follow.
+    let parent = if cx.density.grown() {
+        let [x, y] = flower_seat(f);
+        Parent::Req(plan.req(
+            format!("flower.{}", cx.name),
+            cx.parent,
+            [x, y, 0.0],
+            Class::Base,
+        ))
+    } else {
+        cx.parent
+    };
+    let follow = Weights::Follow(parent);
     // A short stalk from the flower's node (it may have been lifted clear
     // of the ground) to where each head, the bud or the bloom sits, so it
     // stays joined to its stem.
@@ -603,7 +641,21 @@ fn flower(
         .and_then(|h| h.disc)
         .map_or(STALK_MIN, |d| (0.35 * d.radius).max(STALK_MIN));
     for seat in seats {
-        out.extend(seat_stalk(cx, organ.base, seat, half, follow.clone()));
+        let weights = match parent {
+            // The stalk stretches from the stem to the flower's own bone.
+            Parent::Req(bone) if cx.density.grown() => {
+                let spine = vec![pt(organ.base), pt(seat)];
+                Weights::Chain {
+                    bones: vec![bone],
+                    at: vec![0.0],
+                    from: cx.parent,
+                    blend: dist(spine[0], spine[1]),
+                    spine,
+                }
+            }
+            _ => follow.clone(),
+        };
+        out.extend(seat_stalk(cx, organ.base, seat, half, weights));
     }
     if let Some(bud) = &f.bud {
         if let Some(solid) = lens_sheet(&bud.bud, 0.0, 0.6, 0.0, cx.density) {
@@ -655,7 +707,7 @@ fn flower(
         for (k, petal) in head.petals.iter().enumerate() {
             let hinge = plan.req(
                 format!("petal.{number}.{k}"),
-                cx.parent,
+                parent,
                 [petal.base.0, petal.base.1, 0.0],
                 Class::Petal { head: number, k },
             );
@@ -709,7 +761,9 @@ fn seat_stalk(
 ) -> Option<OrganSolid> {
     let (a, b) = (pt(node), pt(seat));
     let gap = ((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1])).sqrt();
-    if gap <= half {
+    // A mood may carry a grown flower off its stem, so it always has a stalk.
+    let least = if cx.density.grown() { 0.5 } else { half };
+    if gap <= least {
         return None;
     }
     tube(&[a, b], &[half, half], 1.0, cx.density).map(|solid| OrganSolid {
