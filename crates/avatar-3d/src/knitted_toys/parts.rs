@@ -194,6 +194,10 @@ pub(super) struct KnitRows {
     /// The half-width of the round each 3D row lies on, from where the
     /// knitting starts.
     pub radii: Vec<f64>,
+    /// The share of the part's length on the canvas at which each 3D row
+    /// lies, for a tube of a grown toy; `None` where the rows share the length
+    /// evenly.
+    pub shares: Option<Vec<f64>>,
 }
 
 /// A part as built, in toy space.
@@ -947,11 +951,30 @@ impl Ctx<'_> {
                 rs[i].w
             })
             .collect();
+        // Where each row lies along the tube as the canvas shows it.
+        let shares = self.slack.map(|_| {
+            let mut flat = vec![0.0];
+            for w in rs.windows(2) {
+                let d = sub(w[1].centre, w[0].centre);
+                flat.push(flat[flat.len() - 1] + (d[0] * d[0] + d[1] * d[1]).sqrt());
+            }
+            let long = flat[flat.len() - 1].max(1e-9);
+            let share = |at: f64| {
+                let i = from_root.iter().rposition(|&s| s <= at).unwrap_or(0);
+                let i = i.min(rs.len() - 2);
+                let step = (from_root[i + 1] - from_root[i]).max(1e-9);
+                let t = ((at - from_root[i]) / step).clamp(0.0, 1.0);
+                1.0 - (flat[i] + (flat[i + 1] - flat[i]) * t) / long
+            };
+            (0..rows_n)
+                .map(|k| share(total - (k as f64 + 0.5) * self.row_height))
+                .collect()
+        });
         let spine3: Vec<[f64; 3]> = points;
         Ok(Built {
             mesh,
             spine: spine3,
-            rows: knit.then_some(KnitRows { radii }),
+            rows: knit.then_some(KnitRows { radii, shares }),
             heights: None,
         })
     }
@@ -1843,7 +1866,10 @@ pub(super) fn build(cx: &Ctx, index: usize, built: &[Option<Built>]) -> Result<B
         _ => return Err(MeshError::Degenerate),
     };
     if out.rows.is_none() && knit {
-        out.rows = Some(KnitRows { radii: vec![1.0] });
+        out.rows = Some(KnitRows {
+            radii: vec![1.0],
+            shares: None,
+        });
     }
     Ok(out)
 }
@@ -1858,6 +1884,7 @@ fn rows_of_ball(r: f64, row: f64) -> KnitRows {
                 r * math::sin(b)
             })
             .collect(),
+        shares: None,
     }
 }
 
@@ -1946,6 +1973,7 @@ fn bump(
         radii: (0..((size / cx.row_height).ceil() as usize).max(1))
             .map(|k| (k as f64 + 0.5) * cx.row_height)
             .collect(),
+        shares: None,
     };
     finish(
         &cx.space,
@@ -2114,6 +2142,7 @@ fn grown_foot(
         radii: (0..((size / cx.row_height).ceil() as usize).max(1))
             .map(|k| (k as f64 + 0.5) * cx.row_height)
             .collect(),
+        shares: None,
     };
     let spine = vec![cx.space.at(c.0, c.1, sole)];
     finish(&cx.space, rings, knit, spine, Some(rows))
@@ -2176,6 +2205,7 @@ fn foot(
         radii: (0..((fa.max(fb) / cx.row_height).ceil() as usize).max(1))
             .map(|k| (k as f64 + 0.5) * cx.row_height)
             .collect(),
+        shares: None,
     };
     finish(&cx.space, rings, knit, vec![centre(sole)], Some(rows))
 }

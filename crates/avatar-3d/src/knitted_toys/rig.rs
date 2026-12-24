@@ -747,6 +747,7 @@ pub(super) fn build(
         let skin = skin_of(&b.mesh, &mesh, &w);
         let rows = KnitRows {
             radii: b.row_radii.clone(),
+            shares: None,
         };
         let material = materials.add(
             &avatar_knitted_toys::layout::Material::Knit(piece.knit.yarn),

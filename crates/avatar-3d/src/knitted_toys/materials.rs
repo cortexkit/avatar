@@ -33,13 +33,25 @@ fn tones(y: &ToyYarn) -> YarnTones {
 /// knitting starts, lie on rounds of half-widths `radii`, with the knit's
 /// `drift`.
 pub fn yarn(knit: &Knit, radii: &[f64], drift: f64) -> Yarn {
+    yarn_along(knit, radii, None, drift)
+}
+
+/// As [`yarn`], with the share of the part's length on the canvas at which
+/// each row lies, where that isn't the row's own share of the rows: a limb
+/// that climbs over its toy's flank has more rows than the 2D sees of it
+/// there, and its stripes must not slip along it for that.
+fn yarn_along(knit: &Knit, radii: &[f64], shares: Option<&[f64]>, drift: f64) -> Yarn {
     let mut yarns = vec![tones(&knit.yarn)];
     let widest = radii.iter().copied().fold(0.0, f64::max);
     let n2 = knit.rows.len().max(1);
     let n3 = radii.len().max(1);
     let table: Vec<KnitRow> = (0..n3)
         .map(|r| {
-            let k = (((r as f64 + 0.5) * n2 as f64 / n3 as f64) as usize).min(n2 - 1);
+            let k = match shares.and_then(|s| s.get(r)) {
+                Some(share) => (share * n2 as f64) as usize,
+                None => ((r as f64 + 0.5) * n2 as f64 / n3 as f64) as usize,
+            };
+            let k = k.min(n2 - 1);
             let t = knit
                 .rows
                 .get(k)
@@ -100,7 +112,7 @@ impl Materials {
         match (material, knit) {
             (ToyMaterial::Knit(y), Some((k, rows))) => {
                 let m = Material::new("yarn", y.base, Finish::YARN, Emission::None)
-                    .with_yarn(yarn(k, &rows.radii, drift));
+                    .with_yarn(yarn_along(k, &rows.radii, rows.shares.as_deref(), drift));
                 self.list.push(m);
                 self.list.len() - 1
             }
