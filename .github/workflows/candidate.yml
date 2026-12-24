@@ -3,7 +3,8 @@
 # AvatarCore.xcframework and AvatarStageCore.xcframework, runs the Swift tests
 # against them, draws the 3D tests on a Metal device, and draws every pinned
 # creature on macOS, Linux (ARM and Intel) and Windows and compares each with
-# the committed files.
+# the committed files. It also builds the creatures as one script for a web
+# page (playground/browser).
 #
 #   git push origin HEAD:candidate/<name>            # starts a run
 #   gh run download <run id> -n apple-libraries -D ports/swift
@@ -138,3 +139,37 @@ jobs:
             fi
           done
           exit $failed
+
+  browser:
+    # playground/browser: the creatures as one script for a web page.
+    name: Browser file
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - id: rust
+        run: echo "version=$(cat scripts/apple-libraries-rust-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.rust.outputs.version }}
+          targets: wasm32-unknown-unknown
+          components: clippy
+
+      - name: Install the wasm-bindgen command the crate pins
+        run: |
+          version=$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' playground/browser/Cargo.toml)
+          name=wasm-bindgen-$version-x86_64-unknown-linux-musl
+          curl -sSfL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$name.tar.gz" |
+            sudo tar xz --strip-components=1 -C /usr/local/bin
+
+      - run: playground/browser/build.sh
+
+      - run: cargo clippy --release --locked --target wasm32-unknown-unknown -- -D warnings
+        working-directory: playground/browser
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser
+          path: playground/browser/dist

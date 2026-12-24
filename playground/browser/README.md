@@ -1,7 +1,7 @@
 # The creatures in a web page
 
 `build.sh` compiles the shipped generators and the 3D renderer to WebAssembly
-and writes `dist/fonso-avatars.js`: one classic script, about 7 MB, that a page
+and writes `dist/fonso-avatars.js`: one classic script, about 3 MB, that a page
 loads with `<script src>` or carries inline. It fetches nothing, so it works in
 a page opened from disk. `dist/example.html` uses every call. Nothing here is
 published or shipped with the libraries.
@@ -39,8 +39,9 @@ avatars.stop();
   one given.
 - **`square` sets the size:** the edge in pixels of the creature's flat picture
   at the same size. It isn't the creature's height, because a small creature
-  is meant to stay small beside a tall one. Leave about 0.6 of `square` free
-  above the picture and half of it on each side, or a jump or a wave is cut.
+  is meant to stay small beside a tall one. Leave 0.75 of `square` free above
+  the picture and 0.5 of it on each side, which holds every jump and wave of
+  every type.
 - **`feet` is where it stands** in the bitmap. The point stays on the floor
   while the creature jumps; `box` follows the jump. `box` leaves out the dark
   line and the shadow.

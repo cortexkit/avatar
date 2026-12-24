@@ -72,6 +72,7 @@ Directory names are the short crate names. The library crates' package names car
 
 - `src/`: the `grid` binary (`main.rs`: review sheets such as `--review`, `--moods` and `--icons`, `--check N` for the placement invariants, `--probe` for the lab comparison, `--bench`), `drawn_probe.rs` (what the lab comparison reads from Rust), `fit.rs`, and two bins (`probe`, `fixedspike`). It draws through `avatar_svg::wild`; it holds no generator of its own.
 - `web/index.html`: the browser lab, a JavaScript twin of the wild generator for design review. `scripts/drift-check.sh` and `scripts/const-drift.py` keep it in step.
+- `browser/`: the shipped generators and the 3D renderer compiled to WebAssembly, as one script for a web page (`README.md` there describes its calls). `src/lib.rs` and `src/drawer.rs` say what crosses into Rust, `src/worker.js` runs it in a worker and `src/page.js` is what the page sees; `examples/reads.rs` writes `src/reads.bin`, the genome bytes each type reads. Its own workspace; `candidate.yml` builds it.
 
 ## `scripts/`
 

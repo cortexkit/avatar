@@ -17,14 +17,16 @@ wasm-bindgen --target no-modules --no-typescript --remove-name-section \
     "$target_dir/wasm32-unknown-unknown/release/avatar_browser.wasm"
 mkdir -p dist
 python3 - "$bound" <<'P'
-import base64, json, pathlib, sys
+import base64, gzip, json, pathlib, sys
 bound = pathlib.Path(sys.argv[1])
 worker = (bound / "avatar_browser.js").read_text() + pathlib.Path("src/worker.js").read_text()
 module = (bound / "avatar_browser_bg.wasm").read_bytes()
+# mtime=0, so the same sources give the same file.
+packed = gzip.compress(module, 9, mtime=0)
 page = pathlib.Path("src/page.js").read_text()
 # "<\/" so that a page can carry the script inline.
 for mark, text in (("@@WORKER@@", json.dumps(worker).replace("</", "<\\/")),
-                   ("@@MODULE@@", json.dumps(base64.b64encode(module).decode()))):
+                   ("@@MODULE@@", json.dumps(base64.b64encode(packed).decode()))):
     assert page.count(f'"{mark}"') == 1, mark
     page = page.replace(f'"{mark}"', text)
 out = pathlib.Path("dist/fonso-avatars.js")

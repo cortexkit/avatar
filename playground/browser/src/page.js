@@ -26,8 +26,9 @@
       for (const { reject } of waiting.values()) reject(error);
       waiting.clear();
     };
-    const bytes = Uint8Array.from(atob(MODULE), (c) => c.charCodeAt(0));
-    const { types, why } = await call("start", bytes);
+    const packed = Uint8Array.from(atob(MODULE), (c) => c.charCodeAt(0));
+    const unpacked = new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const { types, why } = await call("start", await new Response(unpacked).arrayBuffer());
     URL.revokeObjectURL(url);
     const reads = new Map(types.map((t) => [t.type, t.reads]));
 
