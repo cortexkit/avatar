@@ -47,19 +47,18 @@ const PIXEL_CRITTERS_FRAMES: FrameSet = FrameSet {
     blocked_version: 3,
     spec_name: "CreatureSpec::pixel_critter",
     spec: |key, genome, version| CreatureSpec::pixel_critter(key, genome, version),
-    // Drawn on an Apple M5 Max through Metal, the worst of the frames had
-    // 0.014% of its pixels (5 of the 192 px frame's 36,864) more than 4
-    // levels off; the tolerance allows about twice that. It was set at
-    // about three and a half times the 0.008% the frames had before the
-    // Blocked frames, as the tolerance of the small robots' frames in
-    // vectors/robots-3d-frames/ is set from theirs, and is kept rather
-    // than loosened.
+    // Drawn on an Apple GPU through Metal, the worst of the frames had
+    // 0.005% of its pixels (2 of the 192 px frame's 36,864) more than 4
+    // levels off. The tolerance allows six times that, not about three and
+    // a half as for the small robots' frames in vectors/robots-3d-frames/:
+    // a few single pixels where faces meet decide it, and another GPU may
+    // put a few more on the other side.
     tolerance_percent: 0.03,
     metal_row:
-        "| Apple M5 Max, Metal | 1.978% | 0.014% | 0.014% | 0.014% | 0.014% | 0.014% | 0.014% \
-                | 0.011% |",
+        "| Apple Paravirtual device, Metal | 2.525% | 0.014% | 0.005% | 0.005% | 0.005% | 0.003% | 0.003% \
+                | 0.003% |",
     tolerance_note: "Nearly every pixel the Apple GPU drew differently is one level off; the \
-                     tolerance allows about twice the share it had more than 4 levels off, 5 \
+                     tolerance allows about six times the share it had more than 4 levels off, 2 \
                      pixels of one 192 px frame.",
     update_var: "UPDATE_PIXEL_CRITTERS_FRAMES",
     mint_test: "pixel_critters_frames::mint_pixel_critters_reference_frames",

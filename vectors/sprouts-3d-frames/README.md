@@ -38,7 +38,7 @@ Measured on these frames, as the share of a frame's pixels with a channel more t
 | Drawn on | N = 0 | 1 | 2 | 4 | 8 | 16 | 32 | 64 |
 |---|---|---|---|---|---|---|---|---|
 | lavapipe again, in another run | 0% | 0% | 0% | 0% | 0% | 0% | 0% | 0% |
-| Apple M5 Max, Metal | 6.906% | 1.264% | 0.903% | 0.553% | 0.258% | 0.090% | 0.008% | 0% |
+| Apple Paravirtual device, Metal | 6.801% | 1.283% | 0.903% | 0.556% | 0.258% | 0.090% | 0.008% | 0% |
 
 lavapipe of the same version drew every frame byte for byte the same. Most pixels a GPU draws differently are a level or two off; the tolerance allows about three and a half times the share the Apple GPU had more than 4 levels off, as the tolerance of the small robots' frames in `vectors/robots-3d-frames/` does theirs. Another GPU or driver may need more.
 

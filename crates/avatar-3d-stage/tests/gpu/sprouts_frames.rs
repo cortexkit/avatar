@@ -48,13 +48,13 @@ const SPROUTS_FRAMES: FrameSet = FrameSet {
     blocked_version: 3,
     spec_name: "CreatureSpec::sprout",
     spec: |key, genome, version| CreatureSpec::sprout(key, genome, version),
-    // Drawn on an Apple M5 Max through Metal, the worst of the frames had
-    // 0.553% of its pixels more than 4 levels off; the tolerance allows
+    // Drawn on an Apple GPU through Metal, the worst of the frames had
+    // 0.556% of its pixels more than 4 levels off; the tolerance allows
     // about three and a half times that, as the tolerance of the small
     // robots' frames in vectors/robots-3d-frames/ does theirs.
     tolerance_percent: 2.0,
     metal_row:
-        "| Apple M5 Max, Metal | 6.906% | 1.264% | 0.903% | 0.553% | 0.258% | 0.090% | 0.008% \
+        "| Apple Paravirtual device, Metal | 6.801% | 1.283% | 0.903% | 0.556% | 0.258% | 0.090% | 0.008% \
                 | 0% |",
     tolerance_note: "Most pixels a GPU draws differently are a level or two off; the \
                      tolerance allows about three and a half times the share the Apple GPU had \

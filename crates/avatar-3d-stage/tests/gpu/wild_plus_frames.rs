@@ -46,13 +46,13 @@ const WILD_PLUS_FRAMES: FrameSet = FrameSet {
     blocked_version: 3,
     spec_name: "CreatureSpec::wild_plus",
     spec: |key, genome, version| CreatureSpec::wild_plus(key, genome, version),
-    // Drawn on an Apple M5 Max through Metal, the worst of the frames had
-    // 0.911% of its pixels more than 4 levels off; the tolerance allows
+    // Drawn on an Apple GPU through Metal, the worst of the frames had
+    // 0.914% of its pixels more than 4 levels off; the tolerance allows
     // about three and a half times that, as the tolerance of the small
     // robots' frames in vectors/robots-3d-frames/ does theirs.
     tolerance_percent: 3.25,
     metal_row:
-        "| Apple M5 Max, Metal | 6.993% | 1.950% | 1.451% | 0.911% | 0.483% | 0.179% | 0.068% \
+        "| Apple Paravirtual device, Metal | 6.963% | 1.950% | 1.454% | 0.914% | 0.486% | 0.182% | 0.068% \
                 | 0.005% |",
     tolerance_note: "Most pixels a GPU draws differently are a level or two off; the \
                      tolerance allows about three and a half times the share the Apple GPU had \

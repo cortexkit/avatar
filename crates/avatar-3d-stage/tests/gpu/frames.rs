@@ -87,7 +87,7 @@ const BLOCKED_VERSION: u32 = 3;
 /// The tolerance a frame drawn elsewhere is held to: at most
 /// [`TOLERANCE_PERCENT`] per cent of its pixels may have a channel more
 /// than [`TOLERANCE_LEVELS`] levels (of 255) from the reference. Drawn on
-/// an Apple M5 Max through Metal, the worst of the frames had 0.141% of
+/// an Apple GPU through Metal, the worst of the frames had 0.144% of
 /// its pixels more than 4 levels off; the tolerance allows about three
 /// and a half times that.
 const TOLERANCE_LEVELS: u8 = 4;
@@ -324,7 +324,7 @@ fn readme(adapter: &wgpu::AdapterInfo) -> String {
          | Drawn on | N = 0 | 1 | 2 | 4 | 8 | 16 | 32 | 64 |\n\
          |---|---|---|---|---|---|---|---|---|\n\
          | lavapipe again, in another run | 0% | 0% | 0% | 0% | 0% | 0% | 0% | 0% |\n\
-         | Apple M5 Max, Metal | 5.583% | 1.248% | 0.656% | 0.141% | 0.007% | 0.004% | 0% | 0% |\n\
+         | Apple Paravirtual device, Metal | 5.504% | 1.267% | 0.659% | 0.144% | 0.008% | 0.005% | 0.001% | 0% |\n\
          \n\
          lavapipe of the same version drew every frame byte for byte the same. Most pixels a \
          GPU draws differently are a level or two off; the tolerance allows about three and a \

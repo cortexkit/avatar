@@ -92,7 +92,7 @@ const BLOCKED_VERSION: u32 = 5;
 /// The tolerance a frame drawn elsewhere is held to: at most
 /// [`TOLERANCE_PERCENT`] per cent of its pixels may have a channel more
 /// than [`TOLERANCE_LEVELS`] levels (of 255) from the reference. Drawn on
-/// an Apple M5 Max through Metal, the worst of the frames had 0.863% of
+/// an Apple GPU through Metal, the worst of the frames had 0.863% of
 /// its pixels more than 4 levels off; the tolerance allows about three
 /// and a quarter times that, near the three and a half times the small
 /// robots' frames' tolerance (`vectors/robots-3d-frames/`) allows theirs.
@@ -103,7 +103,7 @@ const TOLERANCE_PERCENT: f64 = 2.75;
 /// the share of the worst frame's pixels with a channel more than N levels
 /// off, measured with `compare_wild_frames_with_this_adapter`.
 const METAL_ROW: &str =
-    "| Apple M5 Max, Metal | 7.199% | 1.638% | 1.272% | 0.863% | 0.518% | 0.258% | 0.122% | 0.027% |";
+    "| Apple Paravirtual device, Metal | 7.142% | 1.636% | 1.272% | 0.863% | 0.518% | 0.258% | 0.122% | 0.027% |";
 
 /// Every frame: each genome, at each moment, at each size.
 fn shots() -> Vec<(&'static str, Moment, u32)> {

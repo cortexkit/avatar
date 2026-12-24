@@ -38,7 +38,7 @@ Measured on these frames, as the share of a frame's pixels with a channel more t
 | Drawn on | N = 0 | 1 | 2 | 4 | 8 | 16 | 32 | 64 |
 |---|---|---|---|---|---|---|---|---|
 | lavapipe again, in another run | 0% | 0% | 0% | 0% | 0% | 0% | 0% | 0% |
-| Apple M5 Max, Metal | 5.583% | 1.248% | 0.656% | 0.141% | 0.007% | 0.004% | 0% | 0% |
+| Apple Paravirtual device, Metal | 5.504% | 1.267% | 0.659% | 0.144% | 0.008% | 0.005% | 0.001% | 0% |
 
 lavapipe of the same version drew every frame byte for byte the same. Most pixels a GPU draws differently are a level or two off; the tolerance allows about three and a half times the share the Apple GPU had more than 4 levels off. Another GPU or driver may need more.
 
