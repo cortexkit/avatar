@@ -2219,9 +2219,10 @@ fn watch(device: &wgpu::Device, lost: &Arc<Lost>) {
 /// and the angle runs on across the triangle; such a corner is a copy of
 /// its own.
 ///
-/// Last, every vertex has the way it moves outward for its part's border
-/// ([`border::pushes`]), as three signed 16-bit shares of
-/// [`border::FARTHEST`] and a zero.
+/// Last, every vertex has how it makes its part's border
+/// ([`border::pushes`]) as four signed 16-bit shares: the way it moves
+/// outward, of [`border::FARTHEST`], and half its part's thickness there, of
+/// [`border::THICKEST`] border widths.
 ///
 /// # Panics
 ///
@@ -2291,10 +2292,11 @@ pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
         // of the triangles that share the copy, whether it carries its
         // angle a turn further on, and its new index.
         let mut split: Vec<Vec<(u32, u32, bool, u32)>> = vec![Vec::new(); mesh.positions.len()];
-        let pushes = if robot.border.is_some() {
-            border::pushes(mesh)
+        let width = robot.border.unwrap_or(0.0);
+        let pushes = if width > 0.0 {
+            border::pushes(mesh, width)
         } else {
-            vec![[0.0; 3]; mesh.positions.len()]
+            vec![border::Push::default(); mesh.positions.len()]
         };
         for (t, tri) in mesh.triangles.iter().enumerate() {
             let facing = facing(mesh, t);
@@ -2369,7 +2371,7 @@ pub fn vertex_data(robot: &Model) -> (Vec<u8>, Vec<u32>) {
                 for f in place {
                     vertices.extend_from_slice(&(f as f32).to_le_bytes());
                 }
-                for f in border::packed(pushes[v]) {
+                for f in border::packed(pushes[v], width) {
                     vertices.extend_from_slice(&f.to_le_bytes());
                 }
             }
@@ -2574,10 +2576,16 @@ fn item_data<'a>(
     }
     let [lo, hi] = item.gpu.rest_bounds;
     let middle = [0, 1, 2].map(|k| 0.5 * (lo[k] + hi[k]) + item.offset[k]);
+    let thickest = border::THICKEST * robot.border.unwrap_or(0.0);
     let border = robot.border.map_or(0.0, |border| {
         frame::border_reach(border, middle, &scene.view, scene.height)
     });
-    for v in [item.knit_detail_px as f32, border as f32, 0.0, 0.0] {
+    for v in [
+        item.knit_detail_px as f32,
+        border as f32,
+        thickest as f32,
+        0.0,
+    ] {
         upload.extend_from_slice(&v.to_le_bytes());
     }
     copy_into(upload, start, &item.gpu.uniform);

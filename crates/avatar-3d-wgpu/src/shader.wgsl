@@ -57,8 +57,8 @@
 // The border round a creature, the dark line its 2D drawing strokes round
 // each part, is the creature drawn a second time, every vertex moved
 // outward and only the triangles that face away from the viewer kept, in
-// each part's one flat colour. The copy lies behind the part, so what
-// shows of it is what sticks out past the part's edge. The line has one
+// each part's one flat colour. The copy counts as deep as the part's
+// middle, so what shows of it is what sticks out past the part's edge. The line has one
 // width in pixels all over the creature, so it reads as ink and not as a
 // tube round the part.
 //
@@ -141,7 +141,8 @@ struct RobotUniform {
     // head's face, slots 2 and 3 the left and right stalk eyes.
     faces: vec4<i32>,
     // In x, the creature's knit detail size in pixels; in y, how far its
-    // border reaches out for each unit of distance ahead of the camera.
+    // border reaches out for each unit of distance ahead of the camera; in
+    // z, the half thickness a full share of one stands for, in model units.
     sizes: vec4<f32>,
 };
 
@@ -669,7 +670,8 @@ struct BorderIn {
     @location(4) weights: vec4<f32>,
     @location(5) info: vec4<u32>,
     // The way outward for a border one unit wide, as shares of
-    // FARTHEST_PUSH.
+    // FARTHEST_PUSH, and half the part's thickness there, as a share of the
+    // creature's `sizes.z`.
     @location(8) push: vec4<f32>,
 };
 
@@ -699,21 +701,28 @@ fn vs_border(v: BorderIn) -> BorderOut {
         }
     }
     var view = (frame.view * robot.model * vec4<f32>(p, 1.0)).xyz;
+    let ahead = max(-view.z, 0.0);
     // The way outward turns with the skin, as a normal does, and keeps its
     // length however the skin stretches.
     let way = (frame.view * robot.model * vec4<f32>(n, 0.0)).xyz;
     let far = length(way);
+    var depth = ahead;
     if (far > 1e-6) {
-        let widths = FARTHEST_PUSH * length(v.push.xyz);
-        view += way / far * widths * robot.sizes.y * max(-view.z, 0.0);
+        let out_way = way / far;
+        view += out_way * FARTHEST_PUSH * length(v.push.xyz) * robot.sizes.y * ahead;
+        // The copy counts as deep as the part's own middle: the depth of
+        // the vertex before it moved, half the part's thickness nearer
+        // where it faces straight away.
+        depth -= max(v.push.w, 0.0) * robot.sizes.z * max(-out_way.z, 0.0);
     }
+    // Where one part stands in another, as a leg does in its foot, the copy
+    // of the buried end reaches out through the outer part's surface by up
+    // to the border's width, and would draw a stray line on it. Taken as
+    // that much further off, it stays hidden.
+    depth += robot.sizes.y * ahead;
     out.clip = frame.projection * vec4<f32>(view, 1.0);
-    // Where one part stands in another, as a leg does in its foot, the
-    // copy of the buried end reaches out through the outer part's surface
-    // by up to the border's width, and would draw a stray line on it. Taken
-    // as that much further off, it stays hidden.
-    let deeper = frame.projection * vec4<f32>(view.xy, view.z * (1.0 + robot.sizes.y), 1.0);
-    out.clip.z = deeper.z / deeper.w * out.clip.w;
+    let deep = frame.projection * vec4<f32>(view.xy, -depth, 1.0);
+    out.clip.z = deep.z / deep.w * out.clip.w;
     return out;
 }
 

@@ -36,21 +36,48 @@ fn distance(gain: f64) -> f64 {
     }
 }
 
-/// For each vertex of `mesh`, how it moves outward for a border one unit
-/// wide: along the average of the normals of the faces that meet at its
-/// place in the mesh, each weighted by its angle there so that how a face
-/// is cut into triangles doesn't matter, and far enough that each of those
-/// faces moves out by one unit, though less at a sharp rim
-/// ([`FARTHEST`]).
-pub fn pushes(mesh: &Mesh) -> Vec<V3> {
+/// The most half thickness a vertex carries, in border widths: past it a
+/// part is thick enough that the depth of its border hardly matters.
+pub const THICKEST: f64 = 6.0;
+
+/// How one vertex of a part makes its border.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Push {
+    /// How it moves outward for a border one unit wide: along the average of
+    /// the normals of the faces that meet at its place in the part, each
+    /// weighted by its angle there so that how a face is cut into triangles
+    /// doesn't matter, and far enough that each of those faces moves out by
+    /// one unit, though less at a sharp rim ([`FARTHEST`]).
+    pub outward: V3,
+    /// Half of how thick the part is under the vertex, in model units, at
+    /// most [`THICKEST`] border widths.
+    ///
+    /// Seen from the front the border of a round arm is a strip of the far
+    /// side of its enlarged copy, which curves away behind the arm: its
+    /// outer edge lies as deep as the arm's middle, and where it meets the
+    /// arm it lies much deeper. A leaf that touches the arm would come
+    /// between the two and leave a hairline beside the arm. Drawn half a
+    /// thickness nearer where the copy faces away, the whole strip lies as
+    /// deep as the arm's middle, and shows whole or not at all.
+    pub half: f64,
+}
+
+/// How each vertex of `mesh` makes the border of a part drawn `border` model
+/// units wide.
+pub fn pushes(mesh: &Mesh, border: f64) -> Vec<Push> {
     // Vertices at one place, which a crease splits, share an index.
     let mut places: HashMap<[u64; 3], usize> = HashMap::with_capacity(mesh.positions.len());
+    let mut at: Vec<V3> = Vec::new();
     let place: Vec<usize> = mesh
         .positions
         .iter()
         .map(|p| {
-            let next = places.len();
-            *places.entry(p.map(|v| (v + 0.0).to_bits())).or_insert(next)
+            *places
+                .entry(p.map(|v| (v + 0.0).to_bits()))
+                .or_insert_with(|| {
+                    at.push(*p);
+                    at.len() - 1
+                })
         })
         .collect();
     let faces: Vec<Option<V3>> = mesh
@@ -63,12 +90,12 @@ pub fn pushes(mesh: &Mesh) -> Vec<V3> {
             (l > 0.0).then(|| scale(n, 1.0 / l))
         })
         .collect();
-    let mut sums = vec![[0.0; 3]; places.len()];
+    let mut sums = vec![[0.0; 3]; at.len()];
     for (t, n) in mesh.triangles.iter().zip(&faces) {
         let Some(n) = n else { continue };
         for k in 0..3 {
-            let [at, next, last] = [0, 1, 2].map(|j| mesh.positions[t[(k + j) % 3] as usize]);
-            let (u, v) = (sub(next, at), sub(last, at));
+            let [here, next, last] = [0, 1, 2].map(|j| mesh.positions[t[(k + j) % 3] as usize]);
+            let (u, v) = (sub(next, here), sub(last, here));
             let angle = atan2(length(cross(u, v)), dot(u, v));
             let sum = &mut sums[place[t[k] as usize]];
             *sum = add(*sum, scale(*n, angle));
@@ -83,7 +110,7 @@ pub fn pushes(mesh: &Mesh) -> Vec<V3> {
         })
         .collect();
     // How far one unit's move takes the slowest face there outward.
-    let mut gains = vec![1.0_f64; places.len()];
+    let mut gains = vec![1.0_f64; at.len()];
     for (t, n) in mesh.triangles.iter().zip(&faces) {
         let Some(n) = n else { continue };
         for v in t {
@@ -93,25 +120,82 @@ pub fn pushes(mesh: &Mesh) -> Vec<V3> {
             }
         }
     }
+    let halves = halves(&at, &ways, THICKEST * border);
     place
         .iter()
         .zip(&mesh.normals)
-        .map(|(&i, normal)| match ways[i] {
-            Some(way) => scale(way, distance(gains[i])),
-            None => *normal,
+        .map(|(&i, normal)| Push {
+            outward: match ways[i] {
+                Some(way) => scale(way, distance(gains[i])),
+                None => *normal,
+            },
+            half: halves[i],
         })
         .collect()
 }
 
-/// [`pushes`]' vector as the vertex buffer holds it: three signed 16-bit
-/// shares of [`FARTHEST`], and a zero.
-pub(crate) fn packed(push: V3) -> [i16; 4] {
-    let [x, y, z] = push.map(|v| {
-        (v / FARTHEST * f64::from(i16::MAX))
-            .round()
-            .clamp(-32_767.0, 32_767.0) as i16
-    });
-    [x, y, z, 0]
+/// Half of how thick a part is under each of its places `at`, whose ways
+/// outward are `ways`: half the way inward to the nearest place on the
+/// other side, more behind than beside, or `most` when there is none that
+/// near.
+fn halves(at: &[V3], ways: &[Option<V3>], most: f64) -> Vec<f64> {
+    // The places by the cube they lie in, as wide as the search is far.
+    let cube = |p: V3| p.map(|v| (v / (2.0 * most)).floor() as i32);
+    let mut cubes: HashMap<[i32; 3], Vec<usize>> = HashMap::new();
+    for (i, p) in at.iter().enumerate() {
+        cubes.entry(cube(*p)).or_default().push(i);
+    }
+    let mut out = vec![most; at.len()];
+    for (i, way) in ways.iter().enumerate() {
+        let Some(way) = way else { continue };
+        let (p, c) = (at[i], cube(at[i]));
+        let mut nearest = 2.0 * most;
+        // What is straight behind lies in the cubes inward of this one.
+        let steps = way.map(|w| {
+            if w > 0.7 {
+                -1..=0
+            } else if w < -0.7 {
+                0..=1
+            } else {
+                -1..=1
+            }
+        });
+        for x in steps[0].clone() {
+            for y in steps[1].clone() {
+                for z in steps[2].clone() {
+                    let Some(near) = cubes.get(&[c[0] + x, c[1] + y, c[2] + z]) else {
+                        continue;
+                    };
+                    for &j in near {
+                        let v = sub(p, at[j]);
+                        let deep = dot(v, *way);
+                        if deep <= 1e-6 || deep >= nearest {
+                            continue;
+                        }
+                        // The corners across a plate's edge from each other
+                        // face a third the same way, and lie a third
+                        // straight behind each other.
+                        let across = ways[j].is_some_and(|w| dot(w, *way) < 0.4);
+                        if across && dot(v, v) <= 3.3 * deep * deep {
+                            nearest = deep;
+                        }
+                    }
+                }
+            }
+        }
+        out[i] = 0.5 * nearest;
+    }
+    out
+}
+
+/// A [`Push`] as the vertex buffer holds it for a border `border` model
+/// units wide: the way outward as three signed 16-bit shares of
+/// [`FARTHEST`], then the half thickness as a share of [`THICKEST`] border
+/// widths.
+pub(crate) fn packed(push: Push, border: f64) -> [i16; 4] {
+    let share = |v: f64| (v * f64::from(i16::MAX)).round().clamp(-32_767.0, 32_767.0) as i16;
+    let [x, y, z] = push.outward.map(|v| share(v / FARTHEST));
+    [x, y, z, share(push.half / (THICKEST * border).max(1e-9))]
 }
 
 #[cfg(test)]
@@ -155,7 +239,8 @@ mod tests {
     #[test]
     fn a_cube_grows_by_one_unit_on_every_side() {
         let mesh = cube();
-        for (p, d) in mesh.positions.iter().zip(pushes(&mesh)) {
+        for (p, push) in mesh.positions.iter().zip(pushes(&mesh, 1.0)) {
+            let d = push.outward;
             for k in 0..3 {
                 assert!((d[k] - p[k]).abs() < 1e-6, "{p:?} moves by {d:?}");
             }
@@ -176,7 +261,8 @@ mod tests {
                     p[2] *= 2.0 * thin;
                 }
             }
-            for (p, d) in mesh.positions.iter().zip(pushes(&mesh)) {
+            for (p, push) in mesh.positions.iter().zip(pushes(&mesh, 1.0)) {
+                let d = push.outward;
                 let far = length(d);
                 assert!(far <= FARTHEST, "{p:?} moves by {far}");
                 if p[1] > 0.0 {
@@ -188,12 +274,33 @@ mod tests {
         assert!((distance(0.577) - distance(0.578)).abs() < 0.01, "no step");
     }
 
+    /// A plate carries half its thickness, a block as much as a vertex may.
     #[test]
-    fn the_packed_push_keeps_its_length_to_a_thousandth() {
-        let push = [0.3, -1.7, 0.05];
-        let back = packed(push).map(|v| f64::from(v) / 32_767.0 * FARTHEST);
-        for k in 0..3 {
-            assert!((back[k] - push[k]).abs() < 1e-3);
+    fn a_plate_knows_how_thin_it_is() {
+        let mut plate = cube();
+        for p in &mut plate.positions {
+            p[2] *= 0.1;
         }
+        // Over an edge the way inward runs aslant, and through the plate it
+        // is shorter by the slant.
+        for push in pushes(&plate, 0.05) {
+            assert!((0.05..=0.1).contains(&push.half), "{push:?}");
+        }
+        for push in pushes(&cube(), 0.05) {
+            assert!((push.half - THICKEST * 0.05).abs() < 1e-9, "{push:?}");
+        }
+    }
+
+    #[test]
+    fn a_packed_push_keeps_its_values_to_a_thousandth() {
+        let push = Push {
+            outward: [0.3, -1.7, 0.05],
+            half: 0.07,
+        };
+        let back = packed(push, 0.02).map(|v| f64::from(v) / 32_767.0);
+        for k in 0..3 {
+            assert!((back[k] * FARTHEST - push.outward[k]).abs() < 1e-3);
+        }
+        assert!((back[3] * THICKEST * 0.02 - push.half).abs() < 1e-3);
     }
 }
