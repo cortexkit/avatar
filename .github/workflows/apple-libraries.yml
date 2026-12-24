@@ -48,8 +48,8 @@ jobs:
 
       - name: Check both libraries against their sources
         run: |
-          scripts/check-xcframework.sh
-          scripts/check-stage-xcframework.sh
+          bash scripts/check-xcframework.sh
+          bash scripts/check-stage-xcframework.sh
 
       - name: Hand over the libraries
         uses: actions/upload-artifact@v4
