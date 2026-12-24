@@ -3,6 +3,7 @@
 
 use avatar_svg::wild::math;
 
+use super::edges::segment_distance;
 use super::floor::clip_floor;
 use crate::mesh::{spine_tube, Mesh, MeshError, Solid, SpineTube};
 
@@ -81,6 +82,11 @@ impl Hinge {
             direction,
         }
     }
+
+    /// How far the plane point `p` lies from the hinge along its direction.
+    pub fn along(&self, p: [f64; 2]) -> f64 {
+        (p[0] - self.at[0]) * self.direction[0] + (p[1] - self.at[1]) * self.direction[1]
+    }
 }
 
 /// [`sweep`] about a hinge of its own, for the tubes of one limb, which tilt
@@ -148,28 +154,37 @@ pub fn tilt(mesh: &mut Mesh, root: [f64; 2], direction: [f64; 2], angle: f64, ro
     }
 }
 
-/// The points of a spine a tube needs: the fewest whose straight stretches,
-/// in the plane and in half-width, keep within `slack` of all of them, but
+/// The points of a spine a tube needs: the fewest between which its two
+/// edges run straight within `slack` of where all the points have them, but
 /// at least `least` stretches of about equal length, so that the tube still
-/// bends smoothly when its bones turn. Points whose cross-sections would
-/// cross their neighbours', as on the inside of a bend tighter than the tube
-/// is wide, are left out too: there the drawing has no edge of its own
-/// either.
+/// bends smoothly when its bones turn.
 ///
-/// Returns the spine and the half-width at each of its points, the first and
-/// the last of the ones given among them.
+/// Where the spine bends more tightly than the tube is wide, the
+/// cross-sections would cross on the inside of the bend. The drawing has no
+/// edge of its own there: its side is cut off where it folds over itself. So
+/// the inside gives way first ([`curbed`]), and points whose cross-sections
+/// still cross their neighbours' are left out.
+///
+/// Returns the spine and the half-width at each of its points. It starts and
+/// ends where the one given does.
 pub fn thin_spine(
     spine: &[[f64; 2]],
     half_widths: &[f64],
     slack: f64,
     least: usize,
 ) -> (Vec<[f64; 2]>, Vec<f64>) {
+    let (spine, half_widths) = curbed(spine, half_widths);
     let n = spine.len();
     let mut along = vec![0.0];
     for w in spine.windows(2) {
-        let d = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
-        along.push(along[along.len() - 1] + (d[0] * d[0] + d[1] * d[1]).sqrt());
+        along.push(along[along.len() - 1] + apart(w[0], w[1]));
     }
+    let edges: Vec<[[f64; 2]; 2]> = (0..n)
+        .map(|k| {
+            let ([x, y], p, w) = (across(&spine, k), spine[k], half_widths[k]);
+            [[p[0] + w * x, p[1] + w * y], [p[0] - w * x, p[1] - w * y]]
+        })
+        .collect();
     let longest = 1.01 * along[n - 1] / least.max(1) as f64;
     // Halve every stretch that strays too far or is too long, at the point
     // that strays most or lies nearest to its middle.
@@ -181,14 +196,9 @@ pub fn thin_spine(
             continue;
         }
         let stray = |k: usize| {
-            let u = (along[k] - along[a]) / (along[b] - along[a]).max(1e-12);
-            let mix = |p: f64, q: f64| p + u * (q - p);
-            let d = [
-                spine[k][0] - mix(spine[a][0], spine[b][0]),
-                spine[k][1] - mix(spine[a][1], spine[b][1]),
-                half_widths[k] - mix(half_widths[a], half_widths[b]),
-            ];
-            (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+            let off =
+                |side: usize| segment_distance(edges[k][side], edges[a][side], edges[b][side]);
+            off(0).max(off(1))
         };
         let middle = 0.5 * (along[a] + along[b]);
         let worst = (a + 1..b).max_by(|&i, &j| stray(i).total_cmp(&stray(j)));
@@ -220,39 +230,103 @@ pub fn thin_spine(
     (points, widths)
 }
 
+fn apart(a: [f64; 2], b: [f64; 2]) -> f64 {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    (d[0] * d[0] + d[1] * d[1]).sqrt()
+}
+
+/// The unit direction of the spine from its point `k` to the next.
+fn step(spine: &[[f64; 2]], k: usize) -> [f64; 2] {
+    let (a, b) = (spine[k], spine[k + 1]);
+    let l = apart(a, b).max(1e-12);
+    [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
+}
+
+/// The unit direction across the spine at its point `k`: its direction
+/// there, halfway between those of the steps to either side, turned from
+/// (x, y) to (-y, x).
+fn across(spine: &[[f64; 2]], k: usize) -> [f64; 2] {
+    let last = spine.len() - 2;
+    let (a, b) = (step(spine, k.saturating_sub(1)), step(spine, k.min(last)));
+    let l = apart([-a[0], -a[1]], b).max(1e-12);
+    [-(a[1] + b[1]) / l, (a[0] + b[0]) / l]
+}
+
+/// The spine and half-widths of a tube whose side on the inside of a sharp
+/// bend comes no nearer to the middle the bend turns about than a quarter of
+/// the way: there the tube gets narrower from that side alone, so its middle
+/// moves outwards and the outside of the bend stays where it was.
+fn curbed(spine: &[[f64; 2]], half_widths: &[f64]) -> (Vec<[f64; 2]>, Vec<f64>) {
+    const LEAST: f64 = 0.25;
+    let n = spine.len();
+    // How much of each point's half-width its inside loses, negative where
+    // the bend turns the other way.
+    let sharp: Vec<f64> = (0..n)
+        .map(|k| {
+            if k == 0 || k + 1 == n {
+                return 0.0;
+            }
+            let (a, b) = (step(spine, k - 1), step(spine, k));
+            let turn = math::atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]);
+            let way = 0.5 * (apart(spine[k - 1], spine[k]) + apart(spine[k], spine[k + 1]));
+            let over = half_widths[k] - (1.0 - LEAST) * way / turn.abs().max(1e-9);
+            turn.signum() * over.clamp(0.0, 0.8 * half_widths[k])
+        })
+        .collect();
+    if sharp.iter().all(|l| *l == 0.0) {
+        return (spine.to_vec(), half_widths.to_vec());
+    }
+    // The points beside one that gives way give way as much, and those
+    // beyond them less and less.
+    let mut lost: Vec<f64> = (0..n)
+        .map(|k| {
+            sharp[k.saturating_sub(2)..(k + 3).min(n)]
+                .iter()
+                .fold(
+                    0.0,
+                    |most: f64, l| if l.abs() > most.abs() { *l } else { most },
+                )
+        })
+        .collect();
+    (lost[0], lost[n - 1]) = (0.0, 0.0);
+    for _ in 0..3 {
+        let before = lost.clone();
+        for k in 1..n - 1 {
+            lost[k] = 0.5 * before[k] + 0.25 * (before[k - 1] + before[k + 1]);
+        }
+    }
+    (0..n)
+        .map(|k| {
+            // A spine that turns by a positive angle has its inside on the
+            // side `across` points to.
+            let ([x, y], p, w) = (across(spine, k), spine[k], half_widths[k]);
+            let out = 0.5 * lost[k].clamp(-0.8 * w, 0.8 * w);
+            ([p[0] - x * out, p[1] - y * out], w - out.abs())
+        })
+        .unzip()
+}
+
 /// The first point of a spine that must go because its cross-section
 /// crosses a neighbour's, with a little room to spare for a tube stretched
 /// by its tilt, or because the spine turns too sharply there.
 fn crossed(spine: &[[f64; 2]], half_widths: &[f64]) -> Option<usize> {
     /// The least way a side of the tube goes on over the way its middle
     /// does.
-    const ROOM: f64 = 0.25;
+    const ROOM: f64 = 0.12;
     let n = spine.len();
-    let step = |k: usize| {
-        let d = [spine[k + 1][0] - spine[k][0], spine[k + 1][1] - spine[k][1]];
-        let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-12);
-        ([d[0] / l, d[1] / l], l)
-    };
-    let direction = |k: usize| {
-        let (a, b) = (step(k.saturating_sub(1)).0, step(k.min(n - 2)).0);
-        let d = [a[0] + b[0], a[1] + b[1]];
-        let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-12);
-        [d[0] / l, d[1] / l]
-    };
     let inner = |k: usize| if k + 2 < n { k + 1 } else { k.max(1) };
     for k in 0..n - 1 {
-        let (d, l) = step(k);
+        let (d, l) = (step(spine, k), apart(spine[k], spine[k + 1]));
         if k > 0 {
-            let before = step(k - 1).0;
+            let before = step(spine, k - 1);
             if before[0] * d[0] + before[1] * d[1] <= ROOM {
                 return Some(k);
             }
         }
-        let (a, b) = (direction(k), direction(k + 1));
+        let (a, b) = (across(spine, k), across(spine, k + 1));
         for side in [1.0, -1.0] {
-            // How far the edge point moves along the stretch: a point to the
-            // side of direction (x, y) lies at (-y, x).
-            let edge = |t: [f64; 2], w: f64| side * w * (-t[1] * d[0] + t[0] * d[1]);
+            // How far the edge goes along the stretch.
+            let edge = |t: [f64; 2], w: f64| side * w * (t[0] * d[0] + t[1] * d[1]);
             let way = l + edge(b, half_widths[k + 1]) - edge(a, half_widths[k]);
             if way <= ROOM * l {
                 return Some(inner(k));

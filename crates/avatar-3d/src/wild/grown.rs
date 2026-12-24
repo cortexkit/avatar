@@ -137,14 +137,23 @@ impl GrownLimbs {
         2 * lines.map(tube).sum::<usize>()
     }
 
+    /// The tubes of the limb `index` of the layout.
+    fn lines(&self, index: usize) -> &[Line] {
+        let found = self.limbs.iter().find(|(i, _)| *i == index);
+        found.map_or(&[], |(_, lines)| lines)
+    }
+
     /// The solid of the limb `index` of the layout, which `along` says how
     /// to sweep: all its tubes turned about the first point of its spine as
     /// one. `None` when nothing of it stands above the floor.
+    ///
+    /// What reaches back into the body behind that point doesn't turn with
+    /// the rest ([`eased`]): a long root under a limb that leans far back
+    /// would come out through the front.
     pub fn sweep(&self, index: usize, along: &Sweep) -> Result<Option<Swept>, MeshError> {
         let hinge = Hinge::of(along.spine);
-        let lines = self.limbs.iter().find(|(i, _)| *i == index);
         let mut tubes = Vec::new();
-        for line in lines.into_iter().flat_map(|(_, lines)| lines) {
+        for line in self.lines(index) {
             let line = Sweep {
                 spine: &line.spine,
                 half_widths: &line.half_widths,
@@ -157,26 +166,53 @@ impl GrownLimbs {
             return Ok(None);
         };
         let solids = std::iter::once(stem.solid).chain(tubes.map(|t| t.solid));
-        Ok(joined(solids.collect()).map(|solid| Swept { solid, ..stem }))
+        let Some(mut solid) = joined(solids.collect()) else {
+            return Ok(None);
+        };
+        let mesh = &mut solid.mesh;
+        for (p, n) in mesh.positions.iter_mut().zip(&mut mesh.normals) {
+            let on = hinge.along([p[0], p[1]]);
+            let (to, slope) = eased(on, along.half_widths[0]);
+            p[2] += stem.tilt * (to - on);
+            // A shear along z by f turns a normal by f's slope the other
+            // way.
+            let turn = stem.tilt * (slope - 1.0) * n[2];
+            let m = [
+                n[0] - turn * hinge.direction[0],
+                n[1] - turn * hinge.direction[1],
+                n[2],
+            ];
+            let l = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt();
+            *n = m.map(|v| v / l + 0.0);
+        }
+        Ok(Some(Swept { solid, ..stem }))
     }
 
     /// How much further back than its `root_z` the limb `along` sweeps must
     /// go, 0 or below, to pass behind the parts of the body that the drawing
     /// has in front of it.
     ///
-    /// A broad body hides the limb anyway. But a spire or a horn is thinner
-    /// than a limb that crosses it, and would show as a patch on the tube.
-    /// Every limb crosses a thin rim where it leaves the body, so only a
-    /// thin part that goes along with the limb for a while counts.
-    pub fn set_back(&self, along: &Sweep, body: &Mesh) -> f64 {
-        /// The body's front over the limb's half-depth up to which it is
-        /// thin.
-        const SLIGHT: f64 = 1.5;
-        /// How far up a thin part's front the tube may still reach.
-        const SHARE: f64 = 0.3;
-        /// How long the thin part must be, over the limb's half-width.
+    /// A broad body hides the limb anyway. But a spire or a horn is hardly
+    /// thicker than a limb that crosses it, and would show as a patch on the
+    /// tube. Every limb crosses a thin rim where it leaves the body, so only
+    /// a thin part that goes along with the limb for a while counts.
+    pub fn set_back(&self, index: usize, along: &Sweep, body: &Mesh) -> f64 {
+        /// How far up the body's front the tube may reach where the body is
+        /// in front of it.
+        const SHARE: f64 = 0.4;
+        /// How long the stretch over which it reaches further must be, over
+        /// the limb's half-width.
         const LONG: f64 = 1.6;
-        let (spine, widths) = (along.spine, along.half_widths);
+        let hinge = Hinge::of(along.spine);
+        let tilt = math::tan(along.angle);
+        let Some(Line {
+            spine,
+            half_widths: widths,
+        }) = self.lines(index).first()
+        else {
+            return 0.0;
+        };
+        let root_width = along.half_widths[0];
         let reach = widths.iter().copied().fold(0.0, f64::max);
         let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
         for p in spine {
@@ -187,16 +223,14 @@ impl GrownLimbs {
         }
         let mut front = Front::new([lo[0], lo[1], hi[0], hi[1]]);
         front.add(body);
-        let hinge = Hinge::of(spine);
-        let tilt = math::tan(along.angle);
         let (mut long, mut back) = (0.0, 0.0_f64);
         for k in 1..spine.len() - 1 {
             let (a, p, b) = (spine[k - 1], spine[k], spine[k + 1]);
             let d = [b[0] - a[0], b[1] - a[1]];
             let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-9);
             let half = widths[k] * along.thickness;
-            // The body's front across the limb, where the body is.
-            let mut deepest = 0.0_f64;
+            // How deep the limb's middle may lie, by the body's front across
+            // the limb where the body is.
             let mut room = f64::INFINITY;
             for side in [-0.8, -0.4, 0.0, 0.4, 0.8] {
                 let off = side * widths[k];
@@ -205,21 +239,35 @@ impl GrownLimbs {
                     continue;
                 }
                 let z = front.at(q).unwrap_or(0.0).max(0.0);
-                deepest = deepest.max(z);
                 room = room.min(SHARE * z - half * (1.0 - side * side).sqrt());
             }
-            if deepest == 0.0 || deepest >= SLIGHT * half {
-                continue;
+            let middle = along.root_z + tilt * eased(hinge.along(p), root_width).0;
+            if room < middle {
+                long += 0.5 * l;
+                back = back.min(room - middle);
             }
-            long += 0.5 * l;
-            let on = (p[0] - hinge.at[0]) * hinge.direction[0]
-                + (p[1] - hinge.at[1]) * hinge.direction[1];
-            back = back.min(room - (along.root_z + tilt * on));
         }
-        if long < LONG * widths[0] {
+        if long < LONG * root_width {
             return 0.0;
         }
-        back.max(-1.5 * widths[0] * along.thickness)
+        back.max(-1.5 * root_width * along.thickness)
+    }
+}
+
+/// How far along a limb's direction a point `on` it counts for how deep the
+/// limb's tilt takes it, and how fast that grows there: not at all behind
+/// the limb's first point, all of it beyond, eased over `ease` to either
+/// side.
+pub(super) fn eased(on: f64, ease: f64) -> (f64, f64) {
+    if on <= -ease {
+        (0.0, 0.0)
+    } else if on >= ease {
+        (on, 1.0)
+    } else {
+        (
+            (on + ease) * (on + ease) / (4.0 * ease),
+            (on + ease) / (2.0 * ease),
+        )
     }
 }
 

@@ -7,7 +7,7 @@ use avatar_svg::wild::Layout;
 
 use super::depth::Depth;
 use super::ground::ground_cut;
-use super::grown::{grown_body, GrownLimbs};
+use super::grown::{eased, grown_body, GrownLimbs};
 use super::{AXIS, CELL};
 use crate::inflated::scale::Scale;
 use crate::inflated::{
@@ -100,14 +100,18 @@ pub struct Tube {
     pub tilt: f64,
     /// The unit direction from the root to the tip in the plane.
     pub direction: [f64; 2],
+    /// Over how many canvas units to either side of the root the tilt sets
+    /// in, on a limb that reaches further back into the body than its spine;
+    /// `None` for a tube that is tilted as a whole.
+    ease: Option<f64>,
 }
 
 impl Tube {
     /// The tube's middle along z at plane point `p`.
     pub fn z_at(&self, p: [f64; 2]) -> f64 {
         let r = self.spine[0];
-        self.root_z
-            + self.tilt * ((p[0] - r[0]) * self.direction[0] + (p[1] - r[1]) * self.direction[1])
+        let on = (p[0] - r[0]) * self.direction[0] + (p[1] - r[1]) * self.direction[1];
+        self.root_z + self.tilt * self.ease.map_or(on, |ease| eased(on, ease).0)
     }
 }
 
@@ -180,11 +184,12 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
         let swept = match &grown {
             None => sweep(&along)?,
             Some(limbs) => {
-                along.root_z += limbs.set_back(&along, &body.mesh);
+                along.root_z += limbs.set_back(index, &along, &body.mesh);
                 limbs.sweep(index, &along)?
             }
         };
         let root_z = along.root_z;
+        let ease = grown.is_some().then_some(limb.half_widths[0]);
         let Some(Swept {
             solid,
             direction,
@@ -210,6 +215,7 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
             root_z,
             tilt,
             direction,
+            ease,
         };
         tubes.push(made);
         if let Some(twin) = twin {
@@ -223,6 +229,7 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
                 root_z,
                 tilt,
                 direction: [-direction[0], direction[1]],
+                ease,
             });
         }
     }
