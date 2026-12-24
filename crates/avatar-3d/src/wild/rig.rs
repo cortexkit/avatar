@@ -13,6 +13,11 @@
 //! limb's own skin passes from its `.0` bone to `.1` by 42% of its length
 //! and to `.2` from 42% to 85%. A lobe arm takes the skin within its
 //! angular reach beyond half its saddle radius.
+//!
+//! A lopsided creature is rigged as the even creature it was bent from:
+//! its heights, limb kinds and skin weights come from there. Then its meshes
+//! and its joints, tips and anchors all go through one bend
+//! ([`crate::inflated::Bend`]).
 
 use avatar_svg::wild::layout::{Limb, Side};
 use avatar_svg::wild::{math, Generation, Layout, GENOME_LEN};
@@ -21,7 +26,9 @@ use super::body::Tube;
 use super::depth::Depth;
 use super::motion::{hand_candidates, motion, Rig, RigLimb, RigLobe, TrunkBones, HANDS};
 use super::{materials, textures, Lobe, WildError, WildExtension, WildLimb, AXIS, SCALE};
-use crate::inflated::{self, faceless_face, front_z, smoothstep, tag_textured_front, Edges};
+use crate::inflated::{
+    self, faceless_face, front_z, mend, smoothstep, tag_textured_front, Bend, Edges,
+};
 use crate::mesh::Mesh;
 use crate::model::{Bone, BuildOptions, GroundShadow, Model, Part, Skin, FACE};
 
@@ -265,8 +272,36 @@ pub(super) fn build(
     h.head_from = (h.head_to - 0.35).max(0.1);
     h.chest = (h.head_from * 0.6).max(0.1);
 
-    // The model point of canvas point p at canvas depth z, leaned.
-    let point = |p: [f64; 2], z: f64| super::to_model(p, z + lean * (cut - p[1]), cut);
+    // Where the drawing has a point of the even creature, and the bend that
+    // takes the solids there; an even creature needs none.
+    let plane = |p: [f64; 2]| {
+        let (x, y) = layout
+            .bend()
+            .map_or((p[0], p[1]), |bend| bend.at((p[0], p[1])));
+        [x, y]
+    };
+    let bend = layout.bend().map(|b| Bend::new(&plane, b.scale()));
+    // A solid where the drawing has it, still in canvas units.
+    let bent = |mesh: &Mesh| bend.map_or_else(|| mesh.clone(), |b| b.mesh(mesh));
+    // The floor under the drawn creature, which a bend that makes the whole
+    // creature smaller brings nearer to the drawing's ground.
+    let floor = plane([AXIS, cut])[1];
+    // The finished mesh of a bent solid.
+    let finished = |mesh: &Mesh| {
+        let mut mesh = leaned(mesh, lean, floor);
+        // Only shapes grown from the genome have folds to mend.
+        if layout.generation() == Generation::V6 {
+            mend(&mut mesh);
+        }
+        mesh
+    };
+    // The model point of the drawn canvas point p at canvas depth z, leaned,
+    // and that of a point of the even creature.
+    let drawn = |p: [f64; 2], z: f64| super::to_model(p, z + lean * (floor - p[1]), floor);
+    let point = |p: [f64; 2], z: f64| {
+        let [x, y, z] = bend.map_or([p[0], p[1], z], |b| b.point([p[0], p[1], z]));
+        drawn([x, y], z)
+    };
     let mut bones: Vec<Bone> = Vec::new();
     let add = |bones: &mut Vec<Bone>, name: String, parent: Option<usize>, joint: [f64; 3]| {
         bones.push(Bone::new(name, parent, joint));
@@ -351,7 +386,8 @@ pub(super) fn build(
     let (materials, of_limb) = materials::materials(layout, depth.gloss);
     let weights = Weights::new(layout, &infos, &lobes, &h, trunk);
     let mut parts = Vec::new();
-    let mut body_mesh = leaned(&shape.body.mesh, lean, cut);
+    let bent_body = bent(&shape.body.mesh);
+    let mut body_mesh = finished(&bent_body);
     tag_textured_front(&mut body_mesh, layout.face_canvas().map(|c| c.bounds()));
     let influences: Vec<Vec<(usize, f64)>> = shape
         .body
@@ -371,7 +407,7 @@ pub(super) fn build(
         let Some(info) = infos.iter().find(|i| i.index == tube.limb) else {
             continue;
         };
-        let mut mesh = leaned(&tube.solid.mesh, lean, cut);
+        let mut mesh = finished(&bent(&tube.solid.mesh));
         mesh.textured_front.fill(false);
         let influences: Vec<Vec<(usize, f64)>> = tube
             .solid
@@ -433,14 +469,20 @@ pub(super) fn build(
     let face = layout
         .face_box()
         .and_then(|b| {
-            let p = [AXIS, 0.5 * (b.top + b.bottom)];
-            front_z(&shape.body.mesh, p).map(|z| point(p, z))
+            let middle = match (&bend, layout.placement()) {
+                (Some(_), Some(face)) => face.fx,
+                _ => AXIS,
+            };
+            let p = [middle, 0.5 * (b.top + b.bottom)];
+            front_z(&bent_body, p).map(|z| drawn(p, z))
         })
         .unwrap_or_else(|| faceless_face(&parts[0].mesh));
-    let anchors = inflated::anchors(
+    // The label stands over the crown, which a lean carries to one side.
+    let crown = point([AXIS, top], 0.0)[0];
+    let anchors = inflated::anchors_under(
         &bones,
         head,
-        top_model,
+        [crown, top_model],
         face,
         &HANDS,
         &hand_candidates(&rig_limbs, &rig_lobes),
@@ -470,7 +512,7 @@ pub(super) fn build(
         lobes: rig_lobes,
         face: layout.placement().is_some(),
         talks: layout.placement().is_some() && layout.talking_steps() > 0,
-        blocked_waits: layout.generation() == Generation::V5,
+        blocked_waits: matches!(layout.generation(), Generation::V5 | Generation::V6),
     };
     let motion = motion(&rig);
     let grounded = vec![0];
@@ -479,7 +521,7 @@ pub(super) fn build(
     model.ground_shadow = Some(GroundShadow::new(
         layout.ground_shadow(),
         SCALE,
-        [AXIS, layout.ground_y()],
+        [AXIS, layout.feet_y()],
     ));
     model.wild = Some(WildExtension {
         generation: layout.generation(),
@@ -489,7 +531,7 @@ pub(super) fn build(
         face: layout.placement().is_some(),
         talks: layout.talking_steps() > 0,
         depth,
-        cut,
+        cut: floor,
         limbs: infos
             .iter()
             .map(|i| WildLimb {

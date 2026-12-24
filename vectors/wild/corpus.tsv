@@ -1,4 +1,4 @@
-# project_id	moods	version (version 1: neutral for all, seven moods for the first row; version 2: seven moods for one creature with narrowed disc eyes, where the lid fix shows, and neutral for the creature pinned at version 3; version 3: seven moods for one creature whose version 2 face sits off the axis on a lopsided welded body, where the symmetry fix shows; version 4: neutral for each version 1 creature and for its derived genome <project_id>-flip, which differs only in bit 0 of byte 16,002, so each pair draws one creature in both colour schemes; version 5: blocked for each version 1 creature, where version 5 draws Blocked as worried waiting)
+# project_id	moods	version (version 1: neutral for all, seven moods for the first row; version 2: seven moods for one creature with narrowed disc eyes, where the lid fix shows, and neutral for the creature pinned at version 3; version 3: seven moods for one creature whose version 2 face sits off the axis on a lopsided welded body, where the symmetry fix shows; version 4: neutral for each version 1 creature and for its derived genome <project_id>-flip, which differs only in bit 0 of byte 16,002, so each pair draws one creature in both colour schemes; version 5: blocked for each version 1 creature, where version 5 draws Blocked as worried waiting; version 6: neutral for each version 1 creature, seven moods for the first, where version 6 shapes the version 5 creature from more of its genome)
 wild-port-0005	neutral,working,happy,waiting,blocked,sad,sleepy	1
 wild-port-0031	neutral	1
 wild-port-0009	neutral	1
@@ -50,3 +50,15 @@ wild-port-0000	blocked	5
 wild-port-0001	blocked	5
 wild-port-0002	blocked	5
 wild-port-0007	blocked	5
+wild-port-0005	neutral,working,happy,waiting,blocked,sad,sleepy	6
+wild-port-0031	neutral	6
+wild-port-0009	neutral	6
+wild-port-0022	neutral	6
+wild-port-0077	neutral	6
+wild-port-0043	neutral	6
+wild-port-0016	neutral	6
+wild-port-0021	neutral	6
+wild-port-0000	neutral	6
+wild-port-0001	neutral	6
+wild-port-0002	neutral	6
+wild-port-0007	neutral	6

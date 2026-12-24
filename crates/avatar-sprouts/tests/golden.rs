@@ -1,15 +1,16 @@
 //! The committed golden corpus in `vectors/sprouts/`.
 //!
-//! The corpus is the 54 trees `vectors/sprouts/corpus.tsv` names: each genome
+//! The corpus is the 72 trees `vectors/sprouts/corpus.tsv` names: each genome
 //! is read from the committed `vectors/wild/<id>.hex` and drawn at its row's
 //! version in the listed moods. Version 1 draws twelve genomes in neutral and
 //! one of them in six more moods; version 2 draws, in neutral, each of those
 //! twelve genomes followed by its derived genome `<id>-flip`; version 3
-//! draws the twelve genomes in Blocked, the one mood it draws differently.
-//! Version 1 trees
-//! are named `<id>__<mood>`, and later versions add the version, as in
-//! `<id>__v2__<mood>`. `manifest.json`, `tree/<name>.json` and
-//! `tree-svg/<name>.svg` are written by the ignored `mint` test:
+//! draws the twelve genomes in Blocked, the one mood it draws differently;
+//! version 4, which draws every mood differently, draws the genomes and
+//! moods version 1 draws. Version 1 trees are named `<id>__<mood>`, and
+//! later versions add the version, as in `<id>__v2__<mood>`.
+//! `manifest.json`, `tree/<name>.json` and `tree-svg/<name>.svg` are written
+//! by the ignored `mint` test:
 //!
 //! ```sh
 //! UPDATE_GOLDEN=1 cargo test -p cortexkit-avatar-sprouts --test golden mint -- --ignored --nocapture
@@ -25,7 +26,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use avatar_sprouts::{render_tree, render_tree_v2, render_tree_v3, GENOME_LEN, TYPE};
+use avatar_sprouts::{
+    render_tree, render_tree_v2, render_tree_v3, render_tree_v4, GENOME_LEN, TYPE,
+};
 use avatar_svg::{serialize_tree, serialize_tree_json, Effect, Mood, Primitive, Role};
 
 const CORPUS: &str = include_str!("../../../vectors/sprouts/corpus.tsv");
@@ -303,6 +306,96 @@ const TREE_PINS: &[(&str, usize, &str)] = &[
         178422,
         "33bda7bafc1c45d531157624945c719a083c31c41085ba0ff9442056fec25497",
     ),
+    (
+        "wild-port-0005__v4__neutral.json",
+        117773,
+        "d2329871b723660e350d1f8a862f1482f54f78c1ee218c89a63a4a40cef6e633",
+    ),
+    (
+        "wild-port-0005__v4__working.json",
+        131759,
+        "d8919260e9975e01dd83b6102cc45549a4d64dfefa615cff6aa0b8163a97a3fd",
+    ),
+    (
+        "wild-port-0005__v4__happy.json",
+        123778,
+        "06ba4dd5a6a44c43b1d1e8fa55436bbe492f62960fc32ea380ef65731ba25a22",
+    ),
+    (
+        "wild-port-0005__v4__waiting.json",
+        112100,
+        "1fd5f642fa48ce4b8a322392887b030b1f242d5b1990e0f307774781277ed177",
+    ),
+    (
+        "wild-port-0005__v4__blocked.json",
+        124257,
+        "3de793be88f0bf21fdd6b68830ea953c5044f1a078404e91dad2481e9189bd34",
+    ),
+    (
+        "wild-port-0005__v4__sad.json",
+        125827,
+        "ee189f02697a27ba746ce84bbf78581a67c1f6e58d317fe520bfd1f57d49c90a",
+    ),
+    (
+        "wild-port-0005__v4__sleepy.json",
+        114009,
+        "af1c9bbcc9ada64a50345ac94633b14108f18bbe02f4b55f79e77695dea9b4c0",
+    ),
+    (
+        "wild-port-0031__v4__neutral.json",
+        219517,
+        "0b335053f394047d17a5744e8723d0af151fb166cb8d00f040106199883c15d8",
+    ),
+    (
+        "wild-port-0009__v4__neutral.json",
+        111356,
+        "64345c1a937d5e1fd36f4c955e6f0a253ce2471036741b2dbc0131b9869c16b4",
+    ),
+    (
+        "wild-port-0022__v4__neutral.json",
+        242687,
+        "1beef424d297069bf3b186c826a17ea5b39b32cae4b60fc5817a1ddc46fd2c35",
+    ),
+    (
+        "wild-port-0077__v4__neutral.json",
+        109052,
+        "bce7122753fc3b0fdffa31195f6c02001047855a8dbae66350f1b12bb22c840d",
+    ),
+    (
+        "wild-port-0043__v4__neutral.json",
+        59784,
+        "6c972ede4ea28d644db23a6ac10fde93308ae6c063bfdcedbe63e25fe5f7e5a9",
+    ),
+    (
+        "wild-port-0016__v4__neutral.json",
+        120414,
+        "c6c7cb2268ad6743547415fc6faac7fa00c99c9fe6b7702c4602d04a51706988",
+    ),
+    (
+        "wild-port-0021__v4__neutral.json",
+        46803,
+        "73d3fe6f576836584ba3727e8581c75620c41287c02c7d852bdaf973ae8da374",
+    ),
+    (
+        "wild-port-0000__v4__neutral.json",
+        143590,
+        "af98feb01b3bda3c08b68a601cd997ab6b801f4d19cd22d2ed282d3501229fcc",
+    ),
+    (
+        "wild-port-0001__v4__neutral.json",
+        120485,
+        "5b283c5ed6eb4585eb7bc409924d3a5a11fb7e0b69b354d5ce55ad190b94e6ba",
+    ),
+    (
+        "wild-port-0002__v4__neutral.json",
+        121025,
+        "a195eb31db802c55bb7af7199f8d751986bb1af0e62b3122b2cddfa7d572515b",
+    ),
+    (
+        "wild-port-0007__v4__neutral.json",
+        255442,
+        "c38aa3729e212661c624c56e096f0a0a527ccbc7cd44ea709a0664875e9c8865",
+    ),
 ];
 
 struct Row {
@@ -328,6 +421,7 @@ impl Row {
             1 => render_tree(genome, mood),
             2 => render_tree_v2(genome, mood),
             3 => render_tree_v3(genome, mood),
+            4 => render_tree_v4(genome, mood),
             version => panic!("creature.sprouts has no version {version}"),
         }
     }
@@ -478,10 +572,10 @@ fn corpus_matches_committed_files() {
     let trees = trees();
     assert_eq!(
         trees.len(),
-        54,
+        72,
         "at version 1, twelve genomes in neutral plus six more moods of one; at version 2, \
          the twelve genomes and the genome derived from each, in neutral; at version 3, the \
-         twelve genomes in Blocked"
+         twelve genomes in Blocked; at version 4, what version 1 draws"
     );
     let names: BTreeSet<String> = trees.iter().map(|(name, _)| name.clone()).collect();
     let pinned: BTreeSet<String> = TREE_PINS
@@ -536,8 +630,9 @@ const SCHEME_BIT_BYTE: usize = 16_002;
 /// The version 2 rows draw, in neutral, each reference genome (a version 1
 /// row of `vectors/wild/corpus.tsv`) followed by its derived genome
 /// `<id>-flip`, which differs from it only in bit 0 of byte 16,002. The
-/// version 1 rows draw the reference genomes only, and the version 3 rows
-/// draw each of them in Blocked.
+/// version 1 rows draw the reference genomes only, the version 3 rows draw
+/// each of them in Blocked, and the version 4 rows draw the version 1 rows'
+/// genomes and moods.
 #[test]
 fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
     let path = vectors_root().join("wild").join("corpus.tsv");
@@ -588,10 +683,21 @@ fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
     for row in &version_3 {
         assert_eq!(row.moods, ["blocked"], "{}", row.project_id);
     }
+    let drawn_at = |version: u32| -> Vec<(&str, &[String])> {
+        rows.iter()
+            .filter(|row| row.version == version)
+            .map(|row| (row.project_id.as_str(), row.moods.as_slice()))
+            .collect()
+    };
+    assert_eq!(
+        drawn_at(4),
+        drawn_at(1),
+        "version 4 rows repeat version 1's"
+    );
     assert_eq!(
         rows.len(),
-        48,
-        "12 rows at version 1, 24 at version 2 and 12 at version 3"
+        60,
+        "12 rows at version 1, 24 at version 2, 12 at version 3 and 12 at version 4"
     );
 
     for id in &references {

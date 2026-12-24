@@ -464,53 +464,93 @@ pub(super) fn half_width_at(ring: &[Pt], y: f64) -> Option<f64> {
         .map(|(_, r)| r)
 }
 
-/// Reshapes the half outline `right` by its genes, on the `terms` given.
-pub(super) fn grow(right: &[Pt], genes: &TrunkGenes, terms: Terms) -> Vec<Pt> {
-    let Terms {
-        calm,
-        knots,
-        guard,
-        brows,
-    } = terms;
-    let (top, bottom) = right
-        .iter()
-        .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
-    let tall = (bottom - top).max(1e-9);
-    let guarded = |y: f64| -> f64 {
-        // 1 well inside the guarded stretch, fading to 0 a tenth of the
-        // body's height outside it.
-        guard.map_or(0.0, |g| {
-            let out = (g.top - y).max(y - g.bottom).max(0.0) / (0.1 * tall);
+/// The first step of growing a half outline: its broad genes. It moves the
+/// whole plane, so that whatever lies on the body can go along with it.
+pub(super) struct Broad<'a> {
+    genes: &'a TrunkGenes,
+    guard: Option<Guard>,
+    /// The top and the bottom of the half outline.
+    top: f64,
+    bottom: f64,
+    /// The neck under a top that is wider than it.
+    neck: Option<f64>,
+}
+
+impl<'a> Broad<'a> {
+    /// The step for the half outline `right`, on the `terms` given.
+    pub(super) fn of(right: &[Pt], genes: &'a TrunkGenes, terms: Terms) -> Self {
+        let (top, bottom) = right
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+        Self {
+            genes,
+            guard: terms.guard,
+            top,
+            bottom,
+            neck: terms.brows.and_then(|b| neck_below_top(right, b)),
+        }
+    }
+
+    fn tall(&self) -> f64 {
+        (self.bottom - self.top).max(1e-9)
+    }
+
+    /// 1 well inside the guarded stretch, fading to 0 a tenth of the body's
+    /// height outside it.
+    fn guarded(&self, y: f64) -> f64 {
+        self.guard.map_or(0.0, |g| {
+            let out = (g.top - y).max(y - g.bottom).max(0.0) / (0.1 * self.tall());
             (1.0 - out).max(0.0)
         })
-    };
-    let keep = |v: f64, y: f64| if v < 0.0 { v * (1.0 - guarded(y)) } else { v };
+    }
 
-    let [crown, middle, base, _, _, slope] = genes.broad;
-    let wide = |y: f64| {
+    /// The change of width `v` at height `y`, but for what the guard keeps
+    /// from getting narrower.
+    fn keep(&self, v: f64, y: f64) -> f64 {
+        if v < 0.0 {
+            v * (1.0 - self.guarded(y))
+        } else {
+            v
+        }
+    }
+
+    /// How much wider the body gets at height `y`, as a share.
+    fn wide(&self, y: f64) -> f64 {
+        let [crown, middle, base, _, _, slope] = self.genes.broad;
         // The three widths share the height out between them, each fading
         // smoothly into the next.
-        let t = (y - top) / tall;
+        let t = (y - self.top) / self.tall();
         let upper = smooth(1.0 - t / 0.55);
         let lower = smooth((t - 0.45) / 0.55);
         let wide = crown * upper + middle * (1.0 - upper - lower) + base * lower;
         // Shoulders a quarter of the way down, hips a quarter of the way up.
         let hump = |at: f64| (1.0 - ((t - at) / 0.27) * ((t - at) / 0.27)).max(0.0);
         let shoulders = slope * (hump(0.27) - hump(0.73));
-        keep(BROAD * wide + SLOPE * shoulders, y)
-    };
-    let neck = brows.and_then(|b| neck_below_top(right, b));
-    let mut pts: Vec<Pt> = right
-        .iter()
-        .map(|&(x, y)| {
-            // A top wider than its neck gains no more width than the neck.
-            let wide = match neck {
-                Some(n) if y < n => wide(y).min(wide(n)),
-                _ => wide(y),
-            };
-            (x * (1.0 + wide), genes.height(y, top, bottom))
-        })
-        .collect();
+        self.keep(BROAD * wide + SLOPE * shoulders, y)
+    }
+
+    /// Where the point `(x, y)` goes.
+    pub(super) fn moved(&self, (x, y): Pt) -> Pt {
+        // A top wider than its neck gains no more width than the neck.
+        let wide = match self.neck {
+            Some(n) if y < n => self.wide(y).min(self.wide(n)),
+            _ => self.wide(y),
+        };
+        (
+            x * (1.0 + wide),
+            self.genes.height(y, self.top, self.bottom),
+        )
+    }
+}
+
+/// Reshapes the half outline `right` by its genes, on the `terms` given.
+pub(super) fn grow(right: &[Pt], genes: &TrunkGenes, terms: Terms) -> Vec<Pt> {
+    let Terms {
+        calm, knots, brows, ..
+    } = terms;
+    let broad = Broad::of(right, genes, terms);
+    let (tall, neck) = (broad.tall(), broad.neck);
+    let mut pts: Vec<Pt> = right.iter().map(|&p| broad.moved(p)).collect();
     if !knots {
         return pts;
     }
@@ -572,7 +612,7 @@ pub(super) fn grow(right: &[Pt], genes: &TrunkGenes, terms: Terms) -> Vec<Pt> {
             }
         }
         let push = calm * size * if push < 0.0 { IN * push } else { OUT * push };
-        let push = keep(push, right[i].1) * (1.0 - high(right[i].1));
+        let push = broad.keep(push, right[i].1) * (1.0 - high(right[i].1));
         // Nor do the knots widen such a top, or narrow the neck under it.
         let push = match neck {
             Some(n) if right[i].1 < n - 0.06 * tall => push.min(0.0),

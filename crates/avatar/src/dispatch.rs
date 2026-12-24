@@ -327,18 +327,18 @@ pub fn render_image(
 /// that `creature.wild` draws, decoded from the palette bytes all seven
 /// types share.
 ///
-/// Wild versions 4 and 5 return the colour they fill the body with, in the
+/// Wild versions 4 to 6 return the colour they fill the body with, in the
 /// colours bit 0 of byte 16,002 picks: today's colours when the bit is 0, so
 /// the same colour as versions 1 to 3, and the TOG colours when it is 1. The
-/// six newer types at versions 2 and 3 return the same colour as wild
-/// version 4. Version 5 of wild and version 3 of the newer types change only
-/// how the Blocked mood is drawn, so they keep the previous version's
-/// colour.
+/// six newer types at versions 2 to 4 return the same colour as wild version
+/// 4. Version 5 of wild and version 3 of the newer types change only how the
+/// Blocked mood is drawn, and the versions after them only the creature's
+/// shapes, so they all keep that colour.
 ///
 /// The result is therefore the same whichever type the row names within one
 /// scheme generation: wild at versions 1 to 3 with the six newer types at
-/// version 1, or wild versions 4 and 5 with the six newer types at versions
-/// 2 and 3. So a creature keeps its colour when its type changes within a
+/// version 1, or wild versions 4 to 6 with the six newer types at versions
+/// 2 to 4. So a creature keeps its colour when its type changes within a
 /// generation, even where the newer type softens or quantizes that colour
 /// when drawing it. A change from one generation to the other keeps the
 /// colour when bit 0 of byte 16,002 is 0, and may change it when the bit is

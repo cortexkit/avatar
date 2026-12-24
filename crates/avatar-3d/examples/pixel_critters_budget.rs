@@ -31,6 +31,14 @@
 //! summed, median and largest parts. Last it says whether the budgets hold:
 //! a median time of at most 25 ms, a largest of at most 100 ms, and at most
 //! 12,000 triangles per critter; it exits with status 1 when one does not.
+//!
+//! Then it compares version 4, whose parts grow from the genome, with
+//! version 3 over [`COMPARED`] probe genomes, each genome's two builds in
+//! turn, so that other work on the machine slows both: the median and the
+//! largest triangles, parts and build time of each version. Version 4 may
+//! take at most 1.5 times version 3's triangles and build time and no more
+//! than 1.05 times its parts in the median, and at most 12,000 triangles
+//! for any critter; the example exits with status 1 when it takes more.
 
 #[path = "pixel_critters_pins/pins.rs"]
 mod pins;
@@ -61,6 +69,13 @@ const PLAZA_EDGE: u32 = 128;
 const MEDIAN_LIMIT: f64 = 0.025;
 const LARGEST_LIMIT: f64 = 0.100;
 const TRIANGLE_LIMIT: usize = 12_000;
+
+/// How many probe genomes, from seed 0, versions 3 and 4 are compared over.
+const COMPARED: u64 = 600;
+/// The most version 4 may take of what version 3 takes, in the median: of
+/// triangles and build time, and of parts.
+const GROWN_LIMIT: f64 = 1.5;
+const GROWN_PARTS_LIMIT: f64 = 1.05;
 
 /// The versions and schemes each genome is built at, with their labels.
 const BUILDS: [(Version, bool, &str); 4] = [
@@ -149,6 +164,57 @@ fn summary(name: &str, records: &[&Record]) {
     );
 }
 
+/// Prints how version 4 compares with version 3; whether it keeps its
+/// budgets.
+fn compare() -> bool {
+    let versions = [Version::V3, Version::V4];
+    let mut measures = [(); 2].map(|_| [(); 3].map(|_| Vec::new()));
+    for seed in 0..COMPARED {
+        let genome = Box::new(probe_genome(seed));
+        let mut times = [(); 2].map(|_| Vec::with_capacity(RUNS));
+        for run in 0..RUNS {
+            for (k, version) in versions.into_iter().enumerate() {
+                let start = Instant::now();
+                let model = build(&genome, version);
+                times[k].push(1000.0 * start.elapsed().as_secs_f64());
+                if run == 0 {
+                    measures[k][0].push(model.triangle_count() as f64);
+                    measures[k][1].push(model.parts.len() as f64);
+                }
+            }
+        }
+        for (measure, times) in measures.iter_mut().zip(times) {
+            measure[2].push(median(times));
+        }
+    }
+    println!("\nversion 4 against version 3 over {COMPARED} probe genomes, {RUNS} runs each");
+    println!("measure\tversion 3 median\tversion 4 median\tratio\tversion 3 most\tversion 4 most");
+    let most = |values: &[f64]| values.iter().copied().fold(0.0, f64::max);
+    let mut held = true;
+    let [before, after] = &measures;
+    let limits = [GROWN_LIMIT, GROWN_PARTS_LIMIT, GROWN_LIMIT];
+    for ((name, limit), (a, b)) in ["triangles", "parts", "build ms"]
+        .into_iter()
+        .zip(limits)
+        .zip(before.iter().zip(after))
+    {
+        let (was, is) = (median(a.clone()), median(b.clone()));
+        println!(
+            "{name}\t{was:.2}\t{is:.2}\t{:.3} (limit {limit})\t{:.2}\t{:.2}",
+            is / was,
+            most(a),
+            most(b)
+        );
+        held &= is <= limit * was;
+    }
+    held &= most(&after[0]) <= TRIANGLE_LIMIT as f64;
+    println!(
+        "version 4: {}",
+        if held { "within budget" } else { "OVER BUDGET" }
+    );
+    held
+}
+
 fn main() -> ExitCode {
     if cfg!(debug_assertions) {
         eprintln!("pixel_critters_budget: a debug build; run it with --release to measure");
@@ -234,6 +300,9 @@ fn main() -> ExitCode {
         if !ok {
             status = ExitCode::FAILURE;
         }
+    }
+    if !compare() {
+        status = ExitCode::FAILURE;
     }
     status
 }

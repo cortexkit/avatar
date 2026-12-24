@@ -261,9 +261,10 @@ pub(super) struct Rig<'a> {
     /// The index in `moving` of the hand on the viewer's left, then right.
     pub hands: [Option<usize>; 2],
     pub face: bool,
-    /// For version 3, which draws Blocked as worried waiting rather than
-    /// anger, the side, ±1 in x, its Blocked face glances to: its temper's side;
-    /// `None` for the earlier versions ([`Gestures::blocked_waits`]).
+    /// For versions 3 and 4, which draw Blocked as worried waiting rather
+    /// than anger, the side, ±1 in x, its Blocked face glances to: its
+    /// temper's side; `None` for the earlier versions
+    /// ([`Gestures::blocked_waits`]).
     pub blocked_waits: Option<f64>,
 }
 

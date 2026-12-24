@@ -14,7 +14,7 @@ use avatar_svg::wild::probe_genome;
 
 use crate::pinned::{self, committed, POSE_PINS};
 use crate::scripts::{pose_pins, scripts, Script, MOOD_CHANGE_AT};
-use crate::support::{cases, models, shapes, step};
+use crate::support::{cases, lopsided, models, shapes, step};
 
 /// The eyes show shut from this blink on, as a renderer draws them.
 const SHUT: f64 = 0.5;
@@ -532,7 +532,8 @@ struct FrameCase {
 }
 
 /// The cases the frame-by-frame checks run over: the hand fixtures and the
-/// corpus rows at version 1, untextured.
+/// corpus rows at version 1, then the hand fixtures at version 4 at their
+/// most lopsided, all untextured.
 fn frame_cases() -> Vec<FrameCase> {
     let mut out = Vec::new();
     for (_, seed) in HAND_FIXTURES {
@@ -556,6 +557,17 @@ fn frame_cases() -> Vec<FrameCase> {
                 shape: shape.clone(),
             });
         }
+    }
+    for (_, seed) in HAND_FIXTURES {
+        let genome = lopsided(&probe_genome(seed));
+        let version = pixel_critters::Version::V4;
+        out.push(FrameCase {
+            label: format!("probe/{seed}/V4/lopsided"),
+            model: pixel_critters::build_with(&genome, version, BuildOptions::untextured()),
+            shape: pixel_critters::shape(&genome, version),
+            genome,
+            version,
+        });
     }
     out
 }

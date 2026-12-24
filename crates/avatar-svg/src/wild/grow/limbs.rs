@@ -133,6 +133,63 @@ impl LimbForm {
     }
 }
 
+/// A line with the half-width of what is drawn along it at each point.
+#[derive(Clone, Debug, Default)]
+pub struct Spine {
+    pub points: Vec<Pt>,
+    pub half_widths: Vec<f64>,
+}
+
+impl Spine {
+    /// Adds the point halfway between the two edge points `a` and `b`.
+    pub(super) fn between(&mut self, a: Pt, b: Pt) {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        self.points.push(((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0));
+        self.half_widths.push((dx * dx + dy * dy).sqrt() / 2.0);
+    }
+
+    /// The same line on another scale: `place` moves a point there and
+    /// `scale` is how much larger a length gets.
+    pub(super) fn placed(&self, place: &impl Fn(&[Pt]) -> Vec<Pt>, scale: f64) -> Self {
+        Self {
+            points: place(&self.points),
+            half_widths: self.half_widths.iter().map(|w| w * scale).collect(),
+        }
+    }
+}
+
+/// One limb's shape, for the drawing and for whoever builds it in depth.
+#[derive(Clone, Debug, Default)]
+pub struct LimbShape {
+    /// Its closed outline.
+    pub outline: Vec<Pt>,
+    /// Its middle line from the root to the end of its tip, where the
+    /// half-width is 0. On a forked limb it ends in the fork's notch.
+    pub spine: Spine,
+    /// The point inside the body the outline's root reaches back to, and its
+    /// half-width there. `None` for a limb that is part of the body.
+    pub root: Option<(Pt, f64)>,
+    /// The two prongs of a forked tip, each from inside the limb to its own
+    /// end; none on any other.
+    pub prongs: Vec<Spine>,
+}
+
+impl LimbShape {
+    /// The same shape on another scale, as [`Spine::placed`].
+    pub(super) fn placed(&self, place: &impl Fn(&[Pt]) -> Vec<Pt>, scale: f64) -> Self {
+        Self {
+            outline: place(&self.outline),
+            spine: self.spine.placed(place, scale),
+            root: self.root.map(|(p, w)| (place(&[p])[0], w * scale)),
+            prongs: self
+                .prongs
+                .iter()
+                .map(|prong| prong.placed(place, scale))
+                .collect(),
+        }
+    }
+}
+
 /// The right copy of limb `e`, whose root is `root` units from the ring's
 /// middle, on the closed trunk `outline`, grown to `form`. `mean_r` is
 /// the ring's mean radius, which limbs are sized by.
@@ -141,13 +198,13 @@ impl LimbForm {
 /// limb starts just under the skin with a square end, which a knot that
 /// draws the skin in beside it would bare. And version 5 can start a limb
 /// outside the skin; it is then joined to the body here.
-pub(super) fn outline(
+pub(super) fn grow(
     e: &Extremity,
     form: &LimbForm,
     root: f64,
     mean_r: f64,
     outline: &[Pt],
-) -> Vec<Pt> {
+) -> LimbShape {
     let len = e.len * mean_r;
     let base = e.width * mean_r;
     let widest = 0.36 * mean_r;
@@ -233,7 +290,16 @@ pub(super) fn outline(
     let mut out = unloop(side(1.0).collect(), 0.6 * len);
     // A short end is more of a point as well.
     let round = round * smooth((slim - 0.25) / 0.6);
-    out.extend(tip(form, tip_at, dir, w, tip_long, round, forked));
+    let tip = Tip {
+        hook: form.hook,
+        at: tip_at,
+        dir,
+        w,
+        long: tip_long,
+        round,
+        forked,
+    };
+    out.extend((1..TIP).map(|i| tip.point(1.0 - 2.0 * i as f64 / TIP as f64)));
     let mut right = unloop(side(-1.0).collect(), 0.6 * len);
     right.reverse();
     out.extend(right);
@@ -264,36 +330,130 @@ pub(super) fn outline(
     };
     out.insert(0, shift(first));
     out.push(shift(last));
-    out
+    let mut spine = Spine {
+        points: line.iter().map(|l| l.0).collect(),
+        half_widths: widths.clone(),
+    };
+    tip.extend(&mut spine);
+    LimbShape {
+        outline: out,
+        spine,
+        root: Some((inner, share * widths[0])),
+        prongs: tip.prongs(),
+    }
 }
 
-/// The points round the end of a limb, from its left side to its right. The
-/// limb ends at `at`, running in direction `dir`, and is `w` wide to each
-/// side there. It is `round` from 0, a point that reaches `long` further, to
-/// 1, and `forked` as deep, from 0 to 1.
-fn tip(form: &LimbForm, at: Pt, dir: f64, w: f64, long: f64, round: f64, forked: f64) -> Vec<Pt> {
-    let sharp = 1.0 - round;
-    let (s, k) = (math::sin(dir), math::cos(dir));
-    (1..TIP)
-        .map(|i| {
-            // `f` runs from 1 on the left side to -1 on the right.
-            let f = 1.0 - 2.0 * i as f64 / TIP as f64;
-            let angle = FRAC_PI_2 * f;
-            // A round end is a half circle. In a fork two prongs grow out
-            // either side of its middle, and the middle sinks.
-            let a = angle.abs() / PI;
-            let prong = smooth(1.0 - (a - 0.24).abs() / 0.2);
-            let notch = smooth(1.0 - a / 0.13);
-            let r = 1.0 + forked * (0.95 * prong - 0.45 * notch);
-            let (round_across, round_along) = (math::sin(angle) * r, math::cos(angle) * r);
-            // A pointed one is two gentle curves that meet, hooked sideways.
-            let u = 1.0 - f.abs();
-            let sharp_across = f.signum() * (1.0 - u * u) * (1.0 - 0.15 * u);
-            let across = w * (round_across * round + sharp_across * sharp)
-                + form.hook * 0.25 * long * sharp * u * u;
-            let along = if round < 1.0 { long.max(w * round) } else { w };
-            let along = along * (round_along * round + u * sharp);
-            (at.0 + k * along - s * across, at.1 + s * along + k * across)
-        })
-        .collect()
+/// The end of a limb.
+struct Tip {
+    /// How far it hooks to one side, from -1 to 1.
+    hook: f64,
+    /// Where the limb's sides end, the direction it runs in there, and how
+    /// wide it is there to each side.
+    at: Pt,
+    dir: f64,
+    w: f64,
+    /// How far a pointed end reaches on.
+    long: f64,
+    /// From 0, a point, to 1, a round end.
+    round: f64,
+    /// How deep it is forked, from 0 to 1.
+    forked: f64,
+}
+
+/// Where a prong of a fork ends, as [`Tip::point`] counts the way round the
+/// tip.
+const PRONG: f64 = 0.48;
+
+impl Tip {
+    /// The point of the outline round the tip at `f`, which runs from 1 on
+    /// the left side to -1 on the right.
+    fn point(&self, f: f64) -> Pt {
+        let Self { w, round, .. } = *self;
+        let sharp = 1.0 - round;
+        let (s, k) = (math::sin(self.dir), math::cos(self.dir));
+        let angle = FRAC_PI_2 * f;
+        // A round end is a half circle. In a fork two prongs grow out
+        // either side of its middle, and the middle sinks.
+        let a = angle.abs() / PI;
+        let prong = smooth(1.0 - (a - PRONG / 2.0).abs() / 0.2);
+        let notch = smooth(1.0 - a / 0.13);
+        let r = 1.0 + self.forked * (0.95 * prong - 0.45 * notch);
+        let (round_across, round_along) = (math::sin(angle) * r, math::cos(angle) * r);
+        // A pointed one is two gentle curves that meet, hooked sideways.
+        let u = 1.0 - f.abs();
+        let sharp_across = f.signum() * (1.0 - u * u) * (1.0 - 0.15 * u);
+        let across = w * (round_across * round + sharp_across * sharp)
+            + self.hook * 0.25 * self.long * sharp * u * u;
+        let along = if round < 1.0 {
+            self.long.max(w * round)
+        } else {
+            w
+        };
+        let along = along * (round_along * round + u * sharp);
+        (
+            self.at.0 + k * along - s * across,
+            self.at.1 + s * along + k * across,
+        )
+    }
+
+    /// Carries the limb's middle line `spine` on to the end of the tip, or
+    /// to the notch of a fork. Each point lies halfway between the two
+    /// points of the outline across from each other.
+    fn extend(&self, spine: &mut Spine) {
+        // Without its prongs a forked tip is a round one, flattened by its
+        // notch.
+        let end = self.point(0.0);
+        let sides = |f: f64| {
+            if self.forked == 0.0 {
+                return (self.point(f), self.point(-f));
+            }
+            let (s, k) = (math::sin(self.dir), math::cos(self.dir));
+            let out = math::cos(FRAC_PI_2 * f);
+            let middle = (
+                self.at.0 + (end.0 - self.at.0) * out,
+                self.at.1 + (end.1 - self.at.1) * out,
+            );
+            let across = self.w * math::sin(FRAC_PI_2 * f);
+            (
+                (middle.0 - s * across, middle.1 + k * across),
+                (middle.0 + s * across, middle.1 - k * across),
+            )
+        };
+        for f in [0.8, 0.6, 0.4, 0.2, 0.08] {
+            let (left, right) = sides(f);
+            spine.between(left, right);
+        }
+        spine.points.push(end);
+        spine.half_widths.push(0.0);
+    }
+
+    /// The middle lines of a fork's two prongs, left then right.
+    fn prongs(&self) -> Vec<Spine> {
+        if self.forked == 0.0 {
+            return Vec::new();
+        }
+        [1.0, -1.0]
+            .map(|side| {
+                let mut prong = Spine::default();
+                // It starts inside the limb, halfway from its middle to its
+                // side.
+                let (s, k) = (math::sin(self.dir), math::cos(self.dir));
+                let half = 0.5 * side * self.w;
+                prong.points.push((
+                    self.at.0 - 0.4 * self.w * k - s * half,
+                    self.at.1 - 0.4 * self.w * s + k * half,
+                ));
+                prong.half_widths.push(0.45 * self.w);
+                for apart in [0.44, 0.33, 0.22, 0.12, 0.05] {
+                    prong.between(
+                        self.point(side * (PRONG + apart)),
+                        self.point(side * (PRONG - apart)),
+                    );
+                }
+                prong.points.push(self.point(side * PRONG));
+                prong.half_widths.push(0.0);
+                prong
+            })
+            .to_vec()
+    }
 }

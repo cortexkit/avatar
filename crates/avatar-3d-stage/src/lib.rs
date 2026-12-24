@@ -3,7 +3,7 @@
 //! It draws six creature types, mixed freely in one plaza: the small
 //! robots ([`SMALL_ROBOTS`] versions 1 to 4), the Wild creatures ([`WILD`]
 //! versions 3 to 5), the Wild++ creatures ([`WILD_PLUS`] versions 1 to 3),
-//! the Pixel critters ([`PIXEL_CRITTERS`] versions 1 to 3), the Sprouts
+//! the Pixel critters ([`PIXEL_CRITTERS`] versions 1 to 4), the Sprouts
 //! ([`SPROUTS`] versions 1 to 3) and the Knitted toys ([`KNITTED_TOYS`]
 //! versions 1 to 3). Rows of any other type or version are skipped and
 //! reported, so the host keeps drawing those creatures in 2D.

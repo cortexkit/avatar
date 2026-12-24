@@ -75,13 +75,15 @@ pub const PIXEL_CRITTERS: &str = "creature.pixel-critters";
 
 /// The versions of [`PIXEL_CRITTERS`] the stage draws in 3D, each with the
 /// version whose grid the 3D critter is built from: version 1; version 2,
-/// the same critter in the colours bit 0 of byte 16,002 picks; and version
-/// 3, version 2's critter blocked as worried waiting rather than anger.
+/// the same critter in the colours bit 0 of byte 16,002 picks; version 3,
+/// version 2's critter blocked as worried waiting rather than anger; and
+/// version 4, version 3's critter with every part grown from the genome.
 /// This is the one list of them.
-const PIXEL_CRITTERS_VERSIONS: [(u32, PixelVersion); 3] = [
+const PIXEL_CRITTERS_VERSIONS: [(u32, PixelVersion); 4] = [
     (1, PixelVersion::V1),
     (2, PixelVersion::V2),
     (3, PixelVersion::V3),
+    (4, PixelVersion::V4),
 ];
 
 /// The Sprouts, a creature type the stage draws in 3D: the shipped 2D type
@@ -261,9 +263,9 @@ pub enum SkipReason {
     /// and genome.
     UnknownType,
     /// The type is known but the stage does not draw this version of it:
-    /// any but versions 3 to 5 of the Wild creatures, and any but versions
-    /// 1 to 3 of the small robots, the Wild++ creatures, the Pixel critters,
-    /// the Sprouts and the Knitted toys.
+    /// any but versions 3 to 5 of the Wild creatures, any but versions 1 to
+    /// 4 of the small robots and the Pixel critters, and any but versions 1
+    /// to 3 of the Wild++ creatures, the Sprouts and the Knitted toys.
     UnknownVersion,
     /// The genome is not [`GENOME_LEN`] (16,384) bytes long.
     GenomeLength,
@@ -380,10 +382,10 @@ mod tests {
 
     #[test]
     fn wild_plus_and_pixel_critter_rows_are_checked_for_type_then_version_then_length() {
-        for (avatar_type, at) in [
+        let types: [(&str, &[Kind]); 2] = [
             (
                 WILD_PLUS,
-                [
+                &[
                     Kind::WildPlus(WildPlusVersion::V1),
                     Kind::WildPlus(WildPlusVersion::V2),
                     Kind::WildPlus(WildPlusVersion::V3),
@@ -391,13 +393,16 @@ mod tests {
             ),
             (
                 PIXEL_CRITTERS,
-                [
+                &[
                     Kind::PixelCritters(PixelVersion::V1),
                     Kind::PixelCritters(PixelVersion::V2),
                     Kind::PixelCritters(PixelVersion::V3),
+                    Kind::PixelCritters(PixelVersion::V4),
                 ],
             ),
-        ] {
+        ];
+        for (avatar_type, at) in types {
+            let last = at.len() as u32;
             let mut row = CreatureSpec {
                 key: "a".into(),
                 genome: vec![1; GENOME_LEN - 1],
@@ -406,7 +411,7 @@ mod tests {
             };
             assert_eq!(refusal(&row), Some(SkipReason::UnknownType));
             row.avatar_type = avatar_type.into();
-            for version in [0, 4, 5] {
+            for version in [0, last + 1, last + 2] {
                 row.avatar_version = version;
                 assert_eq!(
                     refusal(&row),
@@ -414,21 +419,21 @@ mod tests {
                     "{avatar_type} {version}"
                 );
             }
-            for version in [1, 2, 3] {
+            for version in 1..=last {
                 row.avatar_version = version;
                 assert_eq!(refusal(&row), Some(SkipReason::GenomeLength));
             }
             row.genome.push(1);
-            for version in [1, 2, 3] {
+            for version in 1..=last {
                 row.avatar_version = version;
                 assert_eq!(refusal(&row), None, "{avatar_type} {version}");
             }
             row.genome.push(1);
             assert_eq!(refusal(&row), Some(SkipReason::GenomeLength));
             for (version, at) in (1..).zip(at) {
-                assert_eq!(kind(avatar_type, version), Some(at));
+                assert_eq!(kind(avatar_type, version), Some(*at));
             }
-            assert_eq!(kind(avatar_type, 4), None);
+            assert_eq!(kind(avatar_type, last + 1), None);
         }
         let built = |row: CreatureSpec| {
             let cast = check(&[row]);

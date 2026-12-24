@@ -169,6 +169,8 @@ pub fn cases() -> Vec<Case> {
             "1" => Version::V1,
             "2" => Version::V2,
             "3" => Version::V3,
+            // The pins hold versions 1 to 3 only.
+            "4" => continue,
             v => panic!("unknown version {v}"),
         };
         let label = format!("corpus/{id}/{version:?}");

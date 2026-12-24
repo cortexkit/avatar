@@ -1,12 +1,13 @@
 //! Bones, parts, anchors and the face texture's layout.
 
 use avatar_3d::model::{BuildOptions, Skin, TextureContent, TextureSurface, FACE, NO_FACE};
-use avatar_3d::pixel_critters::{self, extension, HandKind, PixelPart};
+use avatar_3d::pixel_critters::{self, extension, HandKind, PixelPart, Version, VOXEL};
 use avatar_pixel_critters::{PartKind, Side};
 use avatar_small_robots::MOODS;
+use avatar_svg::wild::probe_genome;
 use avatar_svg::Mood;
 
-use crate::support::{cases, models, shapes};
+use crate::support::{cases, each, lopsided, models, shapes, Case};
 
 /// The bone a rigid part rides.
 fn bone(skin: &Skin) -> usize {
@@ -125,6 +126,58 @@ fn bones_and_parts_follow_the_anatomy() {
             "{label}"
         );
     }
+}
+
+/// A head on a torso turns about a joint over the middle of the lobe the
+/// critter stands on, and at version 4, whose critters may carry their heads
+/// to one side, about the middle of the head's own lowest row. The most
+/// lopsided critters hold heads whose two middles differ.
+#[test]
+fn a_head_turns_about_the_middle_of_its_own_lowest_row() {
+    let probes: Vec<Case> = [
+        (Version::V3, false),
+        (Version::V4, false),
+        (Version::V4, true),
+    ]
+    .into_iter()
+    .flat_map(|(version, crooked)| {
+        (0..200).map(move |seed| {
+            let genome = Box::new(probe_genome(seed));
+            Case {
+                label: format!("probe/{seed}/{version:?}/lopsided {crooked}"),
+                genome: if crooked { lopsided(&genome) } else { genome },
+                version,
+            }
+        })
+    })
+    .collect();
+    let heads = each(&probes, |case| {
+        let options = BuildOptions::untextured();
+        let model = pixel_critters::build_with(&case.genome, case.version, options);
+        let grid = pixel_critters::creature(&case.genome, case.version).grid();
+        let head = grid.parts().iter().find(|p| p.kind == PartKind::Head);
+        (model, head.map(|p| p.mask.clone()))
+    });
+    let mut aside = 0;
+    for (case, (model, mask)) in probes.iter().zip(&heads) {
+        let Some(mask) = mask else { continue };
+        let row = (0..24)
+            .rev()
+            .find(|y| mask[y * 24..(y + 1) * 24].contains(&true))
+            .expect("a head has cells");
+        let xs: Vec<usize> = (0..24).filter(|x| mask[row * 24 + x]).collect();
+        let middle = (xs[0] + xs[xs.len() - 1] + 1) as f64 / 2.0;
+        let want = if case.version.grown() {
+            VOXEL * (middle - extension(model).axis)
+        } else {
+            0.0
+        };
+        let joint = model.bones[model.bone("head").expect("a head bone")].joint;
+        assert!((joint[0] - want).abs() < 1e-12, "{}: {joint:?}", case.label);
+        aside += usize::from(want != 0.0);
+    }
+    println!("heads off their critters' axes: {aside}");
+    assert!(aside > 0);
 }
 
 /// The hand on one side: an arm there, else a wing, else an ear, horn,

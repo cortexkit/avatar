@@ -9,7 +9,9 @@
 //! the front view stays the sprite. A part no run can join is
 //! sprite-detached: the sprite itself leaves it apart, or joins it only
 //! diagonally where no hidden face contact exists. It stays apart and is
-//! reported ([`Bridged::detached`]).
+//! reported ([`Bridged::detached`]). On a grown critter, whose limbs step
+//! from cell to cell in any direction, a part joined diagonally is attached:
+//! its cells overlap in depth at every such step.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -171,7 +173,7 @@ pub(super) fn bridge(plan: &Plan, occ: &mut Occupancy, face_of: &[Option<usize>]
                 }
             }
         }
-        if !changed {
+        if !changed && !plan.grown {
             let (_, list) = pieces(occ, &NB6, &keep);
             let main = main_piece(&list, plan.stand);
             for (n, p) in list.iter().enumerate().skip(1) {

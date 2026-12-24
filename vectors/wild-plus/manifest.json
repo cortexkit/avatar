@@ -415,6 +415,150 @@
       "project_id": "wild-port-0007",
       "svg_blake3": "2f4145ab9b3d26bbbaca7d43e503558037ab89940ee47c4fafcb8388adaebd3f",
       "version": 3
+    },
+    {
+      "json_blake3": "65441966d3b8766dfec4165a2869b8b6563ca7c5af2c527262ab2338d38d02e0",
+      "mood": "neutral",
+      "name": "wild-port-0005__v4__neutral",
+      "project_id": "wild-port-0005",
+      "svg_blake3": "cebc42dd8db5c73c2c4fbaa39a0d67aad9e216ecc1b952fec04d8a3f35197833",
+      "version": 4
+    },
+    {
+      "json_blake3": "d37b15c02b569ff8821385344332387047142ee178db0b5e7b6ed5760dc62718",
+      "mood": "working",
+      "name": "wild-port-0005__v4__working",
+      "project_id": "wild-port-0005",
+      "svg_blake3": "2f4791e4ef70bf83456cbaf370223831b290a8cb2df052b71a3a8cafd915560d",
+      "version": 4
+    },
+    {
+      "json_blake3": "428e8fc7b45928585dc4dcd3043a7f1d3131984ed8adeb6dfd70c82527412667",
+      "mood": "happy",
+      "name": "wild-port-0005__v4__happy",
+      "project_id": "wild-port-0005",
+      "svg_blake3": "afc5fc499456b8f9234f85b75ff7043660567c1abb70ea597f7913690c60ea72",
+      "version": 4
+    },
+    {
+      "json_blake3": "73c2dc0a964c3da8cb740dfe2b81aaeca2b1fae242474379d5171f6ee22eb55f",
+      "mood": "waiting",
+      "name": "wild-port-0005__v4__waiting",
+      "project_id": "wild-port-0005",
+      "svg_blake3": "92307963c6ed78bf52b2a4b9c749d44f0d1d1782bc743c12885bc1e98b9e8fff",
+      "version": 4
+    },
+    {
+      "json_blake3": "bfc83943362bd33070b33fbf1a6ed2674df63ec29ed574d5fdd8ed70e122053d",
+      "mood": "blocked",
+      "name": "wild-port-0005__v4__blocked",
+      "project_id": "wild-port-0005",
+      "svg_blake3": "7b7c9c929d3dadb1ad44b9938a5d401e96ba6a943415a3495ab21d3aa0110c55",
+      "version": 4
+    },
+    {
+      "json_blake3": "0da085dfe5980eb29eba228df200d04e78bf252f33ad8add7bb3e707ae8f87d6",
+      "mood": "sad",
+      "name": "wild-port-0005__v4__sad",
+      "project_id": "wild-port-0005",
+      "svg_blake3": "e024cb04d321d336e732c773d41807f8ebaa2bb343e50100ea558a437698d21d",
+      "version": 4
+    },
+    {
+      "json_blake3": "b737028974a0dec5e2a8e6b0100b40ec612d376158746cde4a021e8732e2a41b",
+      "mood": "sleepy",
+      "name": "wild-port-0005__v4__sleepy",
+      "project_id": "wild-port-0005",
+      "svg_blake3": "3bdeac09ce88277886e56e1756bd30bb4e30b13fdeb10373a29e13c3588881dd",
+      "version": 4
+    },
+    {
+      "json_blake3": "f00396b85c9f5fa12a052741532a4c229872417dd507417f338b51c3044d59ed",
+      "mood": "neutral",
+      "name": "wild-port-0031__v4__neutral",
+      "project_id": "wild-port-0031",
+      "svg_blake3": "3a19edb513b6a686c165c24056c06a5904703eefe112cdb372a34bca7f4c724a",
+      "version": 4
+    },
+    {
+      "json_blake3": "9de806115c0f30319ba1a01cf31e371d3f1f8cff3ead60be4189a0a5cca8f506",
+      "mood": "neutral",
+      "name": "wild-port-0009__v4__neutral",
+      "project_id": "wild-port-0009",
+      "svg_blake3": "b1f6e83398cb3c71e7b9774d6ee12af1f31b3846ec939044305d330dca20465f",
+      "version": 4
+    },
+    {
+      "json_blake3": "ae953a73164deb672a63114b1a482bb757e473480ae3960c15d65d4fe83ae091",
+      "mood": "neutral",
+      "name": "wild-port-0022__v4__neutral",
+      "project_id": "wild-port-0022",
+      "svg_blake3": "9c8972768987ad62e4732ec2194268a19f67ca6ede3459e4852b192d89a0ab2d",
+      "version": 4
+    },
+    {
+      "json_blake3": "2dde7a6708d6e5df2c636a0bc024b1a5cd93dd17528a93b4c2a46399d89cd6a0",
+      "mood": "neutral",
+      "name": "wild-port-0077__v4__neutral",
+      "project_id": "wild-port-0077",
+      "svg_blake3": "dbdd60f2b0982f6f84eb63d36603fa26b75ce5663336e52f191e9f1d0cb6f4b8",
+      "version": 4
+    },
+    {
+      "json_blake3": "d242f998a5d816ecadb63916a92ee3ef4d10efb5fab3af56adbb122f9e76afde",
+      "mood": "neutral",
+      "name": "wild-port-0043__v4__neutral",
+      "project_id": "wild-port-0043",
+      "svg_blake3": "63ac1ab9420aa2e7fb12b0005f9eb323fe9c17a30ec4735df5eee102a80bfb76",
+      "version": 4
+    },
+    {
+      "json_blake3": "3332c58659f33bc3c1c0c2ffd62de3899520d1eca087012d3299bc635a8f1a73",
+      "mood": "neutral",
+      "name": "wild-port-0016__v4__neutral",
+      "project_id": "wild-port-0016",
+      "svg_blake3": "65b050befc0212881a76529af04958a0bd4ae40e40f8c81c7ebd1906df4cd6c5",
+      "version": 4
+    },
+    {
+      "json_blake3": "c9eb69b2945ef65596f554497cdf1b111726879e9e85d4408768320b9b7e1282",
+      "mood": "neutral",
+      "name": "wild-port-0021__v4__neutral",
+      "project_id": "wild-port-0021",
+      "svg_blake3": "3a34e18f7f115b2a1c6de14fe3bbcfbac6390f9716d5dde82c9f6242b3e84ae3",
+      "version": 4
+    },
+    {
+      "json_blake3": "08a4614071906844a23ee77aa931fdda524aa63e112a0c277343e262aa739e23",
+      "mood": "neutral",
+      "name": "wild-port-0000__v4__neutral",
+      "project_id": "wild-port-0000",
+      "svg_blake3": "dce5eb2953da5fc6a16ea01e8e7d2501451b53f7a414cd64d2fac53619f3631d",
+      "version": 4
+    },
+    {
+      "json_blake3": "ad7f6d45646512cfaefde177e42a7e4e45e182358ceeb7a80b70b22e29ecae5a",
+      "mood": "neutral",
+      "name": "wild-port-0001__v4__neutral",
+      "project_id": "wild-port-0001",
+      "svg_blake3": "305e9214fc40a0c52699caef3ba6659b742d16fde577cba29cde37b576d711e3",
+      "version": 4
+    },
+    {
+      "json_blake3": "64e6f7b0f82bf4ff0ab5ca8bc544ea6da848838b86bf3156e3b83a3d23b34516",
+      "mood": "neutral",
+      "name": "wild-port-0002__v4__neutral",
+      "project_id": "wild-port-0002",
+      "svg_blake3": "0a4889bf0ebae03eb84155f30c54d80c0fd649fd4d8dd1fb404beed4a2d188b9",
+      "version": 4
+    },
+    {
+      "json_blake3": "46a0441d4a1cd85dec10050cff9dbd4c4999878ff7e68d6d0e95a4cc6bbea2c2",
+      "mood": "neutral",
+      "name": "wild-port-0007__v4__neutral",
+      "project_id": "wild-port-0007",
+      "svg_blake3": "16c681aa688b372e8295d656e19f299f161333f88111212972aeac6744f45e46",
+      "version": 4
     }
   ],
   "type": "creature.wild-plus",

@@ -96,12 +96,15 @@ pub(super) fn cap(occ: &Occupancy, part: usize, host: usize, capped: &[[i32; 3]]
 /// The hinge of `part`, in voxel units of the space ([`super::voxels`]),
 /// and its tip: the centre of its voxel farthest from the hinge.
 /// `follows` tells which parts turn with it (itself and what hangs on it),
-/// whose voxels a turn may pass through.
+/// whose voxels a turn may pass through. A part that touches its host
+/// nowhere turns about its own middle, or, when it `leans`, about the faces
+/// where it touches other parts, if it does.
 pub(super) fn hinge(
     occ: &Occupancy,
     part: usize,
     host: usize,
     follows: &dyn Fn(usize) -> bool,
+    leans: bool,
 ) -> ([f64; 3], [f64; 3]) {
     let centre = |v: [i32; 3]| v.map(|a| f64::from(a) + 0.5);
     let own: Vec<[f64; 3]> = occ
@@ -109,21 +112,29 @@ pub(super) fn hinge(
         .filter(|(_, p)| *p == part)
         .map(|(v, _)| centre(v))
         .collect();
-    let mut contacts: Vec<[f64; 3]> = Vec::new();
-    for (p, owner) in occ.filled() {
-        if owner != part {
-            continue;
-        }
-        for d in NB6 {
-            if occ.get(step(p, d)) == Some(host) {
-                let c = centre(p);
-                contacts.push([
-                    c[0] + 0.5 * f64::from(d[0]),
-                    c[1] + 0.5 * f64::from(d[1]),
-                    c[2] + 0.5 * f64::from(d[2]),
-                ]);
+    // The middles of the faces the part shares with the parts `with` names.
+    let shared = |with: &dyn Fn(usize) -> bool| {
+        let mut out: Vec<[f64; 3]> = Vec::new();
+        for (p, owner) in occ.filled() {
+            if owner != part {
+                continue;
+            }
+            for d in NB6 {
+                if occ.get(step(p, d)).is_some_and(with) {
+                    let c = centre(p);
+                    out.push([
+                        c[0] + 0.5 * f64::from(d[0]),
+                        c[1] + 0.5 * f64::from(d[1]),
+                        c[2] + 0.5 * f64::from(d[2]),
+                    ]);
+                }
             }
         }
+        out
+    };
+    let mut contacts = shared(&|p| p == host);
+    if contacts.is_empty() && leans {
+        contacts = shared(&|p| !follows(p));
     }
     let mean = |points: &[[f64; 3]]| {
         let n = points.len() as f64;

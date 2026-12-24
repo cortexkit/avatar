@@ -1,14 +1,15 @@
 //! The committed golden corpus in `vectors/small-robots/`, and checks that
 //! hold for every robot.
 //!
-//! The corpus is the 54 trees `corpus.tsv` lists, each genome read from the
+//! The corpus is the 72 trees `corpus.tsv` lists, each genome read from the
 //! committed `vectors/wild/<id>.hex` and drawn at its row's version. Version
 //! 1 draws twelve genomes in neutral and one of them in all seven moods;
 //! version 2 draws, in neutral, each of those twelve genomes followed by its
 //! derived genome `<id>-flip`; version 3 draws the twelve genomes in
-//! Blocked, the one mood it draws differently. A version 1 tree is named
-//! `<id>__<mood>`, and a later version adds the version, as in
-//! `<id>__v2__<mood>`.
+//! Blocked, the one mood it draws differently; version 4, which draws every
+//! mood differently, draws the genomes and moods version 1 draws. A version
+//! 1 tree is named `<id>__<mood>`, and a later version adds the version, as
+//! in `<id>__v2__<mood>`.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -17,7 +18,8 @@ use std::path::{Path, PathBuf};
 use avatar_svg::{serialize_tree, serialize_tree_json, RenderTree, Role, Shape};
 
 use crate::{
-    decode, mood_name, render_tree, render_tree_v2, render_tree_v3, Mood, GENOME_LEN, MOODS,
+    decode, mood_name, render_tree, render_tree_v2, render_tree_v3, render_tree_v4, Mood,
+    GENOME_LEN, MOODS,
 };
 
 const TYPE: &str = "creature.small-robots";
@@ -55,6 +57,7 @@ impl Case {
             1 => render_tree(genome, self.mood, None),
             2 => render_tree_v2(genome, self.mood, None),
             3 => render_tree_v3(genome, self.mood, None),
+            4 => render_tree_v4(genome, self.mood, None),
             version => panic!("{TYPE} has no version {version}"),
         }
     }
@@ -77,7 +80,8 @@ fn corpus() -> Vec<Case> {
             "1" => 1,
             "2" => 2,
             "3" => 3,
-            other => panic!("{TYPE} has versions 1 to 3, not {other:?}"),
+            "4" => 4,
+            other => panic!("{TYPE} has versions 1 to 4, not {other:?}"),
         };
         for mood in moods.split(',') {
             let mood = MOODS
@@ -230,10 +234,10 @@ fn golden_corpus_matches() {
     assert_eq!(entry_names(&root().join("tree-svg")), svgs);
     assert_eq!(
         trees.len(),
-        54,
+        72,
         "at version 1, twelve genomes in neutral plus six more moods of one; at version 2, \
          the twelve genomes and the genome derived from each, in neutral; at version 3, the \
-         twelve genomes in Blocked"
+         twelve genomes in Blocked; at version 4, what version 1 draws"
     );
 }
 
@@ -243,8 +247,9 @@ const SCHEME_BIT_BYTE: usize = 16_002;
 /// The version 2 rows draw, in neutral, each reference genome (a version 1
 /// row of `vectors/wild/corpus.tsv`) followed by its derived genome
 /// `<id>-flip`, which differs from it only in bit 0 of byte 16,002. The
-/// version 1 rows draw the reference genomes only, and the version 3 rows
-/// draw each of them in Blocked.
+/// version 1 rows draw the reference genomes only, the version 3 rows draw
+/// each of them in Blocked, and the version 4 rows draw the version 1 rows'
+/// genomes and moods.
 #[test]
 fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
     let wild = fs::read_to_string(vectors().join("wild").join("corpus.tsv"))
@@ -268,44 +273,46 @@ fn version_2_rows_draw_each_reference_genome_and_its_derived_genome() {
         .filter(|line| !line.starts_with('#') && !line.is_empty())
         .count();
     assert_eq!(
-        row_count, 48,
-        "12 rows at version 1, 24 at version 2 and 12 at version 3"
+        row_count, 60,
+        "12 rows at version 1, 24 at version 2, 12 at version 3 and 12 at version 4"
     );
 
     let cases = corpus();
+    let drawn_at = |version: u32| -> Vec<(&str, Mood)> {
+        cases
+            .iter()
+            .filter(|case| case.version == version)
+            .map(|case| (case.project_id.as_str(), case.mood))
+            .collect()
+    };
     let version_1: Vec<&str> = cases
         .iter()
         .filter(|case| case.version == 1 && case.mood == Mood::Neutral)
         .map(|case| case.project_id.as_str())
         .collect();
     assert_eq!(version_1, references);
-    let version_2: Vec<(&str, Mood)> = cases
-        .iter()
-        .filter(|case| case.version == 2)
-        .map(|case| (case.project_id.as_str(), case.mood))
-        .collect();
     let expected: Vec<String> = references
         .iter()
         .flat_map(|id| [id.clone(), format!("{id}-flip")])
         .collect();
     assert_eq!(
-        version_2,
+        drawn_at(2),
         expected
             .iter()
             .map(|id| (id.as_str(), Mood::Neutral))
             .collect::<Vec<_>>()
     );
-    let version_3: Vec<(&str, Mood)> = cases
-        .iter()
-        .filter(|case| case.version == 3)
-        .map(|case| (case.project_id.as_str(), case.mood))
-        .collect();
     assert_eq!(
-        version_3,
+        drawn_at(3),
         references
             .iter()
             .map(|id| (id.as_str(), Mood::Blocked))
             .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        drawn_at(4),
+        drawn_at(1),
+        "version 4 rows repeat version 1's"
     );
 
     for id in &references {
