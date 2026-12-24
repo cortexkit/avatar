@@ -63,6 +63,7 @@ dependencies = [
  "cortexkit-avatar-svg",
  "cortexkit-avatar-wild-plus",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
 ]
