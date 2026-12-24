@@ -324,7 +324,7 @@ fn readme(adapter: &wgpu::AdapterInfo) -> String {
          | Drawn on | N = 0 | 1 | 2 | 4 | 8 | 16 | 32 | 64 |\n\
          |---|---|---|---|---|---|---|---|---|\n\
          | lavapipe again, in another run | 0% | 0% | 0% | 0% | 0% | 0% | 0% | 0% |\n\
-         | Apple M5 Max, Metal | 5.216% | 1.242% | 0.654% | 0.141% | 0.010% | 0.008% | 0.001% | 0% |\n\
+         | Apple M5 Max, Metal | 5.583% | 1.248% | 0.656% | 0.141% | 0.007% | 0.004% | 0% | 0% |\n\
          \n\
          lavapipe of the same version drew every frame byte for byte the same. Most pixels a \
          GPU draws differently are a level or two off; the tolerance allows about three and a \

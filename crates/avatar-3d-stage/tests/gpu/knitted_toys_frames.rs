@@ -56,7 +56,7 @@ const KNITTED_TOYS_FRAMES: FrameSet = FrameSet {
     // robots' frames in vectors/robots-3d-frames/ does theirs.
     tolerance_percent: 1.35,
     metal_row:
-        "| Apple M5 Max, Metal | 8.086% | 1.270% | 0.730% | 0.380% | 0.184% | 0.065% | 0.008% \
+        "| Apple M5 Max, Metal | 8.488% | 1.270% | 0.732% | 0.380% | 0.184% | 0.065% | 0.008% \
                 | 0% |",
     tolerance_note: "Most pixels a GPU draws differently are a level or two off; the \
                      tolerance allows about three and a half times the share the Apple GPU had \

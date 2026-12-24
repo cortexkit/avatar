@@ -56,7 +56,7 @@ const PIXEL_CRITTERS_FRAMES: FrameSet = FrameSet {
     // than loosened.
     tolerance_percent: 0.03,
     metal_row:
-        "| Apple M5 Max, Metal | 1.972% | 0.014% | 0.014% | 0.014% | 0.014% | 0.014% | 0.014% \
+        "| Apple M5 Max, Metal | 1.978% | 0.014% | 0.014% | 0.014% | 0.014% | 0.014% | 0.014% \
                 | 0.011% |",
     tolerance_note: "Nearly every pixel the Apple GPU drew differently is one level off; the \
                      tolerance allows about twice the share it had more than 4 levels off, 5 \
