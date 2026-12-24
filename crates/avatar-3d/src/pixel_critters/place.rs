@@ -384,6 +384,8 @@ struct Rule {
     back: Option<BackRoot>,
     /// The z of the host's mid-plane.
     host_mid: f64,
+    /// Whether the part is grown cell by cell ([`Plan::grown`]).
+    grown: bool,
 }
 
 /// The depth spans of every part, with the head's mid-plane.
@@ -661,6 +663,7 @@ fn rule_for(plan: &Plan, depth: &Depth, i: usize, head_z: f64) -> Option<Rule> {
         line,
         back: None,
         host_mid: 0.0,
+        grown: plan.grown,
     };
     match part.kind {
         PartKind::Ear => {
@@ -1064,12 +1067,34 @@ fn place_appendage(mask: &[bool], r: &Rule, host: &Span) -> Span {
         }
     }
     let (d, radius) = thickness_field(&cells, mask);
+    let mut across = vec![0; AREA];
+    for &i in &cells {
+        across[i] = voxels_across(d[i], radius[i], r.flat);
+    }
+    if r.grown {
+        // Where a grown part is a cell wider for a step, one cell of it can
+        // be thicker than all round it, which stands out as a wart. It takes
+        // the thickness of the thickest cell beside it.
+        let all = across.clone();
+        for &i in &cells {
+            let (x, y) = xy(i);
+            let beside = NB4
+                .iter()
+                .filter(|(dx, dy)| in_grid(x + dx, y + dy))
+                .map(|(dx, dy)| all[cell(x + dx, y + dy)])
+                .max()
+                .unwrap_or(0);
+            if beside > 0 {
+                across[i] = all[i].min(beside);
+            }
+        }
+    }
     let mut root_n = vec![1; comp_z.len()];
     if r.back.is_some_and(|b| b.taper.is_some()) {
         for &i in &cells {
             if progress(i) <= 0.25 {
                 let k = comp[i] as usize;
-                root_n[k] = root_n[k].max(voxels_across(d[i], radius[i], r.flat));
+                root_n[k] = root_n[k].max(across[i]);
             }
         }
     }
@@ -1085,7 +1110,7 @@ fn place_appendage(mask: &[bool], r: &Rule, host: &Span) -> Span {
             }
             None => comp_z[k] + r.sweep * along,
         };
-        let mut n = voxels_across(d[i], radius[i], r.flat);
+        let mut n = across[i];
         if let Some(BackRoot {
             taper: Some(taper), ..
         }) = r.back
