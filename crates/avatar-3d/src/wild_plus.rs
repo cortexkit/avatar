@@ -1,6 +1,6 @@
 //! Wild++ creatures in 3D: the shipped 2D type `creature.wild-plus` built
 //! as a [`Model`] from its layout ([`avatar_wild_plus::Layout`]), at
-//! versions 1 to 3.
+//! versions 1 to 4.
 //!
 //! A 3D Wild++ creature is the same individual as its 2D drawing. Its body
 //! outline, its anatomy, its face, its colours, its skin paint and its hide
@@ -13,7 +13,9 @@
 //! follows the darker or lighter skin. Version 3 is version 2's creature
 //! with its Blocked face drawn as worried waiting rather than anger; its
 //! face box holds that face too, so the front flattened under the face can
-//! differ from version 2's.
+//! differ from version 2's. Version 4 grows every shape from the genome and
+//! makes some creatures lopsided. What follows holds for all of them; what
+//! only version 4 does has a section of its own.
 //!
 //! # Space and units
 //!
@@ -60,6 +62,28 @@
 //! the outline or of a shape thinner than its cells, such as a tentacle's
 //! tapering tip, an island that does not touch what it belongs to is left
 //! out: it is a leftover of the grid, not anything the 2D drawing has.
+//!
+//! # Version 4
+//!
+//! A lopsided creature is built even and then bent. The layout hands out the
+//! even creature and the bend its drawing goes through
+//! ([`avatar_wild_plus::layout::Bend`]), and every solid, joint, tip and
+//! anchor here goes through the same one, whatever its depth, so a lean
+//! shows from the back and the sides as well. What the drawing moves as one
+//! piece, such as a limb that grows out of the skin, moves as one here. The
+//! drawings the creature wears are those of the bent creature. An even
+//! creature skips the step and is its own mirror image to the last bit.
+//!
+//! The body is inflated from its bare skin, at most twice, and thin necks and
+//! tips are widened first to what the grid can hold. Its coat, the tufts,
+//! spines and warts on the skin, is made of small closed solids that belong
+//! to the body's mesh; wool and fur have another row on the back, where the
+//! drawing says nothing. A part isn't inflated: each of its shapes is made
+//! straight from the outline the drawing gives it, so that thin ends stay
+//! and round things look round. What is drawn on a shape is a patch that
+//! follows its surface, a band goes round the limb, and parts that cross lie
+//! in front of each other as they are drawn, as far as they can and still
+//! touch the body. The ground cut leaves most of every foot.
 //!
 //! # Bones
 //!
@@ -195,7 +219,7 @@ pub struct WildPlusExtension {
     /// The version the creature is drawn at.
     pub version: Version,
     /// Whether it is drawn in the curated-palette (TOG) colours
-    /// ([`avatar_svg::wild::Scheme::Tog`]: version 2 or 3 with bit 0 of
+    /// ([`avatar_svg::wild::Scheme::Tog`]: version 2 or later with bit 0 of
     /// byte 16,002 set).
     pub tog: bool,
     /// Its body plan, one of [`avatar_wild_plus::PLANS`].

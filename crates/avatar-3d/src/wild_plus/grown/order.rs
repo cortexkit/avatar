@@ -28,8 +28,9 @@ struct Group {
     parts: Vec<usize>,
     bounds: [f64; 4],
     front: Front,
-    /// How far it can go back and how far forward and still touch the body and
-    /// be behind its front where that hides it.
+    /// How far the group's parts can be moved back and how far forward. They
+    /// must still touch the body, and stay behind the body's front where that
+    /// hides them.
     room: [f64; 2],
 }
 

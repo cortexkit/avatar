@@ -1,7 +1,7 @@
 //! Version 4, whose shapes grow from the genome and some of whose creatures
 //! are lopsided: its solids are sound and hold together, nothing the drawing
-//! shows is missing, an even creature is its own mirror image, and from the
-//! front each covers its drawing.
+//! shows is missing, an even creature is its own mirror image, from the front
+//! each covers its drawing, and it moves as version 3's creatures do.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,12 +9,15 @@ use std::sync::Mutex;
 
 use avatar_3d::mesh::{check, Mesh, Region};
 use avatar_3d::model::{BuildOptions, Model};
+use avatar_3d::motion::{Actor, Pose, Reaction, FLOOR_GIVE, REACTIONS};
 use avatar_3d::wild_plus::{self, Depth, SCALE};
+use avatar_small_robots::{Mood, MOODS};
 use avatar_svg::wild::{probe_genome, GENOME_LEN};
 use avatar_wild_plus::layout::{DrawOrder, Geometry, OutlineStep, PartShape};
 use avatar_wild_plus::{Layout, Version};
 
 use crate::contact::apart;
+use crate::motion::{lowest, moved_off, skins, witnesses};
 use crate::support::{degenerate, median};
 
 type Genome = Box<[u8; GENOME_LEN]>;
@@ -589,6 +592,93 @@ fn a_version_4_creature_covers_its_drawing_from_the_front() {
             "{what}: least {} after {}",
             now.1,
             before.1
+        );
+    }
+}
+
+/// Every mood at rest, and in the neutral mood every reaction at a few times
+/// spread over it and at its peak, without idle motion.
+fn poses(model: &Model) -> Vec<(String, Pose)> {
+    const STEPS: u32 = 5;
+    let still = |mood| Actor::new(model, mood).without_idle();
+    let mut out: Vec<(String, Pose)> = MOODS
+        .iter()
+        .map(|mood| (format!("{mood:?}"), still(*mood).evaluate(0.0)))
+        .collect();
+    for reaction in REACTIONS {
+        let clip = model.motion.reaction(reaction);
+        let mut actor = still(Mood::Neutral);
+        actor.play(0.0, reaction);
+        let spread = (1..STEPS).map(|k| clip.duration * f64::from(k) / f64::from(STEPS));
+        for t in spread.chain(clip.peak) {
+            out.push((format!("{} at {t:.2}", reaction.name()), actor.evaluate(t)));
+        }
+    }
+    out
+}
+
+/// The farthest a turning part may come off what it grows from, in canvas
+/// units. A tail or a claw that only just reaches the body lifts off it a
+/// little in some moods. At version 3 the farthest of 160 creatures' parts
+/// come off by 4.7.
+const LIFTS: f64 = 3.5;
+
+/// No mood and no reaction takes a part off the body farther than at version
+/// 3 or through the floor, also on a creature as lopsided as it gets.
+#[test]
+fn a_moving_version_4_creature_holds_together() {
+    let reports = each(40, |i| {
+        let model = build(i, &random_then_crooked(i, 20), Version::V4);
+        let hosts = witnesses(&model, 24);
+        let mut out = Vec::new();
+        for (what, pose) in poses(&model) {
+            let skins = skins(&model, &pose);
+            for (part, list) in &hosts {
+                if let Some(gap) =
+                    moved_off(&model, &skins, list).filter(|gap| *gap > LIFTS * SCALE)
+                {
+                    out.push(format!(
+                        "creature {i}, {what}: {} is {:.2} canvas units off",
+                        model.parts[*part].name,
+                        gap / SCALE
+                    ));
+                }
+            }
+            let low = lowest(&model, &skins, 0..model.parts.len());
+            if low < -FLOOR_GIVE {
+                out.push(format!("creature {i}, {what}: a vertex at {low}"));
+            }
+        }
+        out
+    });
+    assert_none(&reports);
+}
+
+/// Blocked is version 3's worried waiting and not version 2's anger, which
+/// shakes the trunk and hops.
+#[test]
+fn a_blocked_creature_waits_as_version_3_does() {
+    for i in 0..12 {
+        let genome = genome(i, None);
+        // The farthest the trunk turns to a side or the creature leaves the
+        // floor.
+        let unrest = |version| {
+            let model = build(i, &genome, version);
+            let [root, body] = ["root", "body"].map(|b| model.bone(b).expect("a trunk"));
+            let mut actor = Actor::new(&model, Mood::Blocked).without_idle();
+            actor.play(0.0, Reaction::Blocked);
+            (1..28)
+                .map(|k| {
+                    let pose = actor.evaluate(0.06 * f64::from(k));
+                    pose.bones[body][8].abs().max(pose.bones[root][13].abs())
+                })
+                .fold(0.0, f64::max)
+        };
+        let [angry, waiting, now] = [Version::V2, Version::V3, Version::V4].map(unrest);
+        assert!(angry > 0.03, "creature {i}: version 2 is at rest, {angry}");
+        assert!(
+            waiting < 1e-9 && now < 1e-9,
+            "creature {i}: {waiting} at version 3, {now} at version 4"
         );
     }
 }
