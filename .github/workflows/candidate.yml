@@ -1,0 +1,134 @@
+# What a commit needs before it lands or is tagged and what the push gate
+# cannot do: it builds the two committed static libraries for Apple platforms,
+# AvatarCore.xcframework and AvatarStageCore.xcframework, runs the Swift tests
+# against them, draws the 3D tests on a Metal device, and draws every pinned
+# creature on macOS, Linux (ARM and Intel) and Windows and compares each with
+# the committed files.
+#
+#   git push origin HEAD:candidate/<name>            # starts a run
+#   gh run download <run id> -n apple-libraries -D ports/swift
+#
+# Nothing is published. A maintainer downloads the libraries and commits them;
+# scripts/check.sh then checks their hashes against the sources. A branch
+# starts the run, not a push to master, because master's gate refuses a commit
+# whose libraries are stale. Delete the branch afterwards.
+name: Candidate
+
+on:
+  push:
+    branches: ["candidate/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Pinned, so that a new Rust release never changes the libraries by
+  # itself.
+  RUST_VERSION: 1.100.1
+
+jobs:
+  build:
+    name: Apple libraries
+    # Xcode 26's nm can't read what this Rust's LLVM writes.
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim, aarch64-apple-darwin
+
+      - name: Build AvatarCore
+        run: scripts/build-xcframework.sh
+
+      - name: Build AvatarStageCore
+        run: scripts/build-stage-xcframework.sh
+
+      - name: Check both libraries against their sources
+        run: |
+          bash scripts/check-xcframework.sh
+          bash scripts/check-stage-xcframework.sh
+
+      - name: Hand over the libraries
+        uses: actions/upload-artifact@v4
+        with:
+          name: apple-libraries
+          path: |
+            ports/swift/AvatarCore.*
+            ports/swift/AvatarStageCore.*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Swift tests
+        run: swift test --parallel
+
+  # The renderer and the stage on a Metal device. The other GPU runs are on
+  # lavapipe, Mesa's software driver.
+  metal:
+    name: 3D tests on Metal
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Renderer
+        run: cargo test --locked -p cortexkit-avatar-3d-wgpu --test render -- --ignored --nocapture
+
+      - name: Stage
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p cortexkit-avatar-3d-stage --test gpu -- --include-ignored --nocapture
+
+  # Every platform must draw the committed trees, meshes and poses byte for
+  # byte, and the golden images within compare_images.py's tolerance, because
+  # the rasterizer calls the platform's maths library.
+  platforms:
+    name: Pins (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, ubuntu-24.04-arm, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Windows would check out text files with CRLF line endings, and every
+      # comparison with a committed file would fail for that alone.
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Trees of every type and version
+        run: cargo test --locked -p avatar-vectors -p cortexkit-avatar-wild-plus -p cortexkit-avatar-sprouts -p cortexkit-avatar-pixel-critters -p cortexkit-avatar-knitted-toys -p cortexkit-avatar-small-robots -p cortexkit-avatar-drawn-heads
+
+      - name: Golden images
+        if: ${{ !cancelled() }}
+        run: |
+          cargo run --locked -p cortexkit-avatar --example image-hashes -- --dump image-dump > image.sha256
+          python3 scripts/wild-port/compare_images.py . ${{ matrix.os }} image.sha256 image-dump
+
+      - name: Meshes, models, poses and cameras in 3D
+        if: ${{ !cancelled() }}
+        run: |
+          failed=0
+          for pins in robot wild wild_plus pixel_critters sprouts knitted_toys; do
+            if cargo run --locked --release -q -p cortexkit-avatar-3d --example "${pins}_pins" -- --check > /dev/null; then
+              echo "$pins: identical to the committed pins"
+            else
+              echo "::error::$pins: differs from the committed pins"; failed=1
+            fi
+          done
+          exit $failed
