@@ -25,6 +25,7 @@ use avatar_wild_plus::{Layout, Version};
 use super::bent::Bent;
 use super::body;
 use super::depth::Depth;
+use super::grown;
 use super::materials::{finish, Materials};
 use super::motion::{motion, posture, Rig, RigChain};
 use super::shapes::{self, shape_points, Built, Context};
@@ -246,7 +247,9 @@ fn role_of(part: &AnatomyPart) -> Role {
 pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> {
     let outline = body::outline_polygon(layout);
     let cut = ground::ground_cut(layout, &outline);
-    let mut body = body::body(layout, outline, depth, cut)?;
+    let plan = (layout.version() == Version::V4).then(|| grown::Plan::of(layout, depth));
+    let skin = body::skin_polygon(layout);
+    let mut body = body::body(layout, skin, depth, cut, plan.as_ref())?;
     // Islands the grid leaves beyond a stretch of the outline thinner than
     // its cells, such as a tentacle's tapering tip, that do not touch the
     // body are left out.
@@ -293,6 +296,7 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
     let mut front = Front::new(bounds);
     front.add(&body.solid.mesh);
     let back = back_of(&body.solid.mesh, bounds);
+    let detail = plan.map_or(grown::Detail::FULL, |plan| plan.detail);
     let mut parts = shapes::build(&Context {
         layout,
         depth,
@@ -300,9 +304,12 @@ pub(super) fn shape(layout: &Layout, depth: &Depth) -> Result<Shape, MeshError> 
         back: &back,
         cut,
         height,
+        detail,
     })?;
-    // A grown part is not made on a grid, so it has no such islands.
-    if layout.version() != Version::V4 {
+    if let Some(plan) = plan {
+        // A grown part is not made on a grid, so it leaves no islands.
+        grown::grow_coat(&mut body.solid, layout, &back, cut, &plan)?;
+    } else {
         let body_main = islands::islands(&body.solid.mesh)
             .into_iter()
             .next()
@@ -533,8 +540,7 @@ pub(super) fn build(
     h.head_from = (h.head_to - 0.35).max(0.1);
     h.chest = (h.head_from * 0.6).max(0.1);
 
-    let grown = layout.version() == Version::V4;
-    let bent = Bent::new(layout);
+    let bent = Bent::new(layout).standing(cut, &shape.parts);
     // The model point of the drawn canvas point p at canvas depth z, leaned,
     // that of a point of the even creature's body, and that of one of its
     // anatomy part `i`.
@@ -548,7 +554,7 @@ pub(super) fn build(
     // normals. A shape grown from the genome can have folds to mend as well.
     let finished = |mesh: &Mesh| {
         let mut mesh = leaned(mesh, lean, axis, cut);
-        if grown {
+        if layout.version() == Version::V4 {
             mend(&mut mesh);
         } else {
             mend_normals(&mut mesh);

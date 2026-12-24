@@ -67,6 +67,7 @@ use avatar_svg::{Mood, Primitive, RenderTree, Rgb, TransformOp};
 
 pub use avatar_svg::wild::layout::Bounds;
 
+pub use crate::coat::TuftKind;
 pub use crate::parts::Run;
 
 use crate::coat::Seg;
@@ -286,6 +287,20 @@ impl BodyOutline {
         }
         points
     }
+}
+
+/// One tuft of the coat, on the right half of the even creature's outline.
+/// The left half has its mirror image. The body outline has it in it already
+/// ([`Layout::outline`]); the skin it stands on is [`Layout::skin`].
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct CoatTuft {
+    pub kind: TuftKind,
+    /// Its edge from where it leaves the skin round to where it meets it
+    /// again.
+    pub edge: Vec<(f64, f64)>,
+    /// The point of the edge that stands out farthest.
+    pub tip: (f64, f64),
 }
 
 /// Where a part is drawn relative to the body. The drawing draws the back
@@ -644,6 +659,8 @@ pub struct Layout {
     scheme: Scheme,
     shift: f64,
     outline: BodyOutline,
+    skin: Vec<(f64, f64)>,
+    tufts: Vec<CoatTuft>,
     outline_width: f64,
     masses: Vec<Mass>,
     trunk: usize,
@@ -708,6 +725,23 @@ impl Layout {
                 })
                 .collect(),
         };
+
+        // The bare skin: its right half, then the mirror image back up, of
+        // the rounded points so that both are the same.
+        let mut skin: Vec<(f64, f64)> = c.skin.iter().map(|&p| at(p)).collect();
+        let axis = at_x(120.0);
+        for k in (1..c.skin.len().max(1) - 1).rev() {
+            skin.push((2.0 * axis - skin[k].0, skin[k].1));
+        }
+        let tufts = c
+            .tufts
+            .iter()
+            .map(|tuft| CoatTuft {
+                kind: tuft.kind,
+                edge: tuft.edge.iter().map(|&p| at(p)).collect(),
+                tip: at(tuft.tip),
+            })
+            .collect();
 
         // The masses, mapped from model space to the canvas and shifted.
         let shift = shift_q as f64 / UNIT;
@@ -893,6 +927,8 @@ impl Layout {
             scheme,
             shift,
             outline,
+            skin,
+            tufts,
             outline_width: q2(ow) as f64 / UNIT,
             masses,
             trunk,
@@ -993,6 +1029,20 @@ impl Layout {
     /// ([`Self::bend`]).
     pub fn outline(&self) -> &BodyOutline {
         &self.outline
+    }
+
+    /// The skin the coat grows on, as a closed polygon: the body outline
+    /// without the tufts, before a lopsided creature is bent. Without a coat
+    /// it is the outline.
+    pub fn skin(&self) -> &[(f64, f64)] {
+        &self.skin
+    }
+
+    /// The tufts of the coat on the right half of the outline, from the
+    /// crown down. The coat of a lumpy creature has none: its swells are part
+    /// of the body, and only [`Self::outline`] has them.
+    pub fn tufts(&self) -> &[CoatTuft] {
+        &self.tufts
     }
 
     /// The width of the body's outline stroke, in canvas units.

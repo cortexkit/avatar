@@ -116,6 +116,7 @@ fn every_version_4_creature_is_sound() {
 /// mirror image and each part its twin's, bit for bit.
 #[test]
 fn an_even_creature_is_its_own_mirror_image() {
+    let (odd, even) = (AtomicU64::new(0), AtomicU64::new(0));
     let reports = each(80, |i| {
         let genome = genome(i, Some(0));
         let layout = Layout::from_genome(&genome, Version::V4);
@@ -131,15 +132,45 @@ fn an_even_creature_is_its_own_mirror_image() {
             if layout.parts()[a.layout].pair != layout.parts()[b.layout].pair {
                 continue;
             }
+            // The drawing makes some limbs the odd one of their pair, an ear
+            // that flops or a broken horn, and the big toe is on the same
+            // side of both feet.
+            let points = |k: usize| -> Vec<(f64, f64)> {
+                let part = &layout.parts()[k];
+                let shapes = part.shapes.iter().flat_map(shape_points);
+                std::iter::once(part.root).chain(shapes).collect()
+            };
+            let (p, q) = (points(a.layout), points(b.layout));
+            let mirrored = |(p, q): (&(f64, f64), &(f64, f64))| {
+                (2.0 * axis - p.0 - q.0).abs() < 0.25 && (p.1 - q.1).abs() < 0.25
+            };
+            if p.len() != q.len() || !p.iter().zip(&q).all(mirrored) {
+                odd.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
             for (p, q) in a.pieces.iter().zip(&b.pieces) {
                 if let Err(e) = check::mirror_pair_exact(&p.solid.mesh, &q.solid.mesh, axis) {
                     out.push(format!("creature {i}, part {}: {e}", a.layout));
                 }
             }
+            even.fetch_add(1, Ordering::Relaxed);
         }
         out
     });
     assert_none(&reports);
+    let [odd, even] = [odd, even].map(AtomicU64::into_inner);
+    assert!(5 * odd < even, "{odd} odd pairs, {even} even ones");
+}
+
+/// The points a shape is drawn through.
+fn shape_points(shape: &PartShape) -> Vec<(f64, f64)> {
+    match &shape.geometry {
+        Geometry::Polygon(points) | Geometry::Line(points) => points.clone(),
+        Geometry::Polygons(rings) => rings.concat(),
+        Geometry::Tube { path, .. } => path.clone(),
+        Geometry::Disc { centre, .. } => vec![*centre],
+        _ => Vec::new(),
+    }
 }
 
 /// One pixel for each canvas unit.
@@ -177,30 +208,40 @@ fn stroke(mask: &mut Mask, path: &[(f64, f64)], r: f64) {
 }
 
 /// What the drawing covers with one shape of a part, whose points `to`
-/// moves to where they are drawn, without its outline.
+/// moves to where they are drawn, its outline's ink included.
 fn drawn_shape(shape: &PartShape, to: &dyn Fn((f64, f64)) -> (f64, f64)) -> Mask {
     let mut mask = vec![false; CANVAS * CANVAS];
     let all =
         |points: &[(f64, f64)]| -> Vec<(f64, f64)> { points.iter().map(|p| to(*p)).collect() };
+    let ink = 0.5 * shape.outline.map_or(0.0, |o| o.width);
     match &shape.geometry {
-        Geometry::Polygon(ring) => fill(&mut mask, &all(ring)),
-        Geometry::Polygons(rings) => rings.iter().for_each(|r| fill(&mut mask, &all(r))),
-        Geometry::Tube { path, half_widths } => stroke(&mut mask, &all(path), half_widths[0]),
-        Geometry::Line(path) => {
-            let width = shape.outline.map_or(0.0, |o| o.width);
-            stroke(&mut mask, &all(path), 0.5 * width);
+        Geometry::Polygon(ring) => inked(&mut mask, all(ring), ink),
+        Geometry::Polygons(rings) => rings.iter().for_each(|r| inked(&mut mask, all(r), ink)),
+        Geometry::Tube { path, half_widths } => {
+            stroke(&mut mask, &all(path), half_widths[0].max(ink));
         }
+        Geometry::Line(path) => stroke(&mut mask, &all(path), ink),
         Geometry::Disc { centre, radius } => {
             let c = to(*centre);
-            stroke(&mut mask, &[c, (c.0 + 1e-6, c.1)], *radius);
+            stroke(&mut mask, &[c, (c.0 + 1e-6, c.1)], *radius + ink);
         }
         _ => {}
     }
     mask
 }
 
-/// What the drawing covers with the body.
-fn drawn_body(layout: &Layout) -> Mask {
+/// Fills a closed ring and the ink `ink` to either side of it.
+fn inked(mask: &mut Mask, mut ring: Vec<(f64, f64)>, ink: f64) {
+    fill(mask, &ring);
+    ring.extend(ring.first().copied());
+    if ink > 0.0 {
+        stroke(mask, &ring, ink);
+    }
+}
+
+/// What the drawing covers with the body, and with the ink of its outline if
+/// `inked`.
+fn drawn_body(layout: &Layout, ink: bool) -> Mask {
     let to = |p: (f64, f64)| layout.bend().map_or(p, |b| b.at(p));
     // The bend moves the ends of the curves and the points that pull them,
     // as the drawing does.
@@ -213,7 +254,12 @@ fn drawn_body(layout: &Layout) -> Mask {
         };
     }
     let mut mask = vec![false; CANVAS * CANVAS];
-    fill(&mut mask, &outline.polygon(6));
+    let ink = if ink {
+        0.5 * layout.outline_width()
+    } else {
+        0.0
+    };
+    inked(&mut mask, outline.polygon(6), ink);
     mask
 }
 
@@ -312,9 +358,16 @@ fn shown_2d(layout: &Layout) -> Vec<Shown> {
     };
     group(&mut shown, DrawOrder::Back);
     group(&mut shown, DrawOrder::Behind);
-    paint(&mut shown, &drawn_body(layout), None);
+    paint(&mut shown, &drawn_body(layout, true), None);
     group(&mut shown, DrawOrder::Over);
     group(&mut shown, DrawOrder::Front);
+    // An eye is drawn over the end of its stalk.
+    for eye in layout.stalk_eyes() {
+        let mut mask = vec![false; CANVAS * CANVAS];
+        let c = eye.drawn;
+        stroke(&mut mask, &[c, (c.0 + 1e-6, c.1)], eye.radius);
+        paint(&mut shown, &mask, None);
+    }
     shown
 }
 
@@ -362,7 +415,7 @@ fn nothing_the_drawing_shows_is_missing() {
         let model = build(i, &genome, Version::V4);
         let floor = wild_plus::extension(&model).cut.floor() as usize;
         let (flat, solid) = (shown_2d(&layout), shown_3d(&layout, &model));
-        let mut seen: BTreeMap<(usize, usize), [usize; 2]> = BTreeMap::new();
+        let mut seen: BTreeMap<(usize, usize), [usize; 3]> = BTreeMap::new();
         for (k, what) in flat.iter().enumerate().take(floor.min(CANVAS) * CANVAS) {
             let Some(Some(what)) = what else {
                 continue;
@@ -370,16 +423,23 @@ fn nothing_the_drawing_shows_is_missing() {
             let around = [-1, 0, 1].into_iter().flat_map(|j: isize| {
                 [-1, 0, 1].map(|i: isize| k as isize + j * CANVAS as isize + i)
             });
-            let there = around
-                .filter_map(|k| usize::try_from(k).ok().and_then(|k| solid.get(k)))
-                .any(|s| *s == Some(Some(*what)));
-            let [all, found] = seen.entry(*what).or_default();
+            let mut around =
+                around.filter_map(|k| usize::try_from(k).ok().and_then(|k| solid.get(k)));
+            let there = around.any(|s| *s == Some(Some(*what)));
+            // Where the two parts of a mirrored pair cross, the drawing draws
+            // one over the other. In depth both are at one place, or the
+            // creature would not be its own mirror image.
+            let pair = |part: usize| layout.parts()[part].pair;
+            let twin = matches!(solid[k], Some(Some((part, _)))
+                if part != what.0 && pair(part) == pair(what.0));
+            let [all, found, by_twin] = seen.entry(*what).or_default();
             *all += 1;
             *found += usize::from(there);
+            *by_twin += usize::from(!there && twin);
         }
         let mut out = Vec::new();
-        for ((part, k), [all, found]) in seen {
-            if all >= 12 && 2 * found < all {
+        for ((part, k), [all, found, by_twin]) in seen {
+            if all >= 12 && 2 * (found + by_twin) < all {
                 let part = &layout.parts()[part];
                 let what = part.shapes[k].piece;
                 out.push(format!(
@@ -388,7 +448,7 @@ fn nothing_the_drawing_shows_is_missing() {
                 ));
             }
         }
-        let body = above(&drawn_body(&layout), &model);
+        let body = above(&drawn_body(&layout, false), &model);
         let covered: Mask = solid.iter().map(Option::is_some).collect();
         let gone = largest_gap(&body, &covered);
         if gone > 40 {
@@ -396,13 +456,19 @@ fn nothing_the_drawing_shows_is_missing() {
         }
         out
     });
-    let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+    // How often each kind of thing is, with a few places to look at.
+    let mut kinds: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for report in &reports {
-        *kinds
-            .entry(report.split(',').next().unwrap_or(""))
-            .or_default() += 1;
+        if let Some((kind, place)) = report.split_once(", ") {
+            kinds.entry(kind).or_default().push(place);
+        }
     }
-    println!("{} missing in 1000 creatures: {kinds:#?}", reports.len());
+    println!("{} missing in 1000 creatures", reports.len());
+    for (kind, places) in kinds {
+        let some = places.iter().step_by(places.len().div_ceil(4));
+        let some: Vec<&&str> = some.collect();
+        println!("{kind}: {}, such as {some:?}", places.len());
+    }
     assert_none(&reports);
 }
 
@@ -445,7 +511,7 @@ fn overlaps(version: Version, strength: Option<u8>) -> Vec<(f64, u64)> {
         let genome = genome(i, strength);
         let layout = Layout::from_genome(&genome, version);
         let model = build(i, &genome, version);
-        let mut drawn = drawn_body(&layout);
+        let mut drawn = drawn_body(&layout, true);
         for (_, _, mask) in drawn_shapes(&layout) {
             drawn.iter_mut().zip(mask).for_each(|(d, m)| *d |= m);
         }

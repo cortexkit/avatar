@@ -6,7 +6,7 @@ use avatar_wild_plus::layout::{Mass, MassShape};
 use avatar_wild_plus::{Layout, Version};
 
 use super::depth::Depth;
-use super::grown::{self, Inside};
+use super::grown::{self, Inside, Plan};
 use super::{CELL, DEPTH_FLOOR, LEVELS, OUTLINE_POINTS};
 use crate::inflated::scale::Scale;
 use crate::inflated::{self, inflate_body, BodySpec, Silhouette, Welded};
@@ -190,12 +190,14 @@ fn polygon_spine(points: &[(f64, f64)]) -> Option<Spine> {
 }
 
 /// The body of the creature `layout` describes with depth traits `depth`,
-/// cut at canvas height `cut`; see [`super`].
+/// cut at canvas height `cut`; see [`super`]. `plan` shares out the triangles
+/// of a grown creature.
 pub(super) fn body(
     layout: &Layout,
     outline: Vec<(f64, f64)>,
     depth: &Depth,
     cut: f64,
+    plan: Option<&Plan>,
 ) -> Result<Body, MeshError> {
     let trunk = layout.trunk().outline();
     let spines: Vec<Spine> = layout
@@ -209,11 +211,11 @@ pub(super) fn body(
         .iter()
         .map(|(spine, half_widths)| Welded { spine, half_widths })
         .collect();
-    if layout.version() == Version::V4 {
+    if let Some(plan) = plan {
         let inside = Inside {
             trunk: &trunk,
             welded: &welded,
-            parts: grown::triangles(layout, depth),
+            triangles: plan.body,
         };
         let spec = BodySpec {
             cell: CELL,
@@ -296,6 +298,18 @@ pub(super) fn body(
     }
     let (made, band) = made.expect("the body is inflated at least once");
     Ok(Body::new(outline, made, band))
+}
+
+/// The outline the body of the creature `layout` describes is inflated from.
+/// The coat of a grown creature is no part of it: its tufts are solids of
+/// their own.
+pub(super) fn skin_polygon(layout: &Layout) -> Vec<(f64, f64)> {
+    if layout.version() != Version::V4 || layout.tufts().is_empty() {
+        return outline_polygon(layout);
+    }
+    let mut points = layout.skin().to_vec();
+    points.dedup();
+    points
 }
 
 /// The outline of the creature `layout` describes as a polygon.

@@ -248,6 +248,8 @@ pub(super) struct Context<'a> {
     pub cut: f64,
     /// The creature's height above the cut, in canvas units.
     pub height: f64,
+    /// How finely a grown creature's parts are made.
+    pub detail: grown::Detail,
 }
 
 impl Context<'_> {
@@ -1201,7 +1203,8 @@ fn build_one(cx: &Context, index: usize) -> Result<Built, MeshError> {
     let spine = spine_of(part);
     let d = direction(&spine);
     let root = spine[0];
-    let tilted = matches!(part.order, DrawOrder::Behind | DrawOrder::Back);
+    let perched = layout.version() == Version::V4 && grown::perched(part);
+    let tilted = matches!(part.order, DrawOrder::Behind | DrawOrder::Back) && !perched;
     // The part's lowest point decides whether it may tilt: one the creature
     // stands on is never tilted, from its 2D shapes alone.
     let mut points = Vec::new();
@@ -1323,7 +1326,7 @@ fn build_one(cx: &Context, index: usize) -> Result<Built, MeshError> {
         let middle = place([centre[0], centre[1], 0.0]);
         let centre = [middle[0], middle[1]];
         let mut solid = if layout.version() == Version::V4 {
-            grown::ball(centre, eye.radius, EYE_DEPTH)?
+            grown::ball(cx.detail, centre, eye.radius, EYE_DEPTH)?
         } else {
             ball(centre, eye.radius, EYE_DEPTH)?
         };
@@ -1401,6 +1404,24 @@ fn mirrored(
     Ok((first, twin))
 }
 
+/// Whether the parts `a` and `b` are each other's mirror image about `axis`,
+/// to what the drawing's rounding leaves.
+fn are_mirrored(a: &AnatomyPart, b: &AnatomyPart, axis: f64) -> bool {
+    const NEAR: f64 = 0.25;
+    let points = |part: &AnatomyPart| {
+        let mut points = vec![[part.root.0, part.root.1]];
+        for shape in &part.shapes {
+            points.extend(samples(shape).iter().map(|p| [p.0, p.1]));
+        }
+        points
+    };
+    let (a, b) = (points(a), points(b));
+    a.len() == b.len()
+        && a.iter()
+            .zip(&b)
+            .all(|(p, q)| (2.0 * axis - p[0] - q[0]).abs() < NEAR && (p[1] - q[1]).abs() < NEAR)
+}
+
 /// Every anatomy part as built, in layout order; see the module
 /// documentation. A mirrored pair is built on the viewer's right and
 /// mirrored to the left.
@@ -1412,6 +1433,11 @@ pub(super) fn build(cx: &Context) -> Result<Vec<Built>, MeshError> {
     let mut i = 0;
     while i < parts.len() {
         let twin = (i + 1 < parts.len() && parts[i + 1].pair == parts[i].pair).then_some(i + 1);
+        // One limb of a pair can be the odd one, an ear that flops or a
+        // broken horn. A grown creature has it as it is drawn.
+        let twin = twin.filter(|&j| {
+            layout.version() != Version::V4 || are_mirrored(&parts[i], &parts[j], axis)
+        });
         match twin {
             Some(j) => {
                 // Build the one on the viewer's right and mirror it.
@@ -1436,5 +1462,9 @@ pub(super) fn build(cx: &Context) -> Result<Vec<Built>, MeshError> {
             }
         }
     }
-    Ok(out.into_iter().flatten().collect())
+    let mut out: Vec<Built> = out.into_iter().flatten().collect();
+    if layout.version() == Version::V4 {
+        grown::order(cx, &mut out);
+    }
+    Ok(out)
 }

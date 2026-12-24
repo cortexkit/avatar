@@ -12,9 +12,9 @@ use avatar_svg::Rgb;
 use avatar_wild_plus::layout::{AnatomyPart, DrawOrder, Geometry, PartShape, Run};
 use avatar_wild_plus::Layout;
 
-use super::solids::STRETCHES;
-use super::solids::{ball, band, egg, filled, settle, sheet, wire, Deep, Limb, Section};
-use crate::inflated::{front::Front, joined};
+use super::solids::{ball, band, filled, settle, wire};
+use super::solids::{Detail, Limb, Patch, Section, STRETCHES};
+use crate::inflated::{clip_floor, front::Front, joined};
 use crate::mesh::{Mesh, Solid};
 use crate::wild_plus::depth::Depth;
 use crate::wild_plus::shapes::{colour_of, fit, samples, soft, Context, Plane, LIFT};
@@ -28,6 +28,13 @@ const MARK_IN: f64 = 0.7;
 /// The longest stretch of a mark in canvas units, so that it follows a round
 /// surface.
 const MARK_STEP: f64 = 3.5;
+
+/// The shapes made of pieces that stand on the crown each on its own.
+const PERCHED: [&str; 2] = ["plates", "comb"];
+
+/// How much deeper than it is drawn a plate of a ridge stands in the crown,
+/// in canvas units.
+const PLATE_ROOT: f64 = 4.0;
 
 /// How much of the half-depths of two feathers lies between their middles.
 const SHINGLE: f64 = 0.7;
@@ -95,15 +102,24 @@ pub(in crate::wild_plus) fn lay(
     let fallback = cx.layout.colours().body;
     let mut own = Front::new(extent(part, &place));
     let mut built: Vec<(usize, Rgb, Solid)> = Vec::new();
-    // How deep the limb a band goes round is, over its width, and how far
-    // the feathers so far reach.
+    // How deep the limb a band goes round is, over its width, how far it
+    // reaches past the drawing's outline, and how far the feathers so far
+    // reach.
     let (mut round, mut reached) = (None, 0.0);
     for (k, shape) in part.shapes.iter().enumerate() {
         let ratio = ratio(cx.depth, part, shape);
         let way = Way::of(shape, over, round.is_some());
         let solid = match way {
             Way::Solid | Way::Shingle => {
-                let mut solid = solid(shape, &place, ratio, cx.depth.thickness);
+                let mut solid = solid(
+                    cx.detail,
+                    cx.cut,
+                    &|mesh| Some(perch(cx, mesh)),
+                    shape,
+                    &place,
+                    ratio,
+                    cx.depth.thickness,
+                );
                 if let (Some(solid), Way::Shingle) = (&mut solid, way) {
                     let half = highest(&solid.mesh);
                     if !built.is_empty() {
@@ -117,20 +133,23 @@ pub(in crate::wild_plus) fn lay(
                 }
                 solid
             }
-            Way::Band => ends(shape, &place)
-                .and_then(|[from, to]| band(from, to, round.unwrap_or(ratio), 0.8 * MARK)),
+            Way::Band => {
+                let (thickness, reach) = round.unwrap_or((ratio, 0.0));
+                ends(shape, &place, reach)
+                    .and_then(|[from, to]| band(cx.detail, from, to, thickness, MARK))
+            }
             Way::Mark { round } => {
                 let (front, back): (&Front, Option<&Front>) = if over {
                     (cx.body, Some(cx.back))
                 } else {
                     (&own, None)
                 };
-                mark(shape, &place).and_then(|flat| {
-                    let mut solids = vec![draped(&flat, front, 1.0)];
+                mark(cx.detail, shape, &place).and_then(|flat| {
+                    let mut solids = vec![draped(&flat, front, 1.0, cx.cut)];
                     if round {
                         // The part's own solids are the same behind as in
                         // front.
-                        solids.push(draped(&flat, back.unwrap_or(front), -1.0));
+                        solids.push(draped(&flat, back.unwrap_or(front), -1.0, cx.cut));
                     }
                     joined(solids)
                 })
@@ -144,7 +163,9 @@ pub(in crate::wild_plus) fn lay(
                 (&shape.geometry, &shape.runs[..])
             {
                 let ring: Vec<[f64; 2]> = ring.iter().map(|&p| place(p)).collect();
-                round = Limb::of(&ring, *blunt, 0.0).map(|limb| limb.thickness(ratio));
+                let reach = reach(shape);
+                let limb = Limb::of(&ring, *blunt, reach);
+                round = limb.map(|limb| (limb.thickness(ratio), reach));
             }
         }
         if !over && !matches!(way, Way::Mark { .. }) {
@@ -171,19 +192,30 @@ pub(in crate::wild_plus) fn lay(
 
 /// How many triangles the parts of the creature `layout` describes will
 /// have, its eyes on stalks among them.
-pub(in crate::wild_plus) fn triangles(layout: &Layout, depth: &Depth) -> usize {
+pub(super) fn triangles(layout: &Layout, depth: &Depth, detail: Detail) -> usize {
     let place = |p: (f64, f64)| [p.0, p.1];
     let of = |part: &AnatomyPart| -> usize {
         let over = part.order == DrawOrder::Over;
         let of = |shape: &PartShape| {
             let ratio = ratio(depth, part, shape);
             let (made, times) = match Way::of(shape, over, true) {
-                Way::Mark { round } => (mark(shape, &place), 1 + usize::from(round)),
+                Way::Mark { round } => (mark(detail, shape, &place), 1 + usize::from(round)),
                 Way::Band => {
-                    let ends = ends(shape, &place);
-                    (ends.and_then(|[a, b]| band(a, b, ratio, MARK)), 1)
+                    let ends = ends(shape, &place, 0.0);
+                    (ends.and_then(|[a, b]| band(detail, a, b, ratio, MARK)), 1)
                 }
-                _ => (solid(shape, &place, ratio, depth.thickness), 1),
+                _ => (
+                    solid(
+                        detail,
+                        f64::INFINITY,
+                        &|_| Some(0.0),
+                        shape,
+                        &place,
+                        ratio,
+                        depth.thickness,
+                    ),
+                    1,
+                ),
             };
             times * made.map_or(0, |made| made.mesh.triangles.len())
         };
@@ -199,7 +231,7 @@ pub(in crate::wild_plus) fn triangles(layout: &Layout, depth: &Depth) -> usize {
         k += twins;
     }
     let eyes = layout.stalk_eyes().iter();
-    let eyes = eyes.filter_map(|e| ball([0.0; 2], e.radius, Deep::Times(1.0)));
+    let eyes = eyes.filter_map(|e| ball(detail, [0.0; 2], e.radius, 1.0));
     count + eyes.map(|e| e.mesh.triangles.len()).sum::<usize>()
 }
 
@@ -266,18 +298,45 @@ fn placed(ring: &[(f64, f64)], place: &dyn Fn((f64, f64)) -> [f64; 2]) -> Vec<[f
     out
 }
 
-/// The solid of a shape about z = 0. Its tubes are `tube` times as deep as
-/// wide.
+/// The solid of a shape about z = 0, without what lies below canvas height
+/// `floor`. Its tubes are `tube` times as deep as wide. `perch` says how deep
+/// a piece that stands on the crown on its own lies.
 fn solid(
+    detail: Detail,
+    floor: f64,
+    perch: &dyn Fn(&Mesh) -> Option<f64>,
     shape: &PartShape,
     place: &dyn Fn((f64, f64)) -> [f64; 2],
     ratio: f64,
     tube: f64,
 ) -> Option<Solid> {
-    let reach = reach(shape);
+    // The end of a brush has a colour of its own: drawn over the tail, it is
+    // put over it like a cap.
+    let cap = if shape.piece == "tail-tip" {
+        0.8 * MARK
+    } else {
+        0.0
+    };
+    let reach = reach(shape) + cap;
     let run = |i: usize| shape.runs.get(i).copied().unwrap_or(Run::Free);
     match &shape.geometry {
-        Geometry::Polygon(ring) => filled(&placed(ring, place), run(0), reach, ratio),
+        Geometry::Polygon(ring) => filled(detail, &placed(ring, place), run(0), reach, ratio),
+        Geometry::Polygons(rings) if PERCHED.contains(&shape.piece) => {
+            let pieces = rings.iter().enumerate().filter_map(|(i, ring)| {
+                let ring = placed(ring, place);
+                let mut solid = match run(i) {
+                    Run::Limb { blunt } => {
+                        let plate = Limb::of(&ring, blunt, reach)?.rooted(PLATE_ROOT);
+                        plate.solid(detail, plate.thickness(ratio), 1)
+                    }
+                    run => filled(detail, &ring, run, reach, ratio)?,
+                };
+                let deep = perch(&solid.mesh)?;
+                shift(&mut solid.mesh, deep);
+                Some(solid)
+            });
+            joined(pieces.collect())
+        }
         Geometry::Polygons(rings) => {
             let rings: Vec<Vec<[f64; 2]>> = rings.iter().map(|r| placed(r, place)).collect();
             let mut solids = Vec::new();
@@ -291,32 +350,59 @@ fn solid(
             };
             let from = if let Some((arm, r)) = palm {
                 let arm = arm.with_ball(r + reach);
-                solids.push(arm.solid(arm.thickness(ratio), STRETCHES));
+                solids.push(arm.solid(detail, arm.thickness(ratio), STRETCHES));
                 2
             } else {
                 0
             };
             for (i, ring) in rings.iter().enumerate().skip(from) {
-                solids.extend(filled(ring, run(i), reach, ratio));
+                solids.extend(filled(detail, ring, run(i), reach, ratio));
             }
-            joined(solids)
+            // Each is cut on its own: cut as one, solids that run into each
+            // other would share a sole.
+            joined(solids.iter().filter_map(|s| clip_floor(s, floor)).collect())
         }
         Geometry::Tube { path, half_widths } => {
             let widest = half_widths.iter().copied().fold(0.0, f64::max);
+            let mut path = placed(path, place);
+            if shape.piece == "toes" {
+                // A bird's toes lie on the floor.
+                for p in &mut path {
+                    p[1] = p[1].min(floor - widest.max(reach));
+                }
+            }
             wire(
-                &placed(path, place),
+                detail,
+                &path,
                 widest.max(reach),
                 tube,
                 f64::INFINITY,
                 STRETCHES,
             )
         }
-        Geometry::Line(path) => wire(&placed(path, place), reach, 1.0, f64::INFINITY, 1),
-        &Geometry::Disc { centre, radius } => {
-            ball(place(centre), radius + reach, Deep::Times(ratio))
-        }
+        Geometry::Line(path) => wire(detail, &placed(path, place), reach, 1.0, f64::INFINITY, 1),
+        &Geometry::Disc { centre, radius } => ball(detail, place(centre), radius + reach, ratio),
         _ => None,
     }
+}
+
+/// Whether the pieces of `part` stand on the crown each on its own, as the
+/// plates of a ridge and the lobes of a comb do.
+pub(in crate::wild_plus) fn perched(part: &AnatomyPart) -> bool {
+    let first = part.shapes.first();
+    first.is_some_and(|shape| PERCHED.contains(&shape.piece))
+}
+
+/// How deep a piece that stands on the crown lies: in the middle of the body
+/// where it stands. The crown can be drawn out into two thin horns, each
+/// with a lobe of the comb on it.
+fn perch(cx: &Context, mesh: &Mesh) -> f64 {
+    let held = mesh.positions.iter().filter_map(|p| {
+        let q = [p[0], p[1]];
+        Some((cx.body.at(q)?, cx.back.at(q)?))
+    });
+    let deepest = held.max_by(|a, b| (a.0 + a.1).total_cmp(&(b.0 + b.1)));
+    deepest.map_or(0.0, |(front, back)| 0.5 * (front - back))
 }
 
 /// The radius of the ball `ball` if its middle is where the limb `ring` ends.
@@ -331,43 +417,47 @@ fn ball_at_end(ring: &[[f64; 2]], ball: &[[f64; 2]]) -> Option<f64> {
 }
 
 /// A mark as a flat patch about z = 0, before it is laid on anything.
-fn mark(shape: &PartShape, place: &dyn Fn((f64, f64)) -> [f64; 2]) -> Option<Solid> {
-    let deep = Deep::Patch([MARK, MARK_IN]);
+fn mark(
+    detail: Detail,
+    shape: &PartShape,
+    place: &dyn Fn((f64, f64)) -> [f64; 2],
+) -> Option<Solid> {
+    let step = detail.stretch(MARK_STEP);
+    let patch = Patch {
+        depths: [MARK, MARK_IN],
+        step,
+    };
     let reach = reach(shape);
     let run = |i: usize| shape.runs.get(i).copied().unwrap_or(Run::Free);
-    let flat = |limb: &Limb| {
-        let limb = limb.closer(MARK_STEP);
-        let stretches = (limb.length() / MARK_STEP).ceil().max(1.0) as usize;
-        limb.solid((MARK / limb.widest().max(1e-6)).min(1.0), stretches)
-    };
-    let patch = |ring: Vec<[f64; 2]>, run: Run| match run {
+    let filled = |ring: Vec<[f64; 2]>, run: Run| match run {
         // Two cross-sections of a limb: a band that runs across it.
         Run::Limb { .. } if ring.len() == 4 => {
             let across = [ring[1], ring[2], ring[3], ring[0]];
-            Limb::of(&across, false, reach).map(|limb| flat(&limb))
+            Limb::of(&across, false, reach).map(|limb| patch.limb(&limb))
         }
-        Run::Limb { blunt } => Limb::of(&ring, blunt, reach).map(|limb| flat(&limb)),
-        Run::Round => egg(&ring, reach, deep),
-        Run::Free => sheet(&ring, reach, deep),
+        Run::Limb { blunt } => Limb::of(&ring, blunt, reach).map(|limb| patch.limb(&limb)),
+        Run::Round => patch.outline(&ring, true, reach),
+        Run::Free => patch.outline(&ring, false, reach),
     };
     match &shape.geometry {
-        Geometry::Polygon(ring) => patch(placed(ring, place), run(0)),
+        Geometry::Polygon(ring) => filled(placed(ring, place), run(0)),
         Geometry::Polygons(rings) => {
             let patches = rings.iter().enumerate();
-            let patches = patches.filter_map(|(i, ring)| patch(placed(ring, place), run(i)));
+            let patches = patches.filter_map(|(i, ring)| filled(placed(ring, place), run(i)));
             joined(patches.collect())
         }
         Geometry::Tube { path, half_widths } => {
             let widest = half_widths.iter().copied().fold(0.0, f64::max);
-            Limb::along(&placed(path, place), widest.max(reach)).map(|limb| flat(&limb))
+            let limb = Limb::along(&placed(path, place), widest.max(reach));
+            limb.map(|limb| patch.limb(&limb))
         }
         Geometry::Line(path) => {
             let path = placed(path, place);
             let length: f64 = path.windows(2).map(|w| apart(w[0], w[1])).sum();
-            let stretches = (length / MARK_STEP).ceil().max(1.0) as usize;
-            wire(&path, reach, 1.0, MARK_STEP, stretches)
+            let stretches = (length / step).ceil().max(1.0) as usize;
+            wire(detail, &path, reach, 1.0, step, stretches)
         }
-        &Geometry::Disc { centre, radius } => ball(place(centre), radius + reach, deep),
+        &Geometry::Disc { centre, radius } => patch.disc(place(centre), radius + reach),
         _ => None,
     }
 }
@@ -379,14 +469,37 @@ fn apart(a: [f64; 2], b: [f64; 2]) -> f64 {
 
 /// The flat patch `flat` laid on the surface `on`: each of its points moved
 /// by how far the surface reaches there. With `side` −1 it lies on the back,
-/// `on` being the back turned over. Beside the surface it goes on at the
+/// `on` being the back turned over. One that would reach below the floor at
+/// canvas height `floor` is moved up to it. Beside the surface it goes on at the
 /// height of the nearest place there is.
-fn draped(flat: &Solid, on: &Front, side: f64) -> Solid {
+fn draped(flat: &Solid, on: &Front, side: f64, floor: f64) -> Solid {
+    /// The least height, so that a patch on the front and one on the back
+    /// don't touch where the surface ends between them.
+    const LEAST: f64 = 0.05;
     let mut out = flat.clone();
-    for p in &mut out.mesh.positions {
+    let positions = &mut out.mesh.positions;
+    if positions.iter().all(|p| on.at([p[0], p[1]]).is_none()) {
+        // A patch beside the surface, such as a sucker at the very tip of an
+        // arm, is moved until it lies on it.
+        let near = |p: &[f64; 3]| {
+            let q = on.nearest([p[0], p[1]])?;
+            let by = [q[0] - p[0], q[1] - p[1]];
+            Some((by[0] * by[0] + by[1] * by[1], by))
+        };
+        let nearest = positions.iter().filter_map(near);
+        if let Some((_, by)) = nearest.min_by(|a, b| a.0.total_cmp(&b.0)) {
+            for p in positions.iter_mut() {
+                *p = [p[0] + 1.3 * by[0], p[1] + 1.3 * by[1], p[2]];
+            }
+        }
+    }
+    let positions = &mut out.mesh.positions;
+    let low = positions.iter().map(|p| p[1]).fold(floor, f64::max) - floor;
+    for p in positions {
+        p[1] -= low;
         let q = [p[0], p[1]];
         let height = on.at(q).or_else(|| on.nearest(q).and_then(|q| on.at(q)));
-        p[2] = side * (p[2] + height.unwrap_or(0.0));
+        p[2] = side * (p[2] + height.unwrap_or(0.0).max(LEAST));
     }
     if side < 0.0 {
         for t in &mut out.mesh.triangles {
@@ -397,13 +510,18 @@ fn draped(flat: &Solid, on: &Front, side: f64) -> Solid {
     out
 }
 
-/// The two cross-sections a band runs between.
-fn ends(shape: &PartShape, place: &dyn Fn((f64, f64)) -> [f64; 2]) -> Option<[Section; 2]> {
+/// The two cross-sections a band runs between, on a limb that reaches
+/// `reach` past the drawing's outline.
+fn ends(
+    shape: &PartShape,
+    place: &dyn Fn((f64, f64)) -> [f64; 2],
+    reach: f64,
+) -> Option<[Section; 2]> {
     let Geometry::Polygon(ring) = &shape.geometry else {
         return None;
     };
     let ring: Vec<[f64; 2]> = ring.iter().map(|&p| place(p)).collect();
-    let limb = Limb::of(&ring, false, 0.0)?;
+    let limb = Limb::of(&ring, false, reach)?;
     let [from, to] = limb.sections[..] else {
         return None;
     };

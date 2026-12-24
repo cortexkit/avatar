@@ -54,7 +54,9 @@ pub fn ground_cut_of(outline: &[(f64, f64)]) -> f64 {
 /// `solid` with everything below the floor at canvas height `cut` (y
 /// greater than it) cut away and the opening closed by a flat cap facing
 /// down, +y on the canvas, as a body's base is; `None` when nothing of it
-/// stands above the floor. The new vertices along the cut and the cap's are
+/// stands above the floor. The cap is a fan about its middle, or where its
+/// middle does not see all of its rim, as in the bow a bent toe leaves,
+/// it is cut into triangles from its corners inwards. The new vertices along the cut and the cap's are
 /// flagged rough, as a seam the smoothness checks leave out. A vertex within
 /// [`FLOOR_SNAP`] of the floor is moved onto it. The result's
 /// textured-front flags are worked out afresh: a triangle is tagged when
@@ -194,6 +196,25 @@ pub fn clip_floor(solid: &Solid, cut: f64) -> Option<Solid> {
             centre[0] += p[0] / n;
             centre[2] += p[2] / n;
         }
+        let rim: Vec<[f64; 2]> = ring
+            .iter()
+            .map(|v| {
+                let p = out.positions[*v as usize];
+                [p[2], p[0]]
+            })
+            .collect();
+        if let Some(ears) = ears(&rim, [centre[2], centre[0]]) {
+            let copies: Vec<u32> = ring
+                .iter()
+                .map(|v| {
+                    let p = out.positions[*v as usize];
+                    push(&mut out, &mut rough, p, down, true)
+                })
+                .collect();
+            out.triangles
+                .extend(ears.iter().map(|t| t.map(|k| copies[k])));
+            continue;
+        }
         let middle = push(&mut out, &mut rough, centre.map(|v| v + 0.0), down, true);
         let copies: Vec<u32> = ring
             .iter()
@@ -218,9 +239,73 @@ pub fn clip_floor(solid: &Solid, cut: f64) -> Option<Solid> {
     Some(Solid { mesh: out, rough })
 }
 
+/// The triangles that fill the closed line `rim`, by the indices of their
+/// corners, when a fan about `middle` would fold over itself; `None` when the
+/// fan is sound. The line runs clockwise, as the caller's cap does.
+fn ears(rim: &[[f64; 2]], middle: [f64; 2]) -> Option<Vec<[usize; 3]>> {
+    let area = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
+    let n = rim.len();
+    if n < 4 || (0..n).all(|k| area(middle, rim[(k + 1) % n], rim[k]) >= 0.0) {
+        return None;
+    }
+    let mut left: Vec<usize> = (0..n).collect();
+    let mut out = Vec::with_capacity(n - 2);
+    while left.len() > 3 {
+        let m = left.len();
+        let corner = |k: usize| [left[(k + 1) % m], left[k], left[(k + m - 1) % m]];
+        let is_ear = |k: &usize| {
+            let t = corner(*k);
+            let [a, b, c] = t.map(|i| rim[i]);
+            area(a, b, c) > 0.0
+                && left.iter().filter(|i| !t.contains(i)).all(|&i| {
+                    let p = rim[i];
+                    area(a, b, p) < 0.0 || area(b, c, p) < 0.0 || area(c, a, p) < 0.0
+                })
+        };
+        // A line that crosses itself may have no ear left; its widest corner
+        // is cut then.
+        let wide = |k: &usize| {
+            let [a, b, c] = corner(*k).map(|i| rim[i]);
+            area(a, b, c)
+        };
+        let k = (0..m)
+            .find(is_ear)
+            .or_else(|| (0..m).max_by(|a, b| wide(a).total_cmp(&wide(b))))?;
+        out.push(corner(k));
+        left.remove(k);
+    }
+    out.push([left[2], left[1], left[0]]);
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A bow is filled without a fold: its triangles all turn one way and
+    /// have its area.
+    #[test]
+    fn a_bow_is_filled_from_its_corners() {
+        let rim = [
+            [0.0, 0.0],
+            [0.0, 10.0],
+            [10.0, 10.0],
+            [10.0, 8.0],
+            [2.0, 8.0],
+            [2.0, 0.0],
+        ];
+        let middle = [4.0, 6.0];
+        let ears = ears(&rim, middle).expect("a fan would fold");
+        let area = |t: &[usize; 3]| {
+            let [a, b, c] = t.map(|k: usize| rim[k]);
+            0.5 * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+        };
+        assert_eq!(ears.len(), 4);
+        assert!(ears.iter().all(|t| area(t) > 0.0));
+        assert!((ears.iter().map(area).sum::<f64>() - 36.0).abs() < 1e-9);
+    }
 
     /// A body with a flat base as wide as itself is cut at 2%.
     #[test]

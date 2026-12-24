@@ -1,5 +1,5 @@
-//! The body of a grown creature: its outline inflated on a grid fine enough
-//! for the coat and the thin tips it grew.
+//! The body of a grown creature: its bare skin inflated on a grid fine enough
+//! for the thin tips it grew.
 
 use avatar_svg::wild::layout::Bounds;
 use avatar_wild_plus::Layout;
@@ -9,12 +9,11 @@ use crate::inflated::{inflate_body, Body, BodySpec, Edges, Silhouette, Welded};
 use crate::mesh::{check, MeshError};
 use crate::wild_plus::body::{AREA_TRIANGLES, BAND_CELLS, RIM_TRIANGLES};
 
-/// The most triangles a grown creature should have, a little less than the
-/// 12,000 any creature may.
-const MOST_TRIANGLES: f64 = 11_700.0;
-
 /// The fewest and the most triangles a body is given.
-const BODY_TRIANGLES: [f64; 2] = [4_200.0, 8_000.0];
+const BODY_TRIANGLES: [f64; 2] = [3_800.0, 6_000.0];
+
+/// How many more triangles than planned a body may come out with.
+const SPARE: f64 = 300.0;
 
 /// The finest grid a body is inflated on, in canvas units.
 const FINEST: f64 = 3.2;
@@ -35,26 +34,28 @@ const SPECK: usize = 40;
 pub(in crate::wild_plus) struct Inside<'a> {
     pub trunk: &'a [(f64, f64)],
     pub welded: &'a [Welded<'a>],
-    /// How many triangles the creature's parts have.
-    pub parts: usize,
+    /// How many triangles there are for it.
+    pub triangles: usize,
 }
 
 /// The body of the grown creature `layout` describes, whose outline is
 /// `outline`, inflated as `spec` says but on cells of its own, and the band
 /// in which it was flattened for the face.
 ///
-/// It is inflated at most twice. The first grid is chosen from the size of
-/// the outline, so that body and parts together keep within the triangles a
-/// creature may have. A second one follows only where the first was wrong
-/// about that, or where a piece came off.
+/// It is inflated at most twice, because that takes most of the time a
+/// creature takes to build. The first grid is chosen from the size of the
+/// outline, so that body and parts together keep within the triangles a
+/// creature may have. A second one follows only where the first came out so
+/// much larger that they don't, or where a piece came off.
 pub(in crate::wild_plus) fn body(
     layout: &Layout,
     outline: &[(f64, f64)],
     inside: &Inside,
     spec: BodySpec,
 ) -> Result<(Body, Option<Bounds>), MeshError> {
-    let left = MOST_TRIANGLES - inside.parts as f64;
-    let most = left.clamp(BODY_TRIANGLES[0], BODY_TRIANGLES[1]);
+    let left = inside.triangles as f64;
+    let wanted = left.clamp(BODY_TRIANGLES[0], BODY_TRIANGLES[1]);
+    let most = (left + SPARE).max(1.04 * wanted);
     let inflate = |cell: f64| -> Result<(Body, Option<Bounds>), MeshError> {
         let band = layout.face_ground().map(|b| {
             let m = BAND_CELLS * cell;
@@ -75,11 +76,11 @@ pub(in crate::wild_plus) fn body(
         };
         Ok((inflate_body(&silhouette, &BodySpec { cell, ..spec })?, band))
     };
-    let cell = cell_for(outline, most);
+    let cell = cell_for(outline, wanted);
     let first = inflate(cell)?;
     let triangles = first.0.solid.mesh.triangles.len() as f64;
-    let again = if triangles > 1.04 * most {
-        cell * 1.01 * (triangles / most).sqrt()
+    let again = if triangles > most {
+        cell * 1.02 * (triangles / wanted).sqrt()
     } else if pieces(&first.0) > 1 {
         cell * FINER
     } else if !sound(&first.0) {
@@ -88,7 +89,7 @@ pub(in crate::wild_plus) fn body(
         return Ok(first);
     };
     let second = inflate(again)?;
-    let better = pieces(&second.0) <= pieces(&first.0) || triangles > 1.04 * most;
+    let better = pieces(&second.0) <= pieces(&first.0) || triangles > most;
     Ok(if better { second } else { first })
 }
 

@@ -17,31 +17,60 @@ use crate::mesh::{check, Mesh, Region, Solid};
 /// between two of its cross-sections.
 const SLACK: f64 = 0.2;
 
+/// The least half-width of a cross-section between a limb's two ends.
+const NARROWEST: f64 = 0.25;
+
 /// The least half-depth of a solid, in canvas units: a leaf thinner than
 /// this is a hard edge from the side.
 const THINNEST: f64 = 0.9;
 
-/// The points round a round thing of radius `r`: 32 where it shows large and
-/// fewer where it is small, so that at the size of a phone's screen no
-/// corner of it stands out by more than about a third of a pixel.
-pub fn round_segments(r: f64) -> u32 {
-    let n = 7.5 * r.max(0.0).sqrt();
-    (2 * (n / 2.0).ceil() as u32).clamp(10, 32)
-}
+/// How finely the solids of a creature are made.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Detail(f64);
 
-/// The points round a limb whose greatest half-width is `w` and which is
-/// `thickness` times as deep. Seen from the front it has its outline however
-/// few they are, and a flat one shows nothing of its corners from anywhere.
-fn limb_segments(w: f64, thickness: f64) -> usize {
-    let deep = w * thickness;
-    if deep < 0.8 {
-        4
-    } else if deep < 3.0 {
-        8
-    } else if deep < 7.0 {
-        12
-    } else {
-        16
+impl Detail {
+    /// As fine as a creature with few parts can be.
+    pub const FULL: Detail = Detail(1.0);
+    /// The coarsest a creature with very many parts is made. Its parts are
+    /// smaller too, so they show no more corners than other creatures' do.
+    const LEAST: f64 = 0.5;
+
+    /// As fine as makes solids that have `triangles` triangles at
+    /// [`Self::FULL`] have about `most`, but no coarser than the coarsest.
+    pub fn within(triangles: usize, most: f64) -> Self {
+        let k = (most / triangles.max(1) as f64).sqrt();
+        Self(k.clamp(Self::LEAST, 1.0))
+    }
+
+    /// The points round a round thing of radius `r`: 32 where it shows large
+    /// and fewer where it is small, so that at the size of a phone's screen
+    /// no corner of it stands out by more than about a third of a pixel.
+    pub fn round(self, r: f64) -> u32 {
+        let n = 7.5 * r.max(0.0).sqrt() * self.0;
+        (2 * (n / 2.0).ceil() as u32).clamp(8, 32)
+    }
+
+    /// The points round a limb whose greatest half-width is `w` and which is
+    /// `thickness` times as deep. Seen from the front it has its outline
+    /// however few they are, and a flat one shows nothing of its corners
+    /// from anywhere.
+    fn limb(self, w: f64, thickness: f64) -> usize {
+        let deep = w * thickness * self.0 * self.0;
+        if deep < 0.8 {
+            4
+        } else if deep < 3.0 {
+            8
+        } else if deep < 7.0 {
+            12
+        } else {
+            16
+        }
+    }
+
+    /// How long a stretch of something may be that is `length` long at
+    /// [`Self::FULL`].
+    pub fn stretch(self, length: f64) -> f64 {
+        length / self.0
     }
 }
 
@@ -55,13 +84,14 @@ pub struct Section {
 
 impl Section {
     /// The section between the points `a` and `b`, `reach` wider at both.
-    fn between(a: [f64; 2], b: [f64; 2], reach: f64) -> Self {
+    /// `None` where the two are one point.
+    fn between(a: [f64; 2], b: [f64; 2], reach: f64) -> Option<Self> {
         let half = [0.5 * (a[0] - b[0]), 0.5 * (a[1] - b[1])];
-        let w = size(half).max(1e-9);
-        Self {
+        let w = size(half);
+        (w > 1e-3).then(|| Self {
             middle: [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])],
-            half: half.map(|v| v * (w + reach) / w),
-        }
+            half: half.map(|v| v * (w + reach).max(NARROWEST) / w),
+        })
     }
 
     pub fn width(&self) -> f64 {
@@ -90,6 +120,8 @@ impl Section {
 pub struct Limb {
     pub sections: Vec<Section>,
     pub end: [f64; 2],
+    /// Whether its end is round, or else a point.
+    pub blunt: bool,
 }
 
 /// How many steps round off the end of a limb.
@@ -110,17 +142,35 @@ impl Limb {
         }
         let mut sections: Vec<Section> = Vec::with_capacity(pairs);
         for i in 0..pairs {
-            let section = Section::between(ring[i], ring[n - 1 - i], reach);
-            let near = |s: &Section| apart(s.middle, section.middle) < 1e-3;
+            let (a, b) = (ring[i], ring[n - 1 - i]);
+            // Where the two sides meet, as at the end of a leaf, the section
+            // lies as the one before it does.
+            let section = Section::between(a, b, reach).or_else(|| {
+                let last = sections.last()?;
+                let k = reach.max(NARROWEST) / last.width().max(1e-9);
+                Some(Section {
+                    middle: a,
+                    half: last.half.map(|v| v * k),
+                })
+            });
+            let Some(section) = section else {
+                continue;
+            };
+            let near = |s: &Section| apart(s.middle, section.middle) < 0.05;
             if !sections.last().is_some_and(near) {
                 sections.push(section);
             }
         }
         let last = *sections.last()?;
-        let tip = if n % 2 == 1 { ring[n / 2] } else { last.middle };
+        let tip = match n % 2 {
+            1 => ring[n / 2],
+            _ => last.middle,
+        };
         let far = apart(last.middle, tip);
-        // Which way the limb ends: towards its tip, or on as it came.
-        let way = if far > 0.05 {
+        // Which way the limb ends: towards its tip, or on as it came. The
+        // drawing's points are rounded, so a tip hardly beyond the last pair
+        // says nothing.
+        let way = if far > 0.4 {
             [tip[0] - last.middle[0], tip[1] - last.middle[1]]
         } else {
             let before = sections.get(sections.len().checked_sub(2)?)?.middle;
@@ -128,7 +178,11 @@ impl Limb {
         };
         let out = (far + reach.max(0.25 * last.width())) / size(way).max(1e-9);
         let end = [last.middle[0] + way[0] * out, last.middle[1] + way[1] * out];
-        Some(Self { sections, end })
+        Some(Self {
+            sections,
+            end,
+            blunt,
+        })
     }
 
     /// The limb along `path`, `radius` wide to each side. Its ends reach
@@ -164,7 +218,25 @@ impl Limb {
             path[n - 1][0] + d[0] * radius,
             path[n - 1][1] + d[1] * radius,
         ];
-        Some(Self { sections, end })
+        Some(Self {
+            sections,
+            end,
+            blunt: true,
+        })
+    }
+
+    /// The limb with its root drawn out by `by` into what it grows from.
+    pub fn rooted(mut self, by: f64) -> Self {
+        if let [first, second, ..] = self.sections[..] {
+            let way = [
+                first.middle[0] - second.middle[0],
+                first.middle[1] - second.middle[1],
+            ];
+            let l = size(way).max(1e-9);
+            self.sections
+                .insert(0, first.moved(way.map(|v| v / l * by), 0.8));
+        }
+        self
     }
 
     /// The limb with a ball of radius `r` at its end, whose middle is where
@@ -190,18 +262,12 @@ impl Limb {
             });
         }
         self.end = [last.middle[0] + way[0] * r, last.middle[1] + way[1] * r];
+        self.blunt = true;
         self
     }
 
     pub fn widest(&self) -> f64 {
         self.sections.iter().map(Section::width).fold(0.0, f64::max)
-    }
-
-    pub fn length(&self) -> f64 {
-        self.sections
-            .windows(2)
-            .map(|w| apart(w[0].middle, w[1].middle))
-            .sum()
     }
 
     /// The limb with cross-sections added so that no stretch between two is
@@ -222,14 +288,15 @@ impl Limb {
         Self {
             sections,
             end: self.end,
+            blunt: self.blunt,
         }
     }
 
     /// The limb with only the cross-sections it needs: the fewest between
-    /// which its sides run straight within the slack, but no two farther
+    /// which its sides run straight within `slack`, but no two farther
     /// apart than the `stretches`th part of its length, so that it bends
     /// smoothly between its bones.
-    fn thinned(&self, stretches: usize) -> Self {
+    fn thinned(&self, slack: f64, stretches: usize) -> Self {
         let s = &self.sections;
         let n = s.len();
         let mut along = vec![0.0];
@@ -256,7 +323,7 @@ impl Limb {
                 off(i).total_cmp(&off(j))
             });
             let split = match worst {
-                Some(k) if stray(k) > SLACK => Some(k),
+                Some(k) if stray(k) > slack => Some(k),
                 _ if along[b] - along[a] > longest => nearest,
                 _ => None,
             };
@@ -269,7 +336,35 @@ impl Limb {
         Self {
             sections: kept.map(|(s, _)| *s).collect(),
             end: self.end,
+            blunt: self.blunt,
         }
+    }
+
+    /// The limb with the inside of its sharp bends given way where one
+    /// cross-section would cross the one before it: there each side goes on
+    /// at least a little of the way the middle does.
+    fn unfolded(mut self) -> Self {
+        const LEAST: f64 = 0.15;
+        for k in 1..self.sections.len() {
+            let (a, b) = (self.sections[k - 1], self.sections[k]);
+            let way = [b.middle[0] - a.middle[0], b.middle[1] - a.middle[1]];
+            let far = way[0] * way[0] + way[1] * way[1];
+            let sides = [1.0, -1.0].map(|sign| {
+                let (from, to) = (a.side(sign), b.side(sign));
+                let on = (to[0] - from[0]) * way[0] + (to[1] - from[1]) * way[1];
+                if on >= LEAST * far {
+                    return to;
+                }
+                let more = LEAST - on / far.max(1e-12);
+                [to[0] + more * way[0], to[1] + more * way[1]]
+            });
+            let [l, r] = sides;
+            self.sections[k] = Section {
+                middle: [0.5 * (l[0] + r[0]), 0.5 * (l[1] + r[1])],
+                half: [0.5 * (l[0] - r[0]), 0.5 * (l[1] - r[1])],
+            };
+        }
+        self
     }
 
     /// How many times as deep as wide the limb is made that is to be `ratio`
@@ -280,10 +375,10 @@ impl Limb {
 
     /// The closed solid of the limb, at each cross-section `thickness` times
     /// as deep as it is wide, in at least `stretches` stretches.
-    pub fn solid(&self, thickness: f64, stretches: usize) -> Solid {
-        let limb = self.thinned(stretches);
+    pub fn solid(&self, detail: Detail, thickness: f64, stretches: usize) -> Solid {
+        let limb = self.thinned(SLACK, stretches).unfolded();
         let widest = limb.widest();
-        let segments = limb_segments(widest, thickness);
+        let segments = detail.limb(widest, thickness);
         let first = limb.sections[0];
         let last = limb.sections[limb.sections.len() - 1];
         // The root is closed by a low dome: it mostly lies inside what the
@@ -299,7 +394,12 @@ impl Limb {
         }
         sections.extend_from_slice(&limb.sections);
         let out = [limb.end[0] - last.middle[0], limb.end[1] - last.middle[1]];
-        let steps = if last.width() > 1.2 { END_STEPS } else { 2 };
+        // A point gets no shoulders unless it is one only by its ink.
+        let steps = match last.width() {
+            w if w <= 1.2 => 2,
+            _ if limb.blunt => END_STEPS,
+            _ => 1,
+        };
         for k in 1..steps {
             let (s, c) = quarter(k, steps);
             sections.push(last.moved(out.map(|v| v * s), c));
@@ -331,11 +431,104 @@ impl Limb {
     }
 }
 
+/// A patch that lies on something round, about z = 0: `depths[0]` out of it
+/// and `depths[1]` into it, with points no farther apart than about `step` in
+/// every direction, so that it can follow what it lies on.
+#[derive(Clone, Copy, Debug)]
+pub struct Patch {
+    pub depths: [f64; 2],
+    pub step: f64,
+}
+
+impl Patch {
+    /// How far out of the middle plane the patch lies at the share `u` of the
+    /// way from its middle to its rim, in front and behind.
+    fn at(&self, u: f64) -> [f64; 2] {
+        let round = (1.0 - u * u).max(0.0).sqrt();
+        self.depths.map(|d| d * round)
+    }
+
+    /// The patch of a limb's shape.
+    pub fn limb(&self, limb: &Limb) -> Solid {
+        let limb = limb.closer(self.step);
+        let across = (2.0 * limb.widest() / self.step).ceil().clamp(2.0, 12.0) as usize;
+        let ring = |section: &Section| -> Vec<[f64; 3]> {
+            let point = |k: usize, side: usize| {
+                let u = 2.0 * k as f64 / across as f64 - 1.0;
+                let z = self.at(u)[side] * if side == 0 { 1.0 } else { -1.0 };
+                [
+                    section.middle[0] + u * section.half[0],
+                    section.middle[1] + u * section.half[1],
+                    z,
+                ]
+            };
+            let front = (0..across).map(|k| point(k, 0));
+            let back = (1..=across).rev().map(|k| point(k, 1));
+            front.chain(back).collect()
+        };
+        let first = limb.sections[0].middle;
+        // The very end is a point, and so is the root, half a narrow stretch
+        // before the first section.
+        let next = limb.sections.get(1).map_or(limb.end, |s| s.middle);
+        let l = apart(first, next).max(1e-9);
+        let root = [0, 1].map(|k| first[k] + (first[k] - next[k]) / l * 0.3);
+        rings(
+            [root[0], root[1], 0.0],
+            &limb.sections.iter().map(ring).collect::<Vec<_>>(),
+            [limb.end[0], limb.end[1], 0.0],
+        )
+    }
+
+    /// The patch of an outline that can be seen from one place inside it, its
+    /// corners rounded off if `smoothed`, grown by `reach`. `None` for an
+    /// outline no one place sees all of.
+    pub fn outline(&self, ring: &[[f64; 2]], smoothed: bool, reach: f64) -> Option<Solid> {
+        let ring = turned(ring);
+        let c = seat(&ring)?;
+        let ring = wider(&ring, c, reach);
+        let r = ring.iter().map(|p| apart(*p, c)).fold(0.0, f64::max);
+        let round = (std::f64::consts::TAU * r / self.step)
+            .ceil()
+            .clamp(8.0, 28.0) as usize;
+        let ring = if smoothed {
+            smooth(&ring, round)
+        } else {
+            split(&ring, self.step)
+        };
+        let steps = (r / self.step).ceil().clamp(1.0, 6.0) as usize;
+        let at = |u: f64, side: usize| -> Vec<[f64; 3]> {
+            let z = self.at(u)[side] * if side == 0 { 1.0 } else { -1.0 };
+            let to = |p: &[f64; 2]| [c[0] + u * (p[0] - c[0]), c[1] + u * (p[1] - c[1]), z];
+            ring.iter().map(to).collect()
+        };
+        let share = |k: usize| k as f64 / steps as f64;
+        let mut all: Vec<_> = (1..=steps).map(|k| at(share(k), 0)).collect();
+        all.extend((1..steps).rev().map(|k| at(share(k), 1)));
+        Some(rings(
+            [c[0], c[1], self.depths[0]],
+            &all,
+            [c[0], c[1], -self.depths[1]],
+        ))
+    }
+
+    /// A round patch of radius `r` about `c`.
+    pub fn disc(&self, c: [f64; 2], r: f64) -> Option<Solid> {
+        let ring: Vec<[f64; 2]> = (0..12)
+            .map(|k| {
+                let a = std::f64::consts::TAU * f64::from(k) / 12.0;
+                [c[0] + r * math::cos(a), c[1] + r * math::sin(a)]
+            })
+            .collect();
+        (r > 0.0).then(|| self.outline(&ring, true, 0.0))?
+    }
+}
+
 /// The solids of a line `radius` thick to each side along `path`, in one: a
 /// line that turns back on itself, as a vein does at a leaf's rib, is made of
 /// a stretch before and one after. `depth` is its depth over its width, and
 /// no stretch between two of its points is longer than `longest`.
 pub fn wire(
+    detail: Detail,
     path: &[[f64; 2]],
     radius: f64,
     depth: f64,
@@ -362,7 +555,7 @@ pub fn wire(
     let solids = lines
         .iter()
         .filter_map(|line| Limb::along(line, radius))
-        .map(|limb| limb.closer(longest).solid(depth, stretches));
+        .map(|limb| limb.closer(longest).solid(detail, depth, stretches));
     joined(solids.collect())
 }
 
@@ -439,14 +632,14 @@ fn rings(first: [f64; 3], rings: &[Vec<[f64; 3]>], last: [f64; 3]) -> Solid {
 
 /// A band round a limb `thickness` times as deep as wide, between the
 /// cross-sections `from` and `to`, standing `out` out of it on every side.
-pub fn band(from: Section, to: Section, thickness: f64, out: f64) -> Option<Solid> {
+pub fn band(detail: Detail, from: Section, to: Section, thickness: f64, out: f64) -> Option<Solid> {
     /// How deep into the limb the ends of the band reach.
     const IN: f64 = 0.6;
     let widest = from.width().max(to.width());
     if widest < 1e-3 || apart(from.middle, to.middle) < 1e-3 {
         return None;
     }
-    let segments = limb_segments(widest, thickness);
+    let segments = detail.limb(widest, thickness);
     let ring = |section: Section, by: f64| -> Vec<[f64; 3]> {
         let w = section.width().max(1e-6);
         let wide = ((w + by) / w).max(0.3);
@@ -677,35 +870,25 @@ fn spanned(ring: &[[f64; 2]], c: [f64; 2], depths: [f64; 2], steps: u32) -> Soli
     rings([c[0], c[1], depths[0]], &all, [c[0], c[1], -depths[1]])
 }
 
+/// The solid of the outline `ring`, `depths[0]` deep in front and
+/// `depths[1]` behind, in `steps` rings to each side. `None` for an outline
+/// no one place sees all of.
+pub fn spanned_from(ring: &[[f64; 2]], depths: [f64; 2], steps: u32) -> Option<Solid> {
+    let ring = turned(ring);
+    let c = seat(&ring)?;
+    Some(spanned(&ring, c, depths, steps))
+}
+
 /// The radius of the largest disc about `c` inside `ring`.
 fn clear(ring: &[[f64; 2]], c: [f64; 2]) -> f64 {
     Region::new(&[ring.to_vec()]).map_or(0.0, |r| r.distance_to_outline(c))
 }
 
-/// How deep a round or a flat solid is.
-#[derive(Clone, Copy, Debug)]
-pub enum Deep {
-    /// This many times the radius of the largest disc inside it, front and
-    /// back.
-    Times(f64),
-    /// A patch that lies on something: so far in front of what it lies on
-    /// and so far into it, in canvas units.
-    Patch([f64; 2]),
-}
-
-impl Deep {
-    fn of(self, inside: f64) -> [f64; 2] {
-        match self {
-            Deep::Times(k) => [(k * inside).max(THINNEST); 2],
-            Deep::Patch(depths) => depths,
-        }
-    }
-}
-
 /// The solid of an outline that runs round a middle, grown by `reach` on
-/// every side: an ellipsoid of the outline's own shape. `None` for an
+/// every side: an ellipsoid of the outline's own shape, `ratio` times as deep
+/// as the largest disc inside it is wide. `None` for an
 /// outline without area.
-pub fn egg(ring: &[[f64; 2]], reach: f64, deep: Deep) -> Option<Solid> {
+fn egg(detail: Detail, ring: &[[f64; 2]], reach: f64, ratio: f64) -> Option<Solid> {
     let ring = turned(ring);
     let c = seat(&ring)?;
     let ring = wider(&ring, c, reach);
@@ -713,13 +896,13 @@ pub fn egg(ring: &[[f64; 2]], reach: f64, deep: Deep) -> Option<Solid> {
     // A fluffy ball, which is drawn with five points a bump, keeps its bumps:
     // it takes four points for each.
     let bumps = ring.len() / 5;
-    let segments = round_segments(r);
+    let segments = detail.round(r);
     let count = if ring.len() >= 30 {
         4 * bumps
     } else {
         segments as usize
     };
-    let depths = deep.of(clear(&ring, c));
+    let depths = [(ratio * clear(&ring, c)).max(THINNEST); 2];
     Some(spanned(
         &smooth(&ring, count),
         c,
@@ -732,28 +915,33 @@ pub fn egg(ring: &[[f64; 2]], reach: f64, deep: Deep) -> Option<Solid> {
 /// an arrow's head, grown by `reach`: thickest at the place its sides are
 /// seen from and thin at its rim. `None` for an outline no one place sees
 /// all of.
-pub fn sheet(ring: &[[f64; 2]], reach: f64, deep: Deep) -> Option<Solid> {
+fn sheet(detail: Detail, ring: &[[f64; 2]], reach: f64, ratio: f64) -> Option<Solid> {
     let ring = turned(ring);
     let c = seat(&ring)?;
     let ring = wider(&ring, c, reach);
     let r = ring.iter().map(|p| apart(*p, c)).fold(0.0, f64::max);
-    let depths = deep.of(clear(&ring, c).max(0.35 * r));
-    Some(spanned(&split(&ring, 8.0), c, depths, 3))
+    let depths = [(ratio * clear(&ring, c).max(0.35 * r)).max(THINNEST); 2];
+    Some(spanned(&split(&ring, detail.stretch(8.0)), c, depths, 3))
 }
 
 /// A ball of radius `r` about `c`, `ratio` times as deep as it is wide.
-pub fn ball(c: [f64; 2], r: f64, deep: Deep) -> Option<Solid> {
+pub fn ball(detail: Detail, c: [f64; 2], r: f64, ratio: f64) -> Option<Solid> {
     if r <= 0.0 {
         return None;
     }
-    let segments = round_segments(r);
+    let segments = detail.round(r);
     let ring: Vec<[f64; 2]> = (0..segments)
         .map(|k| {
             let a = std::f64::consts::TAU * f64::from(k) / f64::from(segments);
             [c[0] + r * math::cos(a), c[1] + r * math::sin(a)]
         })
         .collect();
-    Some(spanned(&ring, c, deep.of(r), span_rings(segments)))
+    Some(spanned(
+        &ring,
+        c,
+        [(ratio * r).max(THINNEST); 2],
+        span_rings(segments),
+    ))
 }
 
 /// The fewest stretches a limb has down its length, so that it bends smoothly
@@ -763,14 +951,20 @@ pub const STRETCHES: usize = 5;
 /// The solid of the filled polygon `ring`, which runs as `run` says, grown
 /// by `reach`. `None` where its outline has no area or crosses itself so
 /// that none of these ways can make it.
-pub fn filled(ring: &[[f64; 2]], run: Run, reach: f64, ratio: f64) -> Option<Solid> {
+pub fn filled(
+    detail: Detail,
+    ring: &[[f64; 2]],
+    run: Run,
+    reach: f64,
+    ratio: f64,
+) -> Option<Solid> {
     match run {
         Run::Limb { blunt } => {
             let limb = Limb::of(ring, blunt, reach)?;
-            Some(limb.solid(limb.thickness(ratio), STRETCHES))
+            Some(limb.solid(detail, limb.thickness(ratio), STRETCHES))
         }
-        Run::Round => egg(ring, reach, Deep::Times(ratio)),
-        Run::Free => sheet(ring, reach, Deep::Times(ratio)),
+        Run::Round => egg(detail, ring, reach, ratio),
+        Run::Free => sheet(detail, ring, reach, ratio),
     }
 }
 
@@ -792,7 +986,7 @@ mod tests {
                 [50.0 + 14.0 * math::cos(a), 60.0 + 9.0 * math::sin(a)]
             })
             .collect();
-        let solid = egg(&ring, 1.0, Deep::Times(0.8)).expect("an egg");
+        let solid = egg(Detail::FULL, &ring, 1.0, 0.8).expect("an egg");
         sound(&solid);
         let span = |k: usize| {
             solid
@@ -832,15 +1026,15 @@ mod tests {
         let widths: Vec<f64> = limb.sections.iter().map(Section::width).collect();
         assert_eq!(widths, [11.0, 7.0, 3.0]);
         assert_eq!(limb.end, [20.0, 91.0]);
-        sound(&limb.solid(0.5, 6));
-        sound(&limb.with_ball(5.0).solid(0.5, 6));
+        sound(&limb.solid(Detail::FULL, 0.5, 6));
+        sound(&limb.with_ball(5.0).solid(Detail::FULL, 0.5, 6));
     }
 
     /// A line that turns back on itself is all there, corner included.
     #[test]
     fn a_line_goes_round_a_sharp_corner() {
         let path = [[0.0, 0.0], [20.0, 0.0], [2.0, 10.0]];
-        let solid = wire(&path, 0.6, 1.0, 4.0, 2).expect("a line");
+        let solid = wire(Detail::FULL, &path, 0.6, 1.0, 4.0, 2).expect("a line");
         sound(&solid);
         let far = solid.mesh.positions.iter().map(|p| p[0]);
         assert!(far.fold(0.0, f64::max) > 20.4);
@@ -858,7 +1052,7 @@ mod tests {
             [130.0, 60.0],
             [103.0, 100.0],
         ];
-        let solid = sheet(&ring, 0.8, Deep::Times(0.3)).expect("a sheet");
+        let solid = sheet(Detail::FULL, &ring, 0.8, 0.3).expect("a sheet");
         sound(&solid);
         let top = solid.mesh.positions.iter().map(|p| p[1]);
         assert!((top.fold(f64::INFINITY, f64::min) - 39.2).abs() < 0.1);

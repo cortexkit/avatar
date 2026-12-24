@@ -10,18 +10,40 @@
 use avatar_wild_plus::layout::{Geometry, PartBend};
 use avatar_wild_plus::Layout;
 
-use super::shapes::Eyeball;
+use super::shapes::{Built, Eyeball};
 use crate::inflated::{Bend, Carry};
 use crate::mesh::Mesh;
 
 /// The drawing's bend, as the solids of the even creature take it.
 pub(super) struct Bent<'a> {
     layout: &'a Layout,
+    /// How far each anatomy part is raised, for those the bend would turn
+    /// down through the floor.
+    raised: Vec<f64>,
 }
 
 impl<'a> Bent<'a> {
     pub fn new(layout: &'a Layout) -> Self {
-        Self { layout }
+        Self {
+            layout,
+            raised: vec![0.0; layout.parts().len()],
+        }
+    }
+
+    /// The same for the solids `parts`, none of which comes through the floor
+    /// at canvas height `cut`: a part that is moved as one piece turns with
+    /// the skin it grows from, and one that hangs low is raised as far as it
+    /// would go through the floor by that.
+    pub fn standing(mut self, cut: f64, parts: &[Built]) -> Self {
+        for built in parts {
+            let shapes = built.pieces.iter().flat_map(|piece| {
+                let mesh = self.piece(built.layout, piece.shape, &piece.solid.mesh);
+                mesh.positions
+            });
+            let lowest = shapes.map(|p| p[1]).fold(cut, f64::max);
+            self.raised[built.layout] = lowest - cut;
+        }
+        self
     }
 
     /// Where the drawing has the point `p` of the body.
@@ -39,7 +61,7 @@ impl<'a> Bent<'a> {
             return p;
         };
         let (x, y) = bend.part_at(part, (p[0], p[1]));
-        [x, y, p[2]]
+        [x, y - self.raised[part], p[2]]
     }
 
     /// The body where the drawing has it.
@@ -56,12 +78,13 @@ impl<'a> Bent<'a> {
         let Some(bend) = self.layout.bend() else {
             return mesh.clone();
         };
-        let plane = |p: [f64; 2]| pair(bend.part_at(part, (p[0], p[1])));
+        let up = |[x, y]: [f64; 2]| [x, y - self.raised[part]];
+        let plane = |p: [f64; 2]| up(pair(bend.part_at(part, (p[0], p[1]))));
         let geometry = &self.layout.parts()[part].shapes[shape].geometry;
         match (bend.part(part), geometry) {
             (PartBend::Whole { from, to, turn }, _) => Carry {
                 from: pair(from),
-                to: pair(to),
+                to: up(pair(to)),
                 turn: pair(turn),
             }
             .mesh(mesh),

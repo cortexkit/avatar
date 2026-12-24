@@ -7,7 +7,7 @@ use std::f64::consts::PI;
 
 use crate::anatomy::compose_anatomy;
 use crate::body::{compose_body, Body, Zone};
-use crate::coat::{close_mirrored, coat_genes, coat_half, wobble_half, Seg};
+use crate::coat::{close_mirrored, coat_genes, coat_half, wobble_half, Seg, Tuft};
 use crate::face::{build_face, out_k, Face, FaceInput};
 use crate::genes::{decode_wild, Reader, Wild};
 use crate::geom::{
@@ -59,6 +59,10 @@ pub struct Built {
     pub hiding: Hiding,
     /// The creature before it was bent, for one that is lopsided.
     pub even: Option<Even>,
+    /// The right half of the bare skin the coat grows on, crown to base, and
+    /// the tufts of the coat on it, in frame units, before any bend.
+    pub skin: Vec<P>,
+    pub tufts: Vec<Tuft>,
 }
 
 /// The symmetric creature a lopsided one was bent from, so far as the 3D
@@ -337,7 +341,8 @@ pub fn finish(
             role: z.role,
         })
         .collect();
-    let coat_segs = coat_half(&r, &g, &half_f, &depth, bbox[3]);
+    let mut tufts = Vec::new();
+    let coat_segs = coat_half(&r, &g, &half_f, &depth, bbox[3], &mut tufts);
     let body_segs = close_mirrored(half_f[0], &coat_segs, 120.0);
     let face = build_face(
         &r,
@@ -386,6 +391,8 @@ pub fn finish(
         coat_kind,
         body_start: half_f[0],
         body_segs,
+        skin: half_f,
+        tufts,
         face,
         temper,
         surface,
