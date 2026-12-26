@@ -11,7 +11,7 @@ This is the one crate a Rust host needs to render avatars:
 
 ```toml
 [dependencies]
-avatar = { package = "cortexkit-avatar", version = "=0.4.0" }
+avatar = { package = "cortexkit-avatar", version = "=0.4.1" }
 ```
 
 ```rust
