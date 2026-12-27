@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 
 use avatar::{
     render_image, Alpha, DispatchError, GroundShadow, Image, ImageOptions, Role, CLASSIC,
-    DRAWN_HEADS, KNITTED_TOYS, PIXEL_CRITTERS, SMALL_ROBOTS, SPROUTS, WILD, WILD_PLUS,
+    DRAWN_HEADS, FOLDED_PAPER, KNITTED_TOYS, PIXEL_CRITTERS, SMALL_ROBOTS, SPROUTS, WILD,
+    WILD_PLUS,
 };
 use avatar_raster::rasterize_tree;
 use serde::Serialize;
@@ -92,6 +93,10 @@ const MORE_GENOME_VERSIONS: [(&str, u32); 7] = [
     (SMALL_ROBOTS, 4),
     (DRAWN_HEADS, 4),
 ];
+/// How many trees the folded paper corpus commits at its one version: twelve
+/// reference genomes and the genome derived from each in neutral, and the
+/// other six moods of the first.
+const FOLDED_PAPER_TREES: usize = 30;
 /// The reference genomes with a golden neutral image at the version in
 /// [`MORE_GENOME_VERSIONS`]: the first four in corpus order, and two that
 /// several types draw more lopsided there than the others.
@@ -225,7 +230,10 @@ impl Cell {
     fn genome_bytes(&self) -> Vec<u8> {
         match self.avatar_type {
             // The newer types read the same 16,384-byte genome as wild.
-            avatar_type if avatar_type == WILD || NEWER_TYPES.contains(&avatar_type) => {
+            avatar_type
+                if [WILD, FOLDED_PAPER].contains(&avatar_type)
+                    || NEWER_TYPES.contains(&avatar_type) =>
+            {
                 read_genome(&self.genome).to_vec()
             }
             CLASSIC => {
@@ -487,6 +495,21 @@ fn matrix() -> Vec<Cell> {
         }
     }
 
+    // Folded paper, appended after every earlier cell: an image of every
+    // tree its corpus commits, at one size, then its first genome in neutral
+    // under every combination of options.
+    let rows = newer_type_corpus(FOLDED_PAPER);
+    for row in &rows {
+        for &mood in ALL_MOODS {
+            if row.moods.iter().any(|name| name == mood_name(mood)) {
+                cells.push(Cell::newer_type_in(FOLDED_PAPER, row, mood, default));
+            }
+        }
+    }
+    for options in every_option_combination() {
+        cells.push(Cell::newer_type(FOLDED_PAPER, &rows[0], options));
+    }
+
     // A key listed twice, such as version 2 neutral with the default
     // options, keeps its first place only.
     let mut seen = BTreeSet::new();
@@ -733,7 +756,8 @@ fn image_manifest_lists_the_matrix_and_the_directory_holds_exactly_it() {
     // at version 4; then 12 genomes for each newer type at version 2; then
     // 4 Blocked images for each type at the version that draws Blocked as
     // worried waiting; then 6 neutral images for each type at the version
-    // that shapes its creature from more of the genome.
+    // that shapes its creature from more of the genome; then folded paper's
+    // trees and 3 more option combinations.
     assert_eq!(
         cells.len(),
         36 + 7
@@ -745,6 +769,8 @@ fn image_manifest_lists_the_matrix_and_the_directory_holds_exactly_it() {
             + NEWER_TYPES_AT_VERSION_2.len() * 12
             + BLOCKED_WAITS_VERSIONS.len() * BLOCKED_IMAGE_GENOMES
             + MORE_GENOME_VERSIONS.len() * MORE_GENOME_IMAGES.len()
+            + FOLDED_PAPER_TREES
+            + 3
     );
     let keys = cells
         .iter()

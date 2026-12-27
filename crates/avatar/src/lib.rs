@@ -16,10 +16,10 @@
 //! and the version to write.
 //!
 //! Registered types and the versions this build draws: [`CLASSIC`] 2 (a
-//! 1,024-byte genome); [`WILD`] 1 to 4; and [`WILD_PLUS`], [`SPROUTS`],
+//! 1,024-byte genome); [`WILD`] 1 to 6; [`WILD_PLUS`], [`SPROUTS`],
 //! [`PIXEL_CRITTERS`], [`KNITTED_TOYS`], [`SMALL_ROBOTS`] and
-//! [`DRAWN_HEADS`] 1 and 2. Wild and the six newer types read the same
-//! 16,384-byte genome, so the type alone selects the look.
+//! [`DRAWN_HEADS`] 1 to 4; and [`FOLDED_PAPER`] 1. Every type but classic
+//! reads the same 16,384-byte genome, so the type alone selects the look.
 //!
 //! Dispatch, [`render_image`], the four colour calls and [`types`] are
 //! implemented here. Every other item is
@@ -72,6 +72,6 @@ pub use avatar_svg::{Bam16, Mood, RenderError, Rgb, Q32};
 pub use dispatch::{
     background_colour, background_colour_dark, identity_colour, identity_colour_dark, render_image,
     render_tree_for, render_tree_for_bytes, render_tree_for_bytes_at, types, DispatchError,
-    TypeInfo, CLASSIC, DRAWN_HEADS, KNITTED_TOYS, PIXEL_CRITTERS, SMALL_ROBOTS, SPROUTS, WILD,
-    WILD_PLUS,
+    TypeInfo, CLASSIC, DRAWN_HEADS, FOLDED_PAPER, KNITTED_TOYS, PIXEL_CRITTERS, SMALL_ROBOTS,
+    SPROUTS, WILD, WILD_PLUS,
 };

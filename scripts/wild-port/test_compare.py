@@ -66,7 +66,7 @@ class CrossPlatformComparisonTests(unittest.TestCase):
         self.assertEqual(len(self.names), 87)
         # Every newer type pins 24 version 2 trees, 12 version 3 trees and 18
         # version 4 trees beside its 18 at version 1.
-        expected = {stem: 72 for stem in compare.STEMS}
+        expected = {stem: 72 for stem in compare.STEMS} | {"folded-paper": 30}
         for stem in compare.STEMS:
             self.assertEqual(len(self.trees[stem]), expected[stem], stem)
             self.assertIn(SHARED_NAME, self.trees[stem], stem)

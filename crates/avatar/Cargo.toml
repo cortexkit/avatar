@@ -1,6 +1,6 @@
 [package]
 name = "cortexkit-avatar"
-version = "0.4.1"
+version = "0.4.2"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -14,6 +14,7 @@ name = "avatar"
 
 [dependencies]
 avatar-drawn-heads = { version = "0.4.0", path = "../avatar-drawn-heads", package = "cortexkit-avatar-drawn-heads" }
+avatar-folded-paper = { version = "0.4.0", path = "../avatar-folded-paper", package = "cortexkit-avatar-folded-paper" }
 avatar-genome = { version = "0.1.0", path = "../avatar-genome", package = "cortexkit-avatar-genome" }
 avatar-knitted-toys = { version = "0.4.0", path = "../avatar-knitted-toys", package = "cortexkit-avatar-knitted-toys" }
 avatar-phenotype = { version = "0.1.0", path = "../avatar-phenotype", package = "cortexkit-avatar-phenotype" }

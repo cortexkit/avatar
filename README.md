@@ -62,7 +62,8 @@ new design built on the same machinery, with a genome sixteen times
 larger. Six more types draw that same wild genome in other styles:
 `creature.wild-plus`, `creature.sprouts`, `creature.pixel-critters`,
 `creature.knitted-toys`, `creature.small-robots` and
-`creature.drawn-heads`.
+`creature.drawn-heads`. An eighth, `creature.folded-paper`, was
+contributed by [@iceteaSA](https://github.com/iceteaSA).
 
 ## How it fits together
 
@@ -91,7 +92,7 @@ Each keeps a short library name, which is what code imports.
 | --- | --- | --- |
 | `cortexkit-avatar` | `avatar` | Renders a stored avatar: dispatch by type and version, finished images (`render_image`), the avatar's identity and background colours (`identity_colour`, `background_colour`), plus the tree types and serializers re-exported. The one crate a Rust host depends on. |
 | `cortexkit-avatar-svg` | `avatar_svg` | The classic and wild generators, the render tree, the canonical tree JSON and the SVG serializers. |
-| `cortexkit-avatar-<stem>`, one for each of `wild-plus`, `sprouts`, `pixel-critters`, `knitted-toys`, `small-robots` and `drawn-heads` | `avatar_<stem>`, with `_` for `-` | The generator of the type `creature.<stem>`: `render_tree` draws a genome in a mood at version 1, and `render_tree_v2`, `render_tree_v3` and `render_tree_v4` at the later versions; `decode` reads its version 1 traits. |
+| `cortexkit-avatar-<stem>`, one for each of `wild-plus`, `sprouts`, `pixel-critters`, `knitted-toys`, `small-robots`, `drawn-heads` and `folded-paper` | `avatar_<stem>`, with `_` for `-` | The generator of the type `creature.<stem>`: `render_tree` draws a genome in a mood at version 1, and `render_tree_v2`, `render_tree_v3` and `render_tree_v4` at the later versions; `decode` reads its version 1 traits. |
 | `cortexkit-avatar-raster` | `avatar_raster` | Rasterizes a render tree, or a tree's SVG, to RGBA pixels; `avatar::render_image` draws through it. |
 | `cortexkit-avatar-genome` | `avatar_genome` | The classic 1 KiB genome and its decoder, the palette table, and genomes derived from an identifier at any length. |
 | `cortexkit-avatar-phenotype` | `avatar_phenotype` | The typed fixed-point units and the `Phenotype` struct a classic genome decodes to, with its canonical JSON. |
@@ -121,14 +122,14 @@ decisions left in it.
   tree's extent (`RenderTree::extent()` in Rust, `tree.extent` in Swift),
   never by `canvas`. Dividing by `canvas` draws a creature 100 times too
   large, which looks like a plausible zoom rather than a bug. Classic draws
-  on a 10,000-unit canvas; wild, wild-plus, sprouts, small robots and
-  drawn heads on 240; knitted toys on 200; pixel critters on 24, one unit
+  on a 10,000-unit canvas; wild, wild-plus, sprouts, small robots, drawn
+  heads and folded paper on 240; knitted toys on 200; pixel critters on 24, one unit
   per cell of its pixel grid.
 - **Key behaviour on `role`, never on `label`.** A label is a diagnostic
   name with no stability promise. A role is the contract. The one role so
   far is `ground_shadow`. Every wild creature has exactly one; wild-plus,
   sprouts, knitted toys and small robots mark their ground shadow with it;
-  classic, pixel critters and drawn heads draw none. A view with no ground
+  classic, pixel critters, drawn heads and folded paper draw none. A view with no ground
   plane hides it.
 - **Three projections.** `serialize_tree_json` writes the canonical JSON
   every other language decodes. It writes each distinct mask once, in a
@@ -273,8 +274,8 @@ for primitive in tree.primitives {
 The package carries the Rust generator as an **embedded core**:
 `ports/swift/AvatarCore.xcframework`, committed static libraries for arm64
 iOS, the arm64 iOS simulator and arm64 macOS, so an app needs no Rust
-toolchain and nothing to embed or sign. Each library is about 4.1 MB,
-up from 2.1 MB before the six newer types' generators were linked in.
+toolchain and nothing to embed or sign. Each library is a little over
+5 MB, more than half of it the generators of the types after wild.
 `renderTreeViaCore` calls it through the C boundary and decodes the
 result. Rendering is pure and safe from any thread, and the tree types
 are `Sendable`. `RenderTreeCache` is a cache the app owns, keyed by
@@ -283,12 +284,12 @@ pressure. Each core failure maps to its own `CoreRenderError` case:
 `unsupportedType` and `unsupportedVersion` mean draw nothing,
 `genomeLength` means report the record.
 
-The six types that read the wild genome (wild-plus, sprouts, pixel
-critters, knitted toys, small robots and drawn heads) come to an app as
-finished images: `renderImageViaCore(genomeBytes:type:version:mood:sizePx:options:)`
-returns an `AvatarImage` of RGBA pixels drawn by the same core. Their
-trees use tree features only Rust draws, which the Swift and TypeScript
-decoders refuse.
+The types after wild (wild-plus, sprouts, pixel critters, knitted toys,
+small robots, drawn heads and folded paper) come to an app as finished
+images: `renderImageViaCore(genomeBytes:type:version:mood:sizePx:options:)`
+returns an `AvatarImage` of RGBA pixels drawn by the same core. Most of
+their trees use tree features only Rust draws, which the Swift and
+TypeScript decoders refuse.
 
 Two things worth knowing before writing the drawing loop:
 
@@ -328,13 +329,16 @@ const svg = serializeTree(tree); // the same bytes as Rust's serialize_tree
 | `creature.knitted-toys` | 16,384 bytes | 1, 2, 3, 4 | Crocheted plush toys; less stitch detail at small sizes (`crates/avatar-knitted-toys`). |
 | `creature.small-robots` | 16,384 bytes | 1, 2, 3, 4 | Little machines with a hull, running gear, arms and tools; less detail at small sizes (`crates/avatar-small-robots`). |
 | `creature.drawn-heads` | 16,384 bytes | 1, 2, 3, 4 | Flat, front-facing heads drawn in ink; less detail at small sizes (`crates/avatar-drawn-heads`). |
+| `creature.folded-paper` | 16,384 bytes | 1 | 55 kinds of small animals cut from flat paper planes (`crates/avatar-folded-paper`), contributed by @iceteaSA. The library draws it, and `types()` lists it in a later release, once every app can draw it. |
 
 The six newer types read the same stored genome as `creature.wild` and
 base their body colour on wild's, so only the type field selects the look.
 They are delivered as finished images (`avatar::render_image`, the C
 boundary's `avatar_render_image`, AvatarKit's `renderImageViaCore`), drawn
 at the size the image is shown at. New avatars of these types are written
-at version 4.
+at version 4. Folded paper reads the same genome and comes as a finished
+image, too; its first version already follows the newest rules below for
+the colours and for the Waiting and Blocked moods.
 
 Wild version 4 and version 2 of each newer type change the colours, and
 close the Waiting mouth. Each draws exactly what the type's previous version
@@ -374,7 +378,8 @@ version and genome length as `render_tree_for_bytes` does:
   avatar, for tinting what belongs to it. For wild and the six newer types
   it is wild's body colour for the genome, the same for every type within
   one colour generation: wild 1 to 3 with the newer types at 1, and wild 4
-  and later with the newer types at 2 and later. The two generations agree
+  and later with the newer types at 2 and later and folded paper. The two
+  generations agree
   when bit 0 of byte 16,002 is 0. Classic gives its body's base colour.
 - **`avatar::background_colour`** gives the colour an app draws behind the
   avatar: a light tint whose hue is the identity colour's own, the opposite
@@ -439,7 +444,7 @@ is allowed to depend on the platform:
   (`crates/avatar-svg/src/wild/math.rs`). The limit matters because a wild
   creature branches on computed values: in measurement, a difference in
   the fourteenth digit flipped a branch and moved part of a creature by 93
-  of its 240 canvas units. The six newer types follow the same rules.
+  of its 240 canvas units. The types after wild follow the same rules.
 - **Serialization is hand-written and canonical**, for both the SVG and
   the tree JSON.
 
@@ -463,8 +468,8 @@ How it is checked:
   boundaries: genome to classic phenotype (`dna/`, `phenotype/`), classic
   phenotype to SVG (`svg/`), tree to canonical JSON (`tree/`) and tree to
   SVG (`tree-svg/`), plus the wild reference genomes in `vectors/wild/`,
-  each newer type's 42 trees in `vectors/<stem>/`, and 223 golden images
-  in `vectors/image/`. Rust renders every vector and compares bytes, and
+  each later type's trees in `vectors/<stem>/`, and golden images in
+  `vectors/image/`. Rust renders every vector and compares bytes, and
   compares every golden image under the rule above. Swift decodes every
   tree and re-encodes it to identical bytes, and its embedded-core tests
   reproduce every tree, and every golden image under the same rule,
@@ -476,9 +481,8 @@ How it is checked:
 - **Across platforms**: `scripts/wild-cross-platform.sh` runs natively on
   macOS arm64 and in Linux arm64 and x86_64 containers (it needs Docker,
   so it runs by hand). It has two modes:
-  - With no argument it mints every type's corpus trees, wild's 57 and
-    each newer type's 42, and compares them byte for byte, one type at a
-    time: each platform with macOS, and macOS with the committed trees.
+  - With no argument it mints every type's corpus trees and compares them
+    byte for byte, one type at a time: each platform with macOS, and macOS with the committed trees.
   - `scripts/wild-cross-platform.sh image` draws every golden image in
     `vectors/image/` with `render_image` and compares it with its golden.
     For each platform it counts the images that are identical and those

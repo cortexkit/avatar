@@ -2,7 +2,7 @@
 //! dispatch, into a scratch directory, without touching the committed goldens.
 //!
 //! The output holds one directory per type, named by the type's stem: `wild`
-//! for `creature.wild`, and `wild-plus` and so on for the six newer types.
+//! for `creature.wild`, and `wild-plus` and so on for the newer types.
 //! The corpora pin the same file names (every type pins
 //! `wild-port-0005__neutral.json`), so each type's trees stay in its own
 //! directory.
@@ -11,7 +11,7 @@
 //! Linux containers, then compares the outputs byte for byte.
 
 use avatar::{
-    render_tree_for_bytes, serialize_tree_json, Mood, DRAWN_HEADS, KNITTED_TOYS, PIXEL_CRITTERS,
+    render_tree_for_bytes, serialize_tree_json, Mood, DRAWN_HEADS, FOLDED_PAPER, KNITTED_TOYS, PIXEL_CRITTERS,
     SMALL_ROBOTS, SPROUTS, WILD, WILD_PLUS,
 };
 use std::{collections::BTreeSet, fs, path::Path};
@@ -24,8 +24,10 @@ use std::{collections::BTreeSet, fs, path::Path};
 /// version 1; each newer type pins 12 genomes at version 1, one of them in
 /// all seven moods, adds at version 2 the 12 genomes and the genome derived
 /// from each, in neutral, at version 3 the 12 genomes in Blocked, and at
-/// version 4 the genomes and moods it pins at version 1.
-const TYPES: [(&str, usize, usize); 7] = [
+/// version 4 the genomes and moods it pins at version 1. Folded paper pins,
+/// at version 1, the 12 genomes and the genome derived from each, the first
+/// of them in all seven moods.
+const TYPES: [(&str, usize, usize); 8] = [
     (WILD, 63, 87),
     (WILD_PLUS, 60, 72),
     (SPROUTS, 60, 72),
@@ -33,6 +35,7 @@ const TYPES: [(&str, usize, usize); 7] = [
     (KNITTED_TOYS, 60, 72),
     (SMALL_ROBOTS, 60, 72),
     (DRAWN_HEADS, 60, 72),
+    (FOLDED_PAPER, 24, 30),
 ];
 
 fn main() {

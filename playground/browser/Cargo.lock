@@ -203,9 +203,10 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "cortexkit-avatar-drawn-heads",
+ "cortexkit-avatar-folded-paper",
  "cortexkit-avatar-genome",
  "cortexkit-avatar-knitted-toys",
  "cortexkit-avatar-phenotype",
@@ -247,6 +248,13 @@ version = "0.4.0"
 dependencies = [
  "cortexkit-avatar-svg",
  "cortexkit-avatar-tables",
+]
+
+[[package]]
+name = "cortexkit-avatar-folded-paper"
+version = "0.4.0"
+dependencies = [
+ "cortexkit-avatar-svg",
 ]
 
 [[package]]
@@ -307,7 +315,7 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar-svg"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "cortexkit-avatar-phenotype",
  "cortexkit-avatar-tables",

@@ -23,13 +23,15 @@ from pathlib import Path
 
 
 WILD = "wild"
-# The six newer types by stem, each with what its corpus must hold: the
+# The newer types by stem, each with what its corpus must hold: the
 # versions its rows are drawn at, its row count and its tree count. Each is
 # registered as creature.<stem>, and its corpus list and committed trees
 # live in vectors/<stem>/. Every newer type pins 12 genomes at version 1,
 # one of them in all seven moods, also pins, at version 2, the 12 genomes
 # and the genome derived from each, in neutral, at version 3 the 12 genomes
 # in Blocked, and at version 4 the genomes and moods it pins at version 1.
+# Folded paper has one version, with the 12 genomes and the genome derived
+# from each, one of them in all seven moods.
 STEM_CORPORA = {
     "wild-plus": ({1, 2, 3, 4}, 60, 72),
     "sprouts": ({1, 2, 3, 4}, 60, 72),
@@ -37,6 +39,7 @@ STEM_CORPORA = {
     "knitted-toys": ({1, 2, 3, 4}, 60, 72),
     "small-robots": ({1, 2, 3, 4}, 60, 72),
     "drawn-heads": ({1, 2, 3, 4}, 60, 72),
+    "folded-paper": ({1}, 24, 30),
 }
 STEMS = tuple(STEM_CORPORA)
 GENOME_BYTES = 16384

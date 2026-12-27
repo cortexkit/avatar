@@ -75,7 +75,7 @@ let colour = try identityColourViaCore(
 // colour.r, colour.g and colour.b: sRGB 8-bit channels.
 ```
 
-Wild and the six newer types, which read the same 16,384-byte genome, give
+Wild and the types after it, which read the same 16,384-byte genome, give
 wild's body colour for it, so the colour stays the same when an avatar's type
 changes. Classic gives its body's base colour. The type, version and genome
 length are checked, and refused with the same errors, as by

@@ -8,7 +8,7 @@ name: Release
 # Publish in dependency order and wait for each crate to appear on
 # crates.io before pushing the next tag, because a crate can only be
 # published once every crate it depends on is there: tables, phenotype,
-# genome, svg, raster, the six style crates, then cortexkit-avatar.
+# genome, svg, raster, the style crates, then cortexkit-avatar.
 #
 # The filter requires a full major.minor.patch version, so a tag such as
 # `avatarkit-wild-v2` (a Swift package release) never starts a crate release.

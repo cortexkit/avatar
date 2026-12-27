@@ -143,7 +143,7 @@ public enum Appearance: Sendable {
 /// The colour that identifies a stored avatar, computed by the bundled Rust
 /// core from its genome without drawing it, for tinting what belongs to the
 /// avatar.
-/// Wild and the six newer types, which read the same 16,384-byte genome,
+/// Wild and the types after it, which read the same 16,384-byte genome,
 /// give wild's body colour for it, so the colour stays the same when the
 /// avatar's type changes; classic gives its body's base colour. The core
 /// checks the type, version and byte count as `renderTreeViaCore` does, and
