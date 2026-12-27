@@ -228,3 +228,25 @@ pub(crate) fn whole(p: &Creature<'_>, chin: f64, mood: Mood, palette: &Palette) 
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::ANIMALS;
+
+    #[test]
+    fn blocked_keeps_the_neutral_body() {
+        for animal in &ANIMALS {
+            for (pose, body) in animal.get().bodies.iter().enumerate() {
+                for (plane, q) in body.get().planes.iter().enumerate() {
+                    assert_eq!(
+                        q.in_mood(Mood::Neutral),
+                        q.in_mood(Mood::Blocked),
+                        "{} body {pose}: plane {plane}",
+                        animal.name
+                    );
+                }
+            }
+        }
+    }
+}
