@@ -12,6 +12,7 @@ crates/
   avatar-svg/        the classic and wild generators (classic at the top level, wild in src/wild/), the tree, serializers
   avatar-wild-plus/, avatar-sprouts/, avatar-pixel-critters/, avatar-knitted-toys/, avatar-small-robots/, avatar-drawn-heads/
                      one generator crate per newer type, each with its golden test and examples/fidelity_port.rs
+  avatar-folded-paper/  the generator of creature.folded-paper, which the avatar crate does not register yet
   avatar-raster/     render tree to RGBA pixels through resvg, and the fidelity comparison example
   avatar/            the crate Rust hosts depend on: dispatch by type and version, render_image, identity and background colours, re-exports of the tree and serializers
   avatar-ffi/        the C boundary built into the Swift package's embedded core
