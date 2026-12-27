@@ -4,12 +4,12 @@
 //! [`render_tree`] draws a stored genome in one mood. [`decode`] describes
 //! the animal the genome selects without drawing it.
 //!
-//! [`scene`] lays out the planes in a 256-unit square. [`colour`] gives each
-//! [`tone::Tone`] its colour. The renderer writes the planes as a render tree.
+//! The internal scene lays out the planes in a 256-unit square. The palette
+//! gives each tone its colour. The renderer writes the planes as a render tree.
 
 mod animal;
 mod body;
-pub mod colour;
+mod colour;
 mod data;
 mod decode;
 mod ears;
@@ -19,10 +19,10 @@ mod head;
 mod marks;
 mod mood;
 mod render;
-pub mod scene;
+mod scene;
 mod skull;
 mod tabs;
-pub mod tone;
+mod tone;
 
 use avatar_svg::{Mood, RenderTree, Rgb};
 

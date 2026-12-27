@@ -14,11 +14,11 @@ the planes light and dark faces.
 
 The identity colour and the colour scheme follow Wild version 4. For very
 light or very dark body colours, the fur scale can move so you can see the
-folds. This does not change the identity colour.
+folds. This does not change the identity colour. The page colour does not
+change the animal's palette.
 
 The mood changes the face or the pose, not the species or its colours.
-For example, Sleepy can close the eyes without changing what animal the
-genome selects.
+Blocked keeps the Neutral body pose and gives the animal a worried face.
 
 ## Adding an animal
 

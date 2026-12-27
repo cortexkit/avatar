@@ -28,7 +28,7 @@ impl Palette {
         Self::of_body(body_colour(genome))
     }
 
-    /// Builds the same scales from an identity colour for a light or dark page.
+    /// Builds the scales from an identity colour.
     pub fn of_body(body: Rgb) -> Self {
         let mut colour = oklch(body);
         let [dark, light] = BODY_LIGHTNESS;
@@ -42,14 +42,9 @@ impl Palette {
         Self { midtone, colour }
     }
 
-    /// The body lightness, from 0.26 to 0.94.
-    pub fn body_lightness(&self) -> f64 {
-        self.colour.lightness
-    }
-
     /// The tone's OKLab lightness before sRGB gamut mapping and rounding.
     pub fn lightness(&self, tone: Tone) -> f64 {
-        let l = self.body_lightness();
+        let l = self.colour.lightness;
         let step = tone.step;
         match tone.scale {
             Scale::Fur => fold_lightness(l, step),
@@ -207,97 +202,107 @@ mod tests {
             ("mark to fur at the same step", 0.10),
             ("b0 to f1", 0.04),
             ("all integer beak and fur pairs", 0.02),
-            ("f4 to dark background", 0.13),
         ];
-        let mut least = [[f64::INFINITY; 9]; 2];
-        let mut shifted = [BTreeSet::new(), BTreeSet::new()];
+        let mut least = [f64::INFINITY; 8];
+        let mut least_background = [(f64::INFINITY, None); 6];
+        let mut shifted = BTreeSet::new();
         for &(r, g, b) in &identities {
-            let identity = Rgb { r, g, b };
-            let background = palette::dark_background(identity, 0, 0);
-            for (appearance, body) in [identity, palette::dark_identity(identity)]
-                .into_iter()
-                .enumerate()
-            {
-                let colours = Palette::of_body(body);
-                let midtone = colours.rgb(Tone {
-                    scale: Fur,
-                    step: 1.0,
-                });
-                let [dark, light] = BODY_LIGHTNESS;
-                let original = oklab(body)[0];
-                if midtone != body {
-                    assert!(!(dark..=light).contains(&original), "{body:?}");
-                    shifted[appearance].insert((r, g, b));
-                } else {
+            let body = Rgb { r, g, b };
+            let background = palette::dark_background(body, 0, 0);
+            let colours = Palette::of_body(body);
+            let midtone = colours.rgb(Tone {
+                scale: Fur,
+                step: 1.0,
+            });
+            let [dark, light] = BODY_LIGHTNESS;
+            let original = oklab(body)[0];
+            if midtone != body {
+                assert!(!(dark..=light).contains(&original), "{body:?}");
+                shifted.insert((r, g, b));
+            } else {
+                assert!(
+                    (dark - 0.002..=light + 0.002).contains(&original),
+                    "{body:?}"
+                );
+            }
+            let fur: [[f64; 3]; 5] = std::array::from_fn(|i| lab(&colours, Fur, i as f64));
+            let beak: [[f64; 3]; 4] = std::array::from_fn(|i| lab(&colours, Beak, i as f64));
+            let ink = lab(&colours, Ink, 1.0);
+            assert!(lab(&colours, Ink, 0.0)[0] < ink[0], "{body:?}: ink");
+            for (scale, count) in [(Fur, 4), (Mark, 4), (Pale, 2), (Beak, 3), (Blush, 2)] {
+                let mut last = lab(&colours, scale, 0.0);
+                for quarter in 1..=count * 4 {
+                    let next = lab(&colours, scale, f64::from(quarter) / 4.0);
                     assert!(
-                        (dark - 0.002..=light + 0.002).contains(&original),
-                        "{body:?}"
+                        last[0] >= next[0],
+                        "{body:?}: {scale:?} at quarter {quarter}, {last:?} to {next:?}"
                     );
+                    last = next;
                 }
-                let fur: [[f64; 3]; 5] = std::array::from_fn(|i| lab(&colours, Fur, i as f64));
-                let beak: [[f64; 3]; 4] = std::array::from_fn(|i| lab(&colours, Beak, i as f64));
-                let ink = lab(&colours, Ink, 1.0);
-                assert!(lab(&colours, Ink, 0.0)[0] < ink[0], "{body:?}: ink");
-                for (scale, count) in [(Fur, 4), (Mark, 4), (Pale, 2), (Beak, 3), (Blush, 2)] {
-                    let mut last = lab(&colours, scale, 0.0);
-                    for quarter in 1..=count * 4 {
-                        let next = lab(&colours, scale, f64::from(quarter) / 4.0);
-                        assert!(
-                            last[0] >= next[0],
-                            "{body:?}: {scale:?} at quarter {quarter}, {last:?} to {next:?}"
-                        );
-                        last = next;
-                    }
-                }
+            }
 
-                let pale = lab(&colours, Pale, 2.0);
-                assert!(pale[0] > fur[0][0], "{body:?}: pale parts");
-                assert!(fur[4][0] > ink[0], "{body:?}: ink on fur");
-                let min_mark = (0..=16)
-                    .map(|i| {
-                        let step = f64::from(i) / 4.0;
-                        distance(lab(&colours, Mark, step), lab(&colours, Fur, step))
-                    })
-                    .fold(f64::INFINITY, f64::min);
-                let min_beak = beak
-                    .into_iter()
-                    .flat_map(|beak| fur.map(|fur| distance(beak, fur)))
-                    .fold(f64::INFINITY, f64::min);
-                let checks = [
-                    fur.windows(2)
-                        .map(|pair| distance(pair[0], pair[1]))
-                        .fold(f64::INFINITY, f64::min),
-                    distance(fur[0], fur[2]),
-                    distance(fur[0], fur[4]),
-                    distance(pale, fur[0]),
-                    distance(ink, fur[4]),
-                    min_mark,
-                    distance(beak[0], fur[1]),
-                    min_beak,
-                    if appearance == 1 {
-                        distance(fur[4], oklab(background))
-                    } else {
-                        f64::INFINITY
-                    },
-                ];
-                for (index, actual) in checks.into_iter().enumerate() {
-                    least[appearance][index] = least[appearance][index].min(actual);
+            let pale = lab(&colours, Pale, 2.0);
+            assert!(pale[0] > fur[0][0], "{body:?}: pale parts");
+            assert!(fur[4][0] > ink[0], "{body:?}: ink on fur");
+            let min_mark = (0..=16)
+                .map(|i| {
+                    let step = f64::from(i) / 4.0;
+                    distance(lab(&colours, Mark, step), lab(&colours, Fur, step))
+                })
+                .fold(f64::INFINITY, f64::min);
+            let min_beak = beak
+                .into_iter()
+                .flat_map(|beak| fur.map(|fur| distance(beak, fur)))
+                .fold(f64::INFINITY, f64::min);
+            let checks = [
+                fur.windows(2)
+                    .map(|pair| distance(pair[0], pair[1]))
+                    .fold(f64::INFINITY, f64::min),
+                distance(fur[0], fur[2]),
+                distance(fur[0], fur[4]),
+                distance(pale, fur[0]),
+                distance(ink, fur[4]),
+                min_mark,
+                distance(beak[0], fur[1]),
+                min_beak,
+            ];
+            let background_lab = oklab(background);
+            let tones = fur.into_iter().chain([pale]);
+            for (minimum, tone) in least_background.iter_mut().zip(tones) {
+                let actual = distance(tone, background_lab);
+                if actual < minimum.0 {
+                    *minimum = (actual, Some((body, background)));
                 }
+            }
+            for (index, actual) in checks.into_iter().enumerate() {
+                least[index] = least[index].min(actual);
             }
         }
-        let shifted_count = shifted.each_ref().map(BTreeSet::len);
         println!(
-            "{} identities; shifted midtones (light, dark): {:?}",
+            "{} identities; {} shifted midtones",
             identities.len(),
-            shifted_count
+            shifted.len()
         );
-        assert_eq!(shifted_count, [210, 0]);
-        assert!(shifted[0].contains(&(0, 0, 0)));
-        println!("minimum OKLab distances (light, dark): {least:.5?}");
-        for observed in least {
-            for (actual, (pair, limit)) in observed.into_iter().zip(limits) {
-                assert!(actual >= limit, "{pair}: {actual:.5} < {limit:.5}");
-            }
+        assert_eq!(shifted.len(), 210);
+        assert!(shifted.contains(&(0, 0, 0)));
+        println!("minimum OKLab distances: {least:.5?}");
+        for (tone, (actual, pair)) in ["f0", "f1", "f2", "f3", "f4", "p2"]
+            .into_iter()
+            .zip(least_background)
+        {
+            println!("{tone} to dark background: {actual:.5} (identity, background): {pair:?}");
+        }
+        for (actual, (pair, limit)) in least.into_iter().zip(limits) {
+            assert!(actual >= limit, "{pair}: {actual:.5} < {limit:.5}");
+        }
+        // The shadows of a very dark body may blend into the dark page;
+        // the lit side and the pale parts may not.
+        for (name, index, limit) in [("f0", 0, 0.11), ("p2", 5, 0.56)] {
+            let actual = least_background[index].0;
+            assert!(
+                actual >= limit,
+                "{name} to dark background: {actual:.5} < {limit:.5}"
+            );
         }
     }
 }

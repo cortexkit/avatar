@@ -20,26 +20,14 @@ rare trait and identity colour.
 
 - **Version 1** is the only version. The list of 55 animals and its order do
   not change in this version. Waiting has a closed mouth. The animal looks
-  worried and calm in Blocked.
+  worried and calm in Blocked and keeps its Neutral body pose.
 
 The shared colour functions in `avatar-svg` read bytes 160 to 162 for the
 body colour. Bit 0 of byte 16,002 selects the colour scheme. The colours
 decide whether an eye gets a light disc, so this bit can also add or remove
 that disc. Nothing else in these bytes changes the image.
 
-## Examples and golden vectors
-
-To print the planes before the renderer rounds them to the tree grid:
-
-```sh
-cargo run -p cortexkit-avatar-folded-paper --example planes -- vectors/wild/wild-port-0005.hex
-```
-
-The JSON gives each input file's planes in painter order for each mood.
-Each plane has `scale`, `step` and `points`. The scales are `f` (fur), `m`
-(mark), `p` (pale), `b` (beak), `k` (ink), `w` (light) and `t` (blush). The
-points are in a 256-unit square, with the y axis down and six digits after
-the decimal point.
+## Example and golden vectors
 
 To make a PNG contact sheet with one genome for each row and one mood for
 each column:
