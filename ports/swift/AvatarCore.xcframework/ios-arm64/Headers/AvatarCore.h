@@ -62,7 +62,7 @@ void avatar_image_free(uint8_t *pixels, size_t len);
 
 /* Writes the colour that identifies a stored avatar, computed from its genome
  * without drawing it, to *out_r, *out_g and *out_b as sRGB 8-bit channels.
- * Wild and the six newer types that read wild's 16,384-byte genome give
+ * Wild and the types after it, which read wild's 16,384-byte genome, give
  * wild's body colour for it, the same for every one of these types; classic
  * gives its body's base colour. Pure and reentrant like the tree call, with
  * the same input rules; nothing is allocated, so nothing needs freeing.
