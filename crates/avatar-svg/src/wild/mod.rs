@@ -10,7 +10,7 @@ pub mod lopsided;
 pub mod math;
 pub mod merge;
 pub mod mood;
-mod oklab;
+pub mod oklab;
 pub mod palette;
 pub mod render;
 #[path = "wild.rs"]

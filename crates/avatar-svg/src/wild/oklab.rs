@@ -124,19 +124,19 @@ fn dark_identity_oklch(identity: Oklch) -> Oklch {
 
 /// A colour in OKLCH.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Oklch {
+pub struct Oklch {
     /// OKLab lightness L: 0 is black and 1 is white.
-    lightness: f64,
+    pub lightness: f64,
     /// Chroma C = √(a² + b²); 0 for a grey.
-    chroma: f64,
+    pub chroma: f64,
     /// Hue h = atan2(b, a), in radians from −π to π. A grey's is 0, and
     /// means nothing, because its chroma is 0.
-    hue: f64,
+    pub hue: f64,
 }
 
 /// An 8-bit sRGB colour in OKLCH. A chroma below [`GREY_CHROMA`] is a
 /// grey's, and is returned as 0 with hue 0.
-fn oklch(colour: Rgb) -> Oklch {
+pub fn oklch(colour: Rgb) -> Oklch {
     let [lightness, a, b] = oklab(colour);
     let chroma = (a * a + b * b).sqrt();
     if chroma < GREY_CHROMA {
@@ -154,7 +154,7 @@ fn oklch(colour: Rgb) -> Oklch {
 }
 
 /// An 8-bit sRGB colour in OKLab: lightness L and the axes a and b.
-fn oklab(colour: Rgb) -> [f64; 3] {
+pub fn oklab(colour: Rgb) -> [f64; 3] {
     let [red, green, blue] = [colour.r, colour.g, colour.b].map(srgb_to_linear);
     // Ottosson's published matrices: linear sRGB to cone responses, whose
     // cube roots map to OKLab.
@@ -179,7 +179,8 @@ fn oklab(colour: Rgb) -> [f64; 3] {
 
 /// `colour` as 8-bit sRGB: fitted to sRGB by [`in_srgb`], then each channel
 /// encoded and rounded, half away from zero, from 255 times its value.
-fn srgb(colour: Oklch) -> Rgb {
+/// Lightness must be in 0 to 1, and chroma must be nonnegative.
+pub fn srgb(colour: Oklch) -> Rgb {
     let [r, g, b] = linear(in_srgb(colour)).map(encode);
     Rgb { r, g, b }
 }
