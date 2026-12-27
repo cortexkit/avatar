@@ -4,15 +4,15 @@
 //! generator: the page passes byte buffers it allocates in the module's
 //! memory, and reads results back out of that memory.
 //!
-//! Every genome is the 16,384 bytes wild and the six newer types share. A type
+//! Every genome is the 16,384 bytes wild and the types after it share. A type
 //! is given by its index in `avatar::types()`; a mood is its index in
 //! neutral, working, happy, waiting, blocked, sad, sleepy. A scheme is 0 for
 //! today's colours and 1 for the TOG colours, named after the earlier project
 //! whose hand-curated palette table the classic creature still draws from.
 //!
-//! The scheme reaches the generators only through the genome. Wild version 4
-//! and version 2 of the six newer types read it from bit 0 of genome byte
-//! 16,002, so each call draws the page's genome as a stored row would hold
+//! The scheme reaches the generators only through the genome. Wild version 4,
+//! version 2 of the six newer types and folded paper read it from bit 0 of
+//! genome byte 16,002, so each call draws the page's genome as a stored row would hold
 //! it: the genome with that bit set to the scheme and every other byte
 //! unchanged, at the type's version that reads the bit (see
 //! [`effective_row`]). The creature's image and its background colour both
@@ -21,7 +21,8 @@
 use std::alloc::Layout;
 
 use avatar::{
-    background_colour, render_image, types, Alpha, GroundShadow, ImageOptions, Mood, WILD,
+    background_colour, render_image, types, Alpha, GroundShadow, ImageOptions, Mood, FOLDED_PAPER,
+    WILD,
 };
 
 /// The length of every genome the page passes.
@@ -85,13 +86,14 @@ pub extern "C" fn type_label_len(index: u32) -> u32 {
 }
 
 /// The version of a type that reads its colour scheme from the genome:
-/// wild version 4, and version 2 of each of the six newer types. Their
-/// earlier versions draw today's colours whatever the genome holds.
+/// wild version 4, version 2 of each of the six newer types, and folded
+/// paper's version 1. The earlier versions of wild and of the six draw
+/// today's colours whatever the genome holds.
 fn scheme_version(wire: &str) -> u32 {
-    if wire == WILD {
-        4
-    } else {
-        2
+    match wire {
+        WILD => 4,
+        FOLDED_PAPER => 1,
+        _ => 2,
     }
 }
 
@@ -251,7 +253,11 @@ mod tests {
         for stored in [0b1010_1010, 0b1010_1011] {
             genome[SCHEME_BYTE] = stored;
             for info in types() {
-                let expected_version = if info.wire == WILD { 4 } else { 2 };
+                let expected_version = match info.wire {
+                    WILD => 4,
+                    FOLDED_PAPER => 1,
+                    _ => 2,
+                };
                 for (scheme, byte) in [(0, 0b1010_1010), (1, 0b1010_1011)] {
                     let (row, version) = effective_row(&genome, info.wire, scheme)
                         .expect("schemes 0 and 1 are accepted");
@@ -288,7 +294,11 @@ mod tests {
             alpha: Alpha::Straight,
         };
         for (type_index, info) in types().iter().enumerate() {
-            let version = if info.wire == WILD { 4 } else { 2 };
+            let version = match info.wire {
+                WILD => 4,
+                FOLDED_PAPER => 1,
+                _ => 2,
+            };
             let mut sides = Vec::new();
             for scheme in [0, 1] {
                 let row = with_bit(&genome, scheme as u8);

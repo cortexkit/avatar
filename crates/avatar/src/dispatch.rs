@@ -42,8 +42,7 @@ pub const SMALL_ROBOTS: &str = "creature.small-robots";
 pub const DRAWN_HEADS: &str = "creature.drawn-heads";
 
 /// The stable registry type for folded paper: small animals cut from flat
-/// planes, drawn by `avatar_folded_paper`. This library draws it, but
-/// [`types`] does not list it yet.
+/// planes, drawn by `avatar_folded_paper`.
 pub const FOLDED_PAPER: &str = "creature.folded-paper";
 
 /// A creature type a person can pick for an avatar, as [`types`] lists it.
@@ -128,7 +127,7 @@ static TYPES: [TypeInfo; 8] = [
 /// lists. A new type enters `TYPES` after them, so that the apps learn to
 /// draw it, and is counted here only in a release after every app can: a
 /// person who picked it earlier would see nothing in the other apps.
-const OFFERED: usize = 7;
+const OFFERED: usize = 8;
 
 /// The creature types a person can pick for an avatar, in the order an app
 /// shows them, so that every app offers the same names in the same order
@@ -137,8 +136,6 @@ const OFFERED: usize = 7;
 /// [`CLASSIC`] is not listed: it is no longer offered for new avatars, and
 /// only the avatars of retired agents, which are no longer in use, still
 /// store it. Dispatch still draws it, at version 2, for those avatars.
-/// [`FOLDED_PAPER`] is not listed yet either: a new type is drawn first and
-/// offered in a later release, once every app can draw it.
 ///
 /// ```
 /// use avatar::{render_tree_for_bytes, types, Mood, WILD};
@@ -1944,10 +1941,10 @@ mod tests {
         );
     }
 
-    /// Folded paper is drawn and coloured like every other type, at every
-    /// size, by its own generator, although no app offers it yet.
+    /// Folded paper is drawn at every size by its own generator, in the
+    /// colours the newest versions of the other types take from the genome.
     #[test]
-    fn folded_paper_is_drawn_before_it_is_offered() {
+    fn folded_paper_routes_to_its_own_generator() {
         let mut tog = wild::probe_genome(0);
         tog[16_002] |= 1;
         let mut today = tog;
@@ -1988,7 +1985,6 @@ mod tests {
             );
         }
         assert_eq!(FOLDED_PAPER, avatar_folded_paper::TYPE);
-        assert!(types().iter().all(|info| info.wire != FOLDED_PAPER));
     }
 
     #[test]
@@ -2010,7 +2006,7 @@ mod tests {
                 (FOLDED_PAPER, "Folded paper", 1, &[1][..]),
             ]
         );
-        assert_eq!(types(), &TYPES[..7]);
+        assert_eq!(types(), &TYPES);
     }
 
     #[test]

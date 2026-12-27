@@ -26,7 +26,8 @@ pub enum Kind {
     SmallRobots,
 }
 
-/// Whether the type exists in 3D. Drawn heads are a drawing only.
+/// Whether the type exists in 3D. Drawn heads and folded paper are
+/// drawings only.
 pub fn has_3d(avatar_type: &str) -> bool {
     kind(avatar_type).is_some()
 }

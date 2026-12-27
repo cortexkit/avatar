@@ -1,8 +1,8 @@
 # README images
 
 The creatures shown in the top-level README. Each is a 256 px PNG drawn by
-`avatar-export` from a random genome, at version 4 and with the ground shadow
-kept. The genomes come from `random_sheet`, which derives genome `CELL` of a
+`avatar-export` from a random genome, at version 4 (folded paper at version 1)
+and with the ground shadow kept. The genomes come from `random_sheet`, which derives genome `CELL` of a
 sheet from its seed (see the comment at the top of
 `crates/avatar-vectors/examples/random_sheet.rs`).
 
@@ -14,6 +14,7 @@ sheet from its seed (see the comment at the top of
 | `pixel-critters.png` | `creature.pixel-critters` | 1008 | 6 | neutral |
 | `drawn-heads.png` | `creature.drawn-heads` | 1009 | 13 | neutral |
 | `wild-plus.png` | `creature.wild-plus` | 1009 | 7 | neutral |
+| `folded-paper.png` | `creature.folded-paper` | 1008 | 13 | neutral |
 | `mood-<mood>.png` | `creature.small-robots` | 1003 | 14 | each of the seven moods |
 
 To draw one again:

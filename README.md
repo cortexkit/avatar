@@ -14,6 +14,7 @@ Deterministic creatures for software agents.
 <img src="docs/images/pixel-critters.png" width="104" alt="a pixel critter">
 <img src="docs/images/drawn-heads.png" width="104" alt="a drawn head">
 <img src="docs/images/wild-plus.png" width="104" alt="a wild-plus creature">
+<img src="docs/images/folded-paper.png" width="104" alt="a folded paper animal">
 </p>
 
 <p>
@@ -26,7 +27,7 @@ Deterministic creatures for software agents.
 <img src="docs/images/mood-sleepy.png" width="88" alt="sleepy">
 </p>
 
-<sub>One creature from each of the six newest styles, then the robot in its seven moods. Every one is drawn from a random genome by the code in this repository; <code>docs/images/README.md</code> says how to draw them again.</sub>
+<sub>One creature from each of the seven styles after Wild, then the robot in its seven moods. Every one is drawn from a random genome by the code in this repository; <code>docs/images/README.md</code> says how to draw them again.</sub>
 
 Every agent gets a creature of its own. The creature is drawn from a
 **genome**, a fixed-length run of bytes that is generated once and then
@@ -329,16 +330,16 @@ const svg = serializeTree(tree); // the same bytes as Rust's serialize_tree
 | `creature.knitted-toys` | 16,384 bytes | 1, 2, 3, 4 | Crocheted plush toys; less stitch detail at small sizes (`crates/avatar-knitted-toys`). |
 | `creature.small-robots` | 16,384 bytes | 1, 2, 3, 4 | Little machines with a hull, running gear, arms and tools; less detail at small sizes (`crates/avatar-small-robots`). |
 | `creature.drawn-heads` | 16,384 bytes | 1, 2, 3, 4 | Flat, front-facing heads drawn in ink; less detail at small sizes (`crates/avatar-drawn-heads`). |
-| `creature.folded-paper` | 16,384 bytes | 1 | 55 kinds of small animals cut from flat paper planes (`crates/avatar-folded-paper`), contributed by @iceteaSA. The library draws it, and `types()` lists it in a later release, once every app can draw it. |
+| `creature.folded-paper` | 16,384 bytes | 1 | 55 kinds of small animals cut from flat paper planes (`crates/avatar-folded-paper`), contributed by @iceteaSA. |
 
 The six newer types read the same stored genome as `creature.wild` and
 base their body colour on wild's, so only the type field selects the look.
 They are delivered as finished images (`avatar::render_image`, the C
 boundary's `avatar_render_image`, AvatarKit's `renderImageViaCore`), drawn
 at the size the image is shown at. New avatars of these types are written
-at version 4. Folded paper reads the same genome and comes as a finished
-image, too; its first version already follows the newest rules below for
-the colours and for the Waiting and Blocked moods.
+at version 4. Folded paper reads the same genome, comes as a finished image
+too, and is written at version 1, which already follows the newest rules
+below for the colours and for the Waiting and Blocked moods.
 
 Wild version 4 and version 2 of each newer type change the colours, and
 close the Waiting mouth. Each draws exactly what the type's previous version

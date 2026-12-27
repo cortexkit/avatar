@@ -45,7 +45,7 @@ avatars.stop();
 - **`feet` is where it stands** in the bitmap. The point stays on the floor
   while the creature jumps; `box` follows the jump. `box` leaves out the dark
   line and the shadow.
-- **3D needs WebGPU.** Drawn heads exist only as a drawing: `in3d` is false.
+- **3D needs WebGPU.** Drawn heads and Folded paper exist only as drawings: their `in3d` is false.
 - **A headless Chrome** needs `--enable-unsafe-webgpu`, and on macOS
   `--use-angle=metal` too: without it the canvas has no graphics memory and
   every frame comes back empty.
