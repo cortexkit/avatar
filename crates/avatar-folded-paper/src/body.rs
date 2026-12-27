@@ -249,4 +249,18 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn blocked_never_lifts_the_head() {
+        let blocked = mood::pose(Mood::Blocked).dy;
+        for animal in &ANIMALS {
+            for (pose, body) in animal.get().bodies.iter().enumerate() {
+                let body = body.get();
+                // The worried head sinks a little. A low body gives some of
+                // that back, but the animal must not stretch its neck.
+                let sunk = blocked * body.head_size + body.dip[mood::index(Mood::Blocked)];
+                assert!(sunk > -2.0, "{} body {pose}: {sunk:.1}", animal.name);
+            }
+        }
+    }
 }
