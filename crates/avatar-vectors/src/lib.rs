@@ -712,6 +712,7 @@ mod tests {
             "dark-colours".to_owned(),
             "dna".to_owned(),
             "drawn-heads".to_owned(),
+            "folded-paper".to_owned(),
             "identity-colour".to_owned(),
             "image".to_owned(),
             "knitted-toys".to_owned(),
