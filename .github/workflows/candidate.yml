@@ -2,8 +2,8 @@
 # cannot do: it builds the two committed static libraries for Apple platforms,
 # AvatarCore.xcframework and AvatarStageCore.xcframework, runs the Swift tests
 # against them, draws the 3D tests on a Metal device, and draws every pinned
-# creature on macOS, Linux (ARM and Intel) and Windows and compares each with
-# the committed files. It also builds the creatures as one script for a web
+# creature on macOS and Linux (each on ARM and Intel) and on Windows and
+# compares each with the committed files. It also builds the creatures as one script for a web
 # page (playground/browser).
 #
 #   git push origin HEAD:candidate/<name>            # starts a run
@@ -98,7 +98,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, ubuntu-24.04-arm, ubuntu-latest, windows-latest]
+        os: [macos-26, macos-15-intel, ubuntu-24.04-arm, ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     defaults:

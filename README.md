@@ -482,7 +482,8 @@ How it is checked:
   macOS arm64 and in Linux arm64 and x86_64 containers (it needs Docker,
   so it runs by hand). It has two modes:
   - With no argument it mints every type's corpus trees and compares them
-    byte for byte, one type at a time: each platform with macOS, and macOS with the committed trees.
+    byte for byte, one type at a time: each platform with macOS, and macOS
+    with the committed trees.
   - `scripts/wild-cross-platform.sh image` draws every golden image in
     `vectors/image/` with `render_image` and compares it with its golden.
     For each platform it counts the images that are identical and those
@@ -491,7 +492,10 @@ How it is checked:
     (`cargo run -p cortexkit-avatar --example image-hashes`), and its
     output can be passed to the script.
 
-  The CI workflow runs the Rust tests, corpus included, on Linux and
+  The Candidate workflow (`.github/workflows/candidate.yml`) makes the same
+  comparisons on GitHub's machines, for macOS and Linux (each on ARM and
+  Intel) and for Windows, and compares the 3D creatures' shapes and poses
+  too. The CI workflow runs the Rust tests, corpus included, on Linux and
   Windows.
 - **The committed tables** are regenerated and compared by their mint
   (`cargo run -p cortexkit-avatar-tables --bin mint -- --check`).
