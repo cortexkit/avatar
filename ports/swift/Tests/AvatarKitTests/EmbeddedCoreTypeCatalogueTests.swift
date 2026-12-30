@@ -27,6 +27,8 @@ final class EmbeddedCoreTypeCatalogueTests: XCTestCase {
             versions: [1, 2, 3, 4]),
         AvatarTypeInfo(
             wire: "creature.folded-paper", label: "Folded paper", currentVersion: 1, versions: [1]),
+        AvatarTypeInfo(
+            wire: "creature.abstract", label: "Abstract", currentVersion: 1, versions: [1]),
     ]
 
     func testTheCoreListsTheRustTypesInOrder() {

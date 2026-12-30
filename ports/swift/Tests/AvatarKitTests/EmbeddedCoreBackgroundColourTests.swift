@@ -17,16 +17,16 @@ final class EmbeddedCoreBackgroundColourTests: XCTestCase {
             from: Data(contentsOf: root.appendingPathComponent("background-colour/pairs.json"))
         ).pairs
         // The 12 wild reference genomes and their 12 derived genomes under
-        // each of the 31 types and versions the core lists, then the first
+        // each of the 32 types and versions the core lists, then the first
         // reference genome and its derived genome again, each with seven
         // pairs of values written into bytes 16,000 and 16,001.
-        XCTAssertEqual(pairs.count, 24 * 31 + 2 * 7 * 31)
+        XCTAssertEqual(pairs.count, 24 * 32 + 2 * 7 * 32)
         // Every type and version a person can pick has rows, and nothing
         // else does: classic has no background.
         let listed = Set(avatarTypes().flatMap { info in
             info.versions.map { TypeAndVersion(type: info.wire, version: $0) }
         })
-        XCTAssertEqual(listed.count, 31)
+        XCTAssertEqual(listed.count, 32)
         XCTAssertEqual(
             Set(pairs.map { TypeAndVersion(type: $0.type, version: $0.version) }), listed)
 

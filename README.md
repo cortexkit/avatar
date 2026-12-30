@@ -15,6 +15,7 @@ Deterministic creatures for software agents.
 <img src="docs/images/drawn-heads.png" width="104" alt="a drawn head">
 <img src="docs/images/wild-plus.png" width="104" alt="a wild-plus creature">
 <img src="docs/images/folded-paper.png" width="104" alt="a folded paper animal">
+<img src="docs/images/abstract.png" width="104" alt="an abstract print">
 </p>
 
 <p>
@@ -27,7 +28,7 @@ Deterministic creatures for software agents.
 <img src="docs/images/mood-sleepy.png" width="88" alt="sleepy">
 </p>
 
-<sub>One creature from each of the seven styles after Wild, then the robot in its seven moods. Every one is drawn from a random genome by the code in this repository; <code>docs/images/README.md</code> says how to draw them again.</sub>
+<sub>One picture from each of the eight styles after Wild, then the robot in its seven moods. Every one is drawn from a random genome by the code in this repository; <code>docs/images/README.md</code> says how to draw them again.</sub>
 
 Every agent gets a creature of its own. The creature is drawn from a
 **genome**, a fixed-length run of bytes that is generated once and then
@@ -333,7 +334,7 @@ const svg = serializeTree(tree); // the same bytes as Rust's serialize_tree
 | `creature.small-robots` | 16,384 bytes | 1, 2, 3, 4 | Little machines with a hull, running gear, arms and tools; less detail at small sizes (`crates/avatar-small-robots`). |
 | `creature.drawn-heads` | 16,384 bytes | 1, 2, 3, 4 | Flat, front-facing heads drawn in ink; less detail at small sizes (`crates/avatar-drawn-heads`). |
 | `creature.folded-paper` | 16,384 bytes | 1 | 55 kinds of small animals cut from flat paper planes (`crates/avatar-folded-paper`), contributed by @iceteaSA. |
-| `creature.abstract` | 16,384 bytes | 1 | A round print with an abstract pattern and no face, one of twelve families of patterns; its outline shows the mood, and small sizes have less detail (`crates/avatar-abstract`). The library draws it, and `types()` lists it in a later release, once every app can draw it. |
+| `creature.abstract` | 16,384 bytes | 1 | A round print with an abstract pattern and no face, one of twelve families of patterns; its outline shows the mood, and small sizes have less detail (`crates/avatar-abstract`). |
 
 The six newer types read the same stored genome as `creature.wild` and
 base their body colour on wild's, so only the type field selects the look.
@@ -343,7 +344,8 @@ at the size the image is shown at. New avatars of these types are written
 at version 4. Folded paper reads the same genome, comes as a finished image
 too, and is written at version 1, which already follows the newest rules
 below for the colours and for the Waiting and Blocked moods. Abstract also
-reads the same genome and comes as a finished image. Its identity colour
+reads the same genome, comes as a finished image, and is written at version 1.
+Its identity colour
 follows the newest rule, its other inks come from a chart of its own, and
 every mood changes the outline of the print and nothing in it.
 

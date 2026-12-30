@@ -46,8 +46,7 @@ pub const DRAWN_HEADS: &str = "creature.drawn-heads";
 pub const FOLDED_PAPER: &str = "creature.folded-paper";
 
 /// The stable registry type for abstract: a round print with an abstract
-/// pattern and no face, drawn by `avatar_abstract`. This library draws it,
-/// but [`types`] does not list it yet.
+/// pattern and no face, drawn by `avatar_abstract`.
 pub const ABSTRACT: &str = "creature.abstract";
 
 /// A creature type a person can pick for an avatar, as [`types`] lists it.
@@ -138,7 +137,7 @@ static TYPES: [TypeInfo; 9] = [
 /// lists. A new type enters `TYPES` after them, so that the apps learn to
 /// draw it, and is counted here only in a release after every app can: a
 /// person who picked it earlier would see nothing in the other apps.
-const OFFERED: usize = 8;
+const OFFERED: usize = 9;
 
 /// The creature types a person can pick for an avatar, in the order an app
 /// shows them, so that every app offers the same names in the same order
@@ -147,8 +146,6 @@ const OFFERED: usize = 8;
 /// [`CLASSIC`] is not listed: it is no longer offered for new avatars, and
 /// only the avatars of retired agents, which are no longer in use, still
 /// store it. Dispatch still draws it, at version 2, for those avatars.
-/// [`ABSTRACT`] is not listed yet either: a new type is drawn first and
-/// offered in a later release, once every app can draw it.
 ///
 /// ```
 /// use avatar::{render_tree_for_bytes, types, Mood, WILD};
@@ -2018,9 +2015,9 @@ mod tests {
 
     /// Abstract is drawn by its own generator at the detail for each size,
     /// in trees and in finished images, and coloured like the newest
-    /// versions of the other types, although no app offers it yet.
+    /// versions of the other types.
     #[test]
-    fn abstract_is_drawn_before_it_is_offered() {
+    fn abstract_routes_to_its_own_generator_at_every_size() {
         let mut tog = wild::probe_genome(0);
         // Woven bands, which are drawn in less detail at each smaller size
         // below.
@@ -2081,7 +2078,6 @@ mod tests {
             );
         }
         assert_eq!(ABSTRACT, avatar_abstract::TYPE);
-        assert!(types().iter().all(|info| info.wire != ABSTRACT));
     }
 
     #[test]
@@ -2104,7 +2100,7 @@ mod tests {
                 (ABSTRACT, "Abstract", 1, &[1][..]),
             ]
         );
-        assert_eq!(types(), &TYPES[..8]);
+        assert_eq!(types(), &TYPES);
     }
 
     #[test]
