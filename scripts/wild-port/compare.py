@@ -10,7 +10,7 @@ and with Linux on both architectures. It does not run the phone's embedded
 core, and Windows is not covered here.
 
 A mint holds one directory per type, named by the type's stem: `wild` for
-creature.wild, and `wild-plus` and so on for the six newer types. The corpora
+creature.wild, and `wild-plus` and so on for the newer types. The corpora
 pin the same file names (every type pins wild-port-0005__neutral.json), so
 each type is checked on its own, against its own committed trees, and file
 names are never pooled across types: pooled names would let one type's tree
@@ -30,8 +30,8 @@ WILD = "wild"
 # one of them in all seven moods, also pins, at version 2, the 12 genomes
 # and the genome derived from each, in neutral, at version 3 the 12 genomes
 # in Blocked, and at version 4 the genomes and moods it pins at version 1.
-# Folded paper has one version, with the 12 genomes and the genome derived
-# from each, one of them in all seven moods.
+# Folded paper and abstract have one version, with the 12 genomes and the
+# genome derived from each, one of them in all seven moods.
 STEM_CORPORA = {
     "wild-plus": ({1, 2, 3, 4}, 60, 72),
     "sprouts": ({1, 2, 3, 4}, 60, 72),
@@ -40,6 +40,7 @@ STEM_CORPORA = {
     "small-robots": ({1, 2, 3, 4}, 60, 72),
     "drawn-heads": ({1, 2, 3, 4}, 60, 72),
     "folded-paper": ({1}, 24, 30),
+    "abstract": ({1}, 24, 30),
 }
 STEMS = tuple(STEM_CORPORA)
 GENOME_BYTES = 16384

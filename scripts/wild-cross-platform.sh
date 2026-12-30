@@ -2,10 +2,10 @@
 # Run separately from check.sh: both Linux architectures need a container host.
 #
 #   scripts/wild-cross-platform.sh
-#       Mint every type's corpus trees, wild's 87 and each newer type's 72,
-#       natively on macOS and in Linux arm64 and x86_64
-#       containers, and compare them byte for byte, one type at a time:
-#       each platform's trees with the macOS mint, and the macOS mint with
+#       Mint every type's corpus trees, wild's 87, each newer type's 72, and
+#       30 each for folded paper and abstract, natively on macOS and in Linux
+#       arm64 and x86_64 containers, and compare them byte for byte, one type
+#       at a time: each platform's trees with the macOS mint, and the macOS mint with
 #       the type's committed trees. Trees must be identical everywhere.
 #   scripts/wild-cross-platform.sh image [WINDOWS_HASHES [WINDOWS_DUMP]]
 #       Draw every golden image in vectors/image on the same three platforms

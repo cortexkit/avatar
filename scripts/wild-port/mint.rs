@@ -11,8 +11,8 @@
 //! Linux containers, then compares the outputs byte for byte.
 
 use avatar::{
-    render_tree_for_bytes, serialize_tree_json, Mood, DRAWN_HEADS, FOLDED_PAPER, KNITTED_TOYS, PIXEL_CRITTERS,
-    SMALL_ROBOTS, SPROUTS, WILD, WILD_PLUS,
+    render_tree_for_bytes, serialize_tree_json, Mood, ABSTRACT, DRAWN_HEADS, FOLDED_PAPER,
+    KNITTED_TOYS, PIXEL_CRITTERS, SMALL_ROBOTS, SPROUTS, WILD, WILD_PLUS,
 };
 use std::{collections::BTreeSet, fs, path::Path};
 
@@ -24,10 +24,10 @@ use std::{collections::BTreeSet, fs, path::Path};
 /// version 1; each newer type pins 12 genomes at version 1, one of them in
 /// all seven moods, adds at version 2 the 12 genomes and the genome derived
 /// from each, in neutral, at version 3 the 12 genomes in Blocked, and at
-/// version 4 the genomes and moods it pins at version 1. Folded paper pins,
-/// at version 1, the 12 genomes and the genome derived from each, the first
-/// of them in all seven moods.
-const TYPES: [(&str, usize, usize); 8] = [
+/// version 4 the genomes and moods it pins at version 1. Folded paper and
+/// abstract pin, at version 1, the 12 genomes and the genome derived from
+/// each, the first of them in all seven moods.
+const TYPES: [(&str, usize, usize); 9] = [
     (WILD, 63, 87),
     (WILD_PLUS, 60, 72),
     (SPROUTS, 60, 72),
@@ -36,6 +36,7 @@ const TYPES: [(&str, usize, usize); 8] = [
     (SMALL_ROBOTS, 60, 72),
     (DRAWN_HEADS, 60, 72),
     (FOLDED_PAPER, 24, 30),
+    (ABSTRACT, 24, 30),
 ];
 
 fn main() {

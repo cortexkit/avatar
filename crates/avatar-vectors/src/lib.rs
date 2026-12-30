@@ -707,6 +707,7 @@ mod tests {
         );
 
         let expected_root = BTreeSet::from([
+            "abstract".to_owned(),
             "background-colour".to_owned(),
             "contact-sheet.html".to_owned(),
             "dark-colours".to_owned(),

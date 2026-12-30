@@ -17,7 +17,7 @@
 use std::time::{Duration, Instant};
 
 use avatar::{
-    render_image, Alpha, DispatchError, GroundShadow, Image, ImageOptions, Role, CLASSIC,
+    render_image, Alpha, DispatchError, GroundShadow, Image, ImageOptions, Role, ABSTRACT, CLASSIC,
     DRAWN_HEADS, FOLDED_PAPER, KNITTED_TOYS, PIXEL_CRITTERS, SMALL_ROBOTS, SPROUTS, WILD,
     WILD_PLUS,
 };
@@ -93,10 +93,22 @@ const MORE_GENOME_VERSIONS: [(&str, u32); 7] = [
     (SMALL_ROBOTS, 4),
     (DRAWN_HEADS, 4),
 ];
-/// How many trees the folded paper corpus commits at its one version: twelve
-/// reference genomes and the genome derived from each in neutral, and the
-/// other six moods of the first.
-const FOLDED_PAPER_TREES: usize = 30;
+/// The types that came after the six newer ones. Each corpus commits this
+/// many trees at the type's one version: twelve reference genomes and the
+/// genome derived from each in neutral, and the other six moods of the first.
+const ONE_VERSION_TYPES: [&str; 2] = [FOLDED_PAPER, ABSTRACT];
+const ONE_VERSION_TREES: usize = 30;
+/// Abstract draws less detail in small pictures. These are the sizes and
+/// genomes of the trees its corpus commits for them, in
+/// `vectors/abstract/tree-small`.
+const ABSTRACT_SMALL_IMAGES: [(u32, &str); 6] = [
+    (48, "wild-port-0009"),
+    (48, "wild-port-0043"),
+    (48, "wild-port-0002"),
+    (28, "wild-port-0031"),
+    (28, "wild-port-0077"),
+    (28, "wild-port-0016"),
+];
 /// The reference genomes with a golden neutral image at the version in
 /// [`MORE_GENOME_VERSIONS`]: the first four in corpus order, and two that
 /// several types draw more lopsided there than the others.
@@ -231,8 +243,9 @@ impl Cell {
         match self.avatar_type {
             // The newer types read the same 16,384-byte genome as wild.
             avatar_type
-                if [WILD, FOLDED_PAPER].contains(&avatar_type)
-                    || NEWER_TYPES.contains(&avatar_type) =>
+                if avatar_type == WILD
+                    || NEWER_TYPES.contains(&avatar_type)
+                    || ONE_VERSION_TYPES.contains(&avatar_type) =>
             {
                 read_genome(&self.genome).to_vec()
             }
@@ -495,19 +508,37 @@ fn matrix() -> Vec<Cell> {
         }
     }
 
-    // Folded paper, appended after every earlier cell: an image of every
-    // tree its corpus commits, at one size, then its first genome in neutral
-    // under every combination of options.
-    let rows = newer_type_corpus(FOLDED_PAPER);
-    for row in &rows {
-        for &mood in ALL_MOODS {
-            if row.moods.iter().any(|name| name == mood_name(mood)) {
-                cells.push(Cell::newer_type_in(FOLDED_PAPER, row, mood, default));
+    // Folded paper and then abstract, each appended after every earlier
+    // cell: an image of every tree the type's corpus commits in full detail,
+    // at one size, then its first genome in neutral under every combination
+    // of options.
+    for avatar_type in ONE_VERSION_TYPES {
+        let rows = newer_type_corpus(avatar_type);
+        for row in &rows {
+            for &mood in ALL_MOODS {
+                if row.moods.iter().any(|name| name == mood_name(mood)) {
+                    cells.push(Cell::newer_type_in(avatar_type, row, mood, default));
+                }
             }
         }
+        for options in every_option_combination() {
+            cells.push(Cell::newer_type(avatar_type, &rows[0], options));
+        }
     }
-    for options in every_option_combination() {
-        cells.push(Cell::newer_type(FOLDED_PAPER, &rows[0], options));
+
+    // Abstract in small pictures, appended after every earlier cell, each
+    // from the tree committed for its size.
+    let rows = newer_type_corpus(ABSTRACT);
+    for (size_px, id) in ABSTRACT_SMALL_IMAGES {
+        let row = rows
+            .iter()
+            .find(|row| row.project_id == id)
+            .unwrap_or_else(|| panic!("the abstract corpus has {id}"));
+        cells.push(Cell {
+            size_px,
+            tree: format!("abstract/tree-small/{id}__neutral__{size_px}px.json"),
+            ..Cell::newer_type(ABSTRACT, row, default)
+        });
     }
 
     // A key listed twice, such as version 2 neutral with the default
@@ -756,8 +787,9 @@ fn image_manifest_lists_the_matrix_and_the_directory_holds_exactly_it() {
     // at version 4; then 12 genomes for each newer type at version 2; then
     // 4 Blocked images for each type at the version that draws Blocked as
     // worried waiting; then 6 neutral images for each type at the version
-    // that shapes its creature from more of the genome; then folded paper's
-    // trees and 3 more option combinations.
+    // that shapes its creature from more of the genome; then the trees of
+    // folded paper and of abstract, each with 3 more option combinations;
+    // then abstract's small pictures.
     assert_eq!(
         cells.len(),
         36 + 7
@@ -769,8 +801,8 @@ fn image_manifest_lists_the_matrix_and_the_directory_holds_exactly_it() {
             + NEWER_TYPES_AT_VERSION_2.len() * 12
             + BLOCKED_WAITS_VERSIONS.len() * BLOCKED_IMAGE_GENOMES
             + MORE_GENOME_VERSIONS.len() * MORE_GENOME_IMAGES.len()
-            + FOLDED_PAPER_TREES
-            + 3
+            + ONE_VERSION_TYPES.len() * (ONE_VERSION_TREES + 3)
+            + ABSTRACT_SMALL_IMAGES.len()
     );
     let keys = cells
         .iter()

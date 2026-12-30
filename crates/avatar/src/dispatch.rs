@@ -45,6 +45,11 @@ pub const DRAWN_HEADS: &str = "creature.drawn-heads";
 /// planes, drawn by `avatar_folded_paper`.
 pub const FOLDED_PAPER: &str = "creature.folded-paper";
 
+/// The stable registry type for abstract: a round print with an abstract
+/// pattern and no face, drawn by `avatar_abstract`. This library draws it,
+/// but [`types`] does not list it yet.
+pub const ABSTRACT: &str = "creature.abstract";
+
 /// A creature type a person can pick for an avatar, as [`types`] lists it.
 /// Only this crate builds one; marked non-exhaustive so a later release can
 /// add a field without breaking code that reads it.
@@ -72,7 +77,7 @@ pub struct TypeInfo {
 }
 
 /// Every type with a catalogue entry, the offered ones first.
-static TYPES: [TypeInfo; 8] = [
+static TYPES: [TypeInfo; 9] = [
     TypeInfo {
         wire: WILD,
         current_version: 6,
@@ -121,6 +126,12 @@ static TYPES: [TypeInfo; 8] = [
         versions: &[1],
         label: "Folded paper",
     },
+    TypeInfo {
+        wire: ABSTRACT,
+        current_version: 1,
+        versions: &[1],
+        label: "Abstract",
+    },
 ];
 
 /// How many entries of [`TYPES`] a person can pick, and [`types`] therefore
@@ -136,6 +147,8 @@ const OFFERED: usize = 8;
 /// [`CLASSIC`] is not listed: it is no longer offered for new avatars, and
 /// only the avatars of retired agents, which are no longer in use, still
 /// store it. Dispatch still draws it, at version 2, for those avatars.
+/// [`ABSTRACT`] is not listed yet either: a new type is drawn first and
+/// offered in a later release, once every app can draw it.
 ///
 /// ```
 /// use avatar::{render_tree_for_bytes, types, Mood, WILD};
@@ -157,7 +170,7 @@ const CLASSIC_VERSION: u32 = 2;
 const CLASSIC_GENOME_BYTES: usize = 1_024;
 const CLASSIC_CANVAS: u32 = 10_000;
 
-/// The genome length of the seven types that read the stored genome wild
+/// The genome length of the eight types that read the stored genome wild
 /// reads: the same 16,384 bytes, so a row can change between these types
 /// and wild without a new genome.
 const WILD_GENOME_BYTES: usize = wild::GENOME_LEN;
@@ -264,9 +277,10 @@ pub fn render_tree_for_bytes(
 /// A type may draw less detail at small sizes, by design, so that a creature
 /// the size of a dock icon stays legible. [`render_tree_for_bytes`] always
 /// draws full detail. Knitted toys, small robots and drawn heads draw less
-/// detail, and lines a screen pixel wide, at small sizes. Classic, wild,
-/// wild-plus, sprouts, pixel critters and folded paper draw the same tree at
-/// every size, so for them the result equals [`render_tree_for_bytes`]. The
+/// detail, and lines a screen pixel wide, at small sizes. Abstract draws
+/// fewer and thicker elements below 100 pixels. Classic, wild, wild-plus,
+/// sprouts, pixel critters and folded paper draw the same tree at every
+/// size, so for them the result equals [`render_tree_for_bytes`]. The
 /// checks, and their order, are the same as there.
 ///
 /// A `detail_px` of 0 names no drawable size, so every type draws full
@@ -350,17 +364,17 @@ pub fn render_image(
 /// six newer types at versions 2 to 4 return the same colour as wild version
 /// 4. Version 5 of wild and version 3 of the newer types change only how the
 /// Blocked mood is drawn, and the versions after them only the creature's
-/// shapes, so they all keep that colour. Folded paper returns it from its
-/// first version on.
+/// shapes, so they all keep that colour. Folded paper and abstract return it
+/// from their first version on.
 ///
 /// The result is therefore the same whichever type the row names within one
 /// scheme generation: wild at versions 1 to 3 with the six newer types at
 /// version 1, or wild versions 4 to 6 with the six newer types at versions
-/// 2 to 4 and folded paper. So a creature keeps its colour when its type
-/// changes within a generation, even where the newer type softens or
-/// quantizes that colour when drawing it. A change from one generation to the other keeps the
-/// colour when bit 0 of byte 16,002 is 0, and may change it when the bit is
-/// 1.
+/// 2 to 4, folded paper and abstract. So a creature keeps its colour when
+/// its type changes within a generation, even where the newer type softens
+/// or quantizes that colour when drawing it. A change from one generation to
+/// the other keeps the colour when bit 0 of byte 16,002 is 0, and may change
+/// it when the bit is 1.
 ///
 /// Classic returns its body's base colour: the palette's primary colour,
 /// which fills the body's first, outlined layer. The shading drawn over it
@@ -564,6 +578,7 @@ enum Route<'a> {
     DrawnHeadsV3(&'a [u8; WILD_GENOME_BYTES]),
     DrawnHeadsV4(&'a [u8; WILD_GENOME_BYTES]),
     FoldedPaperV1(&'a [u8; WILD_GENOME_BYTES]),
+    AbstractV1(&'a [u8; WILD_GENOME_BYTES]),
 }
 
 /// Accepts or refuses a stored row, checking type, then version, then the
@@ -688,6 +703,12 @@ fn route<'a>(
             1 => Ok(Route::FoldedPaperV1(genome_layout(genome_bytes)?)),
             requested => Err(unsupported_version(avatar_type, requested)),
         },
+        // Version 1 already takes its identity colour by bit 0 of byte
+        // 16,002. It has no face, so its outline shows the mood.
+        ABSTRACT => match version {
+            1 => Ok(Route::AbstractV1(genome_layout(genome_bytes)?)),
+            requested => Err(unsupported_version(avatar_type, requested)),
+        },
         requested => Err(DispatchError::UnsupportedType {
             requested: requested.to_owned(),
         }),
@@ -771,6 +792,12 @@ impl Route<'_> {
                 Ok(avatar_drawn_heads::render_tree_v4(bytes, mood, detail_px))
             }
             Self::FoldedPaperV1(bytes) => Ok(avatar_folded_paper::render_tree(bytes, mood)),
+            // This generator takes 0 as full detail.
+            Self::AbstractV1(bytes) => Ok(avatar_abstract::render_tree(
+                bytes,
+                mood,
+                detail_px.unwrap_or(0),
+            )),
         }
     }
 
@@ -804,7 +831,8 @@ impl Route<'_> {
             | Self::DrawnHeadsV2(bytes)
             | Self::DrawnHeadsV3(bytes)
             | Self::DrawnHeadsV4(bytes)
-            | Self::FoldedPaperV1(bytes) => body_colour_in(bytes, wild::Scheme::of_genome(bytes)),
+            | Self::FoldedPaperV1(bytes)
+            | Self::AbstractV1(bytes) => body_colour_in(bytes, wild::Scheme::of_genome(bytes)),
         }
     }
 
@@ -861,7 +889,8 @@ impl Route<'_> {
             | Self::DrawnHeadsV2(bytes)
             | Self::DrawnHeadsV3(bytes)
             | Self::DrawnHeadsV4(bytes)
-            | Self::FoldedPaperV1(bytes) => bytes,
+            | Self::FoldedPaperV1(bytes)
+            | Self::AbstractV1(bytes) => bytes,
         };
         Some((bytes[16_000], bytes[16_001]))
     }
@@ -1987,6 +2016,74 @@ mod tests {
         assert_eq!(FOLDED_PAPER, avatar_folded_paper::TYPE);
     }
 
+    /// Abstract is drawn by its own generator at the detail for each size,
+    /// in trees and in finished images, and coloured like the newest
+    /// versions of the other types, although no app offers it yet.
+    #[test]
+    fn abstract_is_drawn_before_it_is_offered() {
+        let mut tog = wild::probe_genome(0);
+        // Woven bands, which are drawn in less detail at each smaller size
+        // below.
+        tog[1_024] = 0x4A;
+        tog[16_002] |= 1;
+        let mut today = tog;
+        today[16_002] &= !1;
+        for bytes in [today, tog] {
+            let draw = |mood, px| avatar_abstract::render_tree(&bytes, mood, px);
+            for mood in wild::mood::ALL {
+                for detail_px in [0, 1, 28, 48, 256, u32::MAX] {
+                    assert_eq!(
+                        render_tree_for_bytes_at(&bytes, ABSTRACT, 1, mood, detail_px),
+                        Ok(draw(mood, detail_px)),
+                        "{mood:?} at {detail_px} px"
+                    );
+                }
+                assert_eq!(
+                    render_tree_for_bytes(&bytes, ABSTRACT, 1, mood),
+                    Ok(draw(mood, 0)),
+                    "{mood:?} in full detail"
+                );
+            }
+            // Each size draws another tree, so the comparisons above and
+            // below fail if dispatch drops the size.
+            assert_ne!(draw(Mood::Neutral, 28), draw(Mood::Neutral, 48));
+            assert_ne!(draw(Mood::Neutral, 48), draw(Mood::Neutral, 0));
+            let options = ImageOptions::default();
+            for size_px in [28, 48] {
+                let image = rasterize_tree(&draw(Mood::Neutral, size_px), size_px, &options);
+                assert_eq!(
+                    render_image(&bytes, ABSTRACT, 1, Mood::Neutral, size_px, &options),
+                    image.map_err(DispatchError::Raster),
+                    "the image at {size_px} px"
+                );
+            }
+            for colour in [
+                identity_colour,
+                background_colour,
+                identity_colour_dark,
+                background_colour_dark,
+            ] {
+                assert_eq!(colour(&bytes, ABSTRACT, 1), colour(&bytes, WILD, 6));
+            }
+            assert_eq!(
+                identity_colour(&bytes, ABSTRACT, 1),
+                Ok(avatar_abstract::decode(&bytes).identity)
+            );
+        }
+        for length in [0, 1_024, 16_383, 16_385] {
+            assert_eq!(
+                render_tree_for_bytes(&vec![0; length], ABSTRACT, 1, Mood::Neutral),
+                Err(DispatchError::GenomeLength {
+                    expected: WILD_GENOME_BYTES,
+                    actual: length
+                }),
+                "{length} bytes"
+            );
+        }
+        assert_eq!(ABSTRACT, avatar_abstract::TYPE);
+        assert!(types().iter().all(|info| info.wire != ABSTRACT));
+    }
+
     #[test]
     fn catalogue_names_the_types_in_order_with_their_labels_and_versions() {
         let listed = TYPES
@@ -2004,9 +2101,10 @@ mod tests {
                 (SMALL_ROBOTS, "Small robots", 4, &[1, 2, 3, 4][..]),
                 (DRAWN_HEADS, "Drawn heads", 4, &[1, 2, 3, 4][..]),
                 (FOLDED_PAPER, "Folded paper", 1, &[1][..]),
+                (ABSTRACT, "Abstract", 1, &[1][..]),
             ]
         );
-        assert_eq!(types(), &TYPES);
+        assert_eq!(types(), &TYPES[..8]);
     }
 
     #[test]

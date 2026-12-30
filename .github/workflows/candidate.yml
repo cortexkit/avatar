@@ -119,7 +119,7 @@ jobs:
           toolchain: ${{ steps.rust.outputs.version }}
 
       - name: Trees of every type and version
-        run: cargo test --locked -p avatar-vectors -p cortexkit-avatar-wild-plus -p cortexkit-avatar-sprouts -p cortexkit-avatar-pixel-critters -p cortexkit-avatar-knitted-toys -p cortexkit-avatar-small-robots -p cortexkit-avatar-drawn-heads -p cortexkit-avatar-folded-paper
+        run: cargo test --locked -p avatar-vectors -p cortexkit-avatar-wild-plus -p cortexkit-avatar-sprouts -p cortexkit-avatar-pixel-critters -p cortexkit-avatar-knitted-toys -p cortexkit-avatar-small-robots -p cortexkit-avatar-drawn-heads -p cortexkit-avatar-folded-paper -p cortexkit-avatar-abstract
 
       - name: Golden images
         if: ${{ !cancelled() }}

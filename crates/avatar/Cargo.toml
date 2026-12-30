@@ -1,6 +1,6 @@
 [package]
 name = "cortexkit-avatar"
-version = "0.4.3"
+version = "0.4.4"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -13,6 +13,7 @@ description = "Render a stored avatar: routes its type and generation version to
 name = "avatar"
 
 [dependencies]
+avatar-abstract = { version = "0.4.0", path = "../avatar-abstract", package = "cortexkit-avatar-abstract" }
 avatar-drawn-heads = { version = "0.4.0", path = "../avatar-drawn-heads", package = "cortexkit-avatar-drawn-heads" }
 avatar-folded-paper = { version = "0.4.0", path = "../avatar-folded-paper", package = "cortexkit-avatar-folded-paper" }
 avatar-genome = { version = "0.1.0", path = "../avatar-genome", package = "cortexkit-avatar-genome" }

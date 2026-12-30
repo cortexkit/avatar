@@ -64,7 +64,9 @@ larger. Six more types draw that same wild genome in other styles:
 `creature.wild-plus`, `creature.sprouts`, `creature.pixel-critters`,
 `creature.knitted-toys`, `creature.small-robots` and
 `creature.drawn-heads`. An eighth, `creature.folded-paper`, was
-contributed by [@iceteaSA](https://github.com/iceteaSA).
+contributed by [@iceteaSA](https://github.com/iceteaSA). A ninth,
+`creature.abstract`, draws a pattern without a face, for people who don't
+want a creature.
 
 ## How it fits together
 
@@ -93,7 +95,7 @@ Each keeps a short library name, which is what code imports.
 | --- | --- | --- |
 | `cortexkit-avatar` | `avatar` | Renders a stored avatar: dispatch by type and version, finished images (`render_image`), the avatar's identity and background colours (`identity_colour`, `background_colour`), plus the tree types and serializers re-exported. The one crate a Rust host depends on. |
 | `cortexkit-avatar-svg` | `avatar_svg` | The classic and wild generators, the render tree, the canonical tree JSON and the SVG serializers. |
-| `cortexkit-avatar-<stem>`, one for each of `wild-plus`, `sprouts`, `pixel-critters`, `knitted-toys`, `small-robots`, `drawn-heads` and `folded-paper` | `avatar_<stem>`, with `_` for `-` | The generator of the type `creature.<stem>`: `render_tree` draws a genome in a mood at version 1, and `render_tree_v2`, `render_tree_v3` and `render_tree_v4` at the later versions; `decode` reads its version 1 traits. |
+| `cortexkit-avatar-<stem>`, one for each of `wild-plus`, `sprouts`, `pixel-critters`, `knitted-toys`, `small-robots`, `drawn-heads`, `folded-paper` and `abstract` | `avatar_<stem>`, with `_` for `-` | The generator of the type `creature.<stem>`: `render_tree` draws a genome in a mood at version 1, and `render_tree_v2`, `render_tree_v3` and `render_tree_v4` at the later versions; `decode` reads its version 1 traits. |
 | `cortexkit-avatar-raster` | `avatar_raster` | Rasterizes a render tree, or a tree's SVG, to RGBA pixels; `avatar::render_image` draws through it. |
 | `cortexkit-avatar-genome` | `avatar_genome` | The classic 1 KiB genome and its decoder, the palette table, and genomes derived from an identifier at any length. |
 | `cortexkit-avatar-phenotype` | `avatar_phenotype` | The typed fixed-point units and the `Phenotype` struct a classic genome decodes to, with its canonical JSON. |
@@ -124,14 +126,14 @@ decisions left in it.
   never by `canvas`. Dividing by `canvas` draws a creature 100 times too
   large, which looks like a plausible zoom rather than a bug. Classic draws
   on a 10,000-unit canvas; wild, wild-plus, sprouts, small robots, drawn
-  heads and folded paper on 240; knitted toys on 200; pixel critters on 24, one unit
-  per cell of its pixel grid.
+  heads, folded paper and abstract on 240; knitted toys on 200; pixel
+  critters on 24, one unit per cell of its pixel grid.
 - **Key behaviour on `role`, never on `label`.** A label is a diagnostic
   name with no stability promise. A role is the contract. The one role so
   far is `ground_shadow`. Every wild creature has exactly one; wild-plus,
   sprouts, knitted toys and small robots mark their ground shadow with it;
-  classic, pixel critters, drawn heads and folded paper draw none. A view with no ground
-  plane hides it.
+  classic, pixel critters, drawn heads, folded paper and abstract draw
+  none. A view with no ground plane hides it.
 - **Three projections.** `serialize_tree_json` writes the canonical JSON
   every other language decodes. It writes each distinct mask once, in a
   top-level `masks` table that masked effects refer to by index, and the
@@ -286,8 +288,8 @@ pressure. Each core failure maps to its own `CoreRenderError` case:
 `genomeLength` means report the record.
 
 The types after wild (wild-plus, sprouts, pixel critters, knitted toys,
-small robots, drawn heads and folded paper) come to an app as finished
-images: `renderImageViaCore(genomeBytes:type:version:mood:sizePx:options:)`
+small robots, drawn heads, folded paper and abstract) come to an app as
+finished images: `renderImageViaCore(genomeBytes:type:version:mood:sizePx:options:)`
 returns an `AvatarImage` of RGBA pixels drawn by the same core. Most of
 their trees use tree features only Rust draws, which the Swift and
 TypeScript decoders refuse.
@@ -331,6 +333,7 @@ const svg = serializeTree(tree); // the same bytes as Rust's serialize_tree
 | `creature.small-robots` | 16,384 bytes | 1, 2, 3, 4 | Little machines with a hull, running gear, arms and tools; less detail at small sizes (`crates/avatar-small-robots`). |
 | `creature.drawn-heads` | 16,384 bytes | 1, 2, 3, 4 | Flat, front-facing heads drawn in ink; less detail at small sizes (`crates/avatar-drawn-heads`). |
 | `creature.folded-paper` | 16,384 bytes | 1 | 55 kinds of small animals cut from flat paper planes (`crates/avatar-folded-paper`), contributed by @iceteaSA. |
+| `creature.abstract` | 16,384 bytes | 1 | A round print with an abstract pattern and no face, one of twelve families of patterns; its outline shows the mood, and small sizes have less detail (`crates/avatar-abstract`). The library draws it, and `types()` lists it in a later release, once every app can draw it. |
 
 The six newer types read the same stored genome as `creature.wild` and
 base their body colour on wild's, so only the type field selects the look.
@@ -339,7 +342,10 @@ boundary's `avatar_render_image`, AvatarKit's `renderImageViaCore`), drawn
 at the size the image is shown at. New avatars of these types are written
 at version 4. Folded paper reads the same genome, comes as a finished image
 too, and is written at version 1, which already follows the newest rules
-below for the colours and for the Waiting and Blocked moods.
+below for the colours and for the Waiting and Blocked moods. Abstract also
+reads the same genome and comes as a finished image. Its identity colour
+follows the newest rule, its other inks come from a chart of its own, and
+every mood changes the outline of the print and nothing in it.
 
 Wild version 4 and version 2 of each newer type change the colours, and
 close the Waiting mouth. Each draws exactly what the type's previous version
@@ -379,14 +385,14 @@ version and genome length as `render_tree_for_bytes` does:
   avatar, for tinting what belongs to it. For wild and the six newer types
   it is wild's body colour for the genome, the same for every type within
   one colour generation: wild 1 to 3 with the newer types at 1, and wild 4
-  and later with the newer types at 2 and later and folded paper. The two
-  generations agree
-  when bit 0 of byte 16,002 is 0. Classic gives its body's base colour.
+  and later with the newer types at 2 and later, folded paper and abstract.
+  The two generations agree when bit 0 of byte 16,002 is 0. Classic gives
+  its body's base colour.
 - **`avatar::background_colour`** gives the colour an app draws behind the
   avatar: a light tint whose hue is the identity colour's own, the opposite
   one, or a matching one, as genome bytes 16,000 and 16,001 pick
-  (`avatar_svg::wild::palette::background` has the rule). Only the types
-  `avatar::types()` lists have one. **Classic has no background:**
+  (`avatar_svg::wild::palette::background` has the rule). Every type
+  but classic has one. **Classic has no background:**
   `background_colour` refuses `creature.classic` at every version as
   `DispatchError::UnsupportedType`, and an app draws no background colour
   behind it. Classic's own tree still fills its canvas with its palette's

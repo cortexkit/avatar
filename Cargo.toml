@@ -7,6 +7,7 @@ members = [
     "crates/avatar-3d-ffi",
     "crates/avatar-drawn-heads",
     "crates/avatar-folded-paper",
+    "crates/avatar-abstract",
     "crates/avatar-ffi",
     "crates/avatar-genome",
     "crates/avatar-knitted-toys",

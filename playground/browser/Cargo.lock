@@ -203,8 +203,9 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-avatar"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
+ "cortexkit-avatar-abstract",
  "cortexkit-avatar-drawn-heads",
  "cortexkit-avatar-folded-paper",
  "cortexkit-avatar-genome",
@@ -240,6 +241,13 @@ dependencies = [
  "cortexkit-avatar-svg",
  "pollster",
  "wgpu",
+]
+
+[[package]]
+name = "cortexkit-avatar-abstract"
+version = "0.4.0"
+dependencies = [
+ "cortexkit-avatar-svg",
 ]
 
 [[package]]

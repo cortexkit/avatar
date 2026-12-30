@@ -13,6 +13,7 @@ crates/
   avatar-wild-plus/, avatar-sprouts/, avatar-pixel-critters/, avatar-knitted-toys/, avatar-small-robots/, avatar-drawn-heads/
                      one generator crate per newer type, each with its golden test and examples/fidelity_port.rs
   avatar-folded-paper/  the generator of creature.folded-paper, with its golden test; src/data/ holds the base drawings
+  avatar-abstract/   the generator of creature.abstract, a print with a pattern and no face, with its golden test; src/family/ holds one module per family of patterns
   avatar-raster/     render tree to RGBA pixels through resvg, and the fidelity comparison example
   avatar/            the crate Rust hosts depend on: dispatch by type and version, render_image, identity and background colours, re-exports of the tree and serializers
   avatar-ffi/        the C boundary built into the Swift package's embedded core
@@ -34,7 +35,7 @@ Package.swift        the Swift package, at the root so it can be consumed by git
 LICENSE              MIT
 ```
 
-`avatar-genome` builds on `avatar-phenotype` and `avatar-tables`, and so does `avatar-svg`. Each newer type's generator crate builds on `avatar-svg`, most on `avatar-tables` too, and `avatar-raster` on `avatar-svg` and resvg. `avatar` builds on `avatar-svg`, `avatar-genome` (classic decoding, in dispatch), `avatar-phenotype`, `avatar-raster` and the seven generator crates of the types after wild. `avatar-ffi` sits on `avatar`; `avatar-export` sits on `avatar`, and on `avatar-svg` for its classic SVG.
+`avatar-genome` builds on `avatar-phenotype` and `avatar-tables`, and so does `avatar-svg`. Each newer type's generator crate builds on `avatar-svg`, most on `avatar-tables` too, and `avatar-raster` on `avatar-svg` and resvg. `avatar` builds on `avatar-svg`, `avatar-genome` (classic decoding, in dispatch), `avatar-phenotype`, `avatar-raster` and the eight generator crates of the types after wild. `avatar-ffi` sits on `avatar`; `avatar-export` sits on `avatar`, and on `avatar-svg` for its classic SVG.
 
 The 3D crates sit beside the 2D ones, and no 2D crate depends on them. `avatar-3d` builds on `avatar-small-robots` (every part, colour and face of a robot comes from its 2D layout), `avatar-svg` (portable sine and cosine, and the Wild layout every part, colour and face of a Wild creature comes from), `avatar-wild-plus` (the Wild++ layout a Wild++ creature is built from), `avatar-pixel-critters` (the grid view a Pixel critter is built from), `avatar-sprouts` and `avatar-knitted-toys` (the layouts a Sprout and a Knitted toy are built from) and `avatar-raster` (drawing the face and marks textures). `avatar-3d-wgpu` builds on `avatar-3d` and `avatar-small-robots`, and on wgpu behind its default `gpu` feature, with `avatar-raster`, `avatar-svg`, `avatar-wild-plus`, `avatar-pixel-critters`, `avatar-sprouts` and `avatar-knitted-toys` as dev-dependencies for its tests and its review sheets; `avatar-3d-stage` builds on those three and on `avatar-svg`, `avatar-wild-plus`, `avatar-pixel-critters`, `avatar-sprouts` and `avatar-knitted-toys` (the versions a row may name), with the same feature; `avatar-3d-ffi` sits on `avatar-3d-stage`.
 

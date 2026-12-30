@@ -89,8 +89,9 @@ checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
 
 [[package]]
 name = "cortexkit-avatar"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
+ "cortexkit-avatar-abstract",
  "cortexkit-avatar-drawn-heads",
  "cortexkit-avatar-folded-paper",
  "cortexkit-avatar-genome",
@@ -102,6 +103,13 @@ dependencies = [
  "cortexkit-avatar-sprouts",
  "cortexkit-avatar-svg",
  "cortexkit-avatar-wild-plus",
+]
+
+[[package]]
+name = "cortexkit-avatar-abstract"
+version = "0.4.0"
+dependencies = [
+ "cortexkit-avatar-svg",
 ]
 
 [[package]]
